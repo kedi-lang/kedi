@@ -1053,6 +1053,15 @@ def _raw_invoke_capability_diagnostics(
     if stmt.type_annotation in (None, "str"):
         return []
     span = stmt.type_expr.loc if stmt.type_expr is not None else stmt.loc
+    if isinstance(stmt.type_expr, TypeApply) and stmt.type_expr.name == "Stream":
+        # A stream is a text call whose agent publishes its commentary while it works.
+        return _unsupported_capability_diagnostics(
+            state,
+            "stream_events",
+            [span],
+            "streamed commentary",
+            severity=lsp.DiagnosticSeverity.Error,
+        )
     output = _MEDIA_OUTPUTS.get(stmt.type_annotation.strip())
     # With attachments, the model names one: ``[best: Image] << Pick the sharpest of
     # <<photos>>.`` is structured output on an adapter without image output, and

@@ -51,7 +51,9 @@ it sequentially in its native order without materializing it or adding implicit
 parallelism. Lists, tuples, dictionaries, strings, generators, ranges, and
 custom iterables therefore retain their normal iteration behavior. If the
 iterator exposes `close()`, Kedi calls it after normal traversal and on an
-early exit caused by a loop-body failure.
+early exit caused by a loop-body failure. A header that names a stream
+(``> loop [piece]: `answer`: ``) runs once per chunk, as each one arrives: see
+[Streams](streams.md).
 
 The binder receives each yielded value without coercion and is visible to every
 statement and nested block in the current iteration. Every iteration owns a

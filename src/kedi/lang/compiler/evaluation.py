@@ -9,6 +9,7 @@ from ...core.expressions import ComputedExpr, ReferenceExpr, binding_reference
 from ...errors import KediTraceFrame
 from ...media import Reference, reference
 from ...promise import force
+from ...streams import is_stream_type
 from ..ast import (
     CallArg,
     CallReference,
@@ -210,6 +211,11 @@ def prepare_segments(
             # None (no annotation) still defaults to str downstream; a written
             # but unresolvable annotation raises instead of silently becoming str.
             pytype = kedi_type.resolve_required(rt, kwargs)
+            if is_stream_type(pytype):
+                raise TypeError(
+                    f"Template field {seg.name!r} cannot stream yet: only a raw capture streams, "
+                    "as in [answer: Stream[Commentary]] << ..."
+                )
             expr.append(rt.o(seg.name, pytype, binding_contract=kedi_type))
         elif isinstance(seg, (PythonExprSegment, PythonExprNativeSegment)):
             value = force(_evaluate_python_segment(rt, seg, kwargs, cache=call_cache, span=seg.loc))

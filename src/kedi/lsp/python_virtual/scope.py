@@ -25,6 +25,7 @@ from kedi.lang.ast import (
     TaskStmt,
     TemplateBlock,
     TemplateLine,
+    TypeApply,
     TypeDef,
     TypeExpr,
     TypePython,
@@ -178,10 +179,7 @@ def _collect_toplevel_scope(statements: Iterable[Stmt]) -> dict[str, ScopeName]:
                 source_range=_binding_name_range(stmt),
             )
         elif isinstance(stmt, RawInvokeStmt):
-            scope[stmt.name] = ScopeName(
-                typ=_type_to_python(stmt.type_expr, stmt.type_annotation),
-                source_range=_raw_invoke_name_range(stmt),
-            )
+            scope[stmt.name] = _raw_capture_scope_name(stmt)
         elif isinstance(stmt, TaskStmt):
             scope[stmt.binder] = ScopeName(
                 typ="SubagentTask",
@@ -255,6 +253,17 @@ def _binding_name_range(
     line = stmt.loc.start_line - 1
     start = stmt.loc.start_col
     return _line_range(line, start, stmt.name)
+
+
+def _raw_capture_scope_name(stmt: RawInvokeStmt) -> ScopeName:
+    """A raw capture as Python reads it. Python reads a stream's value, the final answer; a
+    ``> loop`` over the stream reads its chunks."""
+    source_range = _raw_invoke_name_range(stmt)
+    if isinstance(stmt.type_expr, TypeApply) and stmt.type_expr.name == "Stream":
+        return ScopeName(typ="str", source_range=source_range, chunks="__kedi_Commentary")
+    return ScopeName(
+        typ=_type_to_python(stmt.type_expr, stmt.type_annotation), source_range=source_range
+    )
 
 
 def _raw_invoke_name_range(stmt: RawInvokeStmt) -> Optional[Range]:

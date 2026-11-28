@@ -11,6 +11,7 @@ from ...agent_adapter.tools.retry import ToolRetryPolicy, resolve_retry_on
 from ...core import KediRuntime
 from ...debugging import execution_frame
 from ...errors import KediTraceFrame, KediTypeExecutionError
+from ...streams import is_stream_type
 from ..ast import ProcDefStmt, ProcedureDef, TypeRef
 from ..procedure_introspection import attach_procedure_metadata
 from .environment import BindingMetadata, ScopeFrame, build_python_env
@@ -162,7 +163,11 @@ class ProcedureCompiler:
             return "" if last_return is None else str(last_return)
 
         # Raise a precise "Unknown type annotation X" before validating the value.
-        kedi_type.resolve_required(self.rt, env)
+        if is_stream_type(kedi_type.resolve_required(self.rt, env)):
+            raise KediTypeExecutionError(
+                "A procedure cannot return a stream yet: return the stream's value, or capture "
+                "the stream where it is read"
+            )
         try:
             return kedi_type.validate(self.rt, env, last_return)
         except ValidationError:

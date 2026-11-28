@@ -4,6 +4,9 @@ Kedi exposes completed semantic agent messages as an adapter-neutral event
 stream. This lets a terminal, editor, web UI, or orchestrator show useful
 progress while the authoritative adapter call continues normally.
 
+In a program, `[answer: Stream[Commentary]] << ...` brings a call's commentary
+into the language: see [Streams](../core-language/streams.md).
+
 The stream is deliberately **not** a token stream. Provider deltas, mutable
 snapshots, and hidden reasoning stay private. Kedi emits a message only after
 the adapter has identified a complete assistant message and classified it as

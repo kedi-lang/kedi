@@ -3,6 +3,8 @@
 from __future__ import annotations
 
 import asyncio
+import contextlib
+import io
 import sys
 from pathlib import Path
 from typing import Any
@@ -10,6 +12,7 @@ from typing import Any
 import pytest
 
 from kedi.agent_adapter import JsonRpcAdapter
+from kedi.errors import KediExecutionError
 from kedi.lang import compile_program, parse_program
 from kedi.lsp.features.diagnostics import compute_diagnostics
 
@@ -39,6 +42,16 @@ def test_a_program_selects_a_bridge_and_the_runtime_closes_it() -> None:
     assert value == "echo: Say hello."
     assert adapter.backend == {"name": "peer", "version": "1"}
     assert adapter._connection._process.poll() is not None
+
+
+def test_a_selected_bridge_streams_commentary_when_it_negotiated_events() -> None:
+    stream = "[a: Stream[Commentary]] << Say hello.\n> show: `a`\n= <a>\n"
+    printed = io.StringIO()
+    with contextlib.redirect_stdout(printed):
+        assert run(agent("events") + stream)[0] == "echo: Say hello."
+    assert printed.getvalue() == "Looking it up.\n"
+    with pytest.raises(KediExecutionError, match="does not stream its commentary"):
+        run(agent("events-unadvertised") + stream)
 
 
 def test_one_bridge_per_command() -> None:

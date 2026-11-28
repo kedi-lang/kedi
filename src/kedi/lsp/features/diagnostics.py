@@ -1,6 +1,6 @@
 from __future__ import annotations
 
-from collections.abc import Sequence
+from collections.abc import Iterator, Sequence
 from typing import List, Optional, Union
 
 from lsprotocol import types as lsp
@@ -75,6 +75,7 @@ def compute_diagnostics(
         out.extend(_adapter_capability_diagnostics(prog))
         out.extend(_annotated_type_diagnostics(prog))
         out.extend(_dict_output_diagnostics(prog))
+        out.extend(_stream_type_diagnostics(prog))
         out.extend(_assignment_diagnostics(prog))
         out.extend(substitution_type_diagnostics(prog))
         out.extend(
@@ -187,6 +188,57 @@ def _dict_output_diagnostics(
                 if isinstance(segment, OutputSegment):
                     _collect_dict_output_diagnostics(segment.type_expr, out)
     return out
+
+
+def _stream_type_diagnostics(prog: Program | ProgramWithValidation) -> list[lsp.Diagnostic]:
+    """``Stream[Commentary]`` is, for now, a raw capture's type and the only stream."""
+    if any(typedef.name == "Stream" for typedef in prog.type_defs):
+        return []
+    misplaced = [stream for expr in _iter_type_exprs(prog) for stream in _stream_types(expr)]
+    unavailable: list[TypeRef | TypeApply] = []
+    for statements in (prog.toplevel_body, *(proc.body for proc in _all_procedures(prog))):
+        for stmt in _iter_control_statements(statements):
+            if not isinstance(stmt, RawInvokeStmt):
+                continue
+            for stream in _stream_types(stmt.type_expr):
+                if stream is not stmt.type_expr:
+                    misplaced.append(stream)
+                elif not (
+                    isinstance(stream, TypeApply)
+                    and len(stream.args) == 1
+                    and isinstance(stream.args[0], TypeRef)
+                    and stream.args[0].name == "Commentary"
+                ):
+                    unavailable.append(stream)
+    return [
+        _error(
+            stream.loc,
+            "K-STREAM-POSITION",
+            "Only a raw capture streams, as in [answer: Stream[Commentary]] << ...",
+        )
+        for stream in misplaced
+        if stream.loc is not None
+    ] + [
+        _error(
+            stream.loc,
+            "K-STREAM-CHUNK",
+            "Stream[Commentary] is the only stream available yet: it streams what an agent "
+            "says while it works.",
+        )
+        for stream in unavailable
+        if stream.loc is not None
+    ]
+
+
+def _stream_types(expr: TypeExpr | None) -> Iterator[TypeRef | TypeApply]:
+    if isinstance(expr, (TypeRef, TypeApply)) and expr.name == "Stream":
+        yield expr
+    if isinstance(expr, TypeApply):
+        for arg in expr.args:
+            yield from _stream_types(arg)
+    elif isinstance(expr, TypeUnion):
+        yield from _stream_types(expr.left)
+        yield from _stream_types(expr.right)
 
 
 def _collect_dict_output_diagnostics(

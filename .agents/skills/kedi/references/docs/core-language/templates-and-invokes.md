@@ -75,6 +75,9 @@ as structured rather than raw.
 
 A raw prompt cannot contain output fields such as `[count: int]`.
 
+A `Stream[Commentary]` capture also streams what the agent says while it works,
+before its final answer: see [Streams](streams.md).
+
 ## Structured and Text Results
 
 Choose `>>` with output fields when:

@@ -4,7 +4,9 @@ from __future__ import annotations
 
 import asyncio
 import base64
+import contextlib
 import contextvars
+import io
 import json
 import re
 import subprocess
@@ -541,6 +543,17 @@ def test_bridge_events_reach_kedis_observers_attributed_to_the_run(
     ]
     assert len({event.run_id for event in events}) == 1
     assert {event.adapter for event in events} == {"rpc"}
+
+
+def test_a_bridge_streams_commentary_only_when_it_negotiated_events() -> None:
+    source = "[a: Stream[Commentary]] << Say hello.\n> loop [p]: `a`:\n  `print(p)`\n= <a>\n"
+    printed = io.StringIO()
+    with peer("events") as adapter, contextlib.redirect_stdout(printed):
+        assert run(source, adapter) == "echo: Say hello."
+    assert printed.getvalue() == "Looking it up.\n"
+    with peer("events-unadvertised") as adapter:
+        with pytest.raises(KediExecutionError, match="does not stream its commentary"):
+            run(source, adapter)
 
 
 def test_the_reference_bridge_reports_commentary_events() -> None:

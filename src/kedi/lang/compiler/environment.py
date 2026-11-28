@@ -24,6 +24,7 @@ from pydantic import BaseModel, EmailStr, FileUrl, HttpUrl, ValidationError
 from ...agent_adapter.approvals.policy import ApprovalDecision, ApprovalRequest
 from ...core import KediRuntime
 from ...resolved_types import is_resolved_kedi_type
+from ...streams import Commentary, Stream
 from ..procedure_introspection import get_procedure_def, get_procedure_metadata
 
 KEDI_TYPING_TYPE_NAMES = frozenset(
@@ -54,6 +55,8 @@ KEDI_RUNTIME_TYPES = {
     "FileUrl": FileUrl,
     "ApprovalDecision": ApprovalDecision,
     "ApprovalRequest": ApprovalRequest,
+    "Stream": Stream,
+    "Commentary": Commentary,
 }
 
 KEDI_RUNTIME_TYPE_ORIGINS = {
@@ -67,6 +70,8 @@ KEDI_RUNTIME_TYPE_ORIGINS = {
     "FileUrl": "pydantic",
     "ApprovalDecision": "kedi",
     "ApprovalRequest": "kedi",
+    "Stream": "kedi",
+    "Commentary": "kedi",
 }
 
 KEDI_RUNTIME_TYPE_JSON_SCHEMA_FORMATS = {

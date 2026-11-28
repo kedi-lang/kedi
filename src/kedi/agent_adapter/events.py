@@ -73,8 +73,16 @@ class _MessageState:
 class AgentEventDispatcher:
     """Deliver low-volume semantic events without blocking an adapter run."""
 
-    def __init__(self, sink: AgentEventSink | AgentEventCallback) -> None:
+    def __init__(
+        self,
+        sink: AgentEventSink | AgentEventCallback,
+        *,
+        tap: AgentEventCallback | None = None,
+    ) -> None:
         self._emit_event = cast(AgentEventCallback, sink) if callable(sink) else sink.emit
+        # ``tap`` sees each event as it is published, in order and without loss; the sink reads
+        # a bounded queue on its own thread.
+        self._tap = tap
         self._condition = Condition(Lock())
         self._commentary: deque[tuple[int, AgentStreamEvent]] = deque()
         self._control: deque[tuple[int, AgentStreamEvent]] = deque()
@@ -102,6 +110,11 @@ class AgentEventDispatcher:
             sequence = self._sequences.get(event.run_id, 0) + 1
             self._sequences[event.run_id] = sequence
             event = replace(event, sequence=sequence)
+            if self._tap is not None:
+                try:
+                    self._tap(event)
+                except Exception:
+                    _LOGGER.exception("Kedi agent event tap failed")
             self._arrival += 1
             item = (self._arrival, event)
             if isinstance(event, AgentMessageEvent) and event.phase == "commentary":
@@ -211,6 +224,26 @@ def bind_agent_event_dispatcher(
         yield
     finally:
         _EVENT_DISPATCHER.reset(token)
+
+
+@contextmanager
+def tap_agent_events(tap: AgentEventCallback) -> Generator[None, None, None]:
+    """Hand ``tap`` every event published in this scope as it is published: synchronously, in
+    order and without loss. The events still reach the observers bound around the scope."""
+
+    outer = _EVENT_DISPATCHER.get()
+    dispatcher = AgentEventDispatcher(
+        outer.publish if outer is not None else _discard_event, tap=tap
+    )
+    try:
+        with bind_agent_event_dispatcher(dispatcher):
+            yield
+    finally:
+        dispatcher.close()
+
+
+def _discard_event(_event: AgentStreamEvent) -> None:
+    return None
 
 
 def current_agent_event_dispatcher() -> AgentEventDispatcher | None:

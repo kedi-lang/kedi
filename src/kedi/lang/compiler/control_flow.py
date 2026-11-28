@@ -10,6 +10,7 @@ from typing import Any
 from ...core import KediRuntime
 from ...errors import KediTraceFrame, LoopIterationLimitError
 from ...groups import form_fingerprint, group_member, group_scope
+from ...streams import named_stream
 from ..ast import (
     ActiveForm,
     ConditionalLoopStmt,
@@ -62,7 +63,13 @@ def evaluate_iterable(
     stmt: LoopStmt,
     env: dict[str, Any],
 ) -> Iterator[Any]:
-    """Evaluate one loop header and return its iterator without materializing it."""
+    """Evaluate one loop header and return its iterator without materializing it.
+
+    A loop over a stream runs once per chunk, as each one arrives.
+    """
+    stream = named_stream(rt, stmt.iterable_code, env)
+    if stream is not None:
+        return stream.chunks()
     evaluated = evaluate_python_inline(
         rt,
         stmt.iterable_code,
