@@ -36,6 +36,7 @@ from ...core.expressions import ValueEnv
 from ...debugging import checkpoint
 from ...errors import KediTraceFrame
 from ...groups import group_member, group_scope
+from ...streams import is_stream_type, shown_stream
 from ..ast import (
     AdapterDirectiveStmt,
     AgentDirectiveStmt,
@@ -200,11 +201,12 @@ class StatementCompiler:
                 if output_type is None:
                     return self.rt.invoke(expr, capture=stmt.name)
                 # A `str` capture keeps the text reply but, like any typed capture, its contract.
+                # A stream's value is the call's; it keeps no contract of its own.
                 return self.rt.invoke(
                     expr,
                     capture=stmt.name,
                     output_type=None if output_type is str else output_type,
-                    binding_contract=kedi_type,
+                    binding_contract=None if is_stream_type(output_type) else kedi_type,
                 )
 
         return _fn
@@ -228,6 +230,12 @@ class StatementCompiler:
         from ...display import display
 
         with self.rt.trace_frame(KediTraceFrame(kind="show", label="show", span=stmt.loc)):
+            stream = shown_stream(self.rt, stmt.segments, env)
+            if stream is not None:
+                # A stream shows its chunks as they arrive; `<answer>` reads its value.
+                for chunk in stream.chunks():
+                    self._print(str(chunk))
+                return
             native, _ = evaluate_binding_rhs(self.rt, stmt.segments, env, render=False)
             if native is not NO_NATIVE_VALUE:
                 if display(native):
@@ -235,11 +243,15 @@ class StatementCompiler:
                 text = str(native)
             else:
                 text = render_expression(self.rt, stmt.segments, env, context="show")
-            self.rt.executor.evaluate_inline(
-                self.rt,
-                "__builtins__['print'](__kedi_display_text)",
-                {"__kedi_display_text": text},
-            )
+            self._print(text)
+
+    def _print(self, text: str) -> None:
+        """Print through the executor, where the program's own output goes."""
+        self.rt.executor.evaluate_inline(
+            self.rt,
+            "__builtins__['print'](__kedi_display_text, flush=True)",
+            {"__kedi_display_text": text},
+        )
 
     def execute_task(self, stmt: TaskStmt, env: dict[str, Any], active: AgentProfile) -> None:
         from kedi.agent_adapter.subagents.native import NativeSubagentOwner

@@ -24,6 +24,8 @@ class PythonRegion:
 class ScopeName:
     typ: str
     source_range: Optional[Range]
+    # A stream capture's chunk type: Python reads its value, a ``> loop`` over it its chunks.
+    chunks: Optional[str] = None
 
 
 class VirtualBuilder:

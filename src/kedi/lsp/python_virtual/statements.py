@@ -58,7 +58,7 @@ from kedi.lsp.python_virtual.scope import (
     _proc_name_range,
     _proc_param_to_python,
     _proc_param_type_to_python,
-    _raw_invoke_name_range,
+    _raw_capture_scope_name,
     _scope_params,
     _stmt_segments,
     _type_to_python,
@@ -320,7 +320,14 @@ def _emit_loop_stmt(
         virtual_range=_line_range(line, len(indent) + len("for "), stmt.binder),
     )
     iterable = cursor.next("inline", stmt.iterable_loc)
-    if iterable is not None:
+    streamed = scope.get(stmt.iterable_code.strip())
+    chunks = streamed.chunks if streamed is not None else None
+    if iterable is not None and chunks is not None:
+        # A loop over a stream runs once per chunk.
+        builder.add(f"{indent}    cast(Iterable[{chunks}], (")
+        builder.add_mapped_region(iterable, indent + "        ")
+        builder.add(f"{indent}    ))")
+    elif iterable is not None:
         builder.add_mapped_region(iterable, indent + "    ")
     else:
         builder.add(f"{indent}    cast(Iterable[Any], _kedi_placeholder())")
@@ -328,7 +335,7 @@ def _emit_loop_stmt(
 
     body_scope = dict(scope)
     body_scope[stmt.binder] = ScopeName(
-        typ="Any",
+        typ=chunks or "Any",
         source_range=_span_range(stmt.binder_loc) if stmt.binder_loc is not None else None,
     )
     before_body = builder.line
@@ -533,16 +540,15 @@ def _emit_raw_invoke_stmt(
     scope: dict[str, ScopeName],
     indent: str,
 ) -> None:
-    typ = _type_to_python(stmt.type_expr, stmt.type_annotation)
-    line = builder.add(f"{indent}{stmt.name}: {typ} = cast({typ}, _kedi_placeholder())")
-    source_range = _raw_invoke_name_range(stmt)
+    name = _raw_capture_scope_name(stmt)
+    line = builder.add(f"{indent}{stmt.name}: {name.typ} = cast({name.typ}, _kedi_placeholder())")
     builder.add_symbol(
         kind="local",
         name=stmt.name,
-        source_range=source_range,
+        source_range=name.source_range,
         virtual_range=_line_range(line, len(indent), stmt.name),
     )
-    scope[stmt.name] = ScopeName(typ=typ, source_range=source_range)
+    scope[stmt.name] = name
 
 
 def _emit_return(

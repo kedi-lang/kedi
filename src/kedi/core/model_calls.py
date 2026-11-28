@@ -209,6 +209,19 @@ def _invoke_text_parts(
     adapter = self._concrete_adapter(self._resolve_adapter(block_profile))
     captured_tool_specs = self._resolve_agent_tool_specs(block_profile, adapter)
     self._assert_profile_override_supported(block_profile, adapter)
+    from kedi.streams import (
+        KediStream,
+        StreamBuffer,
+        commentary_stream,
+        publish_commentary,
+        require_stream_events,
+    )
+
+    # ``[x: Stream[Commentary]] <<`` is a text call whose commentary streams before its value.
+    stream = StreamBuffer() if commentary_stream(output_type) else None
+    if stream is not None:
+        require_stream_events(adapter)
+        output_type = None
     from kedi.agent_adapter.request.media import (
         NamedAudio,
         output_media_kind,
@@ -289,7 +302,8 @@ def _invoke_text_parts(
                 )
             elif _may_name_media((output_type,), attachments, captured_tool_specs, profile):
                 instruction_parts = (*instruction_parts, _media_output_instruction())
-            with override_ctx:
+            commentary = nullcontext() if stream is None else publish_commentary(stream)
+            with override_ctx, commentary:
                 return self._run_conversation_call(
                     adapter,
                     RawPromptBuilder(content=prompt).build().with_media(attachments),
@@ -317,6 +331,11 @@ def _invoke_text_parts(
             raise
         if capture_key is None:
             return {}
+        if stream is not None:
+            # Inline, the call has ended: its chunks replay to every reader.
+            ended: Future[Any] = Future()
+            ended.set_result({capture_key: response})
+            response = KediStream(ended, capture_key, stream)
         _declare_capture(env, capture_key, response, binding_contract)
         return {capture_key: response}
 
@@ -351,7 +370,11 @@ def _invoke_text_parts(
     self._register_outstanding(future)
     if capture_key is None:
         return {}
-    view = KediPromise(future, capture_key)
+    view = (
+        KediPromise(future, capture_key)
+        if stream is None
+        else KediStream(future, capture_key, stream)
+    )
     _declare_capture(env, capture_key, view, binding_contract)
     return {capture_key: view}
 
