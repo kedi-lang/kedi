@@ -919,6 +919,20 @@ def test_langchain_provider_detection_handles_native_and_openai_compatible_model
         model = ChatOpenAI(model="test", api_key="test", base_url=base_url)
         assert langchain_provider_cache_policy(model).backend == backend
 
+    # OpenAI's own API takes OpenAI's cache features. Another OpenAI-compatible server (vLLM,
+    # Ollama) may serve Chat Completions only: no prompt_cache_key, no forced Responses API,
+    # unless the model opts into Responses.
+    official = ChatOpenAI(model="test", api_key="test", base_url="https://api.openai.com/v1")
+    assert langchain_provider_cache_policy(official).backend == "openai_responses"
+    local = ChatOpenAI(model="test", api_key="test", base_url="http://127.0.0.1:8000/v1")
+    assert langchain_provider_cache_policy(local).backend == "unknown"
+    conversation = AdapterConversationContext(cache_key="cache-key")
+    assert langchain_cache_settings({}, model=local, conversation=conversation) == {}
+    responses = ChatOpenAI(
+        model="test", api_key="test", base_url="http://127.0.0.1:8000/v1", use_responses_api=True
+    )
+    assert langchain_provider_cache_policy(responses).backend == "openai_responses"
+
 
 def test_langchain_bedrock_uses_native_prompt_cache_middleware() -> None:
     from langchain_aws.middleware.prompt_caching import BedrockPromptCachingMiddleware

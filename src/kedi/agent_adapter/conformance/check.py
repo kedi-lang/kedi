@@ -22,7 +22,7 @@ from collections.abc import Callable, Iterator
 from dataclasses import dataclass, field, replace
 from typing import Any
 
-from ..request import AgentRunRequest, RenderedRequest
+from ..request import RenderedRequest
 from ..request.context import observe_requests
 from .endpoint import Exchange, RecordingEndpoint, Script, texts
 
@@ -253,9 +253,45 @@ SCENARIOS: tuple[Scenario, ...] = (
         requires="request_budget",
         foreign_text=False,
     ),
+    Scenario(
+        "subagent",
+        (
+            Variant(
+                "> profile: reviewer:\n"
+                "    > instructions: Review only the supplied change.\n"
+                "> profile: lead:\n    > subagent: reviewer\n> use: lead\n"
+                "> task [job]: reviewer:\n"
+                "    >> The release notes name the fix as [fix: str].\n"
+                "> await [result]: job\n= `result.output.fix`\n",
+                Script(
+                    final={
+                        "task_summary": "Reviewed.",
+                        "final_result": {"fix": "Retry the upload."},
+                    },
+                    text=False,
+                ),
+                "Retry the upload.",
+            ),
+            Variant(
+                "> profile: checker:\n"
+                "    > instructions: Answer from the given record only.\n"
+                "> profile: lead:\n    > subagent: checker\n> use: lead\n"
+                "> task [job]: checker:\n"
+                "    >> The ticket's owner is [owner: str] and its priority [level: int].\n"
+                "> await [result]: job\n= `result.output.level`\n",
+                Script(
+                    final={
+                        "task_summary": "Checked.",
+                        "final_result": {"owner": "Ada", "level": 2},
+                    },
+                    text=False,
+                ),
+                2,
+            ),
+        ),
+        requires="subagents",
+    ),
 )
-
-NOT_COVERED = ("subagents",)
 
 
 @dataclass
@@ -270,7 +306,6 @@ class ConformanceReport:
     adapter: str
     results: list[ScenarioResult] = field(default_factory=list)
     harness_text: list[str] = field(default_factory=list)
-    not_covered: tuple[str, ...] = NOT_COVERED
 
     @property
     def passed(self) -> bool:
@@ -285,7 +320,6 @@ class ConformanceReport:
                 for result in self.results
             ],
             "harness_text": self.harness_text,
-            "not_covered": list(self.not_covered),
         }
 
     def render(self) -> str:
@@ -296,7 +330,6 @@ class ConformanceReport:
         if self.harness_text:
             lines.append("  Request-independent harness text (allowed):")
             lines.extend(f"    {text!r}" for text in self.harness_text)
-        lines.append(f"  Not covered yet: {', '.join(self.not_covered)}")
         return "\n".join(lines)
 
 
@@ -348,8 +381,7 @@ def _run(endpoint: RecordingEndpoint, factory: Callable[[str], Any], variant: Va
 
     run = _Run(rendered=[], exchanges=[])
 
-    def observe(request: AgentRunRequest) -> None:
-        rendered = request.render()
+    def observe(rendered: RenderedRequest) -> None:
         run.rendered.append(rendered)
         endpoint.script = replace(
             variant.script, kedi_tools=frozenset(tool.name for tool in rendered.tools)

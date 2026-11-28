@@ -442,7 +442,14 @@ def _openai_compatible_provider(model: object) -> str:
         return "deepseek"
     if "bigmodel.cn" in normalized_url or "api.z.ai" in normalized_url:
         return "zai"
-    return "openai"
+    if not normalized_url or "api.openai.com" in normalized_url:
+        return "openai"
+    # Another OpenAI-compatible server (vLLM, Ollama, a proxy) may serve Chat Completions only,
+    # without prompt_cache_key: OpenAI's Responses features apply only to a model that opts in.
+    responses = getattr(model, "use_responses_api", None) is True
+    if responses or getattr(model, "output_version", None) == "responses/v1":
+        return "openai"
+    return "unknown"
 
 
 def _setdefault_unconfigured(

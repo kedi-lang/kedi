@@ -12,7 +12,7 @@ from pydantic import TypeAdapter
 from kedi.agent_adapter.events import bind_agent_run, current_agent_run_identity
 from kedi.agent_adapter.invocation import observe_invocations
 from kedi.agent_adapter.meta import AdapterCapabilities
-from kedi.agent_adapter.request.context import subagent_entry_scope
+from kedi.agent_adapter.request.context import notify_request_observers, subagent_entry_scope
 from kedi.agent_adapter.subagents import (
     _NO_TYPED_OUTPUT,
     DelegationResult,
@@ -37,6 +37,7 @@ from kedi.telemetry import TelemetrySpan, current_span
 from kedi.telemetry import span as telemetry_span
 
 if TYPE_CHECKING:
+    from kedi.agent_adapter.request.models import RenderedRequest
     from kedi.agent_adapter.subagents.coordinator import SubagentCoordinator
 
 
@@ -331,7 +332,11 @@ async def _run_child(
         # The child runs inside the parent's request, which is not its own.
         subagent_entry_scope(),
     ):
-        if final_schema is None:
+        schema = None if final_schema is None else wrapped_final_schema(final_schema)
+        notify_request_observers(
+            lambda: _child_request(adapter, profile, tools, instructions, effective_task, schema)
+        )
+        if schema is None:
             task_summary = await adapter.invoke(prompt=effective_task, **run_kwargs)
             return DelegationResult(
                 run_id=run_id,
@@ -339,7 +344,6 @@ async def _run_child(
                 task_summary=task_summary,
             )
 
-        schema = wrapped_final_schema(final_schema)
         produced = await adapter.produce_subagent(
             template=effective_task,
             output_schema=schema,
@@ -390,3 +394,28 @@ def _task_with_verified_history(turns: tuple[SubagentTurn, ...], task: str) -> s
 
 
 _DELEGATION_TOOL_NAMES = frozenset({"delegate_task", "continue_subagent"})
+
+
+def _child_request(
+    adapter: Any,
+    profile: Any,
+    tools: tuple[Any, ...],
+    instructions: str | None,
+    task: str,
+    schema: dict[str, Any] | None,
+) -> RenderedRequest:
+    """The child's request as its model sees it: the request Kedi would make from the call's
+    arguments, which an adapter builds with ``call_request``."""
+
+    from kedi.agent_adapter.request.assembler import call_request
+    from kedi.agent_adapter.request.models import JsonSchemaOutput, TextOutput
+
+    output = TextOutput() if schema is None else JsonSchemaOutput(schema=schema)
+    return call_request(
+        prompt=task,
+        output=output,
+        instructions=instructions,
+        profile=profile,
+        capabilities=getattr(adapter, "capabilities", None),
+        tools=tools,
+    ).render()

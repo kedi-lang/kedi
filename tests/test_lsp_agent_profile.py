@@ -294,9 +294,7 @@ def test_hover_on_backtick_setting_and_settings_helpers() -> None:
     src = '> settings:\n    stop_sequences: `["END"]`\n'
 
     assert '`["END"]`' in hover_text_at(src, "profile.kedi", "stop_sequences")
-    assert "no adapter; valid keys are" in lsp_directive_help_module._setting_adapter_label(
-        "imaginary"
-    )
+    assert "not a Kedi setting" in lsp_directive_help_module._setting_adapter_label("imaginary")
     assert (
         lsp_directive_help_module._settings_field_value_preview(
             SettingsField(name="preload_tools", plain_values=["search", "fetch"])

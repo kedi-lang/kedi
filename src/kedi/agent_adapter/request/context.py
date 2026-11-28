@@ -5,7 +5,7 @@ from contextvars import ContextVar
 from dataclasses import dataclass
 from typing import TYPE_CHECKING, Callable, Generator
 
-from .models import AgentRunRequest
+from .models import AgentRunRequest, RenderedRequest
 
 if TYPE_CHECKING:
     from .media import MediaAttachment, MediaNamer
@@ -99,16 +99,17 @@ def tool_media_scope() -> Generator[None, None, None]:
         _TOOL_MEDIA_NAMER.reset(token)
 
 
-_REQUEST_OBSERVERS: ContextVar[tuple[Callable[[AgentRunRequest], None], ...]] = ContextVar(
+_REQUEST_OBSERVERS: ContextVar[tuple[Callable[[RenderedRequest], None], ...]] = ContextVar(
     "kedi_request_observers", default=()
 )
 
 
 @contextmanager
 def observe_requests(
-    callback: Callable[[AgentRunRequest], None],
+    callback: Callable[[RenderedRequest], None],
 ) -> Generator[None, None, None]:
-    """Call ``callback`` with each request Kedi hands an adapter inside this scope.
+    """Call ``callback`` with each request Kedi hands an adapter inside this scope, as the
+    model would see it: Kedi's own calls, and the subagent children it runs.
 
     The conformance kit uses it to compare what Kedi rendered with what reached the wire.
     """
@@ -124,8 +125,7 @@ def observe_requests(
 def agent_run_request_scope(request: AgentRunRequest) -> Generator[None, None, None]:
     """Expose one immutable semantic request while its adapter call is active."""
 
-    for observer in _REQUEST_OBSERVERS.get():
-        observer(request)
+    notify_request_observers(request.render)
     token = _CURRENT_AGENT_RUN_REQUEST.set(request)
     # A request a subagent child makes through Kedi is a request of its own.
     entry_token = _SUBAGENT_ENTRY.set(False)
@@ -148,6 +148,15 @@ def agent_run_request_scope(request: AgentRunRequest) -> Generator[None, None, N
         _PROMPT_MEDIA.reset(media_token)
         _SUBAGENT_ENTRY.reset(entry_token)
         _CURRENT_AGENT_RUN_REQUEST.reset(token)
+
+
+def notify_request_observers(render: Callable[[], RenderedRequest]) -> None:
+    """Hand a request to the observers of :func:`observe_requests`, rendered only if any."""
+
+    if observers := _REQUEST_OBSERVERS.get():
+        rendered = render()
+        for observer in observers:
+            observer(rendered)
 
 
 def current_agent_run_request() -> AgentRunRequest | None:

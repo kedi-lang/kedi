@@ -331,8 +331,12 @@ def test_codemode_directive_captures_typed_limits_and_rejects_settings_alias() -
     assert profile.codemode.max_search_limit == 20
     assert profile.codemode.max_nested_calls == 12
     assert profile.codemode.request_timeout == 15.5
-    with pytest.raises(KediParseError, match="model setting must be one of"):
-        parse_program("> settings:\n    codemode: true\n")
+    # codemode is no settings alias: no adapter declares it, so the call is refused.
+    alias = compile_program(
+        parse_program("> settings:\n    codemode: true\n>> value [x]\n"), adapter=_adapter()
+    )
+    with pytest.raises(Exception, match="does not take the settings codemode"):
+        alias.run_main()
 
 
 def test_codemode_profile_and_lexical_procedure_execution() -> None:
@@ -1443,11 +1447,22 @@ def test_invalid_plain_effort_rejected_inside_profile() -> None:
     assert any(diag.code == "K-EFFORT-VALUE" for diag in exc_info.value.diagnostics)
 
 
-def test_invalid_model_setting_key_rejected() -> None:
-    with pytest.raises(KediParseError) as exc_info:
-        parse_program("> settings:\n    imaginary: 1\n")
+def test_a_setting_kedi_does_not_know_is_the_adapters_to_take() -> None:
+    from dataclasses import replace
 
-    assert any(diag.code == "K-SETTING-KEY" for diag in exc_info.value.diagnostics)
+    src = "> settings:\n    reasoning_budget: 3\n>> value [x]\n"
+    # Not a parse error: the adapter selected at run time accepts the name, or refuses it.
+    refused = _adapter()
+    with pytest.raises(Exception, match="does not take the settings reasoning_budget"):
+        compile_program(parse_program(src), adapter=refused).run_main()
+    assert refused.model_calls == []
+
+    class OwnSettings(MockAdapter):
+        capabilities = replace(MockAdapter.capabilities, settings=frozenset({"reasoning_budget"}))
+
+    taking = OwnSettings(default_model="m")
+    compile_program(parse_program(src), adapter=taking).run_main()
+    assert taking.settings_calls[-1]["reasoning_budget"] == 3
 
 
 def test_agent_profile_merge() -> None:

@@ -122,7 +122,7 @@ def _delegate(factory: Any) -> tuple[Any, list[dict[str, Any]], list[Any]]:
         rendered: list[dict[str, Any]] = []
         runtime = compile_program(parse_program(DELEGATION), adapter=adapter)
         try:
-            with observe_requests(lambda request: rendered.append(_summary(request.render()))):
+            with observe_requests(lambda request: rendered.append(_summary(request))):
                 value = runtime.run_main()
         finally:
             asyncio.run(runtime.aclose())
@@ -133,8 +133,9 @@ def _delegate(factory: Any) -> tuple[Any, list[dict[str, Any]], list[Any]]:
 def test_a_child_runs_on_the_bridge_as_it_runs_in_process() -> None:
     local, bridge = _delegate(PydanticAdapter.for_conformance), _delegate(_bridge)
     assert local[0] == bridge[0] == "The worker says: the Pacific."
-    # Kedi rendered the same parent request for both stacks.
+    # Kedi rendered the same requests for both stacks: the parent's, and the child's.
     assert bridge[1] == local[1]
+    assert len(local[1]) == 2
     # The parent's two requests and the child's one, through either stack.
     assert len(bridge[2]) == len(local[2]) == 3
     # Kedi renders the child's request; both stacks send its system text and task as given.

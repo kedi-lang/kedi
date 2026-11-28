@@ -173,9 +173,10 @@ def test_a_custom_adapter_that_forwards_render_passes(capabilities: AdapterCapab
         "tool-deny": "passed",
         "media": "skipped",
         "request-budget": "skipped",
+        "subagent": "skipped",
     }
     assert report.harness_text == []
-    assert report.as_dict()["not_covered"] == ["subagents"]
+    assert "not_covered" not in report.as_dict()
 
 
 def test_request_dependent_adapter_text_fails() -> None:

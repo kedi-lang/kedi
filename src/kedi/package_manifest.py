@@ -117,13 +117,13 @@ def validate_package_metadata(
 
 def parse_kedi_requirement(dependency: str) -> Requirement:
     """One ``kedi_dependencies`` entry: a Kedi package name, optionally with a PEP 440
-    specifier, such as ``hermes>=0.1``. Kedi resolves it through the registry."""
+    specifier, such as ``pi>=0.1``. Kedi resolves it through the registry."""
     try:
         requirement = Requirement(dependency)
     except InvalidRequirement as exc:
         raise ValueError(
             f"invalid Kedi dependency {dependency!r}: write a package name, optionally with a "
-            "version specifier, such as hermes>=0.1"
+            "version specifier, such as pi>=0.1"
         ) from exc
     if requirement.url is not None or requirement.extras or requirement.marker is not None:
         raise ValueError(

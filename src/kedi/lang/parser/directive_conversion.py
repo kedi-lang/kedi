@@ -86,12 +86,15 @@ def _validate_mcp_transport_plain_value(self: _Walker, node: Node, value: str) -
 
 
 def _validate_setting_key(self: _Walker, node: Node, name: str) -> None:
-    if is_valid_model_setting_key(name):
+    """A name Kedi does not know is the selected adapter's to accept, before any model request.
+    Where no package adapter or JSON-RPC bridge can be selected, it is likely a typo: a warning."""
+    if is_valid_model_setting_key(name) or self.adapter_settings_open:
         return
     expected = ", ".join(sorted(MODEL_SETTING_KEYS))
-    self._error(
+    self._warning(
         node,
-        f"model setting must be one of: {expected}",
+        f"{name!r} is not a Kedi setting, so the adapter must declare it; Kedi's model settings"
+        f" are: {expected}",
         code="K-SETTING-KEY",
     )
 
