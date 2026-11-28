@@ -1367,15 +1367,20 @@ def test_native_approval_diagnostic_helpers_cover_suppression_and_value_spans(
     )
 
 
-def test_diagnostics_report_invalid_model_setting_key() -> None:
+def test_diagnostics_warn_of_a_setting_no_selectable_adapter_declares() -> None:
     src = "> settings:\n    imaginary: true\n"
     diags = lsp_diagnostics_module.compute_diagnostics(src, "example.kedi")
 
     assert len(diags) == 1
     diag = diags[0]
     assert diag.code == "K-SETTING-KEY"
-    assert "model setting must be one of" in diag.message
+    assert diag.severity == lsp.DiagnosticSeverity.Warning
+    assert "'imaginary' is not a Kedi setting, so the adapter must declare it" in diag.message
     assert diag.range.start.line == 1
+    # An imported package's adapter or a JSON-RPC bridge may declare it: no warning.
+    for head in ("> import: kedi_test_missing\n", "> agent: rpc:\n    command: node b.mjs\n"):
+        found = lsp_diagnostics_module.compute_diagnostics(head + src, "example.kedi")
+        assert not [d for d in found if d.code == "K-SETTING-KEY"]
 
 
 def test_diagnostics_accept_module_import_export_syntax(tmp_path):

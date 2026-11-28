@@ -6,7 +6,6 @@ from kedi.agent_profile.settings import (
     CLAUDE_AGENT_SETTING_KEYS,
     CODEX_AGENT_SETTING_KEYS,
     LANGCHAIN_MODEL_SETTING_KEYS,
-    MODEL_SETTING_KEYS,
     PYDANTIC_MODEL_SETTING_KEYS,
 )
 from kedi.lang.ast import (
@@ -686,8 +685,10 @@ def _setting_adapter_label(name: str) -> str:
         return f"{labels[0]} only"
     if labels:
         return ", ".join(labels[:-1]) + f", and {labels[-1]}"
-    expected = ", ".join(sorted(MODEL_SETTING_KEYS))
-    return f"no adapter; valid keys are {expected}"
+    return (
+        "not a Kedi setting: a package adapter or JSON-RPC bridge that declares it takes it, in a "
+        "module that imports the package or uses `> agent: rpc:`"
+    )
 
 
 def _profile_signature_markdown(profile: ProfileDefStmt) -> str:

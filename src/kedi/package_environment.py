@@ -3,12 +3,12 @@
 An adapter with ``environment: uv`` brings a uv project (``pyproject.toml`` and ``uv.lock``) at
 the root of its package's ``source``. Kedi installs it with ``uv sync --frozen`` into the
 installed package's own directory, never into the interpreter running Kedi: a harness can pin
-dependencies Kedi cannot share (Hermes pins openai 2.x; Kedi uses 3.x).
+dependencies Kedi cannot share, such as an older major version of a library Kedi uses.
 
 ``environment_project`` names the project instead, as a GitHub repository at an exact commit
 (``git+https://github.com/OWNER/REPOSITORY@<40-hex commit>``). Kedi checks out that one commit,
 and ``uv sync`` installs the project itself, editable, from its own lock: the way a harness that
-ships no wheel (Hermes) supports being installed.
+ships no wheel supports being installed.
 
 Everything stays inside ``<package>/.kedi-env/``, so it goes with the package:
 - ``venv/``: the environment;
@@ -41,7 +41,7 @@ UV_SYNC_PROJECT = ("sync", "--frozen", "--no-dev")
 PROJECT_FILES = ("pyproject.toml", "uv.lock")
 READY_MARKER = "ready"
 PROJECT_FETCH_TIMEOUT_SECONDS = 30 * 60
-"""A harness's checkout can be hundreds of megabytes: Hermes's is about 110 MB."""
+"""A harness's checkout can be hundreds of megabytes."""
 _COMMIT_RE = re.compile(r"[0-9a-f]{40}")
 
 

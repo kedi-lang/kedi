@@ -28,6 +28,7 @@ to the specialized converter modules through its ``_walk_<rule>`` methods.
 
 from __future__ import annotations
 
+from functools import cached_property
 from typing import Any, List, Optional, Union
 
 from tree_sitter import Node, Tree
@@ -120,6 +121,24 @@ class _Walker:
         self.source_map = source_map
         self.diagnostics: List[KediDiagnostic] = []
         self.groups: dict[str, GroupStmt] = {}
+
+    @cached_property
+    def adapter_settings_open(self) -> bool:
+        """Whether the module may select an adapter whose setting names Kedi learns only at run
+        time: an imported package's adapter, or a JSON-RPC bridge (``> agent: rpc:``). A setting
+        name Kedi does not know is then no warning: the selected adapter accepts or refuses it."""
+        pending = [self.tree.root_node]
+        while pending:
+            node = pending.pop()
+            children = node.named_children
+            if node.type == "module_import" or (
+                node.type in ("agent_directive", "adapter_directive")
+                and children
+                and self.source[children[0].start_byte : children[0].end_byte] == b"rpc"
+            ):
+                return True
+            pending.extend(children)
+        return False
 
     # ----- entry point -----
     def walk_program(self) -> Union[Program, ProgramWithValidation]:

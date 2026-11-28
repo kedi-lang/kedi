@@ -586,7 +586,7 @@ class KediRuntime:
         from kedi.agent_adapter.hooks import HOOK_EVENT_NAMES
         from kedi.agent_adapter.meta import AdapterCapabilities, SupportsProfileOverride
         from kedi.agent_adapter.requirements import validate_adapter_requirements
-        from kedi.agent_profile import AgentProfileOverrideUnsupported
+        from kedi.agent_profile import MODEL_SETTING_KEYS, AgentProfileOverrideUnsupported
         from kedi.agent_profile.compaction import CompactionSettingsError
 
         validate_adapter_requirements(
@@ -602,6 +602,25 @@ class KediRuntime:
             or profile.history_processing.condition is not None
         ):
             validate_adapter_requirements(adapter=adapter, requirements=("history_processing",))
+
+        # A name Kedi does not know is one the selected adapter declares: a package adapter in
+        # its capabilities, a JSON-RPC bridge in its handshake (negotiated, and checked by the
+        # bridge adapter itself when the profile is entered).
+        capabilities = getattr(adapter, "capabilities", None)
+        foreign = sorted(set(profile.settings) - MODEL_SETTING_KEYS)
+        if foreign and not (
+            isinstance(capabilities, AdapterCapabilities) and capabilities.supports_settings is None
+        ):
+            declared = (
+                capabilities.settings
+                if isinstance(capabilities, AdapterCapabilities)
+                else frozenset()
+            )
+            if undeclared := [name for name in foreign if name not in declared]:
+                shortname = getattr(adapter, "shortname", type(adapter).__name__)
+                raise AgentProfileOverrideUnsupported(
+                    f"adapter {shortname!r} does not take the settings {', '.join(undeclared)}"
+                )
 
         if profile.settings.get("tool_reason") is True:
             capabilities = getattr(adapter, "capabilities", None)

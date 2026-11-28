@@ -1225,7 +1225,7 @@ CONFIGURED = (
 def test_settings_effort_and_fallbacks_reach_the_bridge_that_named_them(adapters: list) -> None:
     adapter, plain = peer("configured"), peer("default")
     adapters += [adapter, plain]
-    assert adapter.capabilities.settings == frozenset({"temperature"})
+    assert adapter.capabilities.settings == frozenset({"temperature", "reasoning_budget"})
     assert adapter.capabilities.supports_effort and adapter.capabilities.supports_model_fallback
     sent = json.loads(run(CONFIGURED, adapter))
     # Kedi applies its own settings (context_limit); the bridge gets the names it listed.
@@ -1246,6 +1246,15 @@ def test_settings_effort_and_fallbacks_reach_the_bridge_that_named_them(adapters
         failure("> effort: low\n" + ECHO, plain)
     )
     assert "model_fallback" in str(failure("> fallback: backup-1\n" + ECHO, plain))
+
+
+def test_a_bridge_takes_setting_names_of_its_own(adapters: list) -> None:
+    adapter, plain = peer("configured"), peer("default")
+    adapters += [adapter, plain]
+    # A name no Kedi or built-in adapter knows is the bridge's: its handshake lists it.
+    own = "> settings:\n    reasoning_budget: 3\n" + ECHO
+    assert json.loads(run(own, adapter))["settings"] == {"reasoning_budget": 3}
+    assert "reasoning_budget" in str(failure(own, plain))
 
 
 class BrokenModelEndpoint(RecordingEndpoint):

@@ -97,7 +97,8 @@ def handshake() -> dict[str, Any]:
         result["capabilities"] = {**CAPABILITIES, **ADMISSION[SCENARIO]}
     elif SCENARIO == "configured":
         result["capabilities"] = {**CAPABILITIES, "modelFallback": True}
-        result["settings"] = ["temperature"]
+        # reasoning_budget is the bridge's own setting: no Kedi or built-in adapter name.
+        result["settings"] = ["temperature", "reasoning_budget"]
         result["effort"] = ["low", "high"]
     elif SCENARIO == "settings-own":
         result["settings"] = ["context_limit"]
