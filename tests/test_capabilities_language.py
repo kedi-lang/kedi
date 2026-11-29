@@ -389,6 +389,52 @@ def test_imported_use_block_binds_private_capability_dependencies(tmp_path: Path
     assert "Host rules." in calls[0] and "Cite private sources." in calls[0]
 
 
+@pytest.mark.parametrize("kind", ["capability", "profile"])
+def test_imported_definition_values_resolve_in_the_defining_module(tmp_path: Path, kind):
+    # The importer's own `hint` must not shadow the module's private value.
+    module = tmp_path / "helper.kedi"
+    module.write_text(
+        '[hint: str] = `"Answer in one word."`\n'
+        "[strict: bool] = `True`\n"
+        f"> {kind}: terse:\n"
+        "  > if: `strict`:\n"
+        "    > instructions: <hint>\n"
+        "  > else:\n"
+        "    > instructions: Not strict.\n"
+        "> export:\n  terse\n"
+    )
+    calls = instruction_calls(
+        '> import: helper\n[hint: str] = `"Importer hint."`\n[strict: bool] = `False`\n'
+        "> use: terse\n>> Name a colour: [answer: str].\n= <answer>\n",
+        source_path=str(tmp_path / "main.kedi"),
+    )
+    assert "Answer in one word." in calls[0]
+    assert "Importer hint." not in calls[0] and "Not strict." not in calls[0]
+
+
+def test_imported_capability_mcp_settings_resolve_in_the_defining_module(tmp_path: Path):
+    module = tmp_path / "tooling.kedi"
+    module.write_text(
+        "```\nimport sys\n```\n"
+        "[server_cmd: str] = `sys.executable`\n"
+        "> capability: tooling:\n"
+        "  > mcp:\n"
+        "    command: `server_cmd`\n"
+        '    args: `["-c", "pass"]`\n'
+        "> export:\n  tooling\n"
+    )
+    import sys
+
+    runtime = compile_program(
+        parse_program("> import: tooling\n= `1`\n", source_path=str(tmp_path / "main.kedi")),
+        adapter=MockAdapter(),
+    )
+    profile = eval_profile_definition(runtime, runtime._profile_registry["tooling"], {})
+    (capability,) = profile.capabilities
+    (server,) = capability.profile.mcp_servers
+    assert server.command == sys.executable
+
+
 def test_imported_capabilities_reject_different_private_tools_with_the_same_name(tmp_path):
     for name in ("reader", "writer"):
         (tmp_path / f"{name}.kedi").write_text(
