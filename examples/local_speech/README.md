@@ -144,8 +144,11 @@ Phonon's clips, so it gets no padding.
 unexpected `metadata_errors` argument. The `Whisper` model passes decoded samples, so it is
 unaffected.
 
-**Listening review.** Speech quality and pronunciation still need a human listener. A valid
-WAV and a good transcription are evidence, not a substitute.
+**Listening review.** A WAV that plays and a good transcription are evidence, not a
+substitute for listening. On 2026-11-29 a native Turkish speaker listened to the six EMA
+Lightning recordings (seed 7, from `run.py --lang tr`). Every one was intelligible. The one
+mispronunciation is the ordinal above: "3. katta" is read as "üç katta" instead of "üçüncü
+katta". Times, the date, the amount, "Dr." and the Turkish letters were all read correctly.
 
 **Voices.** `Phonon(voice=...)` passes a voice to Phonon. Only the default voice is loaded
 unless you add one with `ptts`. EMA Lightning has a single voice, and a voice setting for it
