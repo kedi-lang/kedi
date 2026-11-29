@@ -34,6 +34,25 @@ Press Tab to insert indentation at the continuation prompt. Submit an empty
 continuation line to execute the buffered fragment exactly once. A complete
 single-line fragment executes immediately.
 
+### Progress
+
+While an input runs, the REPL shows what the agent says before each tool call, as
+it says it:
+
+```console
++++ >> Read parser.py. The function it defines is [name] and what breaks is [problem].
+· I'll read `parser.py` to identify the function and what breaks in it.
++++ > show: <name>: <problem>
+parse: it removes and returns the last token instead of skipping comments
+```
+
+These lines are progress, not output: they go to standard error, dimmed in a
+color terminal, and a subagent's line starts with its name. They are the
+commentary that [Stream Events](../agentic-engineering/stream-events.md)
+publish, so adapters without commentary show none. The final answer stays the
+program's own, and a [stream](../core-language/streams.md) shown with
+`> show:` prints its messages again as output.
+
 ### Explicit Multiline Input
 
 Use `:multiline` when you want to compose a complete fragment before any part

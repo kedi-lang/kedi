@@ -5,6 +5,7 @@ import sys
 from concurrent.futures import ThreadPoolExecutor
 from io import StringIO
 from pathlib import Path
+from threading import Event
 from types import SimpleNamespace
 from typing import Any
 
@@ -14,11 +15,22 @@ from prompt_toolkit import PromptSession
 from prompt_toolkit.document import Document
 from prompt_toolkit.input import create_pipe_input
 from prompt_toolkit.output import DummyOutput
+from pydantic_ai.messages import (
+    ModelMessage,
+    ModelRequest,
+    ModelResponse,
+    TextPart,
+    ToolCallPart,
+    ToolReturnPart,
+)
+from pydantic_ai.models.function import AgentInfo, FunctionModel
 
 import kedi
 import kedi.cli as cli_module
 import kedi.idle as idle_module
 import kedi.idle_input as idle_input_module
+from kedi.agent_adapter.adapters import PydanticAdapter
+from kedi.agent_adapter.events import AgentMessageEvent, AgentMessagePhase, AgentRunStateEvent
 from kedi.idle import IdleConsole
 from tests.interactive_helpers import inspect_fragment
 
@@ -1267,3 +1279,72 @@ def test_cli_help_lists_idle_mode() -> None:
     assert "--highlight" in result.output
     assert "--no-color" in result.output
     assert "--load" in result.output
+
+
+class _Stderr(StringIO):
+    """Standard error that tells when a text has been written."""
+
+    def __init__(self, text: str) -> None:
+        super().__init__()
+        self.text = text
+        self.seen = Event()
+
+    def write(self, value: str) -> int:
+        written = super().write(value)
+        if self.text in self.getvalue():
+            self.seen.set()
+        return written
+
+
+def test_idle_console_shows_commentary_while_a_call_runs() -> None:
+    commentary = "Reading the parser first."
+    stderr = _Stderr(commentary)
+
+    def respond(messages: list[ModelMessage], _info: AgentInfo) -> ModelResponse:
+        returned = any(
+            isinstance(part, ToolReturnPart)
+            for message in messages
+            if isinstance(message, ModelRequest)
+            for part in message.parts
+        )
+        if not returned:
+            return ModelResponse(parts=[TextPart(commentary), ToolCallPart("inspect", {})])
+        # The answer waits for the REPL to have shown the commentary before it.
+        shown = stderr.seen.wait(10)
+        return ModelResponse(parts=[TextPart("Done." if shown else "not shown live")])
+
+    stdout = StringIO()
+    with kedi.interactive(adapter=PydanticAdapter(FunctionModel(respond))) as session:
+        console = IdleConsole(session, stdout=stdout, stderr=stderr, highlight=False)
+        console._execute(
+            "@inspect() -> str:\n  = fine\n> approval: allow\n> use: inspect\n"
+            "[answer] << Inspect the parser.\n> show: <answer>\n"
+        )
+
+    assert stdout.getvalue() == "Done.\n"
+    assert stderr.getvalue() == f"· {commentary}\n"
+
+
+@pytest.mark.parametrize("color", [False, True])
+def test_idle_commentary_names_subagents_and_indents_lines(monkeypatch, color) -> None:
+    monkeypatch.delenv("NO_COLOR", raising=False)
+    stderr = StringIO()
+    monkeypatch.setattr(stderr, "isatty", lambda: color)
+    console = IdleConsole(SimpleNamespace(_snapshot_format="portable"), stderr=stderr)  # type: ignore[arg-type]
+
+    def message(phase: AgentMessagePhase, content: str, **names: str) -> AgentMessageEvent:
+        return AgentMessageEvent("run", "run:m", "test", 1, phase, content, **names)
+
+    for event in (
+        AgentRunStateEvent("run", "test", 1, "started"),
+        message("final", "The answer."),
+        message("commentary", "Reading.\nThen checking."),
+        message("commentary", "Looking.", parent_run_id="run", agent_name="reviewer"),
+        message("commentary", "Anonymous.", parent_run_id="run"),
+    ):
+        console._show_commentary(event)
+
+    lines = ["· Reading.\n  Then checking.", "· reviewer: Looking.", "· Anonymous."]
+    if color:
+        lines = [f"\x1b[2m{line}\x1b[0m" for line in lines]
+    assert stderr.getvalue() == "".join(f"{line}\n" for line in lines)
