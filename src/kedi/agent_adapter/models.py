@@ -98,6 +98,9 @@ class PublishedModel(Protocol):
     it. ``kedi_settings`` names the ``> settings:`` it takes beyond the framework's own; Kedi
     refuses any other name before the request and passes these to the model: in
     ``model_settings`` on Pydantic AI, as model fields on LangChain.
+
+    A Pydantic AI class that speaks sets ``kedi_speech = True``: ``[x: Audio] <<`` then calls it
+    with one request and takes the audio ``FilePart`` it answers with.
     """
 
     kedi_settings: ClassVar[frozenset[str]]

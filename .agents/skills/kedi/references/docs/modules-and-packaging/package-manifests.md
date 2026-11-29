@@ -195,14 +195,14 @@ serves it on each framework adapter:
     kedi-fal==0.1.0
   models:
     fal:
-      pydantic: kedi_fal:FalImageModel
+      pydantic: kedi_fal:FalModel
       langchain: kedi_fal:ChatFal
 ```
 
 ```kedi
 > import: fal
 > adapter: pydantic
-> model: fal/fal-ai/flux/schnell
+> model: fal/flux/schnell
 [img: Image] << Draw a cat.
 ```
 

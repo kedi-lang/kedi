@@ -236,3 +236,27 @@ def test_the_editor_reports_an_adapter_without_a_class(registry: Path, tmp_path:
     ]
     # Without the import, fal/ is a framework's model id the editor does not judge.
     assert errors("> adapter: langchain\n> model: fal/x\n" + PROMPT) == []
+
+
+def test_a_pydantic_model_that_speaks_answers_an_audio_capture(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    monkeypatch.syspath_prepend(str(FIXTURES))
+    from kedi_fake_models import SpeechModel
+
+    model = SpeechModel("tts")
+    source = "> import: media\n> settings:\n  voice: nova\n[s: Audio] << Hello.\n= `s`\n"
+    speech = run(source, adapter=PydanticAdapter(model))
+    assert speech.data == b"RIFFHello."
+    assert speech.media_type == "audio/wav"
+    assert model.received == [("Hello.", {"voice": "nova"})]
+    # The profile's other settings the class takes reach it too.
+    run(
+        "> import: media\n> settings:\n  seed: 4\n[s: Audio] << Hi.\n= `s`\n",
+        adapter=PydanticAdapter(model),
+    )
+    assert model.received[-1] == ("Hi.", {"seed": 4})
+    with pytest.raises(Exception, match="the speech service is down"):
+        run("> import: media\n[s: Audio] << fail\n= `s`\n", adapter=PydanticAdapter(model))
+    with pytest.raises(Exception, match="returned no speech"):
+        run("> import: media\n[s: Audio] << silence\n= `s`\n", adapter=PydanticAdapter(model))

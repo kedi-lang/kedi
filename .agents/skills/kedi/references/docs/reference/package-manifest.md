@@ -77,7 +77,7 @@ refuses it if its kind differs from the declared one.
     kedi-fal==0.1.0
   models:
     fal:
-      pydantic: kedi_fal:FalImageModel
+      pydantic: kedi_fal:FalModel
       langchain: kedi_fal:ChatFal
 ```
 
