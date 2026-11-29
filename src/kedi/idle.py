@@ -13,6 +13,7 @@ from pathlib import Path
 from typing import TYPE_CHECKING, Callable, Literal, TextIO
 
 from ._version import __version__
+from .agent_adapter.events import AgentMessageEvent, AgentStreamEvent, observe_agent_events
 from .error_rendering import render_execution_error, render_parse_error
 from .errors import KediExecutionError
 from .lang import parse_program
@@ -31,6 +32,7 @@ _DUMP_COMMAND = ":dump"
 _HELP_COMMANDS = frozenset({"help", "help()"})
 _MULTILINE_COMMAND = ":multiline"
 _SHOW_COMMAND = ":show"
+_COMMENTARY_MARK = "· "
 
 
 class IdleConsole:
@@ -196,7 +198,11 @@ class IdleConsole:
 
     def _execute(self, source: str) -> None:
         try:
-            with redirect_stdout(self._stdout), redirect_stderr(self._stderr):
+            with (
+                redirect_stdout(self._stdout),
+                redirect_stderr(self._stderr),
+                observe_agent_events(self._show_commentary),
+            ):
                 value = self._session.execute(source)
             if value is not None:
                 self._stdout.write(f"{value!r}\n")
@@ -209,6 +215,23 @@ class IdleConsole:
         except Exception as exc:
             wrapped = KediExecutionError(message=str(exc) or type(exc).__name__, original=exc)
             self._stderr.write(render_execution_error(wrapped, use_color=self._use_color()))
+
+    def _show_commentary(self, event: AgentStreamEvent) -> None:
+        """Show what an agent says while it works, so a long call shows its progress.
+
+        This is progress, not output: it goes to stderr, dimmed, and leaves the final answer to
+        the program. A subagent's message names the subagent.
+        """
+        if not isinstance(event, AgentMessageEvent) or event.phase != "commentary":
+            return
+        speaker = f"{event.agent_name}: " if event.parent_run_id and event.agent_name else ""
+        first, *rest = f"{speaker}{event.content}".splitlines()
+        indent = " " * len(_COMMENTARY_MARK)
+        text = "\n".join([_COMMENTARY_MARK + first, *(indent + line for line in rest)])
+        if self._use_color():
+            text = f"\x1b[2m{text}\x1b[0m"
+        self._stderr.write(text + "\n")
+        self._stderr.flush()
 
     def _write_banner(self) -> None:
         self._stdout.write(

@@ -82,9 +82,10 @@ Kedi runs independent calls concurrently, so `> show:` prints the chunks while
 the call runs. With `KEDI_PARALLEL=0`, calls run one at a time, and a stream's
 chunks are read after its call has ended.
 
-An input in the Kedi REPL waits for its calls before it ends, so write a stream
-and its `> show:` in one input. Kedi Notebook shows a cell's output when the
-cell finishes.
+An input in the Kedi REPL waits for its calls before it ends, so a stream shown
+in a later input replays its chunks. The REPL shows every call's commentary
+while it runs anyway: see [Progress](../tooling/repl.md#progress). Kedi
+Notebook shows a cell's output when the cell finishes.
 
 ## Limits
 
