@@ -66,6 +66,9 @@ def eval_profile_definition(
     )
     deferred = False
     selected_kinds: set[str] = set()
+    # An imported definition's values resolve in its defining module, as its tools do.
+    value_rt = definition.definition_runtime or rt
+    value_env = env if value_rt is rt else dict(value_rt._globals_env)
 
     def apply_member(current: AgentProfile, member: Any) -> AgentProfile:
         nonlocal deferred
@@ -77,7 +80,7 @@ def eval_profile_definition(
                     span=member.condition_loc,
                 )
             ):
-                value = rt.executor.evaluate_inline(rt, member.backtick_code, env)
+                value = value_rt.executor.evaluate_inline(value_rt, member.backtick_code, value_env)
                 if type(value) is not bool:
                     raise TypeError("profile condition must evaluate to a bool")
             branch = member.consequence if value else member.alternative
@@ -108,7 +111,7 @@ def eval_profile_definition(
                     )
                 ):
                     value = (
-                        rt.executor.evaluate_inline(rt, member.backtick_code, env)
+                        value_rt.executor.evaluate_inline(value_rt, member.backtick_code, value_env)
                         if member.backtick_code is not None
                         else member.enabled
                     )
@@ -144,7 +147,7 @@ def eval_profile_definition(
                     )
                 )
             return current
-        patch = _member_to_patch(rt, member, env)
+        patch = _member_to_patch(value_rt, member, value_env)
         if definition.kind == "capability" and member.kind == "subagents":
             child = definition.subagent_bindings.get(member.name) or effective_registry.get(
                 member.name

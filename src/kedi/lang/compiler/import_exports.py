@@ -264,6 +264,7 @@ def _bind_imported_profile(
         tool_bindings=tool_bindings,
         profile_bindings={},
         subagent_bindings={},
+        definition_runtime=profile.definition_runtime or imported_rt,
     )
     bound_profiles[profile.name] = bound
     profile_bindings: dict[str, ProfileDefinition] = {}

@@ -244,6 +244,9 @@ class ProfileDefinition:
     profile_bindings: Mapping[str, ProfileDefinition] = field(default_factory=dict)
     capability_bindings: Mapping[str, Capability] = field(default_factory=dict)
     subagent_bindings: Mapping[str, ProfileDefinition] = field(default_factory=dict)
+    # The runtime of the module that defined an imported profile. Its member values
+    # (instructions, MCP settings, conditions, ...) resolve there, not in the importer.
+    definition_runtime: Any = field(default=None, repr=False, compare=False)
     members: Sequence[ProfileMemberValue] = field(default_factory=tuple)
 
     def __post_init__(self) -> None:
@@ -273,6 +276,9 @@ class ProfileDefinition:
                     )
                     for name, spec in value.items()
                 }
+                object.__setattr__(result, item.name, value)
+                continue
+            if item.name == "definition_runtime":
                 object.__setattr__(result, item.name, value)
                 continue
             if isinstance(value, Mapping):

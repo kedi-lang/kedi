@@ -114,8 +114,11 @@ capability policy, then the calling agent's default. Independent mandatory
 enforcement still applies. A procedure's internal `> approval:` governs its
 internal agent calls, not whether the outer caller may invoke that procedure.
 
-Tools retain their concrete definition-site bindings when imported. Exporting
-the capability does not export its private procedures separately. Incompatible
+Tools retain their concrete definition-site bindings when imported, and so do
+member values: instructions, MCP settings, conditions and `defer` expressions
+resolve in the defining module, not in the importer. Exporting the capability
+does not export its private procedures or the values it reads, and an
+importer's own names cannot shadow them. Incompatible
 ownership or policy for the same tool name is an error, not last-writer-wins.
 
 The example reads paths allowed by the process. Instruction text and capability
