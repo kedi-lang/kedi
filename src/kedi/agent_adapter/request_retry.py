@@ -20,14 +20,37 @@ def request_retry_limit(settings: Mapping[str, Any], default: int = DEFAULT_REQU
     return value
 
 
+# SDK errors for a request that got no response: no connection, or a timeout. OpenAI's and
+# Anthropic's `APIConnectionError` (their timeouts subclass it) and Pydantic AI's mapping.
+_CONNECTION_ERRORS = frozenset({"APIConnectionError", "ModelConnectionError"})
+
+
 def provider_status(error: Exception) -> int | None:
     status = getattr(error, "status_code", None)
     return status if type(status) is int else None
 
 
+def connection_failure(error: BaseException) -> bool:
+    current: BaseException | None = error
+    seen: set[int] = set()
+    while current is not None and id(current) not in seen:
+        seen.add(id(current))
+        if any(cls.__name__ in _CONNECTION_ERRORS for cls in type(current).__mro__):
+            return True
+        current = getattr(current, "__cause__", None)
+    return False
+
+
+def failed_provider_request(error: Exception) -> bool:
+    """A request that reached the provider boundary and failed, counted as a request."""
+    return provider_status(error) is not None or connection_failure(error)
+
+
 def transient_provider_error(error: Exception) -> bool:
     status = provider_status(error)
-    return status is not None and (status in (408, 429) or 500 <= status < 600)
+    if status is not None:
+        return status in (408, 429) or 500 <= status < 600
+    return connection_failure(error)
 
 
 def retry_delay(error: Exception, attempt: int) -> float:

@@ -62,8 +62,9 @@ while True:
 
 - returns `False` when `attempt > retries` or the error is not transient;
 - treats an error as transient when it has an integer `status_code` of 408,
-  429, or 5xx, so keep the provider's exception (or give yours a
-  `status_code`);
+  429, or 5xx, or when it or its cause is an `APIConnectionError` or
+  `ModelConnectionError` (no response), so keep the provider's exception (or
+  give yours a `status_code`);
 - waits for the provider's `Retry-After` (read from `error.response.headers`,
   following `__cause__`), or for exponential backoff from 0.5 s, and returns
   `True`;

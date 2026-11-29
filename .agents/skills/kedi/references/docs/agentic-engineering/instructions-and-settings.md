@@ -146,7 +146,8 @@ Do not copy a provider-specific setting into every profile. Keep it in the
 profile that owns that backend.
 
 Pydantic AI and LangChain also support `request_retries` (a non-negative integer,
-default `2`) for transient HTTP 408, 429, and 5xx model-request failures. It is a
+default `2`) for transient HTTP 408, 429, and 5xx model-request failures and
+connection failures. It is a
 Kedi policy, not a provider model parameter:
 
 ```kedi

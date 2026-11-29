@@ -288,6 +288,48 @@ def test_invocation_usage_counts_failed_http_attempts(kind: str) -> None:
     assert usages[-1].requests == calls == 2
 
 
+def _connection_error(kind: str) -> Exception:
+    import openai
+    from pydantic_ai.exceptions import ModelConnectionError
+
+    request = httpx.Request("POST", "https://provider.invalid/v1/chat/completions")
+    if kind == "pydantic":
+        return ModelConnectionError("test", "Connection error.")
+    return openai.APIConnectionError(request=request)
+
+
+@pytest.mark.parametrize("kind", ["pydantic", "langchain"])
+def test_connection_failures_are_retried_and_counted(kind: str) -> None:
+    calls = 0
+
+    def respond(messages: Sequence[Any], names: set[str]) -> Reply:
+        nonlocal calls
+        calls += 1
+        if calls == 1:
+            raise _connection_error(kind)
+        return "done"
+
+    usages = []
+    with observe_invocations(usages.append):
+        assert scripted_adapter(kind, respond).invoke_sync(prompt="Report the result.") == "done"
+    assert usages[-1].requests == calls == 2
+
+
+def test_connection_failure_classification() -> None:
+    import openai
+
+    from kedi.agent_adapter.request_retry import connection_failure, transient_provider_error
+
+    request = httpx.Request("POST", "https://provider.invalid/v1")
+    timeout = openai.APITimeoutError(request=request)
+    wrapped = RuntimeError("wrapped")
+    wrapped.__cause__ = openai.APIConnectionError(request=request)
+    assert transient_provider_error(timeout)
+    assert connection_failure(wrapped)
+    assert not connection_failure(ValueError("invalid"))
+    assert not transient_provider_error(ValueError("invalid"))
+
+
 @pytest.mark.parametrize("kind", ["pydantic", "langchain"])
 def test_cancellation_and_deadline_interrupt_retry_backoff(
     kind: str, monkeypatch: pytest.MonkeyPatch

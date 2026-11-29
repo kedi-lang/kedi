@@ -42,7 +42,7 @@ A scoped `AgentProfile.fallback_models` list of IDs replaces this default;
 of the original chat model or its clients.
 
 Each candidate gets the bounded request retry policy for HTTP 408, 429, and 5xx
-errors before advancing. An active `settings.request_retries` overrides the
+errors and connection failures before advancing. An active `settings.request_retries` overrides the
 constructor default; `0` disables same-model retries, not explicit fallback.
 Output/tool validation, tool-body failures, authentication, refusals, and control
 signals do not trigger fallback. Every attempt reenters admission and accounting,

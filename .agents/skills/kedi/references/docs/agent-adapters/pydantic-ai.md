@@ -55,7 +55,7 @@ this default; `()` clears it and `None` inherits. Selection is local to a run
 and does not mutate the caller's models or SDK clients.
 
 Each candidate gets the bounded request retry policy for HTTP 408, 429, and 5xx
-errors before advancing. An active `settings.request_retries` overrides the
+errors and connection failures before advancing. An active `settings.request_retries` overrides the
 constructor default; `0` disables same-model retries, not explicit fallback.
 Output/tool validation, tool-body failures, authentication, refusals, and control
 signals do not trigger fallback. Attempts share admission, usage limits and

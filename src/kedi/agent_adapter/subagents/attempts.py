@@ -43,7 +43,8 @@ class UnresolvedDelegationError(RuntimeError):
         details = "; ".join(_attempt_failure_detail(attempt) for attempt in attempts)
         super().__init__(
             "Subagent delegation failed without a successful recovery: "
-            f"{details}. Retry the same task successfully before returning a result."
+            f"{details}. Delegate the failed task to the same subagent again successfully "
+            "before returning a result."
         )
 
 
@@ -83,10 +84,22 @@ class DelegationAttemptLedger:
                 finished_order=finished_order,
             )
             self._attempts[attempt_id] = completed
-            for candidate_id, candidate in tuple(self._attempts.items()):
-                if not _is_recoverable_by(candidate, completed):
-                    continue
-                self._attempts[candidate_id] = replace(
+            recoverable = [
+                candidate
+                for candidate in self._attempts.values()
+                if _is_recoverable_by(candidate, completed)
+            ]
+            # The same task recovers every identical failure. A reworded retry to the
+            # same subagent recovers only the oldest failure it followed, so one success
+            # cannot vouch for several different failed tasks.
+            identical = [
+                candidate
+                for candidate in recoverable
+                if candidate.task_fingerprint == completed.task_fingerprint
+            ]
+            recovered = identical or sorted(recoverable, key=lambda item: item.started_order)[:1]
+            for candidate in recovered:
+                self._attempts[candidate.attempt_id] = replace(
                     candidate,
                     replacement_attempt_id=attempt_id,
                 )
@@ -252,7 +265,11 @@ def _is_recoverable_by(
         and failed.replacement_attempt_id is None
         and failed.finished_order is not None
         and completed.started_order > failed.finished_order
-        and completed.task_fingerprint == failed.task_fingerprint
+        # The same task through any subagent, or the same subagent with a reworded task.
+        and (
+            completed.task_fingerprint == failed.task_fingerprint
+            or completed.requested_profile == failed.requested_profile
+        )
     )
 
 

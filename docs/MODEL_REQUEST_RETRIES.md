@@ -2,7 +2,8 @@
 
 Pydantic and LangChain retry transient model-request failures without restarting
 the agent, template, procedure, or a previously completed tool. Both adapters
-default to two additional attempts for HTTP 408, 429, and 5xx errors.
+default to two additional attempts for HTTP 408, 429, and 5xx errors and for
+connection failures (no response: the SDK's `APIConnectionError`, including timeouts).
 
 Configure the active profile's policy in Kedi:
 
@@ -88,7 +89,7 @@ Computed values must be model IDs or lists/tuples of IDs, validated before I/O.
 Harness adapters reject the setting; capabilities cannot own model selection.
 
 Try the primary first, applying its bounded `request_retries` policy to HTTP
-408, 429, and 5xx failures. After eligible exhaustion, advance in declaration
+408, 429, and 5xx failures and connection failures. After eligible exhaustion, advance in declaration
 order and apply that policy to each candidate. No whole-run retry is added.
 Authentication errors, refusals, argument/output validation failures, tool-body
 failures, budget exhaustion, cancellation, and deadline expiry do not advance
@@ -161,7 +162,9 @@ waits keep their exception semantics.
 The default fail-closed delegation ledger remains active: reporting a failure
 does not permit the parent to silently claim successful completion. A matching
 successful replacement is still required unless the caller explicitly selects
-the recovery policy.
+the recovery policy. A later successful delegation matches when it carries the
+same task to any subagent, or goes to the same subagent with a reworded task;
+a reworded success recovers only the oldest failure it follows.
 
 ## Verification
 
