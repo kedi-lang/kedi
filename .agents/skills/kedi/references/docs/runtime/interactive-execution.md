@@ -132,14 +132,19 @@ callbacks are not portable and are rejected rather than silently removed.
 All five lifecycle hook events, including `post_tool_result_failure`, use the
 same import-addressability and trust checks described below.
 
+An interactive session shares one conversation across its fragments, and a portable
+snapshot keeps it: the completed turns and the native history of Pydantic AI and
+LangChain lanes, so the restored session's next model call continues that
+conversation.
+
 Portable mode rejects state that cannot be restored with equivalent semantics:
 
 - arbitrary Python callables, generators, open resources, concurrency
   primitives, tasks/futures, classes, and unknown object instances;
 - shared or cyclic mutable object graphs;
 - dynamic approval handlers, non-importable lifecycle hook handlers,
-  process-bound tool/profile bindings, active
-  artifacts, conversation turns, or adapter-native continuation state;
+  process-bound tool/profile bindings, active artifacts, artifact history, or
+  native continuation state of other adapters, such as a Codex thread;
 - imports of user modules, inline Python preludes, executable type defaults, and
   runtime-scoped declarations that would require old code to run during load.
   Imports of Kedi's bundled modules (`filesystem`, `media`, `decisions`, ...) are
