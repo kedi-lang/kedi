@@ -79,7 +79,9 @@ Under fail-closed delegation policy, a parent cannot claim completion while
 delegated work is unresolved. Background work must be successfully observed
 through `wait_subagent`. Status inspection and cancellation alone are not
 successful observation. A failed task may be recovered by a successful
-replacement under the delegation recovery rules; ignoring it is not recovery.
+replacement: the same task through any subagent, or the same subagent again
+with a reworded task, which recovers only the oldest failure it follows.
+Ignoring a failure is not recovery.
 
 Unknown or expired IDs, a failed/cancelled/timed-out child, invalid structured
 results, and unresolved work are explicit failures. Do not convert these into

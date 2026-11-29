@@ -3834,6 +3834,38 @@ def test_pydantic_parent_can_recover_with_successful_replacement_delegation() ->
     ]
 
 
+def test_delegation_ledger_accepts_a_reworded_retry_to_the_same_subagent() -> None:
+    with delegation_scope("fail_closed") as ledger:
+        with track_delegation_attempt(
+            requested_profile="reviewer", task="Confirm the quote."
+        ) as failed:
+            assert failed is not None
+            failed.fail(status="failed", error=RuntimeError("Connection error."))
+        with track_delegation_attempt(
+            requested_profile="reviewer", task="Please confirm this supplier quote."
+        ) as retry:
+            assert retry is not None
+            retry.complete()
+    assert ledger.unresolved() == ()
+
+    # One reworded success recovers only the oldest failure it followed.
+    with pytest.raises(UnresolvedDelegationError) as unresolved:
+        with delegation_scope("fail_closed"):
+            for task in ("Confirm quote A.", "Confirm quote B."):
+                with track_delegation_attempt(requested_profile="reviewer", task=task) as failed:
+                    assert failed is not None
+                    failed.fail(status="failed", error=RuntimeError("Connection error."))
+            with track_delegation_attempt(
+                requested_profile="reviewer", task="Confirm both quotes again."
+            ) as retry:
+                assert retry is not None
+                retry.complete()
+    (remaining,) = unresolved.value.attempts
+    from hashlib import sha256
+
+    assert remaining.task_fingerprint == sha256(b"Confirm quote B.").hexdigest()
+
+
 def test_delegation_ledger_requires_sequential_same_task_recovery() -> None:
     with delegation_scope("fail_closed") as recovered:
         with track_delegation_attempt(

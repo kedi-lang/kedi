@@ -16,7 +16,7 @@ from pydantic_ai.settings import ModelSettings
 from pydantic_ai.tools import RunContext
 
 from kedi.agent_adapter.request_retry import (
-    provider_status,
+    failed_provider_request,
     transient_provider_error,
     wait_for_request_retry,
 )
@@ -96,7 +96,7 @@ class RequestRetryCapability(AbstractCapability[Any]):
         )
 
     def _record_http_failure(self, ctx: RunContext[Any], error: Exception) -> None:
-        if provider_status(error) is not None:
+        if failed_provider_request(error):
             self._pending_http.add(self._attempt)
             self._account_attempts(ctx, ())
 
@@ -191,9 +191,9 @@ class RequestRetryCapability(AbstractCapability[Any]):
         request_context: ModelRequestContext,
         error: Exception,
     ) -> ModelResponse:
-        if provider_status(error) is not None:
-            # Native usage counts a step only after a response. HTTP failures are
-            # actual requests too; account for them before admitting another attempt.
+        if failed_provider_request(error):
+            # Native usage counts a step only after a response. HTTP and connection
+            # failures are actual requests too; count them before admitting a retry.
             self._record_http_failure(ctx, error)
         attempt = self._candidate_attempt or request_context.attempt
         if attempt > self.retries or not transient_provider_error(error):

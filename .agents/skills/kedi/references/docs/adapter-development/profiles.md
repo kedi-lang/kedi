@@ -107,7 +107,7 @@ Five settings belong to Kedi and may appear in any profile
 `fallback_models` is an ordered tuple of model IDs. Kedi's adapters try the
 next model when a request to the current one fails with a transient provider
 error (`kedi.agent_adapter.request_retry.transient_provider_error`: status
-408, 429, or 5xx), per request, after request retries are exhausted. They do
+408, 429, or 5xx, or a connection failure without a response), per request, after request retries are exhausted. They do
 not fall back after a response has started streaming, and an alternative
 never replaces an unresolved primary model.
 

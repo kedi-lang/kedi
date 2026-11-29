@@ -106,7 +106,7 @@ first backup is never an implicit primary.
 ### Recovery Boundaries
 
 Each candidate first uses `request_retries` for HTTP 408, 429, and 5xx failures
-(two additional attempts by default), then advances to the next eligible
+and connection failures (two additional attempts by default), then advances to the next eligible
 candidate. `request_retries: 0` disables same-model retries, not explicit fallback.
 `Retry-After` is honored; a delay beyond the bounded retry policy can skip further
 requests to that candidate without preventing another configured candidate.

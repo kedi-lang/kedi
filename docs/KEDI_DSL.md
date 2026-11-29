@@ -2934,7 +2934,7 @@ even through an unselected conditional member. Harness adapters and other
 unsupported adapters reject fallback configuration rather than ignoring it.
 
 Each candidate gets the active `request_retries` policy (two additional attempts
-by default) for HTTP 408, 429, and 5xx failures before advancing to the next
+by default) for HTTP 408, 429, and 5xx failures and connection failures before advancing to the next
 candidate. An excessive `Retry-After` prevents another early attempt against that
 candidate; another configured candidate may still run within the shared limits.
 Authentication, refusals, argument/output validation, tool-body errors, budget
