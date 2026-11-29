@@ -10,7 +10,7 @@ from pathlib import Path
 from packaging.requirements import InvalidRequirement, Requirement
 from packaging.version import InvalidVersion, Version
 
-from .lang import PackageAdapterDecl, PackageMetadata, parse_program
+from .lang import PackageAdapterDecl, PackageMetadata, PackageModelDecl, parse_program
 from .source_loading import load_kedi_source_bundle
 
 PACKAGE_MANIFEST_NAME = "package.kedi"
@@ -23,6 +23,26 @@ PACKAGE_ADAPTER_KINDS = frozenset({"agent", "adapter"})
 PACKAGE_ENVIRONMENT_KINDS = frozenset({"uv"})
 RESERVED_ADAPTER_SHORTNAMES = frozenset({"dspy"})
 """Shortnames no package may declare, besides the built-in adapters'."""
+
+RESERVED_MODEL_PREFIXES = frozenset(
+    {
+        # Kedi's own model prefixes.
+        "codex", "typesafe", "laya", "laya_mlx",
+        # Providers Pydantic AI and LangChain resolve. Fixed here, not read from the installed
+        # frameworks, so the registry's rule does not change with their versions.
+        "alibaba", "anthropic", "anthropic_bedrock", "azure", "azure_ai", "azure_openai",
+        "baseten", "bedrock", "bedrock_converse", "bedrock_mantle", "bedrock_mantle_anthropic",
+        "bedrock_mantle_openai", "cerebras", "cohere", "crusoe", "deepseek", "elevenlabs",
+        "fireworks", "gateway", "github", "github_copilot", "google", "google_anthropic_vertex",
+        "google_cloud", "google_genai", "google_gla", "google_vertexai", "groq", "heroku",
+        "huggingface", "ibm", "langsmith", "litellm", "meta", "mistral", "mistralai",
+        "moonshotai", "nebius", "nvidia", "ollama", "openai", "openai_chat", "openai_chatgpt",
+        "openai_codex", "openai_decisions", "openai_responses", "openrouter", "ovhcloud",
+        "perplexity", "sambanova", "sentence_transformers", "snowflake", "system_one", "test",
+        "together", "upstage", "vercel", "vllm", "voyageai", "xai", "zai",
+    }
+)  # fmt: skip
+"""Model prefixes no package may declare: Kedi's and the frameworks' own providers."""
 
 
 def validate_package_name(package_name: str) -> str:
@@ -72,6 +92,8 @@ def validate_package_metadata(
 
     for adapter in metadata.adapters.values():
         validate_package_adapter(adapter)
+    for model in metadata.models.values():
+        validate_package_model(model)
     projects = {
         adapter.environment_project
         for adapter in metadata.adapters.values()
@@ -135,6 +157,33 @@ def parse_kedi_requirement(dependency: str) -> Requirement:
     except ValueError as exc:
         raise ValueError(f"Kedi dependency {dependency!r}: {exc}") from exc
     return requirement
+
+
+def validate_package_model(model: PackageModelDecl) -> None:
+    """Validate one ``models:`` entry without importing or running anything."""
+    from .agent_adapter.registry import known_adapter_shortnames
+
+    prefix = model.prefix
+    if not _PACKAGE_NAME_RE.fullmatch(prefix):
+        raise ValueError(
+            f"package model {prefix!r}: a prefix uses lowercase letters, digits, and "
+            "underscores, and starts with a letter"
+        )
+    if prefix in RESERVED_MODEL_PREFIXES or prefix in known_adapter_shortnames():
+        raise ValueError(
+            f"package model {prefix!r}: the prefix belongs to Kedi or to a model provider the "
+            "framework adapters already resolve"
+        )
+    if not model.classes:
+        raise ValueError(
+            f"package model {prefix!r} names no model class: add pydantic: or langchain:"
+        )
+    for adapter, class_path in model.classes.items():
+        if not _ADAPTER_CLASS_RE.fullmatch(class_path):
+            raise ValueError(
+                f"package model {prefix!r}: {adapter} must be module:Class, such as "
+                "kedi_fal:FalImageModel"
+            )
 
 
 def validate_package_adapter(adapter: PackageAdapterDecl) -> None:

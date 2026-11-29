@@ -121,6 +121,10 @@ A package adapter takes no connection body: the package says how to launch it.
 Its kind is the one the package declares, so a package can also offer an
 agent-framework bridge through `> adapter:`.
 
+A package can also publish models for the framework adapters
+([Package Manifests](../modules-and-packaging/package-manifests.md#models)):
+after `> import: fal`, `> model: fal/<name>` selects one.
+
 ## A2A Endpoints
 
 Bind a remote A2A harness to its endpoint and credential reference:

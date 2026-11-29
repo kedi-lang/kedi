@@ -163,12 +163,25 @@ def parse_plain_setting_value(raw: str) -> SettingValue:
     return parse_scalar(raw)
 
 
-def pydantic_model_settings(settings: SettingsMap) -> dict[str, SettingValue]:
-    return _model_settings(settings, PYDANTIC_MODEL_SETTING_KEYS, "pydantic")
+def pydantic_model_settings(settings: SettingsMap, model: object = None) -> dict[str, SettingValue]:
+    """The settings a Pydantic AI model takes, with those its class declares in ``kedi_settings``."""
+    return _model_settings(
+        settings, PYDANTIC_MODEL_SETTING_KEYS | declared_model_settings(model), "pydantic"
+    )
 
 
-def langchain_model_settings(settings: SettingsMap) -> dict[str, SettingValue]:
-    return _model_settings(settings, LANGCHAIN_MODEL_SETTING_KEYS, "langchain")
+def langchain_model_settings(
+    settings: SettingsMap, model: object = None
+) -> dict[str, SettingValue]:
+    """The settings a LangChain model takes, with those its class declares in ``kedi_settings``."""
+    return _model_settings(
+        settings, LANGCHAIN_MODEL_SETTING_KEYS | declared_model_settings(model), "langchain"
+    )
+
+
+def declared_model_settings(model: object) -> frozenset[str]:
+    """The setting names a published model class takes beyond its framework's own."""
+    return frozenset(getattr(model, "kedi_settings", ()) or ())
 
 
 def claude_agent_settings(settings: SettingsMap) -> dict[str, SettingValue]:

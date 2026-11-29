@@ -857,6 +857,20 @@ class PackageAdapterDecl:
 
 
 @dataclass
+class PackageModelDecl:
+    """One ``models:`` entry of a package manifest: a model prefix importers may select.
+
+    ``classes`` maps each framework adapter (``pydantic``, ``langchain``) to the model class
+    that serves it, as ``module:Class``.
+    """
+
+    prefix: str
+    classes: dict[str, str] = field(default_factory=dict)
+    field_locs: dict[str, Span] = field(default_factory=dict, repr=False, compare=False)
+    loc: Optional[Span] = field(default=None, repr=False, compare=False)
+
+
+@dataclass
 class PackageMetadata:
     name: str
     author: Optional[str] = None
@@ -869,6 +883,7 @@ class PackageMetadata:
     kedi_dependencies: List[str] = field(default_factory=list)
     """Kedi packages this one needs: a name, optionally with a PEP 440 specifier."""
     adapters: dict[str, PackageAdapterDecl] = field(default_factory=dict)
+    models: dict[str, PackageModelDecl] = field(default_factory=dict)
     field_locs: dict[str, Span] = field(default_factory=dict, repr=False, compare=False)
     loc: Optional[Span] = field(default=None, repr=False, compare=False)
 

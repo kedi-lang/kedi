@@ -91,11 +91,15 @@ def test_capability_programs_execute_on_both_adapters(
     if adapter_name == "pydantic":
         model = TypeSafeModel(client=client)
         adapter = PydanticAdapter(model)
-        monkeypatch.setattr(PydanticAdapter, "_resolve_model", lambda self, name: model)
+        monkeypatch.setattr(
+            PydanticAdapter, "_resolve_model", lambda self, name, package_model=None: model
+        )
     else:
         model = TypeSafeChatModel(client=client)
         adapter = LangChainAdapter(model)
-        monkeypatch.setattr(LangChainAdapter, "_resolve_model", lambda self, name: model)
+        monkeypatch.setattr(
+            LangChainAdapter, "_resolve_model", lambda self, name, package_model=None: model
+        )
     source = (
         (EXAMPLES / filename)
         .read_text()
@@ -131,11 +135,15 @@ def test_decision_lifecycle_program_executes_on_both_adapters(monkeypatch, adapt
     if adapter_name == "pydantic":
         model = TypeSafeModel(client=client)
         adapter = PydanticAdapter(model)
-        monkeypatch.setattr(PydanticAdapter, "_resolve_model", lambda self, name: model)
+        monkeypatch.setattr(
+            PydanticAdapter, "_resolve_model", lambda self, name, package_model=None: model
+        )
     else:
         model = TypeSafeChatModel(client=client)
         adapter = LangChainAdapter(model)
-        monkeypatch.setattr(LangChainAdapter, "_resolve_model", lambda self, name: model)
+        monkeypatch.setattr(
+            LangChainAdapter, "_resolve_model", lambda self, name, package_model=None: model
+        )
     source = (
         (EXAMPLES / "09_decision_lifecycle.kedi")
         .read_text()
@@ -158,11 +166,15 @@ def test_routing_program_only_returns_the_selected_path(
     if adapter_name == "pydantic":
         model = TypeSafeModel(client=client)
         adapter = PydanticAdapter(model)
-        monkeypatch.setattr(PydanticAdapter, "_resolve_model", lambda self, name: model)
+        monkeypatch.setattr(
+            PydanticAdapter, "_resolve_model", lambda self, name, package_model=None: model
+        )
     else:
         model = TypeSafeChatModel(client=client)
         adapter = LangChainAdapter(model)
-        monkeypatch.setattr(LangChainAdapter, "_resolve_model", lambda self, name: model)
+        monkeypatch.setattr(
+            LangChainAdapter, "_resolve_model", lambda self, name, package_model=None: model
+        )
     source = (
         (EXAMPLES / "routing.kedi")
         .read_text()
@@ -264,11 +276,15 @@ def test_jev_judge_uses_existing_kedi_eval_surface(monkeypatch, adapter_name, fi
     if adapter_name == "pydantic":
         model = TypeSafeModel(client=client)
         adapter = PydanticAdapter(model)
-        monkeypatch.setattr(PydanticAdapter, "_resolve_model", lambda self, name: model)
+        monkeypatch.setattr(
+            PydanticAdapter, "_resolve_model", lambda self, name, package_model=None: model
+        )
     else:
         model = TypeSafeChatModel(client=client)
         adapter = LangChainAdapter(model)
-        monkeypatch.setattr(LangChainAdapter, "_resolve_model", lambda self, name: model)
+        monkeypatch.setattr(
+            LangChainAdapter, "_resolve_model", lambda self, name, package_model=None: model
+        )
     source = (
         (EXAMPLES / filename)
         .read_text()

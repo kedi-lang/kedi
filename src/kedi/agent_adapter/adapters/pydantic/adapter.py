@@ -98,13 +98,9 @@ from kedi.agent_adapter.meta import (
 from kedi.agent_adapter.model_resolution import resolve_pydantic_model
 from kedi.agent_adapter.models import (
     close_typesafe_model_current,
-    codex_responses_model,
-    is_codex_model_id,
     is_decision_model_id,
-    is_typesafe_model_id,
-    laya_model,
+    model_factory,
     model_template_prompt_mode,
-    typesafe_pydantic_model,
 )
 from kedi.agent_adapter.output_schema import build_output_model
 from kedi.agent_adapter.request.context import tool_media_scope
@@ -145,6 +141,8 @@ from kedi.run_budget import current_run_budget
 
 if TYPE_CHECKING:
     from pydantic_ai.tools import Tool as PydanticTool
+
+    from kedi.package_adapters import PackageModel
 
 
 def _takes_tools(model: object) -> bool:
@@ -229,6 +227,9 @@ class PydanticAdapter(HookRegistrationMixin, Agent[AgentDepsT, OutputDataT]):
         Decision models and models that take no tools (image models, for example) cannot.
         """
 
+        if profile.package_model is not None:
+            assert profile.model is not None
+            return _takes_tools(self._resolve_model(profile.model, profile.package_model))
         if profile.model is not None:
             return not is_decision_model_id(profile.model) and _takes_tools(profile.model)
         model = getattr(self, "_agent_model_arg", None)
@@ -354,7 +355,7 @@ class PydanticAdapter(HookRegistrationMixin, Agent[AgentDepsT, OutputDataT]):
         self._subagent_failure_policy: DelegationFailurePolicy = subagent_failure_policy
         self._default_usage_limits = default_usage_limits
         self.codemode = normalize_codemode_settings(codemode)
-        self._model_overrides: dict[str, Model] = {}
+        self._model_overrides: dict[tuple[PackageModel | None, str], Model] = {}
         logical_model = model if isinstance(model, str) else None
         if isinstance(model, str):
             model = self._resolve_model(model)
@@ -1276,7 +1277,7 @@ class PydanticAdapter(HookRegistrationMixin, Agent[AgentDepsT, OutputDataT]):
     def _model_for_sync_cleanup(self) -> object:
         profile = self.active_profile
         if profile.model is not None:
-            return self._resolve_model(profile.model)
+            return self._resolve_model(profile.model, profile.package_model)
         return self._agent_model_arg
 
     def default_model(self) -> str | None:
@@ -1312,24 +1313,16 @@ class PydanticAdapter(HookRegistrationMixin, Agent[AgentDepsT, OutputDataT]):
         if profile.needs_model_override(self.default_model()):
             if profile.model is None:
                 raise RuntimeError("Profile requires a model override but no model is set.")
-            override_kwargs["model"] = self._resolve_model(profile.model)
+            override_kwargs["model"] = self._resolve_model(profile.model, profile.package_model)
         return override_kwargs
 
-    def _resolve_model(self, model: str) -> str | Model:
-        if is_decision_model_id(model):
-            resolved = self._model_overrides.get(model)
-            if resolved is None:
-                resolved = (
-                    typesafe_pydantic_model(model)
-                    if is_typesafe_model_id(model)
-                    else laya_model(model, "pydantic")
-                )
-                self._model_overrides[model] = resolved
-            return resolved
-        if not is_codex_model_id(model):
+    def _resolve_model(self, model: str, package_model: PackageModel | None = None) -> str | Model:
+        factory = model_factory(model, "pydantic", package_model)
+        if factory is None:
             return resolve_pydantic_model(normalize_for_pydantic_ai(model))
-        resolved = self._model_overrides.get(model)
+        key = (package_model, model)
+        resolved = self._model_overrides.get(key)
         if resolved is None:
-            resolved = cast(Model, codex_responses_model(model, adapter="pydantic"))
-            self._model_overrides[model] = resolved
+            resolved = cast(Model, factory())
+            self._model_overrides[key] = resolved
         return resolved

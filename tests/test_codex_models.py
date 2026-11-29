@@ -11,7 +11,7 @@ from typing import Any, cast
 import pytest
 from pydantic_ai.models.test import TestModel
 
-import kedi.agent_adapter.adapters.pydantic.adapter as pydantic_adapter_module
+import kedi.agent_adapter.models as models_module
 from kedi.agent_adapter import codex_responses_model
 from kedi.agent_adapter.adapters import PydanticAdapter
 from kedi.agent_profile import AgentProfile
@@ -285,7 +285,7 @@ def test_pydantic_adapter_resolves_and_reuses_codex_models(
         calls.append(model_id)
         return models[model_id]
 
-    monkeypatch.setattr(pydantic_adapter_module, "codex_responses_model", build)
+    monkeypatch.setattr(models_module, "codex_responses_model", build)
 
     adapter = PydanticAdapter("codex/gpt-5.6-luna")
     assert adapter.default_model() == "codex/gpt-5.6-luna"

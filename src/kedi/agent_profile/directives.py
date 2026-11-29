@@ -158,7 +158,13 @@ def eval_model_directive(
         backtick_code=stmt.backtick_code,
         env=env,
     )
-    return AgentProfile(model=model)
+    return model_profile(rt, model)
+
+
+def model_profile(rt: KediRuntime, model: str) -> AgentProfile:
+    """``> model:``: the model, with the package model its prefix selects in this module."""
+
+    return AgentProfile(model=model, package_model=rt.package_adapters.model(model))
 
 
 def _eval_fallback_values(
@@ -178,6 +184,13 @@ def _eval_fallback_values(
         else:
             raise TypeError(
                 "fallback directive must evaluate to a model ID or sequence of model IDs"
+            )
+    for model in models:
+        package_model = rt.package_adapters.model(model) if isinstance(model, str) else None
+        if package_model is not None:
+            raise KediExecutionError(
+                f"> fallback: {model!r} is a model of package {package_model.package!r}; "
+                "package models cannot be fallbacks"
             )
     return AgentProfile(fallback_models=tuple(models))
 
@@ -808,7 +821,7 @@ def _member_to_patch(
             backtick_code=member.backtick_code,
             env=env,
         )
-        return AgentProfile(model=model)
+        return model_profile(rt, model)
     if member.kind == "fallback":
         return _eval_fallback_values(rt, member.values, env)
     if member.kind == "effort":

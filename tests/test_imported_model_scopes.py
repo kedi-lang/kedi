@@ -42,7 +42,7 @@ async def test_imported_scope_fixture_observes_all_four_model_bindings(monkeypat
 
     models = {"root": model("root"), "secondary": model("secondary")}
     adapter = PydanticAdapter(models["root"])
-    monkeypatch.setattr(adapter, "_resolve_model", models.__getitem__)
+    monkeypatch.setattr(adapter, "_resolve_model", lambda name, package_model=None: models[name])
     path = (Path(__file__).parent / "files/model_scopes/imported.kedi").resolve()
     engine = SequentialEngine()
     runtime = compile_program(

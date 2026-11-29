@@ -38,7 +38,7 @@ from kedi.agent_adapter.prefix_cache import has_response_cache_settings, pydanti
 from kedi.agent_adapter.request import current_agent_run_request
 from kedi.agent_adapter.tools.specs import ToolSpec
 from kedi.agent_profile import normalize_codemode_settings
-from kedi.agent_profile.settings import pydantic_model_settings
+from kedi.agent_profile.settings import PYDANTIC_MODEL_SETTING_KEYS, pydantic_model_settings
 from kedi.effort import pydantic_effort_value
 from kedi.run_budget import assert_run_budget_supported, current_run_budget
 
@@ -83,7 +83,14 @@ def _run_kwargs(
     )
     if instructions is not None:
         run_kwargs["instructions"] = instructions
-    model_settings = pydantic_model_settings(self.active_profile.settings)
+    settings = self.active_profile.settings
+    # Names Pydantic AI does not know reach a model whose class declares them.
+    model_settings = pydantic_model_settings(
+        settings,
+        effective_model(self, cast("Model | str | None", run_kwargs.get("model")))
+        if set(settings) - PYDANTIC_MODEL_SETTING_KEYS
+        else None,
+    )
     if self.active_profile.effort is not None:
         model_settings["thinking"] = pydantic_effort_value(self.active_profile.effort)
         # OpenAI-specific defaults otherwise take precedence over unified thinking.

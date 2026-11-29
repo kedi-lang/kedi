@@ -48,7 +48,7 @@ def test_composition_uses_scoped_judge_and_bounded_revision(revise):
         )
 
     adapter = PydanticAdapter(FunctionModel(writer))
-    adapter._resolve_model = lambda model: FunctionModel(judge)
+    adapter._resolve_model = lambda model, package_model=None: FunctionModel(judge)
     engine, runtime = SequentialEngine(), None
     try:
         runtime = compile_program(
@@ -89,7 +89,7 @@ async def test_writer_and_scoped_judge_execute_on_the_host_event_loop(monkeypatc
 
     model = FunctionModel(answer)
     adapter = PydanticAdapter(model)
-    monkeypatch.setattr(adapter, "_resolve_model", lambda model_id: model)
+    monkeypatch.setattr(adapter, "_resolve_model", lambda model_id, package_model=None: model)
     engine = SequentialEngine()
     runtime = compile_program(
         parse_program((ROOT / "reply.kedi").read_text()),

@@ -374,7 +374,9 @@ def test_jev_routing_uses_one_request_and_exposes_threshold_evidence(
 
     client = Client()
     model = TypeSafeModel(client=client)
-    monkeypatch.setattr(PydanticAdapter, "_resolve_model", lambda self, name: model)
+    monkeypatch.setattr(
+        PydanticAdapter, "_resolve_model", lambda self, name, package_model=None: model
+    )
     assert example_runtime("jev_routing", model).run_main() == action
     output = capsys.readouterr().out
     assert str(probability) in output and "0.85" in output

@@ -1,10 +1,12 @@
 from __future__ import annotations
 
 # pyright: reportMissingImports=false
+import importlib
 import os
-from collections.abc import Awaitable, Callable
+from collections.abc import Awaitable, Callable, Mapping
+from dataclasses import dataclass
 from pathlib import Path
-from typing import TYPE_CHECKING, Any, Literal, TypeAlias, cast
+from typing import TYPE_CHECKING, Any, ClassVar, Literal, Protocol, TypeAlias, cast
 
 from .meta import TemplatePromptMode
 
@@ -12,11 +14,12 @@ if TYPE_CHECKING:
     from langchain_core.language_models.chat_models import BaseChatModel
     from pydantic_ai.models import Model
 
+    from kedi.package_adapters import PackageModel
+
     CodexModel: TypeAlias = Model | BaseChatModel
 else:
     CodexModel: TypeAlias = Any
 
-CodexModelAdapter = Literal["pydantic", "langchain"]
 CodexResponsesConnection = Literal["http", "websocket"]
 CodexResponsesFallback = Literal["error", "http"]
 CODEX_MODEL_PREFIX = "codex/"
@@ -27,21 +30,118 @@ CODEX_DEFAULT_INSTRUCTIONS = (
 )
 
 
-def is_codex_model_id(model_id: str) -> bool:
-    """Return whether a model id selects the Codex-authenticated model bridge."""
-
-    return model_id.startswith(CODEX_MODEL_PREFIX)
+ModelAdapter = Literal["pydantic", "langchain"]
+CodexModelAdapter = ModelAdapter
 
 
-def is_typesafe_model_id(model_id: str) -> bool:
-    """Return whether a model id selects the TypeSafe Jev bridge."""
+@dataclass(frozen=True)
+class ModelProvider:
+    """A model prefix that Kedi builds models for, on each framework adapter it serves.
 
-    return model_id.startswith(TYPESAFE_MODEL_PREFIX)
+    ``> model: <prefix>/<name>`` selects it. Each factory takes the whole model id and returns
+    that adapter's own model type: a Pydantic AI ``Model`` or a LangChain chat model. A decision
+    provider's models get decision prompts.
+    """
+
+    prefix: str
+    factories: Mapping[str, Callable[[str], Any]]
+    decision: bool = False
+
+
+def _codex_pydantic(model_id: str) -> Any:
+    return codex_responses_model(model_id, adapter="pydantic")
+
+
+def _laya(adapter: ModelAdapter) -> Callable[[str], Any]:
+    return lambda model_id: laya_model(model_id, adapter)
+
+
+def _typesafe(adapter: ModelAdapter) -> Callable[[str], Any]:
+    return lambda model_id: (
+        typesafe_pydantic_model(model_id)
+        if adapter == "pydantic"
+        else typesafe_langchain_model(model_id)
+    )
+
+
+BUILTIN_MODEL_PROVIDERS: Mapping[str, ModelProvider] = {
+    provider.prefix: provider
+    for provider in (
+        ModelProvider("codex", {"pydantic": _codex_pydantic}),
+        ModelProvider(
+            "typesafe",
+            {"pydantic": _typesafe("pydantic"), "langchain": _typesafe("langchain")},
+            decision=True,
+        ),
+        *(
+            ModelProvider(
+                prefix, {"pydantic": _laya("pydantic"), "langchain": _laya("langchain")}, True
+            )
+            for prefix in ("laya", "laya-mlx")
+        ),
+    )
+}
+
+
+def model_provider(model_id: str) -> ModelProvider | None:
+    """The built-in provider a model id's prefix selects, if any."""
+
+    prefix, slash, _ = model_id.partition("/")
+    return BUILTIN_MODEL_PROVIDERS.get(prefix) if slash else None
+
+
+class PublishedModel(Protocol):
+    """A model class a package publishes under ``models:``, for one framework adapter.
+
+    The class is the framework's own model type, a Pydantic AI ``Model`` or a LangChain
+    ``BaseChatModel``, built as ``Class(model=<the id after the prefix>)`` when a program selects
+    it. ``kedi_settings`` names the ``> settings:`` it takes beyond the framework's own; Kedi
+    refuses any other name before the request and passes these to the model: in
+    ``model_settings`` on Pydantic AI, as model fields on LangChain.
+    """
+
+    kedi_settings: ClassVar[frozenset[str]]
+
+    def __init__(self, *, model: str) -> None: ...
+
+
+def package_model_class(package_model: PackageModel, adapter: str) -> type:
+    """The class a package names for ``adapter``, imported; an error names what it serves."""
+
+    class_path = package_model.class_path(adapter)
+    if class_path is None:
+        served = " or ".join(name for name, _ in package_model.classes)
+        raise ValueError(
+            f"package {package_model.package!r} has no {adapter} model for "
+            f"{package_model.prefix}/: its models run on {served}"
+        )
+    module_name, _, class_name = class_path.partition(":")
+    return getattr(importlib.import_module(module_name), class_name)
+
+
+def model_factory(
+    model_id: str, adapter: ModelAdapter, package_model: PackageModel | None = None
+) -> Callable[[], Any] | None:
+    """Builds the model ``model_id`` selects on ``adapter``, or None for a framework's own id.
+
+    A package model is built as ``Class(model=<the id after its prefix>)``.
+    """
+
+    if package_model is not None:
+        model_class = package_model_class(package_model, adapter)
+        name = model_id.partition("/")[2]
+        if not name.strip():
+            raise ValueError(f"model id {model_id!r} names no model after {package_model.prefix}/")
+        return lambda: model_class(model=name)
+    provider = model_provider(model_id)
+    factory = provider.factories.get(adapter) if provider is not None else None
+    return None if factory is None else (lambda: factory(model_id))
 
 
 def is_decision_model_id(model_id: str) -> bool:
     """Select hosted Jev or an optional local Laya decision model."""
-    return is_typesafe_model_id(model_id) or model_id.startswith(("laya/", "laya-mlx/"))
+    provider = model_provider(model_id)
+    return provider is not None and provider.decision
 
 
 def model_template_prompt_mode(model: object) -> TemplatePromptMode:
@@ -132,7 +232,7 @@ async def close_typesafe_model_current(model: object) -> None:
 
 def codex_responses_model(
     model_id: str,
-    adapter: CodexModelAdapter,
+    adapter: ModelAdapter,
     *,
     connection: CodexResponsesConnection = "http",
     fallback: CodexResponsesFallback = "error",
@@ -208,7 +308,7 @@ def codex_responses_model(
 
 
 def _codex_model_name(model_id: str) -> str:
-    model_name = model_id[len(CODEX_MODEL_PREFIX) :] if is_codex_model_id(model_id) else model_id
+    model_name = model_id.removeprefix(CODEX_MODEL_PREFIX)
     model_name = model_name.strip()
     if not model_name:
         raise ValueError("Codex model id must name a model after 'codex/'")
@@ -218,9 +318,7 @@ def _codex_model_name(model_id: str) -> str:
 
 
 def _typesafe_model_name(model_id: str) -> str:
-    model_name = (
-        model_id[len(TYPESAFE_MODEL_PREFIX) :] if is_typesafe_model_id(model_id) else model_id
-    )
+    model_name = model_id.removeprefix(TYPESAFE_MODEL_PREFIX)
     model_name = model_name.strip()
     if not model_name:
         raise ValueError("TypeSafe model id must name a model after 'typesafe/'")
@@ -239,8 +337,14 @@ __all__ = [
     "CodexResponsesFallback",
     "codex_responses_model",
     "close_typesafe_model_current",
-    "is_codex_model_id",
-    "is_typesafe_model_id",
+    "BUILTIN_MODEL_PROVIDERS",
+    "ModelAdapter",
+    "ModelProvider",
+    "PublishedModel",
+    "is_decision_model_id",
+    "model_factory",
+    "model_provider",
+    "package_model_class",
     "typesafe_langchain_model",
     "typesafe_pydantic_model",
 ]
