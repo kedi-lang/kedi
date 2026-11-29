@@ -1,0 +1,28 @@
+> import: media
+
+# Nothing here is large, so the program drops Kedi's artifact tools (see receipt_record.kedi).
+> artifacts:
+    enabled: false
+
+~Item(
+  name: Annotated[str, "The item as printed"],
+  price: Annotated[float, "The item's price"]
+)
+
+~Receipt(
+  merchant: Annotated[str, "The shop name on the first line"],
+  items: Annotated[list[Item], "Every purchased item, in order; not the TOTAL line"],
+  total: Annotated[float, "The amount on the TOTAL line, as printed"]
+)
+
+###
+Read a receipt from a PDF or from an image of its page. The program takes either: a model
+that reads PDFs gets the document itself, and documents.py renders the page to an image for
+a model that reads only images. That rendering is a step of its own, done before the call.
+###
+@read_receipt(source: Media) -> Receipt:
+  [receipt: Receipt] << Read the receipt in <<source>>.
+  = `receipt`
+
+# documents.py binds this file: `source` arrives as a global.
+= `read_receipt(source)`

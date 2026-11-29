@@ -218,6 +218,85 @@ The local leg ran under the same network-denied sandbox as above. As with single
 these clean synthetic images show that the program carries over, not how the models handle
 photographs.
 
+### A conversation: what each reference sends
+
+[`follow_up.kedi`](follow_up.kedi) holds a conversation about two receipts with
+`> history: enabled`. Each turn sends something different:
+
+| Turn | Source | What the model receives |
+|---|---|---|
+| 1 | `[receipt: Receipt] << Read the receipt in <<photo>>.` | the image, named `photo`, and the text |
+| 2 | `[priciest] << Which item on <<photo>> cost the most? ...` | text only: the conversation already holds `photo`, so Kedi writes its name and does not attach it again |
+| 3 | ``[count: int] << How many items did the customer buy at <`receipt.merchant`>?`` | text only: `<...>` renders the shop's name into the prompt |
+| 4 | `[photo] := `second`` then `<<photo>>` again | the second image, under a new name, `photo_2` |
+
+So `<...>` always renders text and `<<...>>` always carries a reference. The reference is
+attached the first time the conversation sees that content. A rebound name gets a new
+name, so `photo` never means two images. A test checks exactly what each turn sends.
+Not sending the image again saves its upload, but the model still reads the whole
+conversation on every turn: a repeated reference is not free.
+
+```bash
+python examples/local_vision/conversation.py --local http://127.0.0.1:8092/v1
+python examples/local_vision/conversation.py --cloud google:gemini-3.5-flash-lite --delay 25
+```
+
+Measured on 2026-11-29, 3 runs of 3 conversations, with the local leg under the
+network-denied sandbox above. Each conversation is scored on all four answers:
+
+| Measure | Qwen3-VL-2B, local | `gemini-3.5-flash-lite`, cloud |
+|---|---|---|
+| Runtime failures | 0/9 | 1/9, a free-tier rate limit (429) |
+| First receipt read right | 9/9 | 8/9 |
+| Priciest item, from the image in history | 9/9 | 8/9 |
+| Item count, from the rendered shop name | 9/9 | 8/9 |
+| Rebound receipt read right | 9/9 | 8/9 |
+| Identical answers across the 3 runs | 3/3 conversations | 3/3 conversations |
+| Latency per conversation of 4 turns (median) | 12.5 s | 3.9 s |
+
+Every conversation that got an answer was right on every turn. The cloud's one failure is
+its free tier's per-minute limit: a conversation makes four requests in a few seconds.
+
+### Receipts as PDFs: native reading and preprocessing
+
+A model either reads a PDF itself, or it gets something it can read, prepared beforehand.
+[`pdf_receipt.kedi`](pdf_receipt.kedi) takes either, as `Media`, and
+[`documents.py`](documents.py) decides which to send:
+
+- **Native.** Gemini reads PDFs, so the cloud leg sends each PDF itself.
+- **Preprocessed.** Qwen3-VL reads only images. The local leg first renders the PDF's page
+  to a PNG at 144 dpi with `pypdfium2`, and the program receives that image. This is a step
+  of its own, in Python, before the call: the model never sees the PDF.
+
+Sent as is, the PDF fails at the local server: `llama-server` answers
+`500: unsupported content[].type`. Kedi cannot catch this before the call. An
+OpenAI-compatible server is an OpenAI provider to Kedi, and OpenAI takes PDFs.
+
+[`make_pdfs.py`](make_pdfs.py) writes the six receipts as one-page PDFs with a text layer,
+from `receipts/truth.json`, so each PDF says what its image shows.
+
+```bash
+uv pip install pypdfium2==4.30.0 pillow   # for the local leg's rendering
+python examples/local_vision/make_pdfs.py
+python examples/local_vision/documents.py --local http://127.0.0.1:8092/v1
+python examples/local_vision/documents.py --cloud google:gemini-3.5-flash-lite --delay 8
+```
+
+Measured on 2026-11-29, 3 runs of the 6 PDFs, with the local leg under the network-denied
+sandbox:
+
+| Measure | Qwen3-VL-2B, local, rendered page | `gemini-3.5-flash-lite`, cloud, PDF |
+|---|---|---|
+| Runtime failures | 0/18 | 0/18 |
+| Schema-valid answers | 18/18 | 18/18 |
+| Merchant, items, total | 18/18 each | 18/18 each |
+| Rendering the page (median) | 27 ms | none |
+| Latency per receipt (median) | 5.1 s | 0.9 s |
+
+These PDFs are clean and generated, with one short page each. They show where the
+preprocessing goes and that the program does not change. They do not show how either path
+handles scanned or long documents.
+
 ### Cactus Engine
 
 We tried Cactus Engine first, the Cactus runtime for vision-language models, and it did
@@ -245,6 +324,11 @@ not work here:
 | `compare.py` | run the shared program locally or on a cloud model, and score it |
 | `same_purchase.kedi` | compare two receipt images, then decide if they are a duplicate |
 | `pairs.py` | run the comparison on six pairs, locally or on a cloud model |
+| `follow_up.kedi` | a conversation about two receipts: references across history, and a rebound image |
+| `conversation.py` | run the conversation on three pairs, locally or on a cloud model |
+| `pdf_receipt.kedi` | read a receipt from a PDF, or from an image of its page |
+| `documents.py` | send each model a PDF or a rendered page, and score the answers |
+| `make_pdfs.py` | write the receipts as PDFs with a text layer |
 | `make_receipts.py` | draw the receipts and the ground truth |
-| `receipts/` | the images and `truth.json` |
+| `receipts/` | the images, the PDFs and `truth.json` |
 | `requirements.txt` | `cactus-compute`, pinned, for Mirage |

@@ -33,6 +33,10 @@ The examples are
 [local_extraction](https://github.com/kedi-lang/kedi/tree/stable/examples/local_extraction),
 [local_vision](https://github.com/kedi-lang/kedi/tree/stable/examples/local_vision)
 and [local_speech](https://github.com/kedi-lang/kedi/tree/stable/examples/local_speech).
+local_vision also holds a conversation that shows what each reference sends across history,
+including a rebound image, and receipt PDFs: the cloud model reads each PDF itself, while
+the local model gets the page rendered to an image first, a preprocessing step the example
+does in Python before the call.
 
 Typed decisions are covered separately. For booleans, choices, probabilities,
 rubrics and constrained extraction, with decision evidence, use
