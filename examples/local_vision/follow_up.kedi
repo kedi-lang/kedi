@@ -1,0 +1,41 @@
+> import: media
+
+# Nothing here is large, so the program drops Kedi's artifact tools (see receipt_record.kedi).
+> artifacts:
+    enabled: false
+
+# The calls form one conversation: each turn sees the earlier ones.
+> history: enabled
+
+~Item(
+  name: Annotated[str, "The item as printed"],
+  price: Annotated[float, "The item's price"]
+)
+
+~Receipt(
+  merchant: Annotated[str, "The shop name on the first line"],
+  items: Annotated[list[Item], "Every purchased item, in order; not the TOTAL line"],
+  total: Annotated[float, "The amount on the TOTAL line, as printed"]
+)
+
+###
+A conversation about two receipts. It shows what each kind of reference sends:
+
+- `<<photo>>` refers to the image. The first turn attaches it as `photo`.
+- The second turn refers to `<<photo>>` again. The conversation already holds that image,
+  so Kedi sends only its name.
+- ``<`receipt.merchant`>`` renders text: the third turn sends the shop's name and no image.
+- Rebinding `photo` to another image gives the new image its own name, `photo_2`, and the
+  fourth turn attaches it.
+###
+@conversation(first: Image, second: Image) -> dict:
+  [photo: Image] = `first`
+  [receipt: Receipt] << Read the receipt in <<photo>>.
+  [priciest] << Which item on <<photo>> cost the most? Answer with the item's name only.
+  [count: int] << How many items did the customer buy at <`receipt.merchant`>?
+  [photo] := `second`
+  [other: Receipt] << Read the receipt in <<photo>>.
+  = `{"receipt": receipt, "priciest": priciest, "count": count, "other": other}`
+
+# conversation.py binds this file: `first` and `second` arrive as globals.
+= `conversation(first, second)`
