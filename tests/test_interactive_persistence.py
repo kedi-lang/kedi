@@ -1116,11 +1116,103 @@ def test_conversation_boundary_reports_every_nonportable_lane() -> None:
 
     issues = state._conversation_persistence_issues(conversation)
     assert "conversation state is closed" in issues
-    assert "conversation contains adapter-native continuation state" in issues
+    assert any(
+        issue.startswith("conversation contains adapter-native continuation state for 'pydantic'")
+        for issue in issues
+    )
     assert "conversation owns process-local adapter cleanup callbacks" in issues
-    assert "conversation cache epoch is not initial" in issues
     assert "conversation contains artifact history" in issues
     assert "conversation contains active or retained artifacts" in issues
+    # A later cache epoch is portable state, not a blocker.
+    assert "conversation cache epoch is not initial" not in issues
+    # A conversation supplied to a load must be empty as well as portable.
+    supplied = state._supplied_conversation_issues(conversation)
+    assert "conversation cache epoch is not initial" in supplied
+    assert "conversation contains adapter-native continuation state" in supplied
+
+
+def _pydantic_echo(messages: Any, info: Any) -> Any:
+    from pydantic_ai.messages import ModelResponse, ToolCallPart
+
+    tool = info.output_tools[0]
+    field = next(iter(tool.parameters_json_schema["properties"]))
+    return ModelResponse(parts=[ToolCallPart(tool.name, {field: f"seen {len(messages)}"})])
+
+
+def test_portable_snapshot_keeps_the_conversation(tmp_path: Path) -> None:
+    from pydantic_ai.models.function import FunctionModel
+
+    from kedi.agent_adapter.adapters import PydanticAdapter
+
+    snapshot = tmp_path / "talk.kedi-state"
+    with kedi.interactive(adapter=PydanticAdapter(FunctionModel(_pydantic_echo))) as session:
+        session.execute(">> Remember the code [code: str].")
+        session.execute(">> Repeat it [again: str].")
+        conversation = session._conversation_state
+        assert conversation is not None
+        turns = conversation.snapshot()
+        session_id = conversation.session_id
+        kedi.dump_session(session, snapshot)
+
+    with kedi.load_session(
+        snapshot, adapter=PydanticAdapter(FunctionModel(_pydantic_echo))
+    ) as session:
+        restored = session._conversation_state
+        assert restored is not None
+        assert restored.session_id == session_id
+        assert restored.snapshot() == turns
+        session.execute(">> What was the code [third: str].")
+        # Two earlier request/response pairs replay before the new prompt.
+        assert kedi.force(session._env["third"]) == "seen 5"
+
+
+def test_load_fills_a_supplied_empty_conversation(tmp_path: Path) -> None:
+    from pydantic_ai.models.function import FunctionModel
+
+    from kedi.agent_adapter.adapters import PydanticAdapter
+
+    snapshot = tmp_path / "talk.kedi-state"
+    with kedi.interactive(adapter=PydanticAdapter(FunctionModel(_pydantic_echo))) as session:
+        session.execute(">> Remember the code [code: str].")
+        conversation = session._conversation_state
+        assert conversation is not None
+        session_id = conversation.session_id
+        kedi.dump_session(session, snapshot)
+
+    supplied = ConversationState(session_id=session_id)
+    with kedi.load_session(
+        snapshot,
+        adapter=PydanticAdapter(FunctionModel(_pydantic_echo)),
+        conversation_state=supplied,
+    ) as session:
+        assert session._conversation_state is supplied
+        assert len(supplied.snapshot()) == 2
+        assert set(supplied._adapter_states) == {"pydantic"}
+    supplied.close()
+
+
+def test_portable_conversation_rejects_malformed_data() -> None:
+    valid = ConversationState().export_portable()
+    for broken in (
+        None,
+        {**valid, "session_id": 7},
+        {**valid, "cache_epoch": -1},
+        {**valid, "lanes": []},
+        {**valid, "lanes": {"pydantic": {"state": {}}}},
+        {**valid, "turns": "hello"},
+        {**valid, "turns": [{"role": "system", "content": "x"}]},
+        {**valid, "turns": [{"role": "user", "content": 1}]},
+        {**valid, "media_names": [1]},
+    ):
+        with pytest.raises(ValueError):
+            ConversationState.from_portable(broken)
+    with pytest.raises(ValueError, match="closed"):
+        closed = ConversationState()
+        closed.close()
+        closed.export_portable()
+    active = ConversationState()
+    active._active_ticket = 0
+    assert "conversation has an active turn" in active.portable_issues()
 
 
 def test_fragment_boundary_walks_runtime_scoped_declarations() -> None:

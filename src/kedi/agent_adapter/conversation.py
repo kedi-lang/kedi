@@ -388,29 +388,85 @@ class ConversationState:
             raise ValueError("conversation checkpoint cache epoch is invalid")
         if not isinstance(lane_identity, str) or not lane_identity:
             raise ValueError("conversation checkpoint lane identity is invalid")
-        turns = data.get("turns")
-        if not isinstance(turns, list):
-            raise ValueError("conversation checkpoint turns must be a list")
-        parsed_turns = []
-        for value in turns:
-            if not isinstance(value, dict) or value.get("role") not in {"user", "assistant"}:
-                raise ValueError("conversation checkpoint turn is invalid")
-            if not isinstance(value.get("content"), str):
-                raise ValueError("conversation checkpoint turn content is invalid")
-            parsed_turns.append(ConversationTurn(role=value["role"], content=value["content"]))
-        media_names = data.get("media_names", [])
-        if not isinstance(media_names, list) or not all(
-            isinstance(name, str) for name in media_names
-        ):
-            raise ValueError("conversation checkpoint media names must be a list of strings")
         state = _restore_lane_state(adapter_shortname, data.get("state"))
         conversation = cls(artifacts=artifacts)
-        conversation._turns = parsed_turns
+        conversation._turns = _parse_turns(data.get("turns"))
         conversation._cache_epoch = cache_epoch
-        conversation.media_namer.restore(media_names)
+        conversation.media_namer.restore(_parse_media_names(data.get("media_names", [])))
         if state:
             conversation._adapter_states[adapter_shortname] = state
             conversation._adapter_lane_identities[adapter_shortname] = lane_identity
+        return conversation
+
+    def portable_issues(self) -> list[str]:
+        """State a portable session snapshot cannot carry; empty when `export_portable` works."""
+
+        with self._lock:
+            issues: list[str] = []
+            if self._closed:
+                issues.append("conversation state is closed")
+            if self._active_ticket is not None:
+                issues.append("conversation has an active turn")
+            if self._adapter_cleanups:
+                issues.append("conversation owns process-local adapter cleanup callbacks")
+            for adapter_shortname, state in self._adapter_states.items():
+                try:
+                    _checkpoint_lane_state(adapter_shortname, state)
+                except ValueError as exc:
+                    issues.append(
+                        f"conversation contains adapter-native continuation state "
+                        f"for {adapter_shortname!r}: {exc}"
+                    )
+            return issues
+
+    def export_portable(self) -> dict[str, Any]:
+        """Export the committed turns and every native lane for a portable session snapshot."""
+
+        with self._lock:
+            issues = self.portable_issues()
+            if issues:
+                raise ValueError("; ".join(issues))
+            data = {
+                "session_id": self.session_id,
+                "cache_epoch": self._cache_epoch,
+                "turns": [asdict(turn) for turn in self._turns],
+                "lanes": {
+                    adapter_shortname: {
+                        "identity": self._adapter_lane_identities.get(
+                            adapter_shortname, adapter_shortname
+                        ),
+                        "state": _checkpoint_lane_state(adapter_shortname, state),
+                    }
+                    for adapter_shortname, state in self._adapter_states.items()
+                },
+                "media_names": sorted(self.media_namer.names),
+            }
+            json.dumps(data, allow_nan=False)
+            return data
+
+    @classmethod
+    def from_portable(cls, data: Any) -> ConversationState:
+        """Rebuild a conversation exported by `export_portable`."""
+
+        if not isinstance(data, dict) or not isinstance(data.get("session_id"), str):
+            raise ValueError("conversation session ID is invalid")
+        cache_epoch = data.get("cache_epoch")
+        if type(cache_epoch) is not int or cache_epoch < 0:
+            raise ValueError("conversation cache epoch is invalid")
+        lanes = data.get("lanes")
+        if not isinstance(lanes, dict):
+            raise ValueError("conversation lanes must be an object")
+        conversation = cls(session_id=data["session_id"])
+        conversation._turns = _parse_turns(data.get("turns"))
+        conversation._cache_epoch = cache_epoch
+        conversation.media_namer.restore(_parse_media_names(data.get("media_names")))
+        for adapter_shortname, lane in lanes.items():
+            if not isinstance(lane, dict) or not isinstance(lane.get("identity"), str):
+                raise ValueError(f"conversation lane {adapter_shortname!r} is invalid")
+            conversation._adapter_states[adapter_shortname] = _restore_lane_state(
+                adapter_shortname, lane.get("state")
+            )
+            conversation._adapter_lane_identities[adapter_shortname] = lane["identity"]
         return conversation
 
     def close(self) -> None:
@@ -593,6 +649,25 @@ def _lineage_adapter() -> Any:
     return adapter
 
 
+def _parse_turns(turns: Any) -> list[ConversationTurn]:
+    if not isinstance(turns, list):
+        raise ValueError("conversation turns must be a list")
+    parsed = []
+    for value in turns:
+        if not isinstance(value, dict) or value.get("role") not in {"user", "assistant"}:
+            raise ValueError("conversation turn is invalid")
+        if not isinstance(value.get("content"), str):
+            raise ValueError("conversation turn content is invalid")
+        parsed.append(ConversationTurn(role=value["role"], content=value["content"]))
+    return parsed
+
+
+def _parse_media_names(names: Any) -> list[str]:
+    if not isinstance(names, list) or not all(isinstance(name, str) for name in names):
+        raise ValueError("conversation media names must be a list of strings")
+    return names
+
+
 def _checkpoint_lane_state(adapter_shortname: str, state: dict[str, Any]) -> dict[str, Any]:
     from .request_budget import HISTORY_USAGE_KEY, encode_history_usage_state
 
@@ -601,7 +676,7 @@ def _checkpoint_lane_state(adapter_shortname: str, state: dict[str, Any]) -> dic
         "langchain": "langchain_messages",
     }.get(adapter_shortname)
     if native_key is None:
-        raise ValueError(f"A2A durable history does not support adapter {adapter_shortname!r}")
+        raise ValueError(f"durable history does not support adapter {adapter_shortname!r}")
     allowed = {
         native_key,
         "history_processor_origins",
@@ -611,7 +686,7 @@ def _checkpoint_lane_state(adapter_shortname: str, state: dict[str, Any]) -> dic
     if adapter_shortname == "langchain":
         allowed.add("langchain_instruction_digest")
     if state.keys() - allowed:
-        raise ValueError("A2A native history has unsupported continuation fields")
+        raise ValueError("native history has unsupported continuation fields")
     result = encode_history_usage_state(state)
     if "langchain_instruction_digest" in result:
         digest = result["langchain_instruction_digest"]
@@ -620,7 +695,7 @@ def _checkpoint_lane_state(adapter_shortname: str, state: dict[str, Any]) -> dic
             or len(digest) != 64
             or any(char not in "0123456789abcdef" for char in digest)
         ):
-            raise ValueError("A2A native history instruction digest is invalid")
+            raise ValueError("native history instruction digest is invalid")
     if native_key in result:
         if adapter_shortname == "pydantic":
             from pydantic_ai.messages import ModelMessagesTypeAdapter
@@ -641,7 +716,7 @@ def _checkpoint_lane_state(adapter_shortname: str, state: dict[str, Any]) -> dic
         "history_processor_rewritten" in result
         and type(result["history_processor_rewritten"]) is not bool
     ):
-        raise ValueError("A2A native history rewrite marker is invalid")
+        raise ValueError("native history rewrite marker is invalid")
     return result
 
 
@@ -649,7 +724,7 @@ def _restore_lane_state(adapter_shortname: str, state: Any) -> dict[str, Any]:
     from .request_budget import decode_history_usage_state
 
     if not isinstance(state, dict):
-        raise ValueError("A2A native history state must be an object")
+        raise ValueError("native history state must be an object")
     result = _checkpoint_lane_state(adapter_shortname, state)
     if "history_processor_origins" in result:
         result["history_processor_origins"] = _lineage_adapter().validate_python(

@@ -41,7 +41,7 @@ from ..package_adapters import PackageAdapter, PackageModel
 from ..run_budget import RunBudget
 
 SNAPSHOT_FORMAT = "kedi.interactive-session"
-SNAPSHOT_FORMAT_VERSION = 1
+SNAPSHOT_FORMAT_VERSION = 2
 MAX_SNAPSHOT_BYTES = 64 * 1024 * 1024
 MAX_VALUE_DEPTH = 100
 _TAG = "$kedi"

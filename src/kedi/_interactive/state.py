@@ -66,7 +66,7 @@ def load_session(
             trusted=trusted,
         )
         conversation_state, owns_conversation = _load_conversation(
-            payload["conversation_session_id"],
+            payload["conversation"],
             conversation_state,
         )
         if close_conversation_state is not None:
@@ -113,25 +113,35 @@ def load_session(
 
 
 def _load_conversation(
-    conversation_id: str | None,
+    data: dict[str, Any] | None,
     supplied: ConversationState | None,
 ) -> tuple[ConversationState | None, bool]:
-    if conversation_id is None:
+    if data is None:
         if supplied is not None:
             raise SessionLoadError(
                 "The snapshot did not own conversation state, but one was supplied"
             )
         return None, False
+    restored = ConversationState.from_portable(data)
     if supplied is None:
-        return ConversationState(session_id=conversation_id), True
-    issues = _conversation_persistence_issues(supplied)
+        return restored, True
+    issues = _supplied_conversation_issues(supplied)
     if issues:
         raise SessionLoadError(
             "The supplied conversation state is not empty:\n"
             + "\n".join(f"- {issue}" for issue in issues)
         )
-    if supplied.session_id != conversation_id:
+    if supplied.session_id != restored.session_id:
         raise SessionLoadError("The supplied conversation state has a different session_id")
+    # The caller keeps its own object; it receives copies of the restored turns and lanes,
+    # because closing the temporary conversation clears its own containers.
+    with supplied._lock:
+        supplied._turns = list(restored._turns)
+        supplied._cache_epoch = restored._cache_epoch
+        supplied._adapter_states = dict(restored._adapter_states)
+        supplied._adapter_lane_identities = dict(restored._adapter_lane_identities)
+        supplied.media_namer.restore(restored.media_namer.names)
+    restored.close()
     return supplied, False
 
 
@@ -251,8 +261,10 @@ def _build_snapshot_payload(session: InteractiveSession) -> dict[str, Any]:
         "decision_records": decision_records,
         "default_profile": default_profile,
         "active_profile": active_profile,
-        "conversation_session_id": (
-            None if session._conversation_state is None else session._conversation_state.session_id
+        "conversation": (
+            None
+            if session._conversation_state is None
+            else session._conversation_state.export_portable()
         ),
         "subagent_max_depth": session._subagent_max_depth,
         "subagent_max_concurrency": session._subagent_max_concurrency,
@@ -544,23 +556,26 @@ def _kedi_models(compiler: ProgramCompiler) -> dict[str, type[BaseModel]]:
 
 
 def _conversation_persistence_issues(state: ConversationState | None) -> list[str]:
+    """What a portable snapshot cannot carry; turns and supported native lanes are stored."""
     if state is None:
         return []
-    issues: list[str] = []
-    with state._lock:
-        if state._closed:
-            issues.append("conversation state is closed")
-        if state._turns:
-            issues.append("conversation contains portable turns")
-        if state._adapter_states:
-            issues.append("conversation contains adapter-native continuation state")
-        if state._adapter_cleanups:
-            issues.append("conversation owns process-local adapter cleanup callbacks")
-        if state._cache_epoch:
-            issues.append("conversation cache epoch is not initial")
+    issues = state.portable_issues()
     if state.history.snapshot():
         issues.append("conversation contains artifact history")
     issues.extend(_artifact_manager_persistence_issues(state.artifacts, prefix="conversation"))
+    return issues
+
+
+def _supplied_conversation_issues(state: ConversationState) -> list[str]:
+    """A conversation supplied to a load must be empty: the snapshot fills it."""
+    issues = _conversation_persistence_issues(state)
+    with state._lock:
+        if state._turns:
+            issues.append("conversation contains turns")
+        if state._adapter_states:
+            issues.append("conversation contains adapter-native continuation state")
+        if state._cache_epoch:
+            issues.append("conversation cache epoch is not initial")
     return issues
 
 

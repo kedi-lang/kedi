@@ -433,13 +433,15 @@ def test_interactive_session_dump_rejects_all_unsupported_state_atomically(
     ) as session:
         assert session._conversation_state is not None
         session._conversation_state.record_exchange("hello", "world")
+        # Turns are portable; a native lane of an adapter without durable history is not.
+        session._conversation_state._adapter_states["codex"] = {"thread_id": "t-1"}
         with pytest.raises(kedi.SessionDumpError) as info:
             session.dump(snapshot)
 
     rendered = str(info.value)
     assert "environment['callback']" in rendered
     assert "shared or cyclic object" in rendered
-    assert "conversation contains portable turns" in rendered
+    assert "adapter-native continuation state for 'codex'" in rendered
     assert snapshot.read_text(encoding="utf-8") == "previous"
     assert not tuple(tmp_path.glob(".existing.kedi-state.*.tmp"))
 
