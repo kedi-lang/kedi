@@ -1046,7 +1046,9 @@ def test_run_idle_loads_and_continues_recording_same_snapshot(
     monkeypatch.setattr(
         kedi.interactive_session,
         "load_session",
-        lambda path, *, trusted=False: events.append(("load", path)) or Session(),
+        lambda path, *, adapter, trusted=False: (
+            events.append(("load", path, adapter.shortname, adapter.default_model())) or Session()
+        ),
     )
     monkeypatch.setattr(idle_module, "IdleConsole", Console)
     monkeypatch.setattr(idle_module, "_configure_readline", lambda: lambda: None)
@@ -1060,7 +1062,7 @@ def test_run_idle_loads_and_continues_recording_same_snapshot(
         == 0
     )
     assert events == [
-        ("load", snapshot),
+        ("load", snapshot, "pydantic", "test"),
         ("path", snapshot),
         ("interact", None),
         ("dump", None),
@@ -1348,3 +1350,23 @@ def test_idle_commentary_names_subagents_and_indents_lines(monkeypatch, color) -
     if color:
         lines = [f"\x1b[2m{line}\x1b[0m" for line in lines]
     assert stderr.getvalue() == "".join(f"{line}\n" for line in lines)
+
+
+def test_run_idle_gives_the_cli_model_to_its_default_adapter_only(monkeypatch: Any) -> None:
+    # A harness selected with > agent: keeps its own default model (#308).
+    seen: list[tuple[Any, Any]] = []
+
+    class Console:
+        def __init__(self, session: Any, **_kwargs: Any) -> None:
+            runtime = session._compiler.rt
+            seen.append((runtime.default_agent_profile.model, runtime.adapter.default_model()))
+
+        def interact(self) -> None:
+            return None
+
+    monkeypatch.setattr(idle_module, "IdleConsole", Console)
+    monkeypatch.setattr(idle_module, "_configure_readline", lambda: lambda: None)
+
+    assert idle_module.run_idle(adapter="pydantic", model="openai/gpt-6-luna") == 0
+    # The profile, which every adapter reads, has no model; the default adapter has it.
+    assert seen == [(None, "openai/gpt-6-luna")]

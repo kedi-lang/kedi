@@ -354,15 +354,20 @@ def run_idle(
     """Run a terminal Kedi session with Python-style prompts."""
     from ._interactive.persistence import SnapshotTrustRequired
     from .api import interactive
+    from .app import _build_lazy_runtime_adapter
     from .interactive_session import load_session
 
+    # As in file mode, the CLI's model belongs to its default adapter: a harness selected with
+    # > agent: keeps its own default model. A loaded snapshot keeps only its profile, so it gets
+    # the same adapter.
+    default_adapter = _build_lazy_runtime_adapter(adapter, model)
     save_history = _configure_readline()
     try:
         try:
             session = (
-                load_session(load_path, trusted=trust_snapshot)
+                load_session(load_path, adapter=default_adapter, trusted=trust_snapshot)
                 if load_path is not None
-                else interactive(adapter=adapter, model=model)
+                else interactive(adapter=default_adapter)
             )
         except SnapshotTrustRequired as exc:
             # The API names trusted=True; the terminal user needs the CLI flag.
