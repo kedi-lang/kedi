@@ -69,6 +69,7 @@ from .models import (
     CodexModelAdapter,
     CodexResponsesConnection,
     CodexResponsesFallback,
+    PublishedModel,
     codex_responses_model,
 )
 from .request.context import current_request, has_current_request
@@ -248,6 +249,7 @@ __all__ = [
     "kedi_procedure_to_pydantic_tool",
     "kedi_program_to_pydantic_tools",
     "observe_agent_events",
+    "PublishedModel",
     "codex_responses_model",
     "current_subagent_execution",
     "normalize_adapter_requirements",

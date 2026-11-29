@@ -253,7 +253,7 @@ async def test_profiles_replace_inherit_and_clear_constructor_fallback(monkeypat
     backup = candidate("backup", [AIMessage(content="constructor")], calls)
     other = candidate("other", [AIMessage(content="profile")], calls)
     adapter = LangChainAdapter(primary, fallback_models=[backup], request_retries=0)
-    monkeypatch.setattr(adapter, "_resolve_model", lambda name: other)
+    monkeypatch.setattr(adapter, "_resolve_model", lambda name, package_model=None: other)
     with adapter.profile_override(AgentProfile()):
         assert await adapter.invoke(prompt="Finish") == "constructor"
     with adapter.profile_override(AgentProfile(fallback_models=("other",))):

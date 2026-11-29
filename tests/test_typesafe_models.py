@@ -14,8 +14,9 @@ from typesafe_sdk import Noul, NoulAnswer, Question, SystemOneResponse, Usage
 
 from kedi.agent_adapter.adapters import LangChainAdapter, PydanticAdapter
 from kedi.agent_adapter.models import (
+    BUILTIN_MODEL_PROVIDERS,
     close_typesafe_model_current,
-    is_typesafe_model_id,
+    model_provider,
     typesafe_langchain_model,
     typesafe_pydantic_model,
 )
@@ -55,7 +56,7 @@ def test_typesafe_model_identifier_builds_and_caches_pydantic_model(
     monkeypatch.setenv("TYPESAFE_API_KEY", "test-key")
     adapter = PydanticAdapter("typesafe/jev-latest")
 
-    assert is_typesafe_model_id("typesafe/jev-latest")
+    assert model_provider("typesafe/jev-latest") is BUILTIN_MODEL_PROVIDERS["typesafe"]
     assert isinstance(adapter._agent_model_arg, TypeSafeModel)
     assert adapter._agent_model_arg.model_name == "jev-latest"
     assert adapter._resolve_model("typesafe/jev-latest") is adapter._agent_model_arg

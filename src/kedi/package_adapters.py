@@ -1,9 +1,13 @@
-"""Adapters that installed packages expose to the modules importing them (#232).
+"""Adapters and models that installed packages expose to the modules importing them (#232).
 
 A package manifest's ``adapters:`` block names shortnames that ``> agent:`` or ``> adapter:``
 select, in a module that imports the package and nowhere else: installing a package never
 changes what other programs accept. An entry is a Python adapter class (``class:``) or a
 JSON-RPC bridge to launch (``command:``).
+
+Its ``models:`` block names model prefixes that ``> model: <prefix>/<name>`` selects, with the
+same scoping. Each entry names a model class per framework adapter (``pydantic:``,
+``langchain:``).
 """
 
 from __future__ import annotations
@@ -41,8 +45,21 @@ class PackageAdapter:
         return "agent" if self.kind == "agent" else "adapter"
 
 
+@dataclass(frozen=True)
+class PackageModel:
+    """One package model prefix, with the model class serving each framework adapter."""
+
+    package: str
+    prefix: str
+    classes: tuple[tuple[str, str], ...]
+    """``(adapter shortname, module:Class)`` pairs, such as ``("pydantic", "kedi_fal:FalImageModel")``."""
+
+    def class_path(self, adapter: str) -> str | None:
+        return dict(self.classes).get(adapter)
+
+
 class PackageAdapterConflict(ValueError):
-    """Two imported packages declare the same adapter shortname."""
+    """Two imported packages declare the same adapter shortname or model prefix."""
 
 
 def installed_package_name(module_name: str, module_path: Path) -> str | None:
@@ -99,6 +116,29 @@ def package_adapters(package_name: str) -> tuple[PackageAdapter, ...]:
     return tuple(resolved)
 
 
+def package_models(package_name: str) -> tuple[PackageModel, ...]:
+    """The model prefixes an installed package declares."""
+
+    from kedi.module_registry import installed_package
+    from kedi.package_manifest import validate_package_model
+    from kedi.package_registry import package_registry_root
+
+    installed = installed_package(package_name, package_registry_root())
+    assert installed is not None, f"package {package_name!r} is not installed"
+    metadata, _ = installed
+    resolved: list[PackageModel] = []
+    for declaration in metadata.models.values():
+        validate_package_model(declaration)
+        resolved.append(
+            PackageModel(
+                package=package_name,
+                prefix=declaration.prefix,
+                classes=tuple(declaration.classes.items()),
+            )
+        )
+    return tuple(resolved)
+
+
 def _package_file_argument(part: str, source, resolve) -> str:  # noqa: ANN001
     """``part`` as an absolute path when it names a regular file of the package's source."""
 
@@ -110,18 +150,36 @@ def _package_file_argument(part: str, source, resolve) -> str:  # noqa: ANN001
 
 
 class PackageAdapterTable:
-    """The package adapters one module may select, from the packages it imports."""
+    """The package adapters and models one module may select, from the packages it imports."""
 
     def __init__(self) -> None:
         self._adapters: dict[str, PackageAdapter] = {}
+        self._models: dict[str, PackageModel] = {}
 
     def register_import(self, module_name: str, module_path: Path) -> None:
-        """Adds the adapters of the installed package ``module_name`` resolved into."""
+        """Adds the adapters and models of the installed package ``module_name`` resolved into."""
 
         package = installed_package_name(module_name, module_path)
         if package is None:
             return
         self.add(package_adapters(package))
+        self.add_models(package_models(package))
+
+    def add_models(self, models: Iterable[PackageModel]) -> None:
+        for model in models:
+            known = self._models.get(model.prefix)
+            if known is not None and known.package != model.package:
+                raise PackageAdapterConflict(
+                    f"packages {known.package!r} and {model.package!r} both declare the "
+                    f"model prefix {model.prefix!r}; import only one of them in this module"
+                )
+            self._models[model.prefix] = model
+
+    def model(self, model_id: str) -> PackageModel | None:
+        """The package model a ``<prefix>/<name>`` model id selects, if any."""
+
+        prefix, slash, _ = model_id.partition("/")
+        return self._models.get(prefix) if slash else None
 
     def add(self, adapters: Iterable[PackageAdapter]) -> None:
         for adapter in adapters:

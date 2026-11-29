@@ -35,6 +35,7 @@ or executable statements. Comments are allowed.
 | `contact` | no | metadata text |
 | `license` | no | metadata text |
 | `adapters` | no | one block of adapter entries (below) |
+| `models` | no | one block of model entries (below) |
 
 Unknown fields, duplicate scalar fields, a second dependency block, or a second
 package directive fail validation.
@@ -66,6 +67,31 @@ Unknown entry fields, duplicate shortnames or fields, and a second adapters
 block fail validation. Nothing is imported or launched when a package is
 installed or imported; Kedi builds the adapter when a program selects it, and
 refuses it if its kind differs from the declared one.
+
+## Models
+
+```kedi
+> package: fal:
+  source: src/fal
+  python_dependencies:
+    kedi-fal==0.1.0
+  models:
+    fal:
+      pydantic: kedi_fal:FalImageModel
+      langchain: kedi_fal:ChatFal
+```
+
+| Entry field | Required | Validation |
+| --- | --- | --- |
+| prefix | yes | `[a-z][a-z0-9_]*`, not Kedi's own model prefixes (`codex`, `typesafe`, `laya`) nor a provider Pydantic AI or LangChain resolves |
+| `pydantic` | one or both | `module:Class`, a Pydantic AI `Model` built with `Class(model=...)` |
+| `langchain` | one or both | `module:Class`, a LangChain chat model built with `Class(model=...)` |
+
+A key other than `pydantic` or `langchain`, a key given twice, a duplicate
+prefix, and a second models block fail validation. A module that imports the
+package selects a model with `> model: <prefix>/<name>`; see
+[Publishing Models](../adapter-development/publishing-models.md) for what the
+classes implement.
 
 ## Python Requirement
 

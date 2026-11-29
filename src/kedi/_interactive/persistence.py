@@ -37,7 +37,7 @@ from ..artifacts import ArtifactPolicy
 from ..decisions import DecisionInfo, DecisionRecord
 from ..lang.ast import Span
 from ..media import Audio, Document, Image, Media, Video
-from ..package_adapters import PackageAdapter
+from ..package_adapters import PackageAdapter, PackageModel
 from ..run_budget import RunBudget
 
 SNAPSHOT_FORMAT = "kedi.interactive-session"
@@ -429,6 +429,7 @@ def encode_profile(
         "adapter_kind": profile.adapter_kind,
         "adapter_shortname": profile.adapter_shortname,
         "package_adapter": _encode_package_adapter(profile.package_adapter),
+        "package_model": _encode_package_model(profile.package_model),
         "agent_command": list(profile.agent_command)
         if isinstance(profile.agent_command, tuple)
         else profile.agent_command,
@@ -565,6 +566,7 @@ def decode_profile(
         adapter_kind=encoded.get("adapter_kind"),
         adapter_shortname=encoded.get("adapter_shortname"),
         package_adapter=_decode_package_adapter(encoded.get("package_adapter")),
+        package_model=_decode_package_model(encoded.get("package_model")),
         agent_command=command,
         a2a_connection=_decode_a2a_connection(encoded.get("a2a_connection")),
         effort=encoded.get("effort"),
@@ -631,6 +633,25 @@ def _encode_package_adapter(adapter: PackageAdapter | None) -> dict[str, Any] | 
         "class_path": adapter.class_path,
         "command": None if adapter.command is None else list(adapter.command),
     }
+
+
+def _encode_package_model(model: PackageModel | None) -> dict[str, Any] | None:
+    if model is None:
+        return None
+    return {"package": model.package, "prefix": model.prefix, "classes": dict(model.classes)}
+
+
+def _decode_package_model(value: Any) -> PackageModel | None:
+    if value is None:
+        return None
+    classes = value.get("classes") if isinstance(value, Mapping) else None
+    if not isinstance(classes, Mapping):
+        raise SessionLoadError("Invalid package model in profile snapshot")
+    return PackageModel(
+        package=str(value["package"]),
+        prefix=str(value["prefix"]),
+        classes=tuple((str(adapter), str(path)) for adapter, path in classes.items()),
+    )
 
 
 def _decode_package_adapter(value: Any) -> PackageAdapter | None:

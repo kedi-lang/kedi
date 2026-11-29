@@ -27,6 +27,7 @@ from kedi.lang.ast import (
     IfStmt,
     LoopStmt,
     McpDirectiveStmt,
+    ModelDirectiveStmt,
     OutputSegment,
     ProcDefStmt,
     ProcedureDef,
@@ -219,7 +220,12 @@ def _scan_capability_scope(
             )
         else:
             expanded.append(stmt)
+    model_stmt: ModelDirectiveStmt | None = None
     for stmt in expanded:
+        if isinstance(stmt, ModelDirectiveStmt):
+            model_stmt = stmt
+            diagnostics.extend(_package_model_diagnostics(prog, stmt, active, loc=stmt.loc))
+            continue
         if isinstance(stmt, AgentDirectiveStmt):
             before_selection = active
             diagnostics.extend(
@@ -233,6 +239,10 @@ def _scan_capability_scope(
             selected = _adapter_state_from_plain_value(stmt.plain_value, "agent-harness")
             if selected is not None:
                 active = _merge_adapter_state(active, selected)
+                if model_stmt is not None:
+                    diagnostics.extend(
+                        _package_model_diagnostics(prog, model_stmt, active, loc=stmt.loc)
+                    )
                 diagnostics.extend(
                     _newly_unsupported_requirement_diagnostics(before_selection, active)
                 )
@@ -260,6 +270,10 @@ def _scan_capability_scope(
             selected = _adapter_state_from_plain_value(stmt.plain_value, "agent-framework")
             if selected is not None:
                 active = _merge_adapter_state(active, selected)
+                if model_stmt is not None:
+                    diagnostics.extend(
+                        _package_model_diagnostics(prog, model_stmt, active, loc=stmt.loc)
+                    )
                 diagnostics.extend(
                     _newly_unsupported_requirement_diagnostics(before_selection, active)
                 )
@@ -740,6 +754,33 @@ def _hooks_capability_diagnostics(
 
 
 _IMPORTED_ADAPTERS: tuple[tuple[object, ...], PackageAdapterTable] | None = None
+
+
+def _package_model_diagnostics(
+    prog: Program | ProgramWithValidation,
+    model_stmt: ModelDirectiveStmt,
+    active: _AdapterDiagnosticState,
+    *,
+    loc: Span | None,
+) -> list[lsp.Diagnostic]:
+    """Report a literal ``> model:`` of an imported package on an adapter it has no class for."""
+
+    if model_stmt.plain_value is None or active.shortname is None or loc is None:
+        return []
+    package_model = _imported_adapters(prog).model(model_stmt.plain_value.strip())
+    if package_model is None or package_model.class_path(active.shortname) is not None:
+        return []
+    served = " or ".join(name for name, _ in package_model.classes)
+    return [
+        lsp.Diagnostic(
+            range=_span_to_range(loc),
+            severity=lsp.DiagnosticSeverity.Error,
+            code="K-PACKAGE-MODEL-ADAPTER",
+            source="kedi",
+            message=f"package {package_model.package!r} has no {active.shortname} model for "
+            f"{package_model.prefix}/: its models run on {served}",
+        )
+    ]
 
 
 def _imported_adapters(prog: Program | ProgramWithValidation) -> PackageAdapterTable:

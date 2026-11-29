@@ -181,11 +181,44 @@ module only: modules that import that module do not gain them, and two imported
 packages that declare one shortname fail at import. A procedure or profile
 written where the package is imported keeps its adapter wherever it is called.
 
+## Models
+
+A package can publish models under a prefix of its own, for a provider the
+frameworks do not resolve. `models:` names each prefix and the model class that
+serves it on each framework adapter:
+
+```kedi
+> package: fal:
+  version: 0.1.0
+  source: src/fal
+  python_dependencies:
+    kedi-fal==0.1.0
+  models:
+    fal:
+      pydantic: kedi_fal:FalImageModel
+      langchain: kedi_fal:ChatFal
+```
+
+```kedi
+> import: fal
+> adapter: pydantic
+> model: fal/fal-ai/flux/schnell
+[img: Image] << Draw a cat.
+```
+
+The keys are the framework adapters `pydantic` and `langchain`; an adapter the
+package names no class for is refused before any request. The prefix follows
+the package name rules and cannot be Kedi's own or a provider the frameworks
+already resolve. Scoping is the same as for adapters. [Publishing
+Models](../adapter-development/publishing-models.md) covers what the classes
+implement.
+
 ## Unknown and Duplicate Fields
 
 Supported fields are `author`, `contact`, `license`, `version`, `source`,
-`python`, `python_dependencies`, `kedi_dependencies`, and `adapters`, whose
-entries take `kind`, `class`, `command`, `environment`, and `environment_project`. See the [Manifest Reference](../reference/package-manifest.md)
+`python`, `python_dependencies`, `kedi_dependencies`, `adapters`, whose
+entries take `kind`, `class`, `command`, `environment`, and `environment_project`,
+and `models`, whose entries take `pydantic` and `langchain`. See the [Manifest Reference](../reference/package-manifest.md)
 for their exact validation rules. Unknown fields, duplicate scalar fields, multiple
 dependency blocks, multiple package directives, and a missing package directive
 are errors.

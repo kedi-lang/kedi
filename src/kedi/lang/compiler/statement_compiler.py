@@ -530,7 +530,8 @@ class StatementExecutor:
         # An unbound model still uses the invoking agent's model, as for imported
         # helpers. This is not permission to inherit its instructions or tools.
         if active.model is None:
-            active = replace(active, model=current_block_agent_profile().model)
+            invoking = current_block_agent_profile()
+            active = replace(active, model=invoking.model, package_model=invoking.package_model)
         last_return: Any = None
         type_scope = push_type_env(self.rt)
 

@@ -33,6 +33,7 @@ from kedi.lang.ast import (
     ModelDirectiveStmt,
     PackageAdapterDecl,
     PackageMetadata,
+    PackageModelDecl,
     ProfileModelEntry,
     RequiresDirectiveStmt,
     SettingsDirectiveStmt,
@@ -144,6 +145,45 @@ def _walk_package_adapter(self: _Walker, node: Node, package: PackageMetadata) -
     package.adapters[name] = adapter
 
 
+PACKAGE_MODEL_ADAPTERS = ("pydantic", "langchain")
+"""The framework adapters a package model class can serve."""
+
+
+def _walk_package_model(self: _Walker, node: Node, package: PackageMetadata) -> None:
+    name_node = _field(node, "name")
+    body = _field(node, "body")
+    assert name_node is not None and body is not None
+    prefix = _identifier_name(self.source, name_node)
+    if prefix in package.models:
+        self._error(name_node, f"duplicate package model {prefix!r}", code="K-PACKAGE-DUP")
+        return
+    model = PackageModelDecl(prefix=prefix, loc=self._span(node))
+    for child in _named_children(body):
+        # The grammar admits only package_field entries here.
+        field_node = _field(child, "name")
+        value_node = _field(child, "value")
+        assert field_node is not None and value_node is not None
+        adapter = _identifier_name(self.source, field_node)
+        if adapter not in PACKAGE_MODEL_ADAPTERS:
+            self._error(
+                field_node,
+                f"package model {prefix!r}: {adapter!r} is not a framework adapter; expected "
+                + " or ".join(PACKAGE_MODEL_ADAPTERS),
+                code="K-PACKAGE-FIELD",
+            )
+            continue
+        if adapter in model.classes:
+            self._error(
+                field_node,
+                f"package model {prefix!r} names {adapter!r} twice",
+                code="K-PACKAGE-DUP",
+            )
+            continue
+        model.classes[adapter] = _src_text(self.source, value_node).strip()
+        model.field_locs[adapter] = self._span(field_node)
+    package.models[prefix] = model
+
+
 def _walk_package_directive(self: _Walker, node: Node) -> PackageMetadata:
     name_node = _field(node, "name")
     assert name_node is not None
@@ -201,6 +241,20 @@ def _walk_package_directive(self: _Walker, node: Node) -> PackageMetadata:
             assert entries is not None
             for entry in _named_children(entries):
                 _walk_package_adapter(self, entry, package)
+            continue
+        if child.type == "package_models":
+            if "models" in package.field_locs:
+                self._error(
+                    child,
+                    "package manifest can define only one models block",
+                    code="K-PACKAGE-DUP",
+                )
+                continue
+            package.field_locs["models"] = self._span(child)
+            entries = _field(child, "body")
+            assert entries is not None
+            for entry in _named_children(entries):
+                _walk_package_model(self, entry, package)
             continue
         assert child.type == "package_field"
         field_node = _field(child, "name")

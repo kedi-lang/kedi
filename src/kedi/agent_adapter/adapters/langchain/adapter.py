@@ -69,10 +69,8 @@ from kedi.agent_adapter.meta import (
 from kedi.agent_adapter.models import (
     close_typesafe_model_current,
     is_decision_model_id,
-    is_typesafe_model_id,
-    laya_model,
+    model_factory,
     model_template_prompt_mode,
-    typesafe_langchain_model,
 )
 from kedi.agent_adapter.output_schema import OutputCorrection, build_output_model
 from kedi.agent_adapter.prefix_cache import langchain_cache_settings
@@ -112,6 +110,8 @@ from kedi.run_budget import assert_run_budget_supported, current_run_budget
 
 if TYPE_CHECKING:
     from langchain_core.messages import HumanMessage
+
+    from kedi.package_adapters import PackageModel
 
     from .runtime import LangChainRunState
 
@@ -212,7 +212,7 @@ class LangChainAdapter(HookRegistrationMixin):
         if profile.model is not None:
             if is_decision_model_id(profile.model):
                 return False
-            return _takes_tools(self._resolve_model(profile.model))
+            return _takes_tools(self._resolve_model(profile.model, profile.package_model))
         return model_template_prompt_mode(self._model) != "decision" and _takes_tools(self._model)
 
     def template_prompt_mode(self, profile: AgentProfile) -> TemplatePromptMode:
@@ -306,7 +306,7 @@ class LangChainAdapter(HookRegistrationMixin):
         self._output_retries = output_retries
         if subagent_failure_policy not in {"recover", "fail_closed"}:
             raise ValueError(f"Unknown subagent failure policy: {subagent_failure_policy!r}")
-        self._model_overrides: dict[str, Any] = {}
+        self._model_overrides: dict[tuple[PackageModel | None, str], Any] = {}
         self._default_model = model if isinstance(model, str) else None
         self._model = self._resolve_model(model) if isinstance(model, str) else model
         self._model_settings = dict(model_settings or {})
@@ -800,22 +800,20 @@ class LangChainAdapter(HookRegistrationMixin):
     def _model_for_run(self) -> str | Any:
         profile = self.active_profile
         if profile.model is not None:
-            return self._resolve_model(profile.model)
+            return self._resolve_model(profile.model, profile.package_model)
         if self._model is None:
             raise RuntimeError("LangChain adapter requires a model.")
         return self._model
 
-    def _resolve_model(self, model: str) -> str | Any:
-        if not is_decision_model_id(model):
+    def _resolve_model(self, model: str, package_model: PackageModel | None = None) -> str | Any:
+        factory = model_factory(model, "langchain", package_model)
+        if factory is None:
             return normalize_for_langchain(model)
-        resolved = self._model_overrides.get(model)
+        key = (package_model, model)
+        resolved = self._model_overrides.get(key)
         if resolved is None:
-            resolved = (
-                typesafe_langchain_model(model)
-                if is_typesafe_model_id(model)
-                else laya_model(model, "langchain")
-            )
-            self._model_overrides[model] = resolved
+            resolved = factory()
+            self._model_overrides[key] = resolved
         return resolved
 
     def _settings_for_run(self, model: str | Any) -> dict[str, Any]:
@@ -826,7 +824,7 @@ class LangChainAdapter(HookRegistrationMixin):
         for layer in (
             self._model_extra_kwargs,
             self._model_settings,
-            langchain_model_settings(self.active_profile.settings),
+            langchain_model_settings(self.active_profile.settings, model),
         ):
             for key, value in layer.items():
                 if key == "model_kwargs" and isinstance(value, Mapping):

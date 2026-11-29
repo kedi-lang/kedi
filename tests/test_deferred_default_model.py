@@ -21,7 +21,7 @@ async def test_unused_default_provider_needs_no_credentials(monkeypatch):
     monkeypatch.delenv("GROQ_API_KEY", raising=False)
     adapter = _lazy_adapter("pydantic", "groq:qwen/qwen3-32b", {}).resolve()
     model = FunctionModel(respond)
-    monkeypatch.setattr(adapter, "_resolve_model", lambda name: model)
+    monkeypatch.setattr(adapter, "_resolve_model", lambda name, package_model=None: model)
     with adapter.profile_override(AgentProfile(model="test-override")):
         assert await adapter.invoke(prompt="Reply ready") == "ready"
     assert adapter.default_model() == "groq:qwen/qwen3-32b"
@@ -42,7 +42,7 @@ def test_direct_adapter_keeps_native_eager_validation(monkeypatch):
 
 
 def test_cli_program_model_overrides_unused_default_without_credentials(monkeypatch, tmp_path):
-    import kedi.agent_adapter.adapters.pydantic.adapter as models
+    import kedi.agent_adapter.models as models
 
     monkeypatch.delenv("GROQ_API_KEY", raising=False)
     monkeypatch.setattr(models, "codex_responses_model", lambda *a, **kw: FunctionModel(respond))

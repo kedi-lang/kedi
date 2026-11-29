@@ -247,7 +247,9 @@ def test_readme_jev_criteria_and_threshold(run_example, monkeypatch, probability
 
     client = Client()
     model = TypeSafeModel(client=client)
-    monkeypatch.setattr(PydanticAdapter, "_resolve_model", lambda self, name: model)
+    monkeypatch.setattr(
+        PydanticAdapter, "_resolve_model", lambda self, name, package_model=None: model
+    )
     assert run_example("jev", model) == expected
     assert client.calls == 1
 
@@ -288,7 +290,9 @@ def test_readme_rubric_reconstructs_nested_scores(run_example, monkeypatch):
 
     client = Client()
     model = TypeSafeModel(client=client)
-    monkeypatch.setattr(PydanticAdapter, "_resolve_model", lambda self, name: model)
+    monkeypatch.setattr(
+        PydanticAdapter, "_resolve_model", lambda self, name, package_model=None: model
+    )
     result = run_example("rubric", model)
     assert isinstance(result, BaseModel)
     assert result.grounded == 0.95

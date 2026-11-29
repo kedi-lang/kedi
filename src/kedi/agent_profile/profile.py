@@ -9,7 +9,7 @@ from ..agent_adapter.meta import AdapterCapability, AgentAdapterKind
 from ..agent_adapter.requirements import normalize_adapter_requirements
 from ..artifacts import ArtifactPolicy
 from ..effort import EffortValue
-from ..package_adapters import PackageAdapter
+from ..package_adapters import PackageAdapter, PackageModel
 from ..run_budget import RunBudget
 from .capabilities import AppliedCapability, merge_capabilities, validate_capability_bindings
 from .codemode import CodeModeSettings, normalize_codemode_settings
@@ -41,6 +41,8 @@ class AgentProfile:
     adapter_shortname: str | None = None
     # A shortname an imported package declares, resolved where the profile was written.
     package_adapter: PackageAdapter | None = None
+    # The package model ``model``'s prefix selected where the profile was written.
+    package_model: PackageModel | None = None
     agent_command: AgentCommand | None = None
     a2a_connection: A2AConnection | None = None
     effort: EffortValue | None = None
@@ -143,6 +145,8 @@ class AgentProfile:
             updates["a2a_connection"] = other.a2a_connection
         if other.model is not None:
             updates["model"] = other.model
+            # A model and the package that serves it change together.
+            updates["package_model"] = other.package_model
         if other.fallback_models is not None:
             updates["fallback_models"] = other.fallback_models
         if other.effort is not None:

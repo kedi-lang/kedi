@@ -91,11 +91,15 @@ def _run(monkeypatch: pytest.MonkeyPatch, adapter_name: str, image: str) -> tupl
     if adapter_name == "pydantic":
         model = TypeSafeModel(client=client)
         adapter = PydanticAdapter(model)
-        monkeypatch.setattr(PydanticAdapter, "_resolve_model", lambda self, name: model)
+        monkeypatch.setattr(
+            PydanticAdapter, "_resolve_model", lambda self, name, package_model=None: model
+        )
     else:
         model = TypeSafeChatModel(client=client)
         adapter = LangChainAdapter(model)
-        monkeypatch.setattr(LangChainAdapter, "_resolve_model", lambda self, name: model)
+        monkeypatch.setattr(
+            LangChainAdapter, "_resolve_model", lambda self, name, package_model=None: model
+        )
     source = SOURCE.format(adapter=adapter_name, image=image)
     runtime = compile_program(parse_program(source), adapter=adapter)
     try:

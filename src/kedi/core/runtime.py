@@ -607,7 +607,16 @@ class KediRuntime:
         # its capabilities, a JSON-RPC bridge in its handshake (negotiated, and checked by the
         # bridge adapter itself when the profile is entered).
         capabilities = getattr(adapter, "capabilities", None)
-        foreign = sorted(set(profile.settings) - MODEL_SETTING_KEYS)
+        model_settings: frozenset[str] = frozenset()
+        if profile.package_model is not None:
+            from kedi.agent_adapter.models import package_model_class
+
+            # A package model runs only on the framework adapters its package names.
+            model_class = package_model_class(
+                profile.package_model, getattr(adapter, "shortname", type(adapter).__name__)
+            )
+            model_settings = frozenset(getattr(model_class, "kedi_settings", ()))
+        foreign = sorted(set(profile.settings) - MODEL_SETTING_KEYS - model_settings)
         if foreign and not (
             isinstance(capabilities, AdapterCapabilities) and capabilities.supports_settings is None
         ):
@@ -716,7 +725,11 @@ class KediRuntime:
             return self.adapter
 
         model = getattr(profile, "model", None)
-        if model is None and getattr(self.adapter, "kind", None) == "agent-framework":
+        if getattr(profile, "package_model", None) is not None:
+            # The adapter cannot build a package's model from its id alone: each call's profile
+            # override does, with the package that serves it.
+            model = None
+        elif model is None and getattr(self.adapter, "kind", None) == "agent-framework":
             from kedi.agent_adapter.adapters.lazy import LazyAdapter
             from kedi.agent_adapter.meta import SupportsProfileOverride
 
