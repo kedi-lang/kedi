@@ -52,7 +52,7 @@ class PackageModel:
     package: str
     prefix: str
     classes: tuple[tuple[str, str], ...]
-    """``(adapter shortname, module:Class)`` pairs, such as ``("pydantic", "kedi_fal:FalImageModel")``."""
+    """``(adapter shortname, module:Class)`` pairs, such as ``("pydantic", "kedi_fal:FalModel")``."""
 
     def class_path(self, adapter: str) -> str | None:
         return dict(self.classes).get(adapter)

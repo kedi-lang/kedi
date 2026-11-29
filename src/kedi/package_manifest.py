@@ -182,7 +182,7 @@ def validate_package_model(model: PackageModelDecl) -> None:
         if not _ADAPTER_CLASS_RE.fullmatch(class_path):
             raise ValueError(
                 f"package model {prefix!r}: {adapter} must be module:Class, such as "
-                "kedi_fal:FalImageModel"
+                "kedi_fal:FalModel"
             )
 
 

@@ -16,7 +16,7 @@ adapter, and the package supplies the model that adapter calls.
     kedi-fal==0.1.0
   models:
     fal:
-      pydantic: kedi_fal:FalImageModel
+      pydantic: kedi_fal:FalModel
       langchain: kedi_fal:ChatFal
 ```
 
@@ -39,12 +39,12 @@ validation rules.
 ```kedi
 > import: fal
 > adapter: pydantic
-> model: fal/fal-ai/flux/schnell
+> model: fal/flux/schnell
 [img: Image] << Draw a cat.
 ```
 
-The text after the first slash, `fal-ai/flux/schnell` here, is passed to the
-class unchanged. The prefix is selectable only in a module that imports the
+The text after the first slash, `flux/schnell` here, is passed to the class
+unchanged; the class decides what it names. The prefix is selectable only in a module that imports the
 package, as with [package adapters](../reference/package-manifest.md#adapters):
 a procedure written there keeps its model wherever it is called, and two
 imported packages declaring one prefix fail at import. A package model cannot
@@ -88,7 +88,7 @@ A capture's type decides what the model must return.
 | Capture | Pydantic AI class | LangChain class |
 | --- | --- | --- |
 | `[x: Image] <<` | profile `supports_image_output=True`; answer with `FilePart(BinaryImage(...))` | `profile = {"image_outputs": True}`; answer with an `image` content block carrying `base64` and `mime_type` |
-| `[x: Audio] <<` | not available: Pydantic AI speech goes through realtime models | `profile = {"audio_outputs": True}`; answer with an `audio` content block carrying `base64` and `mime_type` |
+| `[x: Audio] <<` | class attribute `kedi_speech = True`; answer with `FilePart(BinaryContent(..., media_type="audio/wav"))` (any audio type). `voice` and `timeout` arrive in `model_settings` | `profile = {"audio_outputs": True}`; answer with an `audio` content block carrying `base64` and `mime_type` |
 | text or a typed value | the framework's usual text or tool-call answer | the framework's usual text or tool-call answer |
 
 A model that takes no tools says so in its profile (`supports_tools=False` on

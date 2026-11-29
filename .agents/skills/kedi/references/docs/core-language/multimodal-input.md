@@ -402,7 +402,7 @@ model reports it, and is `None` otherwise.
 
 | Adapter | Models |
 | --- | --- |
-| Pydantic AI | realtime models such as `google:gemini-3.1-flash-live-preview` and `openai:gpt-realtime`; Kedi opens a one-shot realtime session, sends the prompt, keeps the reply's speech and closes the session |
+| Pydantic AI | realtime models such as `google:gemini-3.1-flash-live-preview` and `openai:gpt-realtime`; Kedi opens a one-shot realtime session, sends the prompt, keeps the reply's speech and closes the session. A package's text-to-speech model that sets `kedi_speech` (such as `fal/kokoro/american-english` after `> import: fal`) speaks through one ordinary request instead ([Publishing Models](../adapter-development/publishing-models.md)) |
 | LangChain | Gemini TTS models such as `gemini-2.5-flash-preview-tts`, which read the prompt aloud, and OpenAI audio models such as `gpt-audio` |
 
 - `voice` in `> settings:` picks the voice: Kore and the other Gemini voices,

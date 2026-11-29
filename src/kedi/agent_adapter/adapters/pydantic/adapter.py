@@ -132,6 +132,7 @@ from kedi.agent_profile.settings import (
     KEDI_RUNTIME_SETTING_KEYS,
     PYDANTIC_MODEL_SETTING_KEYS,
     media_limit_bytes,
+    pydantic_model_settings,
     speech_voice,
     tool_reason_enabled,
 )
@@ -699,12 +700,14 @@ class PydanticAdapter(HookRegistrationMixin, Agent[AgentDepsT, OutputDataT]):
         )
         settings = self.active_profile.settings
         timeout = settings.get("timeout")
+        model = effective_model(agent, cast("Model | str | None", selected))
         return await speak(
             prompt,
-            model=effective_model(agent, cast("Model | str | None", selected)),
+            model=model,
             instructions=self.active_profile.call_instructions(kwargs.get("instructions")),
             voice=speech_voice(settings),
             timeout=float(timeout) if isinstance(timeout, (int, float)) else None,
+            model_settings=pydantic_model_settings(settings, model),
         )
 
     @hooked_agent_run("prompt")
