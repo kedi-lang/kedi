@@ -147,6 +147,12 @@ iter_artifact(ref_id, chunk_chars=4000)
 get_artifact(ref_id)
 ```
 
+`find_artifact` returns a list of `{"offset", "match", "context"}` dictionaries:
+the match's character offset, the matched literal, and the surrounding text.
+`iter_artifact` returns a list of strings, each at most `chunk_chars` characters,
+which must be a positive integer. `read_artifact` returns a page dictionary
+whose text is `page["content"]`.
+
 `get_artifact` is limited to small values. Large values must be processed with
 bounded reads, literal search, or iteration. The final Python expression is the
 semantic result; captured stdout is diagnostic output.

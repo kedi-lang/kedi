@@ -271,8 +271,9 @@ def artifact_tool_specs(
                 "artifacts. Sandbox helpers: artifact_metadata(ref_id) -> dict; "
                 "read_artifact(ref_id, offset=0, offset_from='start', max_chars=-1) -> page "
                 "dict (text is page['content']); find_artifact(ref_id, pattern, "
-                "max_matches=20, context_chars=120) -> match dicts; "
-                "iter_artifact(ref_id, chunk_chars=4000) -> text chunks; and "
+                "max_matches=20, context_chars=120) -> list of {offset, match, context} "
+                "dicts; iter_artifact(ref_id, chunk_chars=4000) -> list of str chunks "
+                "(chunk_chars is a positive int); and "
                 "get_artifact(ref_id) -> the small native value. Prefer find_artifact for a "
                 "known literal. Avoid imports; host Python packages, model calls, and "
                 "subagent calls are unavailable. " + ARTIFACT_COMPUTE_GUIDANCE
