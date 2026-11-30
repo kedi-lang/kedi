@@ -81,7 +81,12 @@ through `wait_subagent`. Status inspection and cancellation alone are not
 successful observation. A failed task may be recovered by a successful
 replacement: the same task through any subagent, or the same subagent again
 with a reworded task, which recovers only the oldest failure it follows.
-Ignoring a failure is not recovery.
+Ignoring a failure is not recovery. A delegation refused because the parent
+already spent its `max_agents` invocations never started and cannot start in
+this invocation, so it needs no recovery; the model still receives the refusal
+as a tool error. Refusals that a retry can overcome, such as a full
+concurrency limit or an invalid `final_schema`, still need a successful
+replacement.
 
 Unknown or expired IDs, a failed/cancelled/timed-out child, invalid structured
 results, and unresolved work are explicit failures. Do not convert these into

@@ -11,17 +11,36 @@ from kedi.errors import KediExecutionError
 
 from . import DelegationResult
 from .attempts import (
+    DelegationAttemptHandle,
     active_delegation_attempt_for_run,
     attempt_status_from_run,
     track_delegation_attempt,
 )
-from .budget import DelegationBudget, DelegationConcurrency
+from .budget import DelegationBudget, DelegationConcurrency, SubagentBudgetExceeded
 from .tool_schemas import build_subagent_tool_specs
 
 if TYPE_CHECKING:
     from kedi.agent_profile import AgentProfile
 
     from .coordinator import SubagentCoordinator
+
+
+def _record_failed_attempt(
+    coordinator: SubagentCoordinator,
+    attempt: DelegationAttemptHandle,
+    error: BaseException,
+) -> None:
+    if attempt.run_id is None:
+        # A spent invocation budget refuses every retry in this invocation, so it is not a
+        # failure to recover; capacity, schema and activation refusals can be retried.
+        if isinstance(error, SubagentBudgetExceeded):
+            attempt.refuse(error=error)
+        else:
+            attempt.fail(status="rejected", error=error)
+        return
+    run_status = coordinator.runs.get(attempt.run_id).status
+    if run_status != "running":
+        attempt.fail(status=attempt_status_from_run(run_status), error=error)
 
 
 def bind_subagent_tools(
@@ -77,15 +96,7 @@ def bind_subagent_tools(
                 )
             except BaseException as exc:
                 if attempt is not None:
-                    if attempt.run_id is None:
-                        attempt.fail(status="rejected", error=exc)
-                    else:
-                        run_status = coordinator.runs.get(attempt.run_id).status
-                        if run_status != "running":
-                            attempt.fail(
-                                status=attempt_status_from_run(run_status),
-                                error=exc,
-                            )
+                    _record_failed_attempt(coordinator, attempt, exc)
                 raise
             if attempt is not None:
                 attempt.complete()
@@ -132,15 +143,7 @@ def bind_subagent_tools(
                 )
             except BaseException as exc:
                 if attempt is not None:
-                    if attempt.run_id is None:
-                        attempt.fail(status="rejected", error=exc)
-                    else:
-                        run_status = coordinator.runs.get(attempt.run_id).status
-                        if run_status != "running":
-                            attempt.fail(
-                                status=attempt_status_from_run(run_status),
-                                error=exc,
-                            )
+                    _record_failed_attempt(coordinator, attempt, exc)
                 raise
             if attempt is not None:
                 attempt.complete()

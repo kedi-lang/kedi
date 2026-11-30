@@ -385,3 +385,41 @@ def test_subagent_capability_activation_errors_remain_bounded_corrections(backen
     with adapter.tool_scope([spec]), pytest.raises(UnexpectedModelBehavior, match="max retries"):
         adapter.invoke_sync(prompt="Delegate work")
     assert len(seen) == 4
+
+
+@pytest.mark.parametrize("backend", ["pydantic", "langchain"])
+def test_spent_invocation_budget_refusal_does_not_demand_recovery(backend):
+    # A third delegation past max_agents 2 can never start in this invocation, so fail-closed
+    # must not require recovering it; the model still sees the refusal as a tool error.
+    calls = [
+        [
+            {
+                "name": "delegate_task",
+                "args": {"subagent": "worker", "task": f"item {i}"},
+                "id": f"c-{i}",
+            }
+        ]
+        for i in range(3)
+    ]
+    parent, seen = scripted_adapter(backend, calls)
+    child = PydanticAdapter(
+        FunctionModel(lambda messages, info: ModelResponse(parts=[TextPart("ok")]))
+    )
+    source = (
+        SOURCE.replace(
+            "> profile: manager:\n    > adapter: pydantic",
+            f"> profile: manager:\n    > adapter: {backend}\n    > max_agents: 2",
+        )
+        + "\n> use: manager\n[answer] << Delegate the items.\n= <answer>\n"
+    )
+    runtime = compile_program(parse_program(source), adapter=parent)
+    coordinator = runtime._subagent_coordinator
+    coordinator._deps = replace(coordinator._deps, resolve_adapter=lambda profile: child)
+    try:
+        assert runtime.run_main() == "done"
+        assert [r.status for r in coordinator.runs.snapshot()] == ["completed"] * 2
+        refusals = failed_results(seen[-1], backend)
+        assert len(refusals) == 1
+        assert "invocation limit 2" in str(refusals[0].content)
+    finally:
+        asyncio.run(runtime.aclose())
