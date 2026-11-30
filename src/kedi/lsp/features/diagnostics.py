@@ -191,7 +191,8 @@ def _dict_output_diagnostics(
 
 
 def _stream_type_diagnostics(prog: Program | ProgramWithValidation) -> list[lsp.Diagnostic]:
-    """``Stream[Commentary]`` is, for now, a raw capture's type and the only stream."""
+    """``Stream[Commentary]`` and ``Stream[str]`` are, for now, a raw capture's type and the
+    only streams."""
     if any(typedef.name == "Stream" for typedef in prog.type_defs):
         return []
     misplaced = [stream for expr in _iter_type_exprs(prog) for stream in _stream_types(expr)]
@@ -203,12 +204,7 @@ def _stream_type_diagnostics(prog: Program | ProgramWithValidation) -> list[lsp.
             for stream in _stream_types(stmt.type_expr):
                 if stream is not stmt.type_expr:
                     misplaced.append(stream)
-                elif not (
-                    isinstance(stream, TypeApply)
-                    and len(stream.args) == 1
-                    and isinstance(stream.args[0], TypeRef)
-                    and stream.args[0].name == "Commentary"
-                ):
+                elif _stream_chunk_name(stream) not in _AVAILABLE_STREAMS:
                     unavailable.append(stream)
     return [
         _error(
@@ -222,12 +218,22 @@ def _stream_type_diagnostics(prog: Program | ProgramWithValidation) -> list[lsp.
         _error(
             stream.loc,
             "K-STREAM-CHUNK",
-            "Stream[Commentary] is the only stream available yet: it streams what an agent "
-            "says while it works.",
+            "Stream[Commentary] and Stream[str] are the only streams available yet: they "
+            "stream what an agent says while it works, and the raw text it sends.",
         )
         for stream in unavailable
         if stream.loc is not None
     ]
+
+
+_AVAILABLE_STREAMS = frozenset({"Commentary", "str"})
+
+
+def _stream_chunk_name(stream: TypeRef | TypeApply) -> str | None:
+    if isinstance(stream, TypeApply) and len(stream.args) == 1:
+        chunk = stream.args[0]
+        return chunk.name if isinstance(chunk, TypeRef) else None
+    return None
 
 
 def _stream_types(expr: TypeExpr | None) -> Iterator[TypeRef | TypeApply]:

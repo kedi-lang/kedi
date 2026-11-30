@@ -763,6 +763,7 @@ def test_langchain_codemode_projects_and_executes_tools(
     assert '"value":{"type":"integer"}' in events["agents"][-1]["system_prompt"]
     assert [type(item).__name__ for item in events["agents"][-1]["middleware"]] == [
         "RequestRetryMiddleware",
+        "LangChainTextStreamMiddleware",
         "LangChainRunMiddleware",
         "LangChainToolMediaMiddleware",
     ]

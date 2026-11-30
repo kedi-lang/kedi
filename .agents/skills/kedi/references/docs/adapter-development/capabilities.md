@@ -48,6 +48,7 @@ fails in ways Kedi cannot detect.
 | `supports_history_processing` | runs history processors | allows processors and conditions | `MissingAdapterCapabilityError` for `history_processing` |
 | `supports_native_compaction` | compacts history natively | allows `compaction: native` | `native compaction is not supported by adapter '<shortname>'` |
 | `supports_stream_events` | emits streaming events | — | `> requires: stream_events` fails |
+| `supports_text_deltas` | publishes a `Stream[str]` call's raw visible text through `kedi.streams.text_delta_sink(run_id)`, streaming only that call's model requests | allows `[x: Stream[str]] << ...` | `Adapter '<shortname>' does not stream raw text, so it cannot run a Stream[str] capture` |
 | `supports_request_budget` | admits each model request against the run budget | allows `> budget: request_limit` | `Adapter '<shortname>' cannot enforce request run budget for this execution` |
 | `supports_token_usage` | reports the provider's token counts with each invocation (see [Reporting Usage](budgets.md#reporting-usage)) | — | a child with token limits fails before it runs: `Adapter '<shortname>' reports no token usage, so the subagent <limits> cannot be enforced` |
 | `supports_tool_attempt_budget` | admits each tool attempt against the run budget | allows `> budget: tool_attempt_limit` (not with MCP or external tools) | `Adapter '<shortname>' cannot enforce tool_attempt run budget for this execution` |

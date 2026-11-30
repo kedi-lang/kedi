@@ -90,7 +90,7 @@ def test_native_run_recursion_configuration_is_preserved(config, limits, explici
 
     @contextmanager
     def events(*args):
-        yield SimpleNamespace(complete_run=lambda **kwargs: None)
+        yield SimpleNamespace(run_id="run", complete_run=lambda **kwargs: None)
 
     monkeypatch.setattr(langchain_adapter_module, "agent_event_run", events)
     monkeypatch.setattr(

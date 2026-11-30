@@ -260,7 +260,9 @@ def _raw_capture_scope_name(stmt: RawInvokeStmt) -> ScopeName:
     ``> loop`` over the stream reads its chunks."""
     source_range = _raw_invoke_name_range(stmt)
     if isinstance(stmt.type_expr, TypeApply) and stmt.type_expr.name == "Stream":
-        return ScopeName(typ="str", source_range=source_range, chunks="__kedi_Commentary")
+        raw_text = [getattr(arg, "name", None) for arg in stmt.type_expr.args] == ["str"]
+        chunks = "str" if raw_text else "__kedi_Commentary"
+        return ScopeName(typ="str", source_range=source_range, chunks=chunks)
     return ScopeName(
         typ=_type_to_python(stmt.type_expr, stmt.type_annotation), source_range=source_range
     )

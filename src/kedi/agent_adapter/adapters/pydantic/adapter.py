@@ -50,10 +50,10 @@ from kedi.agent_adapter.adapters.pydantic import run_config as _run_config
 from kedi.agent_adapter.adapters.pydantic import tools as _tools
 from kedi.agent_adapter.adapters.pydantic.budget import budget_model
 from kedi.agent_adapter.adapters.pydantic.capabilities import (
-    _KediAgentEventCapability,
     _KediDeferredApprovalCapability,
     _KediExternalApprovalCapability,
     _SubagentOutputValidation,
+    agent_event_capabilities,
 )
 from kedi.agent_adapter.adapters.pydantic.compat import (
     application_toolset_count,
@@ -204,6 +204,7 @@ class PydanticAdapter(HookRegistrationMixin, Agent[AgentDepsT, OutputDataT]):
         supports_history_processing=True,
         supports_native_compaction=True,
         supports_stream_events=True,
+        supports_text_deltas=True,
         supports_request_budget=True,
         supports_tool_attempt_budget=True,
         supports_token_usage=True,
@@ -878,7 +879,7 @@ class PydanticAdapter(HookRegistrationMixin, Agent[AgentDepsT, OutputDataT]):
                 if event_resolver is not None:
                     capabilities = run_kwargs.get("capabilities")
                     capability_list = list(cast("Sequence[Any]", capabilities or ()))
-                    capability_list.append(_KediAgentEventCapability(event_resolver))
+                    capability_list.extend(agent_event_capabilities(event_resolver))
                     run_kwargs["capabilities"] = capability_list
                 selected_model = _responses_session_model(
                     self,
@@ -936,7 +937,7 @@ class PydanticAdapter(HookRegistrationMixin, Agent[AgentDepsT, OutputDataT]):
                     capability_list = list(capabilities)
                 else:
                     raise TypeError("Pydantic AI capabilities must be a list or tuple.")
-                capability_list.append(_KediAgentEventCapability(event_resolver))
+                capability_list.extend(agent_event_capabilities(event_resolver))
                 run_kwargs["capabilities"] = capability_list
 
             observer = invocation_observer()

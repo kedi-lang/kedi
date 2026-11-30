@@ -1095,12 +1095,14 @@ def _raw_invoke_capability_diagnostics(
         return []
     span = stmt.type_expr.loc if stmt.type_expr is not None else stmt.loc
     if isinstance(stmt.type_expr, TypeApply) and stmt.type_expr.name == "Stream":
-        # A stream is a text call whose agent publishes its commentary while it works.
+        # A stream is a text call whose agent publishes its commentary, or its raw text, while
+        # it works.
+        raw_text = [getattr(arg, "name", None) for arg in stmt.type_expr.args] == ["str"]
         return _unsupported_capability_diagnostics(
             state,
-            "stream_events",
+            "text_deltas" if raw_text else "stream_events",
             [span],
-            "streamed commentary",
+            "streamed raw text" if raw_text else "streamed commentary",
             severity=lsp.DiagnosticSeverity.Error,
         )
     output = _MEDIA_OUTPUTS.get(stmt.type_annotation.strip())
