@@ -42,7 +42,16 @@ Earlier fragments are neither concatenated nor executed again.
 ### Results
 
 `InteractiveSession.execute()` returns `None`. Use `> show:` to display a value
-and bindings to retain it. Interactive-root returns, including those in root
+and bindings to retain it. Python reads a top-level binding with
+`session.value(name)`, which waits for a capture whose model call is still
+running and raises `KeyError` for an unknown name:
+
+```python
+with kedi.interactive() as session:
+    session.execute(">> The total of 3 cables at 10 each is [total: int].")
+    total = session.value("total")
+```
+ Interactive-root returns, including those in root
 branches or loops, are rejected before any fragment side effect. Procedures
 defined or called in a session retain normal typed returns.
 
