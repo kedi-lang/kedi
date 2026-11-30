@@ -68,6 +68,31 @@ def test_artifact_code_combines_allowed_artifacts_and_captures_stdout() -> None:
     assert result.source_refs == (text.ref.ref_id, data.ref.ref_id)
 
 
+def test_helper_return_shapes_match_the_tool_description() -> None:
+    manager = ArtifactManager(session_id="code-shapes")
+    text = _artifact(manager, "alpha APPROVED beta APPROVED gamma")
+    runtime = ArtifactCodeRuntime()
+    try:
+        result = runtime.execute(
+            manager=manager,
+            artifact_refs=[text.ref.ref_id],
+            code=(
+                f"matches = find_artifact({text.ref.ref_id!r}, 'APPROVED')\n"
+                f"chunks = iter_artifact({text.ref.ref_id!r}, 10)\n"
+                "{'keys': [sorted(m.keys()) for m in matches],"
+                " 'chunk_types': [type(c).__name__ for c in chunks]}"
+            ),
+        )
+    finally:
+        runtime.close()
+        manager.close()
+    assert result.result["keys"] == [["context", "match", "offset"]] * 2
+    assert set(result.result["chunk_types"]) == {"str"}
+    (spec,) = [spec for spec in artifact_tool_specs(_policy()) if spec.name == "run_artifact_code"]
+    assert "list of {offset, match, context} dicts" in spec.description
+    assert "list of str chunks" in spec.description
+
+
 def test_artifact_code_rejects_refs_outside_explicit_allowlist() -> None:
     manager = ArtifactManager(session_id="code-allowlist")
     allowed = _artifact(manager, "allowed")
