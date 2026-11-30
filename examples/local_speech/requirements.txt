@@ -1,4 +1,5 @@
 ema-lightning==1.1.2
+antalia-mini==1.0.1
 ptts==0.7.1
 cactus-compute==4.2.7
 faster-whisper==1.2.1

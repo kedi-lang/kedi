@@ -1,9 +1,11 @@
 """Speak the fixed sentence set through Kedi with a local model, and measure it.
 
-    python examples/local_speech/run.py --lang tr     # EMA Lightning, Turkish
-    python examples/local_speech/run.py --lang en     # Phonon 31m, English
+    python examples/local_speech/run.py --lang tr                     # EMA Lightning, Turkish
+    python examples/local_speech/run.py --lang tr --speaker antalia   # Antalia-2 Mini, Turkish
+    python examples/local_speech/run.py --lang en                     # Phonon 31m, English
 
-Recordings and measurements go to ``examples/local_speech/out/<lang>/``.
+Recordings and measurements go to ``examples/local_speech/out/<speaker>/``: ``tr`` (EMA
+Lightning), ``antalia`` or ``en``.
 """
 
 from __future__ import annotations
@@ -24,9 +26,15 @@ from kedi.agent_adapter import LangChainAdapter
 from kedi.media import Audio
 
 sys.path.insert(0, str(Path(__file__).parent))
-from speech_models import SYNTHESIS_SECONDS, EmaLightning, Phonon, load  # noqa: E402
+from speech_models import SYNTHESIS_SECONDS, Antalia, EmaLightning, Phonon, load  # noqa: E402
 
 HERE = Path(__file__).parent
+
+SPEAKERS = {
+    "tr": {"ema": ("tr", EmaLightning), "antalia": ("antalia", Antalia)},
+    "en": {"phonon": ("en", Phonon)},
+}
+"""Per language, each speaker's load key (also its output folder) and model."""
 
 
 @kedi.bind(file=HERE / "speak.kedi")
@@ -43,14 +51,20 @@ def peak_rss_mb() -> float:
 def main() -> None:
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--lang", choices=("tr", "en"), required=True)
+    parser.add_argument("--speaker", help="tr: ema (default) or antalia; en: phonon")
     parser.add_argument("--repeat", type=int, default=2, help="runs over the whole set")
     args = parser.parse_args()
+    speakers = SPEAKERS[args.lang]
+    speaker = args.speaker or next(iter(speakers))
+    if speaker not in speakers:
+        parser.error(f"--speaker for {args.lang} is one of: {', '.join(speakers)}")
+    key, model_class = speakers[speaker]
 
     sentences = (HERE / f"sentences_{args.lang}.txt").read_text(encoding="utf-8").splitlines()
-    out = HERE / "out" / args.lang
+    out = HERE / "out" / key
     out.mkdir(parents=True, exist_ok=True)
-    cold_load = load(args.lang)
-    model = EmaLightning() if args.lang == "tr" else Phonon()
+    cold_load = load(key)
+    model = model_class()
     rows = []
     with kedi.context(adapter=LangChainAdapter(model), model=None):
         for run in range(args.repeat):

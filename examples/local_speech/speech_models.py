@@ -7,6 +7,8 @@ sent to a model whose profile declares ``audio_inputs``. These classes run offli
 
 - ``EmaLightning``: Turkish speech, EMA Lightning (Apache 2.0, 48 kHz), ``pip install
   ema-lightning``;
+- ``Antalia``: Turkish speech, Antalia-2 Mini (Apache 2.0, 48 kHz, 7.6M parameters), ``pip
+  install antalia-mini``;
 - ``Phonon``: English speech, Phonon 31m (Apache 2.0, 24 kHz), ``pip install ptts``;
 - ``Whistle``: transcription in English and six other languages, Cactus Whistle (Apache 2.0),
   ``pip install cactus-compute``. Turkish is not one of them;
@@ -33,6 +35,7 @@ from langchain_core.messages import AIMessage, BaseMessage, HumanMessage
 from langchain_core.outputs import ChatGeneration, ChatResult
 
 PHONON_MODEL = "hf://gradium/phonon-31m-en@92741c5b07d085ff840e26fea8ce43110b87852f"
+ANTALIA_MODEL = ("cloud0day3/antalia-mini", "0965f4a5fb578763be8ca2a2bb39421378471cd1")
 WHISPER_MODEL = ("Systran/faster-whisper-small", "536b0662742c02347bc0e980a01041f333bce120")
 
 LEADING_SILENCE = 8_000
@@ -85,6 +88,22 @@ class EmaLightning(LocalSpeech):
             )
         speech = _ema().say(text, seed=self.seed)
         return speech.audio, speech.sample_rate
+
+
+class Antalia(LocalSpeech):
+    """Turkish speech with Antalia-2 Mini, 48 kHz."""
+
+    @property
+    def _llm_type(self) -> str:
+        return "antalia-2-mini"
+
+    def synthesize(self, text: str) -> tuple[np.ndarray, int]:
+        if self.voice is not None:
+            raise ValueError(
+                f"Antalia-2 Mini has one voice; remove the voice setting {self.voice!r}"
+            )
+        speech = _antalia().say(text, seed=self.seed)
+        return np.asarray(speech.audio, dtype=np.float32), speech.sample_rate
 
 
 class Phonon(LocalSpeech):
@@ -181,6 +200,14 @@ def _ema() -> Any:
 
 
 @cache
+def _antalia() -> Any:
+    from antalia_mini import Antalia as AntaliaTTS
+
+    name, revision = ANTALIA_MODEL
+    return AntaliaTTS(name, revision=revision, device="cpu")
+
+
+@cache
 def _phonon() -> Any:
     import ptts
 
@@ -188,10 +215,13 @@ def _phonon() -> Any:
 
 
 def load(model: str) -> float:
-    """Load a model's weights now (``tr``, ``en``, ``whistle`` or ``whisper``); the seconds."""
+    """Load a model's weights now (``tr``, ``antalia``, ``en``, ``whistle`` or ``whisper``); the
+    seconds."""
 
     started = time.perf_counter()
-    {"tr": _ema, "en": _phonon, "whistle": _whistle, "whisper": _whisper}[model]()
+    {"tr": _ema, "antalia": _antalia, "en": _phonon, "whistle": _whistle, "whisper": _whisper}[
+        model
+    ]()
     return time.perf_counter() - started
 
 
