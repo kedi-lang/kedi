@@ -14,6 +14,7 @@ DelegationFailurePolicy: TypeAlias = Literal["recover", "fail_closed"]
 DelegationAttemptStatus: TypeAlias = Literal[
     "pending",
     "completed",
+    "refused",
     "rejected",
     "failed",
     "cancelled",
@@ -125,6 +126,25 @@ class DelegationAttemptLedger:
             self._attempts[attempt_id] = failed
             return failed
 
+    def refuse(self, attempt_id: str, *, error: BaseException) -> DelegationAttempt:
+        """Record a start the parent's spent invocation budget refused.
+
+        No child started, and no retry in this invocation can start one, so a fail-closed
+        parent cannot be asked to recover it. The model still sees the refusal as a tool
+        error; this record only keeps the evidence.
+        """
+
+        with self._lock:
+            attempt = self._pending(attempt_id)
+            refused = replace(
+                attempt,
+                status="refused",
+                finished_order=self._next_order(),
+                failure_reason=safe_subagent_error_message(error),
+            )
+            self._attempts[attempt_id] = refused
+            return refused
+
     def unresolved(self) -> tuple[DelegationAttempt, ...]:
         with self._lock:
             return tuple(
@@ -185,6 +205,9 @@ class DelegationAttemptHandle:
         error: BaseException,
     ) -> DelegationAttempt:
         return self.ledger.fail(self.attempt_id, status=status, error=error)
+
+    def refuse(self, *, error: BaseException) -> DelegationAttempt:
+        return self.ledger.refuse(self.attempt_id, error=error)
 
 
 _ACTIVE_LEDGER: ContextVar[DelegationAttemptLedger | None] = ContextVar(
