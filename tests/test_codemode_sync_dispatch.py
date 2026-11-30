@@ -3,7 +3,7 @@
 import asyncio
 import time
 from contextvars import ContextVar
-from threading import Lock, current_thread, main_thread
+from threading import Event, Lock, current_thread, main_thread
 
 import pytest
 
@@ -21,11 +21,24 @@ sum(values)
 REQUEST = ContextVar("request", default="unset")
 
 
+PEERS_TIMEOUT = 5.0
+"""How long a call waits for the expected number of calls to be inside at once."""
+
+
 class Recorder:
-    def __init__(self) -> None:
+    """Counts calls inside at once; ``expected`` calls must all be inside before any leaves.
+
+    A fixed sleep only overlaps calls when the scheduler starts them within it, which a loaded
+    CI runner does not guarantee. Waiting for the peers makes a concurrent run reach its peak
+    deterministically, while a serialized run (``expected=1``) never waits.
+    """
+
+    def __init__(self, expected: int = 4) -> None:
         self.lock = Lock()
         self.active = 0
         self.peak = 0
+        self.expected = expected
+        self.all_inside = Event()
         self.threads: set[str] = set()
         self.requests: set[str] = set()
 
@@ -35,6 +48,8 @@ class Recorder:
             self.peak = max(self.peak, self.active)
             self.threads.add(current_thread().name)
             self.requests.add(REQUEST.get())
+            if self.peak >= self.expected:
+                self.all_inside.set()
 
     def leave(self) -> None:
         with self.lock:
@@ -68,7 +83,7 @@ def _sync_tool(recorder: Recorder):
     def slow_read(*, index: int) -> int:
         recorder.enter()
         try:
-            time.sleep(0.08)
+            recorder.all_inside.wait(PEERS_TIMEOUT)
             return index
         finally:
             recorder.leave()
@@ -78,7 +93,7 @@ def _sync_tool(recorder: Recorder):
 
 @pytest.mark.parametrize(("sequential", "peak"), [(False, 4), (True, 1)])
 def test_gathered_sync_tools_run_off_the_loop_unless_sequential(sequential, peak):
-    recorder = Recorder()
+    recorder = Recorder(expected=peak)
 
     async def scenario() -> int:
         REQUEST.set("request-1")
@@ -98,7 +113,9 @@ def test_gathered_async_tools_still_run_on_the_loop():
     async def slow_read(*, index: int) -> int:
         recorder.enter()
         try:
-            await asyncio.sleep(0.08)
+            deadline = time.monotonic() + PEERS_TIMEOUT
+            while not recorder.all_inside.is_set() and time.monotonic() < deadline:
+                await asyncio.sleep(0.005)
             return index
         finally:
             recorder.leave()
