@@ -127,7 +127,9 @@ clears the chain. A profile override does not mutate the constructor's clients.
 Kedi does not silently mutate a user-supplied SDK client's retry configuration.
 Its recovery happens after that client raises, so SDK retries and Kedi retries
 can compound. Set SDK `max_retries=0` when Kedi should own retry attempts, for
-example on `AsyncOpenAI` or `ChatOpenAI`.
+example on `AsyncOpenAI` or `ChatOpenAI`. Codex models that Kedi builds itself
+(`codex_responses_model()` and `> model: codex/<model>`) come with SDK retries
+disabled, so Kedi's request retries own them and request budgets accept them.
 
 A strict Kedi request budget continues to reject opaque or enabled SDK retries:
 otherwise attempts hidden inside the SDK cannot be admitted or counted at the

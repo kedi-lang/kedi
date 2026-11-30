@@ -293,14 +293,12 @@ def codex_responses_model(
 
     try:
         if adapter == "pydantic":
-            return codex_auth_helper.create_codex_responses_model(
-                model_name,
-                **factory_kwargs,
+            return _without_sdk_retries(
+                codex_auth_helper.create_codex_responses_model(model_name, **factory_kwargs)
             )
         if adapter == "langchain":
-            return codex_auth_helper.create_codex_chat_openai(
-                model_name,
-                **factory_kwargs,
+            return _without_sdk_retries(
+                codex_auth_helper.create_codex_chat_openai(model_name, **factory_kwargs)
             )
     except FileNotFoundError as exc:
         raise RuntimeError(
@@ -308,6 +306,29 @@ def codex_responses_model(
         ) from exc
 
     raise ValueError(f"Unsupported Codex model adapter: {adapter!r}")
+
+
+def _without_sdk_retries(model: Any) -> Any:
+    """Kedi owns the retries of the Codex models it builds.
+
+    Kedi's adapters retry transient failures themselves (``request_retries``), and a request
+    budget refuses SDK retries it cannot count. codex-auth-helper takes no retry setting, so
+    its OpenAI clients are set to ``max_retries=0`` here.
+    """
+
+    provider = getattr(model, "provider", None)
+    for client in (
+        model,
+        getattr(provider, "client", None),
+        getattr(model, "client", None),
+        getattr(model, "async_client", None),
+        getattr(model, "root_client", None),
+        getattr(model, "root_async_client", None),
+    ):
+        # ``None`` on a LangChain model means "the client's default", which retries too.
+        if client is not None and hasattr(client, "max_retries") and client.max_retries != 0:
+            object.__setattr__(client, "max_retries", 0)
+    return model
 
 
 def _codex_model_name(model_id: str) -> str:
