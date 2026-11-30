@@ -36,7 +36,7 @@ from kedi.lsp.features import capability_state
 from kedi.lsp.features import diagnostics as lsp_diagnostics
 from kedi.lsp.python_virtual.document import compute_python_virtual_document
 from kedi.run_budget import RunBudgetExceeded
-from kedi.streams import Commentary, KediStream, StreamBuffer, publish_commentary
+from kedi.streams import Commentary, KediStream, StreamBuffer, publish_stream
 from tests.mock_adapter import MockAdapter
 
 PRELUDE = "@inspect(path: str) -> str:\n  = fine\n> approval: allow\n> use: inspect\n"
@@ -195,8 +195,8 @@ def test_a_failure_before_the_first_chunk_keeps_its_own_error() -> None:
     ("source", "message"),
     [
         (
-            "[answer: Stream[str]] << Go.\n= <answer>\n",
-            "Stream[str] is not available yet",
+            "[answer: Stream[int]] << Go.\n= <answer>\n",
+            "Stream[int] is not available yet",
         ),
         ("[answer: Stream] << Go.\n= <answer>\n", "Stream[...] is not available yet"),
         (
@@ -286,7 +286,7 @@ def test_a_stream_holds_only_its_own_runs_commentary() -> None:
             run_id, f"{run_id}:m", "test", 0, cast(AgentMessagePhase, phase), content, parent
         )
 
-    with publish_commentary(buffer):
+    with publish_stream(buffer, "commentary"):
         dispatcher = current_agent_event_dispatcher()
         assert dispatcher is not None
         for item in (
@@ -347,7 +347,8 @@ def test_show_and_loop_still_read_names_that_are_not_streams() -> None:
     ("source", "codes"),
     [
         ("> adapter: pydantic\n[a: Stream[Commentary]] << Go.\n> show: `a`\n= <a>\n", []),
-        ("[a: Stream[str]] << Go.\n= <a>\n", ["K-STREAM-CHUNK"]),
+        ("> adapter: pydantic\n[a: Stream[str]] << Go.\n= <a>\n", []),
+        ("[a: Stream[int]] << Go.\n= <a>\n", ["K-STREAM-CHUNK"]),
         ("[a: Stream] << Go.\n= <a>\n", ["K-STREAM-CHUNK"]),
         ("[a: list[Stream[Commentary]]] << Go.\n= <a>\n", ["K-STREAM-POSITION"]),
         (">> Answer as [a: Stream[Commentary]].\n= <a>\n", ["K-STREAM-POSITION"]),
@@ -389,3 +390,164 @@ def test_python_reads_a_streams_value_and_a_loop_its_chunks() -> None:
     text = document["text"] if isinstance(document, dict) else document.text
     assert "a: str = cast(str, _kedi_placeholder())" in text
     assert "cast(Iterable[__kedi_Commentary], (" in text
+
+
+# ---------------------------------------------------------------- Stream[str]: raw text (#250)
+
+STORY = ["Once ", "upon ", "a ", "time."]
+
+
+def _pydantic_story(calls: dict[str, int], *, fail_after: int | None = None) -> PydanticAdapter:
+    def respond(messages: list[ModelMessage], _info: AgentInfo) -> ModelResponse:
+        calls["plain"] = calls.get("plain", 0) + 1
+        return ModelResponse(parts=[TextPart("Hello.")])
+
+    async def stream(messages: list[ModelMessage], _info: AgentInfo):
+        calls["stream"] = calls.get("stream", 0) + 1
+        for index, piece in enumerate(STORY):
+            if fail_after is not None and index == fail_after:
+                raise Throttled("busy")
+            yield piece
+
+    return PydanticAdapter(FunctionModel(respond, stream_function=stream))
+
+
+def _langchain_story(calls: dict[str, int], *, fail_after: int | None = None) -> Any:
+    from langchain_core.language_models import BaseChatModel
+    from langchain_core.messages import AIMessage, AIMessageChunk
+    from langchain_core.outputs import ChatGeneration, ChatGenerationChunk, ChatResult
+
+    from kedi.agent_adapter.adapters import LangChainAdapter
+
+    class Story(BaseChatModel):
+        @property
+        def _llm_type(self) -> str:
+            return "story"
+
+        def bind_tools(self, tools: Any, **kwargs: Any) -> Any:
+            return self.bind(**{key: value for key, value in kwargs.items() if key == "stream"})
+
+        def _generate(self, messages: Any, stop: Any = None, run_manager: Any = None, **kw: Any):
+            calls["plain"] = calls.get("plain", 0) + 1
+            return ChatResult(generations=[ChatGeneration(message=AIMessage(content="Hello."))])
+
+        async def _astream(self, messages: Any, stop: Any = None, run_manager: Any = None, **kw):
+            calls["stream"] = calls.get("stream", 0) + 1
+            for index, piece in enumerate(STORY):
+                if fail_after is not None and index == fail_after:
+                    raise Throttled("busy")
+                chunk = ChatGenerationChunk(message=AIMessageChunk(content=piece))
+                if run_manager is not None:
+                    await run_manager.on_llm_new_token(piece, chunk=chunk)
+                yield chunk
+
+    return LangChainAdapter(Story())
+
+
+STORY_SOURCE = (
+    "[story: Stream[str]] << Write a short story.\n"
+    "> loop [piece]: `story`:\n"
+    "    `pieces.append(piece)`\n"
+    "[greeting] << Say hello.\n"
+    '= `{"story": story, "greeting": greeting}`\n'
+)
+
+
+@pytest.mark.parametrize("kind", ["pydantic", "langchain"])
+def test_raw_text_streams_while_other_calls_stay_unstreamed(kind: str) -> None:
+    calls: dict[str, int] = {}
+    adapter = _pydantic_story(calls) if kind == "pydantic" else _langchain_story(calls)
+    pieces: list[str] = []
+    result = compile_program(
+        parse_program(STORY_SOURCE), adapter=adapter, runtime_globals={"pieces": pieces}
+    ).run_main()
+    assert pieces == STORY
+    assert result == {"story": "Once upon a time.", "greeting": "Hello."}
+    # Only the Stream[str] call streams its model request.
+    assert calls == {"stream": 1, "plain": 1}
+
+
+@pytest.mark.parametrize("kind", ["pydantic", "langchain"])
+def test_raw_text_is_not_retried_after_its_first_chunk(kind: str) -> None:
+    calls: dict[str, int] = {}
+    adapter = (
+        _pydantic_story(calls, fail_after=2)
+        if kind == "pydantic"
+        else _langchain_story(calls, fail_after=2)
+    )
+    pieces: list[str] = []
+    with pytest.raises(KediExecutionError):
+        compile_program(
+            parse_program(STORY_SOURCE), adapter=adapter, runtime_globals={"pieces": pieces}
+        ).run_main()
+    # The readers saw two chunks; a retry would have repeated them.
+    assert pieces == STORY[:2]
+    assert calls["stream"] == 1
+
+
+def test_raw_text_includes_commentary_before_a_tool_and_the_value_is_the_answer() -> None:
+    async def stream(messages: list[ModelMessage], info: AgentInfo):
+        from pydantic_ai.models.function import DeltaToolCall
+
+        if not _tool_returned(messages):
+            yield "Reading the parser. "
+            yield {0: DeltaToolCall(name="inspect", json_args='{"path": "parser.py"}')}
+        else:
+            yield "It drops comments."
+
+    def respond(messages: list[ModelMessage], _info: AgentInfo) -> ModelResponse:
+        raise AssertionError("a Stream[str] call streams its requests")
+
+    pieces: list[str] = []
+    result = compile_program(
+        parse_program(
+            PRELUDE + "[answer: Stream[str]] << Inspect the parser.\n"
+            "> loop [piece]: `answer`:\n    `pieces.append(piece)`\n= <answer>\n"
+        ),
+        adapter=PydanticAdapter(FunctionModel(respond, stream_function=stream)),
+        runtime_globals={"pieces": pieces},
+    ).run_main()
+    assert pieces == ["Reading the parser. ", "It drops comments."]
+    assert result == "It drops comments."
+
+
+def test_raw_text_sink_ignores_runs_the_call_does_not_own() -> None:
+    from kedi.streams import TextDeltaSink
+
+    buffer = StreamBuffer()
+    sink = TextDeltaSink(buffer, {"own"})
+    sink.publish("child", "not mine")
+    sink.publish("own", "")
+    assert not sink.started
+    sink.publish("own", "mine")
+    buffer.end()
+    assert list(buffer.read()) == ["mine"]
+
+
+def test_an_adapter_without_raw_text_is_refused_before_any_request() -> None:
+    adapter = MockAdapter(default_model="mock")
+    with pytest.raises(KediExecutionError, match="does not stream raw text"):
+        _run("[answer: Stream[str]] << Go.\n= <answer>\n", adapter)
+
+
+def test_editor_reports_an_adapter_without_raw_text(monkeypatch: pytest.MonkeyPatch) -> None:
+    capabilities = capability_state.adapter_capabilities("pydantic")
+    monkeypatch.setattr(
+        capability_state,
+        "adapter_capabilities",
+        lambda _shortname: replace(capabilities, supports_text_deltas=False),
+    )
+    diagnostics = lsp_diagnostics.compute_diagnostics(
+        "> adapter: pydantic\n[a: Stream[str]] << Go.\n= <a>\n", "stream.kedi"
+    )
+    assert [(d.code, "streamed raw text" in d.message) for d in diagnostics] == [
+        ("K-ADAPTER-CAPABILITY", True)
+    ]
+
+
+def test_python_reads_raw_text_chunks_as_str() -> None:
+    source = "[a: Stream[str]] << Go.\n> loop [piece]: `a`:\n  `print(piece.upper())`\n= <a>\n"
+    document = compute_python_virtual_document(source, "stream.kedi")
+    text = document["text"] if isinstance(document, dict) else document.text
+    assert "a: str = cast(str, _kedi_placeholder())" in text
+    assert "cast(Iterable[str], (" in text

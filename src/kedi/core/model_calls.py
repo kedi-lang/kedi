@@ -212,15 +212,17 @@ def _invoke_text_parts(
     from kedi.streams import (
         KediStream,
         StreamBuffer,
-        commentary_stream,
-        publish_commentary,
-        require_stream_events,
+        capture_stream_kind,
+        publish_stream,
+        require_stream_capability,
     )
 
-    # ``[x: Stream[Commentary]] <<`` is a text call whose commentary streams before its value.
-    stream = StreamBuffer() if commentary_stream(output_type) else None
-    if stream is not None:
-        require_stream_events(adapter)
+    # ``[x: Stream[Commentary]] <<`` and ``[x: Stream[str]] <<`` are text calls whose commentary,
+    # or raw text, streams before their value.
+    stream_kind = capture_stream_kind(output_type)
+    stream = StreamBuffer() if stream_kind is not None else None
+    if stream_kind is not None:
+        require_stream_capability(adapter, stream_kind)
         output_type = None
     from kedi.agent_adapter.request.media import (
         NamedAudio,
@@ -302,8 +304,12 @@ def _invoke_text_parts(
                 )
             elif _may_name_media((output_type,), attachments, captured_tool_specs, profile):
                 instruction_parts = (*instruction_parts, _media_output_instruction())
-            commentary = nullcontext() if stream is None else publish_commentary(stream)
-            with override_ctx, commentary:
+            streaming = (
+                nullcontext()
+                if stream is None or stream_kind is None
+                else publish_stream(stream, stream_kind)
+            )
+            with override_ctx, streaming:
                 return self._run_conversation_call(
                     adapter,
                     RawPromptBuilder(content=prompt).build().with_media(attachments),

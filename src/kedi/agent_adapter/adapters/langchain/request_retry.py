@@ -13,6 +13,7 @@ from kedi.agent_adapter.adapters.langchain.fallback import (
     retain_fallback_continuation_reset,
 )
 from kedi.agent_adapter.request_retry import wait_for_request_retry
+from kedi.streams import text_stream_started
 
 
 @dataclass
@@ -35,6 +36,21 @@ def retain_retry_continuation_reset(reset: bool) -> bool:
     return state.reset_continuation
 
 
+class LangChainTextStreamMiddleware(AgentMiddleware):
+    """Stream the model requests of a run a ``Stream[str]`` call owns, and only those."""
+
+    async def awrap_model_call(self, request: Any, handler: Any) -> Any:
+        from kedi.agent_adapter.events import current_agent_run_identity
+        from kedi.streams import text_delta_sink
+
+        identity = current_agent_run_identity()
+        if text_delta_sink(None if identity is None else identity.run_id) is None:
+            return await handler(request)
+        return await handler(
+            request.override(model_settings={**request.model_settings, "stream": True})
+        )
+
+
 class RequestRetryMiddleware(AgentMiddleware):
     def __init__(self, retries: int) -> None:
         self.retries = retries
@@ -47,7 +63,7 @@ class RequestRetryMiddleware(AgentMiddleware):
                 try:
                     return await handler(request)
                 except Exception as error:
-                    if response_started():
+                    if response_started() or text_stream_started():
                         raise
                     if not await wait_for_request_retry(
                         error, attempt=attempt, retries=self.retries

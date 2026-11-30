@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 from typing import (
+    TYPE_CHECKING,
     Any,
     Mapping,
     NoReturn,
@@ -13,6 +14,9 @@ from kedi.agent_adapter.invocation import InvocationUsage
 from kedi.agent_adapter.prefix_cache import langchain_provider_cache_policy
 from kedi.decisions import capture_decision_evidence
 from kedi.effort import pydantic_effort_value
+
+if TYPE_CHECKING:
+    from kedi.streams import TextDeltaSink
 
 
 def _langchain_uses_explicit_cache_blocks(model: Any | None) -> bool:
@@ -116,6 +120,22 @@ def _langchain_event_handler(resolver: AgentMessageResolver) -> Any:
             resolver.mark_tool_boundary()
 
     return KediAgentEventHandler()
+
+
+def _langchain_text_delta_handler(resolver: AgentMessageResolver, sink: TextDeltaSink) -> Any:
+    """Publish a ``Stream[str]`` run's raw visible text as the chat model streams it."""
+    from langchain_core.callbacks import AsyncCallbackHandler
+
+    class KediTextDeltaHandler(AsyncCallbackHandler):
+        async def on_llm_new_token(self, token: Any, *, chunk: Any = None, **_kwargs: Any) -> None:
+            # Content blocks carry text, thinking and tool-call parts; only text is visible.
+            message = getattr(chunk, "message", None)
+            content = getattr(message, "content", token) if message is not None else token
+            text = _langchain_content_text(content)
+            if text:
+                sink.publish(resolver.run_id, text)
+
+    return KediTextDeltaHandler()
 
 
 def _langchain_completed_message_text(message: Any) -> str:

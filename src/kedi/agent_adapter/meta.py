@@ -69,6 +69,7 @@ AdapterCapability = Literal[
     "history_processing",
     "native_compaction",
     "stream_events",
+    "text_deltas",
     "request_budget",
     "tool_attempt_budget",
     "token_usage",
@@ -178,6 +179,7 @@ class AdapterCapabilities:
     supports_history_processing: bool | None = None
     supports_native_compaction: bool | None = None
     supports_stream_events: bool | None = None
+    supports_text_deltas: bool | None = None
     supports_request_budget: bool | None = None
     supports_tool_attempt_budget: bool | None = None
     supports_token_usage: bool | None = None
@@ -231,6 +233,7 @@ class AdapterCapabilities:
             "history_processing": self.supports_history_processing,
             "native_compaction": self.supports_native_compaction,
             "stream_events": self.supports_stream_events,
+            "text_deltas": self.supports_text_deltas,
             "request_budget": self.supports_request_budget,
             "tool_attempt_budget": self.supports_tool_attempt_budget,
             "token_usage": self.supports_token_usage,

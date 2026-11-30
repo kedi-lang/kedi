@@ -13,10 +13,14 @@ import typing
 from collections.abc import Generator, Iterator
 from concurrent.futures import Future
 from contextlib import contextmanager
+from contextvars import ContextVar
 from dataclasses import dataclass
 from typing import Any, Generic, TypeVar
 
 from .promise import KediPromise
+
+if typing.TYPE_CHECKING:
+    from .agent_adapter.meta import AdapterCapability
 
 __all__ = [
     "Commentary",
@@ -24,13 +28,15 @@ __all__ = [
     "Stream",
     "StreamBuffer",
     "StreamInterrupted",
-    "commentary_stream",
+    "TextDeltaSink",
+    "capture_stream_kind",
     "named_stream",
-    "publish_commentary",
-    "require_stream_events",
+    "publish_stream",
+    "require_stream_capability",
     "is_stream_type",
     "shown_stream",
     "stream_chunk_type",
+    "text_delta_sink",
 ]
 
 T = TypeVar("T")
@@ -39,8 +45,8 @@ T = TypeVar("T")
 class Stream(Generic[T]):
     """``Stream[T]`` as a capture type: the call publishes chunks of ``T`` before its value.
 
-    ``Stream[Commentary]`` streams what an agent says while it works; its value is the final
-    answer, a ``str``.
+    ``Stream[Commentary]`` streams what an agent says while it works; ``Stream[str]`` streams the
+    raw visible text the provider sends. Either way the value is the final answer, a ``str``.
     """
 
 
@@ -66,32 +72,47 @@ def is_stream_type(output_type: Any) -> bool:
     return output_type is Stream or stream_chunk_type(output_type) is not None
 
 
-def commentary_stream(output_type: Any) -> bool:
-    """Whether a capture type asks for ``Stream[Commentary]``; other streams come later."""
+StreamKind = typing.Literal["commentary", "text"]
+
+# Each stream kind, the adapter capability it needs and what that capability publishes.
+_STREAM_CAPABILITIES: dict[str, tuple[AdapterCapability, str]] = {
+    "commentary": ("stream_events", "its commentary"),
+    "text": ("text_deltas", "raw text"),
+}
+
+
+def capture_stream_kind(output_type: Any) -> StreamKind | None:
+    """What a capture type streams: ``Stream[Commentary]`` or ``Stream[str]``; ``None`` for a
+    type that is not a stream. Structured streams come later."""
 
     if not is_stream_type(output_type):
-        return False
+        return None
     chunk = stream_chunk_type(output_type)
-    if chunk is not Commentary:
-        raise TypeError(
-            f"Stream[{getattr(chunk, '__name__', chunk or '...')}] is not available yet: "
-            "Stream[Commentary] streams what an agent says while it works"
-        )
-    return True
+    if chunk is Commentary:
+        return "commentary"
+    if chunk is str:
+        return "text"
+    raise TypeError(
+        f"Stream[{getattr(chunk, '__name__', chunk or '...')}] is not available yet: "
+        "Stream[Commentary] streams what an agent says while it works, and Stream[str] the "
+        "raw text it sends"
+    )
 
 
-def require_stream_events(adapter: Any) -> None:
-    """Refuse, before any model request, an adapter that does not publish its commentary."""
+def require_stream_capability(adapter: Any, kind: StreamKind) -> None:
+    """Refuse, before any model request, an adapter that cannot publish this kind of stream."""
 
     from .agent_adapter.meta import AdapterCapabilities
 
+    capability, published = _STREAM_CAPABILITIES[kind]
     capabilities = getattr(adapter, "capabilities", None)
-    if isinstance(capabilities, AdapterCapabilities) and capabilities.supports("stream_events"):
+    if isinstance(capabilities, AdapterCapabilities) and capabilities.supports(capability):
         return
     shortname = getattr(adapter, "shortname", type(adapter).__name__)
+    chunk = "Commentary" if kind == "commentary" else "str"
     raise ValueError(
-        f"Adapter {shortname!r} does not stream its commentary, so it cannot run a "
-        "Stream[Commentary] capture"
+        f"Adapter {shortname!r} does not stream {published}, so it cannot run a "
+        f"Stream[{chunk}] capture"
     )
 
 
@@ -100,10 +121,56 @@ class StreamInterrupted(RuntimeError):
     does not restart such a call, since its readers have already seen that chunk."""
 
 
+class TextDeltaSink:
+    """Where an adapter publishes the raw visible text of a ``Stream[str]`` call's own runs."""
+
+    def __init__(self, buffer: StreamBuffer, own: set[str]) -> None:
+        self._buffer = buffer
+        self._own = own
+
+    def owns(self, run_id: str) -> bool:
+        """Whether ``run_id`` is one of the call's own runs, rather than a child's."""
+
+        return run_id in self._own
+
+    def publish(self, run_id: str, text: str) -> None:
+        if text and run_id in self._own:
+            self._buffer.publish(text)
+
+    @property
+    def started(self) -> bool:
+        return self._buffer.started
+
+
+_TEXT_SINK: ContextVar[TextDeltaSink | None] = ContextVar("kedi_text_delta_sink", default=None)
+
+
+def text_stream_started() -> bool:
+    """Whether the ``Stream[str]`` call owning the current run has published a chunk: the model
+    request can no longer be retried, since readers have already seen its text."""
+
+    from .agent_adapter.events import current_agent_run_identity
+
+    identity = current_agent_run_identity()
+    sink = text_delta_sink(None if identity is None else identity.run_id)
+    return sink is not None and sink.started
+
+
+def text_delta_sink(run_id: str | None) -> TextDeltaSink | None:
+    """The sink for ``run_id``'s raw text, when a ``Stream[str]`` call owns that run. An adapter
+    streams its model requests only then; every other call keeps its ordinary requests."""
+
+    sink = _TEXT_SINK.get()
+    if sink is None or run_id is None or not sink.owns(run_id):
+        return None
+    return sink
+
+
 @contextmanager
-def publish_commentary(buffer: StreamBuffer) -> Generator[None, None, None]:
-    """Publish the commentary of the call made in this scope to ``buffer``: its own runs' (a
-    retry starts another), never its children's.
+def publish_stream(buffer: StreamBuffer, kind: StreamKind) -> Generator[None, None, None]:
+    """Publish the stream of the call made in this scope to ``buffer``: its own runs' (a retry
+    starts another), never its children's. ``commentary`` publishes completed messages;
+    ``text`` publishes raw visible text deltas, through :func:`text_delta_sink`.
 
     After the first chunk, a failure Kedi would retry becomes :class:`StreamInterrupted`, which
     it does not; any other failure keeps its own type.
@@ -119,16 +186,20 @@ def publish_commentary(buffer: StreamBuffer) -> Generator[None, None, None]:
             if event.state == "started":
                 parent = event.parent_run_id
                 (children if parent in own or parent in children else own).add(event.run_id)
-        elif event.phase == "commentary" and event.run_id in own:
+        elif kind == "commentary" and event.phase == "commentary" and event.run_id in own:
             buffer.publish(Commentary(event.content))
 
-    with tap_agent_events(take):
-        try:
-            yield
-        except Exception as exc:
-            if not buffer.started or not RetryPolicy().is_retryable(exc):
-                raise
-            raise StreamInterrupted(f"The stream failed after its first chunk: {exc}") from exc
+    token = _TEXT_SINK.set(TextDeltaSink(buffer, own) if kind == "text" else None)
+    try:
+        with tap_agent_events(take):
+            try:
+                yield
+            except Exception as exc:
+                if not buffer.started or not RetryPolicy().is_retryable(exc):
+                    raise
+                raise StreamInterrupted(f"The stream failed after its first chunk: {exc}") from exc
+    finally:
+        _TEXT_SINK.reset(token)
 
 
 def named_stream(rt: Any, code: str, env: dict[str, Any]) -> KediStream | None:

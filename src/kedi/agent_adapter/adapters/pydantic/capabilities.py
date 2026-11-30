@@ -23,7 +23,10 @@ from pydantic_ai.messages import (
     ModelMessage,
     ModelRequest,
     ModelResponse,
+    PartDeltaEvent,
+    PartStartEvent,
     TextPart,
+    TextPartDelta,
     ToolCallPart,
     ToolReturn,
     ToolReturnPart,
@@ -62,6 +65,7 @@ if TYPE_CHECKING:
     from pydantic_ai.agent import AgentRunResult
 
     from kedi.agent_adapter.adapters.pydantic.adapter import PydanticAdapter
+    from kedi.streams import TextDeltaSink
 
 
 class _SubagentOutputValidation(AbstractCapability[Any]):
@@ -277,6 +281,39 @@ class _KediAgentEventCapability(AbstractCapability[Any]):
         if any(isinstance(part, ToolCallPart) for part in response.parts):
             self.resolver.mark_tool_boundary()
         return response
+
+
+class _KediTextDeltaCapability(AbstractCapability[Any]):
+    """Publish a ``Stream[str]`` call's raw visible text as the model streams it.
+
+    Overriding ``on_event`` puts the run in Pydantic AI's streaming mode, so this capability is
+    added only for a run a ``Stream[str]`` call owns. Thinking and tool-argument deltas are not
+    text parts and never reach the stream.
+    """
+
+    def __init__(self, resolver: AgentMessageResolver, sink: TextDeltaSink) -> None:
+        self.resolver = resolver
+        self.sink = sink
+
+    async def on_event(self, ctx: RunContext[Any], *, event: Any) -> None:
+        del ctx
+        if isinstance(event, PartStartEvent) and isinstance(event.part, TextPart):
+            self.sink.publish(self.resolver.run_id, event.part.content)
+        elif isinstance(event, PartDeltaEvent) and isinstance(event.delta, TextPartDelta):
+            self.sink.publish(self.resolver.run_id, event.delta.content_delta)
+
+
+def agent_event_capabilities(resolver: AgentMessageResolver) -> list[AbstractCapability[Any]]:
+    """The capabilities that publish one run's agent events, and its raw text when a
+    ``Stream[str]`` call owns the run."""
+
+    from kedi.streams import text_delta_sink
+
+    capabilities: list[AbstractCapability[Any]] = [_KediAgentEventCapability(resolver)]
+    sink = text_delta_sink(resolver.run_id)
+    if sink is not None:
+        capabilities.append(_KediTextDeltaCapability(resolver, sink))
+    return capabilities
 
 
 class _KediDeferredApprovalCapability(HandleDeferredToolCalls[Any]):

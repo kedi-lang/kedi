@@ -19,6 +19,7 @@ from kedi.agent_adapter.adapters.langchain.messages import (
     _langchain_event_handler,
     _langchain_invocation_usage,
     _langchain_structured_response,
+    _langchain_text_delta_handler,
     _langchain_text_response,
     _langchain_uses_explicit_cache_blocks,
     _langchain_with_cache_control,
@@ -190,6 +191,7 @@ class LangChainAdapter(HookRegistrationMixin):
         supports_history_processing=True,
         supports_native_compaction=True,
         supports_stream_events=True,
+        supports_text_deltas=True,
         supports_request_budget=True,
         supports_tool_attempt_budget=True,
         supports_token_usage=True,
@@ -745,13 +747,19 @@ class LangChainAdapter(HookRegistrationMixin):
             tool_media_scope(),
         ):
             if resolver is not None:
+                from kedi.streams import text_delta_sink
+
                 callbacks = config.get("callbacks")
-                callback = _langchain_event_handler(resolver)
+                added = [_langchain_event_handler(resolver)]
+                sink = text_delta_sink(resolver.run_id)
+                if sink is not None:
+                    added.append(_langchain_text_delta_handler(resolver, sink))
                 if callbacks is None or isinstance(callbacks, list):
-                    config["callbacks"] = [*(callbacks or []), callback]
+                    config["callbacks"] = [*(callbacks or []), *added]
                 else:
                     callbacks = callbacks.copy()
-                    callbacks.add_handler(callback)
+                    for callback in added:
+                        callbacks.add_handler(callback)
                     config["callbacks"] = callbacks
             try:
                 from kedi.agent_adapter.subagents.control import current_live_input
@@ -1140,7 +1148,10 @@ class LangChainAdapter(HookRegistrationMixin):
             LangChainDuplicateOutputMiddleware,
         )
         from kedi.agent_adapter.adapters.langchain.fallback import LangChainModelFallbackMiddleware
-        from kedi.agent_adapter.adapters.langchain.request_retry import RequestRetryMiddleware
+        from kedi.agent_adapter.adapters.langchain.request_retry import (
+            LangChainTextStreamMiddleware,
+            RequestRetryMiddleware,
+        )
         from kedi.agent_adapter.adapters.langchain.runtime import (
             LangChainOutputCorrectionMiddleware,
             LangChainRunMiddleware,
@@ -1187,6 +1198,7 @@ class LangChainAdapter(HookRegistrationMixin):
             RequestRetryMiddleware(
                 request_retry_limit(self.active_profile.settings, self.request_retries)
             ),
+            LangChainTextStreamMiddleware(),
             LangChainRunMiddleware(
                 archive=self._history_archive,
                 history_processor=self._history_processor_runner,
