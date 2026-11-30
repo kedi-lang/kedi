@@ -454,3 +454,29 @@ def test_explicit_adapter_session_rejects_unsupported_models() -> None:
                 pytest.fail("unsupported session entered")
 
     asyncio.run(run())
+
+
+def test_codex_models_leave_retries_to_kedi(monkeypatch: pytest.MonkeyPatch) -> None:
+    # A request budget refuses SDK retries it cannot count; Kedi retries transient failures itself.
+    built: list[SimpleNamespace] = []
+
+    def model_with_clients(*_args: object, **_kwargs: object) -> SimpleNamespace:
+        model = SimpleNamespace(
+            max_retries=None,
+            provider=SimpleNamespace(client=SimpleNamespace(max_retries=2)),
+            root_async_client=SimpleNamespace(max_retries=2),
+            client=SimpleNamespace(),
+        )
+        built.append(model)
+        return model
+
+    _fake_helper(monkeypatch, [])
+    helper = sys.modules["codex_auth_helper"]
+    setattr(helper, "create_codex_responses_model", model_with_clients)
+    setattr(helper, "create_codex_chat_openai", model_with_clients)
+    codex_responses_model("gpt-5.6-luna", "pydantic")
+    codex_responses_model("gpt-5.6-luna", "langchain")
+    for model in built:
+        assert model.max_retries == 0
+        assert model.provider.client.max_retries == 0
+        assert model.root_async_client.max_retries == 0

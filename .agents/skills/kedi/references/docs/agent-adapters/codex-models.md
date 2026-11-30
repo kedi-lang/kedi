@@ -8,7 +8,10 @@ The factory signature is
 `codex_responses_model(model_id, adapter, *, connection="http", fallback="error", transport_observer=None)`.
 `adapter` must be `"pydantic"` or `"langchain"`. The identifier may include the
 `codex/` prefix. `fallback="http"` is valid only with WebSocket.
-`transport_observer` receives content-free transport events. The helper reads
+`transport_observer` receives content-free transport events. The returned
+model's OpenAI clients have SDK retries disabled (`max_retries=0`): Kedi's
+adapters retry transient failures themselves through `request_retries`, and a
+request budget counts every attempt. The helper reads
 existing Codex login credentials; `KEDI_CODEX_AUTH_FILE` selects an explicit
 auth file. Do not include that file in source, logs, or published examples.
 
