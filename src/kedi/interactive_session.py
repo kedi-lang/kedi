@@ -142,6 +142,24 @@ class InteractiveSession:
         finally:
             self._execute_lock.release()
 
+    def value(self, name: str) -> Any:
+        """The value of one top-level binding, as a fragment reads it.
+
+        A capture whose model call is still running is waited for. A missing name raises
+        ``KeyError``.
+        """
+        from .lang.compiler.environment import lookup_value
+
+        with self._lifecycle_lock:
+            if self._closed:
+                raise RuntimeError("InteractiveSession is closed")
+            if not self._execute_lock.acquire(blocking=False):
+                raise RuntimeError("Cannot inspect InteractiveSession while it is executing")
+        try:
+            return lookup_value(self._compiler.rt, name, self._env)
+        finally:
+            self._execute_lock.release()
+
     def decision_info(self, name: str) -> DecisionInfo | None:
         """Inspect decision evidence attached to one top-level binding."""
         from .decisions import decision_info_for_env

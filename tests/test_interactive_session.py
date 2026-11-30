@@ -557,3 +557,32 @@ def test_interactive_session_dump_rejects_execution_and_closed_session(tmp_path:
     session.close()
     with pytest.raises(RuntimeError, match="closed"):
         session.dump(tmp_path / "closed.kedi-state")
+
+
+def test_interactive_session_value_reads_a_top_level_binding() -> None:
+    from pydantic_ai.messages import ModelResponse, ToolCallPart
+    from pydantic_ai.models.function import FunctionModel
+
+    from kedi.agent_adapter.adapters import PydanticAdapter
+
+    def respond(messages, info):
+        return ModelResponse(parts=[ToolCallPart(info.output_tools[0].name, {"total": 80})])
+
+    with kedi.interactive(adapter=PydanticAdapter(FunctionModel(respond))) as session:
+        session.execute(">> The total is [total: int].")
+        session.execute("[double: int] = `total * 2`")
+        # A capture is resolved, not returned as a promise.
+        assert session.value("total") == 80
+        assert type(session.value("total")) is int
+        assert session.value("double") == 160
+        with pytest.raises(KeyError):
+            session.value("missing")
+        # A fragment still executing on another thread holds the session.
+        session._execute_lock.acquire()
+        try:
+            with pytest.raises(RuntimeError, match="while it is executing"):
+                session.value("total")
+        finally:
+            session._execute_lock.release()
+    with pytest.raises(RuntimeError, match="closed"):
+        session.value("total")
