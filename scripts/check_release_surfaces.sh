@@ -21,10 +21,24 @@ if git submodule status --recursive | grep -E '^[-+]'; then
   exit 1
 fi
 
+# tree-sitter-cli's install script downloads the tree-sitter binary from a GitHub release,
+# which sometimes fails transiently (seen twice on 2026-11-30). Retry that install only.
+retry() {
+  local attempt
+  for attempt in 1 2 3; do
+    "$@" && return 0
+    if [[ "$attempt" -lt 3 ]]; then
+      echo "Attempt $attempt of '$*' failed; retrying in $((attempt * 15)) s..."
+      sleep $((attempt * 15))
+    fi
+  done
+  return 1
+}
+
 echo "==> Building tree-sitter-kedi parser package..."
 (
   cd tree-sitter-kedi
-  npm ci
+  retry npm ci
   npm run generate
 )
 
