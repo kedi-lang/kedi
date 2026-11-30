@@ -121,6 +121,7 @@ class CodexAdapter(HookRegistrationMixin):
         supports_history_replay=False,
         supports_native_compaction=True,
         supports_stream_events=True,
+        supports_text_deltas=True,
         supports_media_input=True,
         supports_image_output=False,
         supports_audio_output=False,

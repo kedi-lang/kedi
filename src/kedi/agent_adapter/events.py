@@ -8,8 +8,11 @@ from contextlib import contextmanager
 from contextvars import ContextVar, Token
 from dataclasses import dataclass, replace
 from threading import Condition, Lock, RLock, Thread
-from typing import Literal, Protocol, TypeAlias, cast
+from typing import TYPE_CHECKING, Literal, Protocol, TypeAlias, cast
 from uuid import uuid4
+
+if TYPE_CHECKING:
+    from kedi.streams import TextDeltaSink
 
 AgentMessagePhase: TypeAlias = Literal["commentary", "final"]
 AgentRunState: TypeAlias = Literal["started", "completed", "failed", "cancelled"]
@@ -290,6 +293,7 @@ class AgentMessageResolver:
         self._terminal = False
         self._active_token: Token[AgentRunIdentity | None] | None = None
         self._lock = RLock()
+        self._text_sink: TextDeltaSink | None = None
 
     @property
     def run_id(self) -> str:
@@ -300,8 +304,24 @@ class AgentMessageResolver:
         return self.identity.parent_run_id
 
     def activate(self) -> None:
+        from kedi.streams import text_delta_sink
+
         self._active_token = _ACTIVE_RUN_IDENTITY.set(self.identity)
         self._publish_state("started")
+        # Taken now, in the call's context: a provider may deliver deltas on another thread.
+        self._text_sink = text_delta_sink(self.run_id)
+
+    @property
+    def streams_text(self) -> bool:
+        """Whether a ``Stream[str]`` call owns this run, so its visible text deltas publish."""
+
+        return self._text_sink is not None
+
+    def stream_text(self, text: str) -> None:
+        """Publish a delta of the run's visible text to its ``Stream[str]`` call, if any."""
+
+        if self._text_sink is not None and not self._terminal:
+            self._text_sink.publish(self.run_id, text)
 
     def deactivate(self) -> None:
         if self._active_token is not None:
@@ -322,6 +342,7 @@ class AgentMessageResolver:
             state.chunks.append(text)
             if explicit_phase is not None:
                 state.explicit_phase = explicit_phase
+            self.stream_text(text)
 
     def complete_message(
         self,

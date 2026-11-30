@@ -551,3 +551,69 @@ def test_python_reads_raw_text_chunks_as_str() -> None:
     text = document["text"] if isinstance(document, dict) else document.text
     assert "a: str = cast(str, _kedi_placeholder())" in text
     assert "cast(Iterable[str], (" in text
+
+
+def test_a_runs_message_deltas_reach_its_raw_text_stream_from_any_thread() -> None:
+    # Codex and ACP report visible text through append_delta, Codex on its reader thread.
+    import threading
+
+    from kedi.agent_adapter.events import agent_event_run
+
+    buffer = StreamBuffer()
+    with publish_stream(buffer, "text"), agent_event_run("test") as resolver:
+        assert resolver is not None and resolver.streams_text
+        resolver.append_delta("m1", "Once ")
+        worker = threading.Thread(target=resolver.append_delta, args=("m1", "upon "))
+        worker.start()
+        worker.join()
+        resolver.stream_text("a time.")
+    buffer.end()
+    assert list(buffer.read()) == ["Once ", "upon ", "a time."]
+
+    with agent_event_run("test") as resolver:
+        # Outside a Stream[str] call nothing is published.
+        assert resolver is None or not resolver.streams_text
+
+
+def test_claude_streams_only_its_own_visible_text_and_only_for_raw_text_calls(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    from types import SimpleNamespace
+
+    import claude_agent_sdk
+
+    from kedi.agent_adapter.adapters.claude.adapter import ClaudeAdapter
+
+    partial: list[bool] = []
+
+    def event(delta: dict[str, Any], parent: str | None = None) -> Any:
+        return claude_agent_sdk.StreamEvent(
+            uuid="u",
+            session_id="s",
+            event={"type": "content_block_delta", "index": 0, "delta": delta},
+            parent_tool_use_id=parent,
+        )
+
+    async def fake_query(*, prompt: str, options: Any) -> Any:
+        partial.append(options.include_partial_messages)
+        if options.include_partial_messages:
+            yield event({"type": "thinking_delta", "thinking": "hidden"})
+            yield event({"type": "input_json_delta", "partial_json": '{"q": 1}'})
+            yield event({"type": "text_delta", "text": "a subagent's"}, parent="toolu_1")
+            for piece in STORY:
+                yield event({"type": "text_delta", "text": piece})
+        text = "".join(STORY) if options.include_partial_messages else "Hello."
+        yield SimpleNamespace(is_error=False, result=text, session_id="s", structured_output=None)
+
+    monkeypatch.setattr(claude_agent_sdk, "query", fake_query)
+    pieces: list[str] = []
+    runtime = compile_program(
+        parse_program(STORY_SOURCE),
+        adapter=ClaudeAdapter(),
+        runtime_globals={"pieces": pieces},
+    )
+    result = runtime.run_main()
+    assert pieces == STORY
+    assert result == {"story": "Once upon a time.", "greeting": "Hello."}
+    # Only the Stream[str] call asks the SDK for partial messages.
+    assert sorted(partial) == [False, True]
