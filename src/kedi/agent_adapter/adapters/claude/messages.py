@@ -150,6 +150,22 @@ def _observe_claude_message(
     resolver: AgentMessageResolver,
     message_index: int,
 ) -> int:
+    stream_cls = getattr(sdk, "StreamEvent", None)
+    if stream_cls is not None and isinstance(message, stream_cls):
+        # Only the run's own visible text: a subagent's deltas carry its parent tool use, and
+        # thinking and tool-input deltas are not text deltas.
+        event = message.event
+        if message.parent_tool_use_id is None and isinstance(event, Mapping):
+            delta = event.get("delta")
+            if (
+                event.get("type") == "content_block_delta"
+                and isinstance(delta, Mapping)
+                and delta.get("type") == "text_delta"
+                and isinstance(delta.get("text"), str)
+            ):
+                resolver.stream_text(delta["text"])
+        return message_index
+
     assistant_cls = getattr(sdk, "AssistantMessage", None)
     if assistant_cls is not None and isinstance(message, assistant_cls):
         text = _claude_assistant_text(sdk, message)

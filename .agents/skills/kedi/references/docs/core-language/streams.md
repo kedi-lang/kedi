@@ -103,8 +103,10 @@ capability:
 
 Any other adapter fails before the call, and the editor reports it.
 
-A `Stream[str]` capture needs the `text_deltas` capability instead: Pydantic AI
-and LangChain. Other adapters fail before the call, and the editor reports them.
+A `Stream[str]` capture needs the `text_deltas` capability instead: Pydantic AI,
+LangChain, Claude Agent SDK and Codex. Claude Agent SDK asks for partial messages
+only for such a call. Other adapters fail before the call, and the editor reports
+them.
 
 Kedi runs independent calls concurrently, so `> show:` prints the chunks while
 the call runs. With `KEDI_PARALLEL=0`, calls run one at a time, and a stream's

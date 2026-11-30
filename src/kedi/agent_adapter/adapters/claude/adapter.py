@@ -2,6 +2,7 @@ from __future__ import annotations
 
 from contextlib import AbstractContextManager, AsyncExitStack, contextmanager
 from contextvars import ContextVar
+from dataclasses import replace
 from typing import TYPE_CHECKING, Any, Generator, Mapping, Sequence, cast
 
 from kedi.agent_adapter.adapters.claude.hooks import _with_kedi_approval_hook, fatal_hook_errors
@@ -100,6 +101,7 @@ class ClaudeAdapter(HookRegistrationMixin):
         supports_history_replay=False,
         supports_native_compaction=True,
         supports_stream_events=True,
+        supports_text_deltas=True,
         supports_media_input=True,
         supports_image_output=False,
         supports_audio_output=False,
@@ -262,6 +264,9 @@ class ClaudeAdapter(HookRegistrationMixin):
                 agent_event_run(self.shortname) as resolver,
                 fatal_hook_errors() as check_hooks,
             ):
+                if resolver is not None and resolver.streams_text:
+                    # A Stream[str] call reads the raw text deltas; other calls keep whole messages.
+                    options = replace(options, include_partial_messages=True)
 
                 def observe_message(message: Message) -> None:
                     nonlocal result, message_index
