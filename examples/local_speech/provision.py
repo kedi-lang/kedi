@@ -13,6 +13,7 @@ from speech_models import load  # noqa: E402
 
 MODELS = (
     ("tr", "EMA Lightning"),
+    ("antalia", "Antalia-2 Mini"),
     ("en", "Phonon 31m"),
     ("whistle", "Cactus Whistle"),
     ("whisper", "Whisper small"),

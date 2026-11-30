@@ -2,6 +2,7 @@
 
     python examples/local_speech/roundtrip.py              # English: Phonon 31m, Cactus Whistle
     python examples/local_speech/roundtrip.py --lang tr    # Turkish: EMA Lightning, Whisper small
+    python examples/local_speech/roundtrip.py --lang tr --speaker antalia   # Antalia-2 Mini
 
 The speech model speaks through ``[speech: Audio] <<`` (speak.kedi); the transcriber listens
 through an audio prompt, ``<<clip>>`` (transcribe.kedi). The word error rate against the
@@ -22,14 +23,18 @@ from kedi.agent_adapter import LangChainAdapter
 from kedi.media import Audio
 
 sys.path.insert(0, str(Path(__file__).parent))
-from speech_models import EmaLightning, Phonon, Whisper, Whistle, load  # noqa: E402
+from speech_models import Antalia, EmaLightning, Phonon, Whisper, Whistle, load  # noqa: E402
 
 HERE = Path(__file__).parent
 
 PAIRS = {
-    "en": (Phonon, "en", Whistle, "whistle"),
-    "tr": (EmaLightning, "tr", Whisper, "whisper"),
+    "en": {"phonon": (Phonon, "en", Whistle, "whistle")},
+    "tr": {
+        "ema": (EmaLightning, "tr", Whisper, "whisper"),
+        "antalia": (Antalia, "antalia", Whisper, "whisper"),
+    },
 }
+"""Per language and speaker: the speech model, its load key, the transcriber and its key."""
 
 
 @kedi.bind(file=HERE / "speak.kedi")
@@ -71,8 +76,14 @@ def word_error_rate(reference: list[str], hypothesis: list[str]) -> float:
 def main() -> None:
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--lang", choices=sorted(PAIRS), default="en")
-    lang = parser.parse_args().lang
-    speaker, speaker_key, listener, listener_key = PAIRS[lang]
+    parser.add_argument("--speaker", help="tr: ema (default) or antalia; en: phonon")
+    args = parser.parse_args()
+    lang = args.lang
+    pairs = PAIRS[lang]
+    choice = args.speaker or next(iter(pairs))
+    if choice not in pairs:
+        parser.error(f"--speaker for {lang} is one of: {', '.join(pairs)}")
+    speaker, speaker_key, listener, listener_key = pairs[choice]
     sentences = (HERE / f"sentences_{lang}.txt").read_text(encoding="utf-8").splitlines()
     cold = {speaker_key: load(speaker_key), listener_key: load(listener_key)}
     rows = []
@@ -98,7 +109,7 @@ def main() -> None:
         "mean_wer": round(mean, 3),
         "rows": rows,
     }
-    out = HERE / "out" / f"roundtrip_{lang}.json"
+    out = HERE / "out" / f"roundtrip_{speaker_key}.json"
     out.parent.mkdir(parents=True, exist_ok=True)
     out.write_text(json.dumps(report, indent=2, ensure_ascii=False))
     for row in rows:
