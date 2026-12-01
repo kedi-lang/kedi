@@ -98,6 +98,9 @@ Higher-cost validation:
 
 - `make check-matrix`: run lint and type checks across the configured Python matrix
 - `make prod`: run `make check` and `make check-coverage`
+- `scripts/media_smoke.py`: run one small media program (`<<x>>`) per model and media kind
+  against real providers. It costs a few cents and reads provider keys from the environment
+  or `.env`; its docstring shows how to pass `--model adapter=provider:model`.
 
 ## Dependency Policy
 
