@@ -71,8 +71,9 @@ Return only the value needed by the agent.
 Treat `execute_code` calls as persistent notebook cells: assign reusable outputs to variables and
 continue from those variables in later calls. Never repeat a successful application tool call merely
 to inspect, reformat, or recompute its result; printing or returning a variable does not consume it.
-On failure, `execute_code` returns separate `output` and `error` fields. Use the captured output to
-locate progress, correct the error, and continue from variables that were already assigned.
+On failure, `execute_code` returns separate `output` and `error` fields. Variables assigned before
+the error are kept: use the captured output to locate progress, correct the error, and continue from
+them. The sandbox lasts for this run only; a later run starts with an empty sandbox.
 """
 
 ToolInvoker = Callable[[str, dict[str, Any]], Awaitable[Any]]

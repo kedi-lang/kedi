@@ -166,8 +166,9 @@ class PydanticCodeModeToolset(WrapperToolset[Any]):
             kind="execute",
             description=(
                 "Execute one bounded Monty-compatible notebook cell using only tools previously "
-                "hydrated with get_tool_schema. Successful variables persist across calls; "
-                "continue from them instead of repeating successful application tool calls. "
+                "hydrated with get_tool_schema. Variables persist across calls in this run, "
+                "including those assigned before an error; continue from them instead of "
+                "repeating successful application tool calls. "
                 "Failures return captured output and the error in separate fields."
             ),
             schema=_EXECUTE_SCHEMA,
