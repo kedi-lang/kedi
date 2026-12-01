@@ -49,7 +49,7 @@ def test_tool_spec_bridge_exposes_only_uniform_controls() -> None:
     controls = {tool.name: tool for tool in bridge.control_tools}
     assert controls.keys() == CONTROL_TOOL_NAMES
     assert "notebook cell" in controls["execute_code"].description
-    assert "variables persist across calls" in controls["execute_code"].description
+    assert "Variables persist across calls in this run" in controls["execute_code"].description
     assert "output and the error in separate fields" in controls["execute_code"].description
     assert bridge.search_tools()["tool_names"] == ["echo"]
     assert bridge.get_tool_schema(tool_names=["echo"])["tools"][0]["name"] == "echo"
@@ -289,6 +289,8 @@ def test_codemode_instruction_and_policy_helpers_are_stable() -> None:
     assert "Never repeat a successful application tool call" in enabled
     assert "printing or returning a variable does not consume it" in enabled
     assert "separate `output` and `error` fields" in enabled
+    assert "Variables assigned before\nthe error are kept" in enabled
+    assert "The sandbox lasts for this run only" in enabled
     ceiling = ApprovalPolicy.deny()
     local = ApprovalPolicy.allow()
     assert approval_policies(local, (ceiling,)) == (ceiling, local)
