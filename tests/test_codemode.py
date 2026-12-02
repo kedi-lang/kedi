@@ -924,6 +924,51 @@ def test_codemode_returns_captured_output_separately_from_sandbox_error() -> Non
     asyncio.run(run())
 
 
+@pytest.mark.parametrize(
+    ("code", "kind"),
+    [("int", "class"), ("{'kinds': [type(1), str]}", "class")],
+)
+def test_codemode_value_without_json_form_is_a_cell_error(code: str, kind: str) -> None:
+    async def run() -> None:
+        session = CodeModeSession()
+
+        async def invoke(_name: str, _arguments: dict[str, Any]) -> Any:
+            raise AssertionError("no host tool should be called")
+
+        result = await session.execute_code(code=f"print('ran')\n{code}", invoke=invoke)
+
+        assert result == {
+            "output": "ran",
+            "error": f"TypeError: the cell's value contains a {kind}, which has no JSON form; "
+            "end the cell with plain data (str, int, float, bool, None, list, dict)",
+        }
+        assert await session.execute_code(code="2 + 3", invoke=invoke) == 5
+        await session.close()
+
+    asyncio.run(run())
+
+
+def test_codemode_value_without_json_form_does_not_end_the_run() -> None:
+    returns: list[str] = []
+
+    def model(messages: list[ModelMessage], info: AgentInfo) -> ModelResponse:
+        for message in messages:
+            for part in getattr(message, "parts", []):
+                if isinstance(part, ToolReturnPart) and part.tool_name == "execute_code":
+                    returns.append(json.dumps(part.content))
+        if not returns:
+            return ModelResponse(parts=[ToolCallPart("execute_code", {"code": "int"})])
+        return ModelResponse(parts=[TextPart("fixed")])
+
+    rt = compile_program(
+        parse_program("> codemode: enabled\n[reply] << Use execute_code.\n= `reply`\n"),
+        adapter=PydanticAdapter(FunctionModel(model)),
+    )
+
+    assert rt.run_main() == "fixed"
+    assert "has no JSON form" in returns[0]
+
+
 def test_codemode_direct_cancellation_cancels_active_host_call() -> None:
     async def run() -> None:
         session = CodeModeSession()

@@ -552,6 +552,11 @@ class CodeModeSession:
             )
 
         output = capture.output.rstrip("\n")
+        if error is None and (unsupported := _value_without_json_form(result)) is not None:
+            error = (
+                f"TypeError: the cell's value contains a {unsupported}, which has no JSON form; "
+                "end the cell with plain data (str, int, float, bool, None, list, dict)"
+            )
         if error is not None:
             if "coroutine" in error:
                 error = f"{error}. {_unawaited_hint(completed)}"
@@ -661,6 +666,25 @@ def codemode_instructions(preloaded_tools: Sequence[Mapping[str, Any]] = ()) -> 
         "using each `callable_name`; do not call `get_tool_schema` for them again. Their exact "
         f"schemas are:\n{payload}\n"
     )
+
+
+def _value_without_json_form(value: Any) -> str | None:
+    """The type name of a part of a cell's value that has no JSON form, or ``None``.
+
+    The cell's value becomes the tool result the model reads; a value the adapter cannot
+    serialize, such as a class like ``int``, would otherwise end the whole run.
+    """
+    found: list[str] = []
+
+    def unsupported(item: Any) -> Any:
+        found.append("class" if isinstance(item, type) else type(item).__name__)
+        raise TypeError(found[-1])
+
+    try:
+        to_jsonable_python(value, fallback=unsupported)
+    except (TypeError, ValueError):
+        return found[0] if found else type(value).__name__
+    return None
 
 
 def _json_boundary_value(value: Any) -> tuple[Any, int]:
