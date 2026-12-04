@@ -14,7 +14,10 @@ from typing import Any
 
 from pydantic_ai.messages import ModelMessage, UserPromptPart
 
-_ELEMENT = re.compile(r'<(context|context_diff) id="([^"]*)">\n(.*?)\n</\1>', re.DOTALL)
+# Pydantic AI 2.78 writes the elements as ``<pyai:context>`` and ``<pyai:context_diff>``.
+_ELEMENT = re.compile(
+    r'<(?:pyai:)?(context|context_diff) id="([^"]*)">\n(.*?)\n</(?:pyai:)?\1>', re.DOTALL
+)
 _HUNK = re.compile(r"^@@ -(\d+)(?:,(\d+))? \+\d+(?:,\d+)? @@")
 _WITHDRAWN = "This context has been withdrawn"
 

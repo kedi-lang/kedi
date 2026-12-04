@@ -60,7 +60,11 @@ class PydanticHistoryProcessingCapability(AbstractCapability[Any]):
             return request_context
 
         settings = dict[str, Any](request_context.model_settings or {})
-        if directive.reset_continuation or settings.get("openai_previous_response_id") != "auto":
+        # With "auto", Pydantic AI continues only from a response whose prior history is
+        # unchanged (its history digest), so a rewrite starts a new chain by itself, and the
+        # first response after it records the digest the next request continues from. A
+        # concrete response id would carry the server's old history past the rewrite.
+        if settings.get("openai_previous_response_id") != "auto":
             settings["openai_previous_response_id"] = None
         # A server-owned conversation cannot forget removed/reordered messages. Keep it
         # disabled for the rest of this run once native history has been rewritten.

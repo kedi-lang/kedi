@@ -7,10 +7,7 @@ from types import FrameType
 from typing import Any, Sequence, cast
 
 from pydantic_ai import Agent
-from pydantic_ai.capabilities._deferred_capability_loader import (
-    DeferredCapabilityLoader,
-    _render_deferred_capability_catalog,
-)
+from pydantic_ai.capabilities._deferred_capability_loader import DeferredCapabilityLoader
 from pydantic_ai.models import Model
 from pydantic_ai.models.wrapper import WrapperModel
 from pydantic_ai.tools import RunContext
@@ -67,11 +64,6 @@ def transport_model_scope(
 
     with agent.override(model=budget_model(prepared)):
         yield
-
-
-async def native_deferred_catalog(ctx: RunContext[Any]) -> str:
-    """Keep native loader wording/identity while Kedi filters reachable entries."""
-    return await _render_deferred_capability_catalog(ctx)
 
 
 class PydanticAICompatibilityError(RuntimeError):

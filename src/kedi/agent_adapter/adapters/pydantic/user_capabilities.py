@@ -14,6 +14,7 @@ from pydantic_ai.capabilities import (
 )
 from pydantic_ai.exceptions import ModelRetry
 from pydantic_ai.messages import ToolCallPart
+from pydantic_ai.models import DeferredCapabilityEntry
 from pydantic_ai.tools import RunContext, ToolDefinition
 from pydantic_ai.toolsets import AbstractToolset, ToolsetTool, WrapperToolset
 
@@ -25,7 +26,7 @@ from kedi.agent_profile.telemetry import capability_attributes
 from kedi.errors import KediExecutionError
 from kedi.telemetry import current_span, span
 
-from .compat import NativeDeferredCapabilityLoader, native_deferred_catalog
+from .compat import NativeDeferredCapabilityLoader
 from .tools import _approval_required_toolset, pydantic_toolset_from_specs
 
 if TYPE_CHECKING:
@@ -257,20 +258,22 @@ class _DeferredCapabilityGraph(AbstractCapability[Any]):
 
 class _NestedCapabilityLoader(NativeDeferredCapabilityLoader):
     def __init__(self, graph: _DeferredCapabilityGraph) -> None:
+        super().__init__()
         self.graph = graph
 
-    def get_instructions(self):
-        async def instructions(ctx: RunContext[Any]) -> str:
-            active = self.graph.active(ctx)
-            visible = {
-                identity: capability
-                for identity, capability in ctx.capabilities.items()
-                if identity not in self.graph.boundaries
-                or self.graph.boundaries[identity].discoverable(active)
-            }
-            return await native_deferred_catalog(replace(ctx, capabilities=visible))
+    async def catalog(self, ctx: RunContext[Any]) -> list[DeferredCapabilityEntry]:
+        """The native catalog, limited to the capabilities reachable from the active ones.
 
-        return instructions
+        Pydantic AI renders the instructions and the request's deferred capabilities from this
+        one list, so both name only what the model can load now.
+        """
+        active = self.graph.active(ctx)
+        return [
+            entry
+            for entry in await super().catalog(ctx)
+            if entry.id not in self.graph.boundaries
+            or self.graph.boundaries[entry.id].discoverable(active)
+        ]
 
 
 class _DeferredCapabilityTools(AbstractCapability[Any]):

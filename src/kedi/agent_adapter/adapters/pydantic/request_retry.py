@@ -161,8 +161,12 @@ class RequestRetryCapability(AbstractCapability[Any]):
             # The SDK carries attempts here even when cancellation or strict
             # admission stops a fallback before it can return a response/group.
             self._account_attempts(ctx, request_context._usage_attempts)
-            if request_context.streaming and request_context._usage_responses:
-                # An interrupted stream carries earlier opening failures too.
+            if request_context.streaming and any(
+                response.failed_attempts for response in request_context._usage_responses
+            ):
+                # An interrupted stream that lists earlier attempts (a fallback chain's)
+                # counts its opening failures there. One that lists none, such as a stream
+                # Kedi retried after a failed opening, leaves them to their direct count.
                 # A failure of this attempt itself still needs its direct count.
                 self._pending_http.difference_update(
                     attempt for attempt in tuple(self._pending_http) if attempt < self._attempt

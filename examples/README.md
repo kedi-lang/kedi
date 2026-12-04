@@ -61,7 +61,7 @@ export KEDI_ADAPTER_MODEL=codex/gpt-6-luna
 ```
 
 The development group already includes the pinned
-`codex-auth-helper[websocket]==1.13.0`, so no extra is needed. Do not combine
+`codex-auth-helper[websocket]==2.14.2`, so no extra is needed. Do not combine
 `--dev` with `--extra codex-model`: the two are declared conflicting in
 `pyproject.toml`, and `uv sync --dev --extra codex-model` fails to resolve.
 For an install without the development tools, use a separate environment with
