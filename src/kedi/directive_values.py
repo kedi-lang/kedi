@@ -186,6 +186,7 @@ FIELD_RULES: dict[str, dict[str, ValueRule]] = {
     },
     "codemode": {
         "enabled": BOOLEAN,
+        "submit_outputs": ACTIVATION,
         **{
             name: POSITIVE_INT
             for name in (

@@ -93,7 +93,12 @@ from kedi.agent_adapter.subagents.limits import SubagentUsageLimits
 from kedi.agent_adapter.telemetry import mcp_initialization_span
 from kedi.agent_adapter.tools.scope import ToolScope, current_artifact_admission
 from kedi.agent_adapter.tools.specs import ToolSpec, tool_approval_policy
-from kedi.agent_profile import AgentProfile, CodeModeSettings, normalize_codemode_settings
+from kedi.agent_profile import (
+    AgentProfile,
+    CodeModeSettings,
+    adapter_codemode_settings,
+    normalize_codemode_settings,
+)
 from kedi.agent_profile.compaction import CompactionSettingsError
 from kedi.agent_profile.settings import (
     KEDI_RUNTIME_SETTING_KEYS,
@@ -314,7 +319,7 @@ class LangChainAdapter(HookRegistrationMixin):
         self._model_settings = dict(model_settings or {})
         self._model_extra_kwargs = dict(kwargs)
         self._subagent_failure_policy: DelegationFailurePolicy = subagent_failure_policy
-        self.codemode = normalize_codemode_settings(codemode)
+        self.codemode = adapter_codemode_settings(codemode)
         self._tool_scope = ToolScope()
         self._tool_spec_scope = ToolScope()
         self._profile_stack_var: ContextVar[tuple[AgentProfile, ...]] = ContextVar(

@@ -24,6 +24,7 @@ CODEMODE_LIMIT_FIELDS: Final[frozenset[str]] = frozenset(
 CODEMODE_SETTING_FIELDS: Final[frozenset[str]] = CODEMODE_LIMIT_FIELDS | {
     "enabled",
     "preload_tools",
+    "submit_outputs",
 }
 
 
@@ -49,6 +50,8 @@ class CodeModeSettings:
 
     enabled: bool = True
     preload_tools: tuple[str, ...] = ()
+    # Typed captures are filled by code with ``submit_output_field`` (#330).
+    submit_outputs: bool = False
     default_search_limit: int = 10
     max_search_limit: int = 50
     max_hydrated_tools: int = 64
@@ -66,6 +69,8 @@ class CodeModeSettings:
     def __post_init__(self) -> None:
         if not isinstance(self.enabled, bool):
             raise TypeError("codemode enabled must be a boolean")
+        if not isinstance(self.submit_outputs, bool):
+            raise TypeError("codemode submit_outputs must be a boolean")
         object.__setattr__(self, "preload_tools", _normalize_preload_tools(self.preload_tools))
         integer_fields = {
             name: getattr(self, name)
@@ -130,6 +135,21 @@ def normalize_codemode_settings(
     return CodeModeSettings(**values)
 
 
+def adapter_codemode_settings(
+    value: CodeModeSettings | Mapping[str, Any] | bool | None,
+) -> CodeModeSettings | None:
+    """An adapter's own ``codemode=`` setting. ``submit_outputs`` changes how Kedi builds a
+    request, so it belongs to the program (``> codemode:``) or an agent profile."""
+
+    settings = normalize_codemode_settings(value)
+    if settings is not None and settings.submit_outputs:
+        raise ValueError(
+            "submit_outputs is set in a program's > codemode: block or an agent profile, "
+            "not on an adapter"
+        )
+    return settings
+
+
 def _normalize_preload_tools(value: str | Sequence[str]) -> tuple[str, ...]:
     values: Sequence[str] = (value,) if isinstance(value, str) else value
     if not isinstance(values, Sequence) or isinstance(values, (bytes, bytearray)):
@@ -152,5 +172,6 @@ __all__ = [
     "CODEMODE_SETTING_FIELDS",
     "CodeModeLimitValues",
     "CodeModeSettings",
+    "adapter_codemode_settings",
     "normalize_codemode_settings",
 ]

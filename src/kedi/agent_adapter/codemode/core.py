@@ -38,6 +38,7 @@ from .errors import (
     CodeModeHydrationError,
     CodeModeResultError,
 )
+from .submissions import SUBMIT_FUNCTION_NAMES, SUBMIT_INSTRUCTIONS, SubmittedFields
 from .telemetry import codemode_span
 
 CONTROL_TOOL_NAMES = frozenset({"search_tools", "get_tool_schema", "execute_code"})
@@ -298,8 +299,15 @@ class CodeModeCatalog:
 class CodeModeSession:
     """Per-agent-run catalog, hydration, and stateful Monty execution state."""
 
-    def __init__(self, limits: CodeModeLimits | None = None) -> None:
+    def __init__(
+        self,
+        limits: CodeModeLimits | None = None,
+        *,
+        submissions: SubmittedFields | None = None,
+    ) -> None:
         self.limits = limits or CodeModeLimits()
+        # The request's output fields, when code submits them (``submit_outputs``).
+        self.submissions = submissions
         self._secret = secrets.token_bytes(32)
         self._catalog = CodeModeCatalog((), secret=self._secret)
         self._hydrated: set[str] = set()
@@ -322,6 +330,15 @@ class CodeModeSession:
         catalog = CodeModeCatalog(tools, secret=self._secret)
         if catalog.version == self._catalog.version:
             return
+        if self.submissions is not None:
+            taken = sorted(
+                tool.name for tool in tools if tool.callable_name in SUBMIT_FUNCTION_NAMES
+            )
+            if taken:
+                raise CodeModeCatalogError(
+                    "submit_outputs reserves the sandbox functions submit_output_field and "
+                    f"finalize; rename these tools: {', '.join(repr(name) for name in taken)}"
+                )
         self._catalog = catalog
         self._hydrated.intersection_update(catalog.tools)
 
@@ -498,6 +515,32 @@ class CodeModeSession:
         external_lookup: dict[str, Any] = {}
         for tool in hydrated_tools:
             external_lookup[tool.callable_name] = _external_tool(tool, call)
+        submissions = self.submissions
+        if submissions is not None:
+
+            def count_submission() -> None:
+                nonlocal call_count, host_error
+                call_count += 1
+                if call_count > self.limits.max_nested_calls:
+                    error = CodeModeBoundaryError(
+                        f"CodeMode allows at most {self.limits.max_nested_calls} nested calls per execution"
+                    )
+                    host_error = host_error or error
+                    raise error
+
+            # Not tools: a rejected value or a missing field raises inside the script, as a
+            # Python error the model reads in the cell's result.
+            async def submit_output_field(name: str, value: Any) -> str:
+                count_submission()
+                # Accepting a field resolves its promise; dependents run off the loop.
+                return await asyncio.to_thread(submissions.submit, name, value)
+
+            async def finalize() -> bool:
+                count_submission()
+                return submissions.finalize()
+
+            external_lookup["submit_output_field"] = submit_output_field
+            external_lookup["finalize"] = finalize
 
         with codemode_span(
             "execute code",
@@ -622,6 +665,12 @@ class CodeModeSession:
                     tools[tool.name] = tool
                     if _used_without_await(node, parents):
                         unawaited.append((tool.callable_name, node.lineno))
+                elif (
+                    self.submissions is not None
+                    and node.func.id in SUBMIT_FUNCTION_NAMES
+                    and _used_without_await(node, parents)
+                ):
+                    unawaited.append((node.func.id, node.lineno))
         return list(tools.values()), sorted(unawaited, key=lambda item: item[1])
 
     def _bounded_discovery_result(
@@ -651,9 +700,16 @@ def _external_tool(
     return invoke
 
 
-def codemode_instructions(preloaded_tools: Sequence[Mapping[str, Any]] = ()) -> str:
+def codemode_instructions(
+    preloaded_tools: Sequence[Mapping[str, Any]] = (),
+    *,
+    submit_outputs: bool = False,
+) -> str:
+    instructions = CODEMODE_INSTRUCTIONS
+    if submit_outputs:
+        instructions = f"{instructions.rstrip()}\n\n{SUBMIT_INSTRUCTIONS}"
     if not preloaded_tools:
-        return CODEMODE_INSTRUCTIONS
+        return instructions
     payload = json.dumps(
         {"tools": list(preloaded_tools)},
         ensure_ascii=False,
@@ -661,7 +717,7 @@ def codemode_instructions(preloaded_tools: Sequence[Mapping[str, Any]] = ()) -> 
         sort_keys=True,
     )
     return (
-        f"{CODEMODE_INSTRUCTIONS.rstrip()}\n\n"
+        f"{instructions.rstrip()}\n\n"
         "Preloaded application tools are already hydrated. Call them directly from `execute_code` "
         "using each `callable_name`; do not call `get_tool_schema` for them again. Their exact "
         f"schemas are:\n{payload}\n"

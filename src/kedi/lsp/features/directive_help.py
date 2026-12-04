@@ -336,6 +336,13 @@ def _settings_field_markdown(field: SettingsField) -> str:
             "Exact exposed tool names whose schemas and sandbox callable names are included "
             "in the first CodeMode request. Preloading hydrates tools but does not call them."
         ),
+        "submit_outputs": (
+            "Code fills typed captures: templates and typed raw invokes in this scope run as "
+            "CodeMode text turns, and each field is set with "
+            "`await submit_output_field(name, value)`, then `await finalize()`. A field's "
+            "promise resolves when it is accepted. Plain text calls are unchanged; `Stream` "
+            "captures are refused."
+        ),
     }
     if field.name in codemode_descriptions:
         return f"`{field.name}` = {value}\n\n{codemode_descriptions[field.name]}"

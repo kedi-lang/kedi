@@ -19,6 +19,7 @@ from ..tools.scope import defer_artifact_admission
 from ..tools.specs import ToolResultAdmitter, ToolSpec
 from .core import CodeModeLimits, CodeModeSession, CodeModeTool, codemode_instructions
 from .errors import CodeModeError, CodeModeResultError
+from .submissions import SubmittedFields
 
 
 class _SearchToolsArguments(TypedDict):
@@ -87,10 +88,11 @@ class PydanticCodeModeToolset(WrapperToolset[Any]):
 
     limits: CodeModeLimits = field(default_factory=CodeModeLimits)
     preload_tools: tuple[str, ...] = ()
+    submissions: SubmittedFields | None = None
     _session: CodeModeSession = field(default_factory=CodeModeSession, init=False, repr=False)
 
     def __post_init__(self) -> None:
-        self._session = CodeModeSession(self.limits)
+        self._session = CodeModeSession(self.limits, submissions=self.submissions)
 
     async def for_run(self, ctx: RunContext[Any]) -> AbstractToolset[Any]:
         wrapped = await self.wrapped.for_run(ctx)
@@ -98,6 +100,7 @@ class PydanticCodeModeToolset(WrapperToolset[Any]):
             wrapped=wrapped,
             limits=self.limits,
             preload_tools=self.preload_tools,
+            submissions=self.submissions,
         )
 
     async def for_run_step(self, ctx: RunContext[Any]) -> AbstractToolset[Any]:
@@ -123,7 +126,9 @@ class PydanticCodeModeToolset(WrapperToolset[Any]):
         ctx: RunContext[Any],
     ) -> str | InstructionPart | Sequence[str | InstructionPart] | None:
         _, _, preloaded_tools = await self._prepare_catalog(ctx)
-        instructions = codemode_instructions(preloaded_tools)
+        instructions = codemode_instructions(
+            preloaded_tools, submit_outputs=self.submissions is not None
+        )
         upstream = await self.wrapped.get_instructions(ctx)
         if upstream is None:
             return instructions
@@ -353,6 +358,7 @@ class PydanticCodeModeCapability(AbstractCapability[Any]):
 
     limits: CodeModeLimits = field(default_factory=CodeModeLimits)
     preload_tools: tuple[str, ...] = ()
+    submissions: SubmittedFields | None = None
 
     def get_wrapper_toolset(
         self,
@@ -362,6 +368,7 @@ class PydanticCodeModeCapability(AbstractCapability[Any]):
             wrapped=toolset,
             limits=self.limits,
             preload_tools=self.preload_tools,
+            submissions=self.submissions,
         )
 
     async def before_model_request(
@@ -412,10 +419,12 @@ def pydantic_code_mode_capability(
     *,
     limits: CodeModeLimits | None = None,
     preload_tools: Sequence[str] = (),
+    submissions: SubmittedFields | None = None,
 ) -> PydanticCodeModeCapability:
     return PydanticCodeModeCapability(
         limits=limits or CodeModeLimits(),
         preload_tools=tuple(preload_tools),
+        submissions=submissions,
     )
 
 

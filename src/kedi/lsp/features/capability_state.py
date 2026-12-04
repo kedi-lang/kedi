@@ -44,6 +44,7 @@ class _AdapterDiagnosticState:
     history_condition_enabled: bool | None = None
     codemode_loc: Span | None = None
     codemode_enabled: bool | None = None
+    codemode_submit_outputs: bool = False
     fallback_loc: Span | None = None
     fallback_enabled: bool | None = None
     requirements: tuple[tuple[AdapterCapability, Span | None], ...] = ()
@@ -106,6 +107,7 @@ def _profile_adapter_state(profile: ProfileDefStmt) -> _AdapterDiagnosticState:
             state,
             codemode_loc=latest.loc,
             codemode_enabled=_activation_state(latest.enabled, latest.fields),
+            codemode_submit_outputs=_submits_outputs(latest.fields),
         )
     for member in profile.requires_members:
         state = _with_requirements_state(state, member)
@@ -203,6 +205,7 @@ def _merge_adapter_state(
         history_condition_loc=condition_owner.history_condition_loc,
         codemode_loc=codemode_owner.codemode_loc,
         codemode_enabled=codemode_owner.codemode_enabled,
+        codemode_submit_outputs=codemode_owner.codemode_submit_outputs,
         fallback_loc=fallback_owner.fallback_loc,
         fallback_enabled=fallback_owner.fallback_enabled,
         requirements=_merge_requirement_entries(outer.requirements, inner.requirements),
@@ -328,6 +331,14 @@ def _with_hooks_state(
         hooks_enabled=_activation_state(directive.enabled, directive.fields),
         hook_events=(state.hook_events - cleared) | enabled,
         cleared_hook_events=(state.cleared_hook_events | cleared) - enabled,
+    )
+
+
+def _submits_outputs(fields: Sequence[SettingsField]) -> bool:
+    """Whether a ``> codemode:`` block sets ``submit_outputs: enabled``."""
+
+    return any(
+        field.name == "submit_outputs" and field.plain_value == "enabled" for field in fields
     )
 
 

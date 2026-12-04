@@ -56,6 +56,7 @@ AdapterCapability = Literal[
     "effort",
     "settings",
     "codemode",
+    "codemode_submit_outputs",
     "native_approvals",
     "native_approval_handler",
     "subagents",
@@ -166,6 +167,7 @@ class AdapterCapabilities:
     supports_effort: bool | None = None
     supports_settings: bool | None = None
     supports_codemode: bool | None = None
+    supports_codemode_submit_outputs: bool | None = None
     supports_native_approvals: bool | None = None
     supports_native_approval_handler: bool | None = None
     supports_subagents: bool | None = None
@@ -220,6 +222,7 @@ class AdapterCapabilities:
             "effort": self.supports_effort,
             "settings": self.supports_settings,
             "codemode": self.supports_codemode,
+            "codemode_submit_outputs": self.supports_codemode_submit_outputs,
             "native_approvals": self.supports_native_approvals,
             "native_approval_handler": self.supports_native_approval_handler,
             "subagents": self.supports_subagents,

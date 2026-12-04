@@ -5,6 +5,7 @@ from .codemode import (
     CODEMODE_LIMIT_FIELDS,
     CODEMODE_SETTING_FIELDS,
     CodeModeSettings,
+    adapter_codemode_settings,
     normalize_codemode_settings,
 )
 from .compaction import (
@@ -154,6 +155,7 @@ __all__ = [
     "eval_use_profile",
     "is_valid_model_setting_key",
     "normalize_compaction_settings",
+    "adapter_codemode_settings",
     "normalize_codemode_settings",
     "parse_plain_setting_value",
     "pydantic_model_settings",

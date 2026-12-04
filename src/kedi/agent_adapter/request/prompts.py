@@ -6,19 +6,31 @@ from dataclasses import dataclass
 from ..meta import TemplatePromptMode
 from .models import InstructionPart, PromptDraft
 
-_TEMPLATE_FILL_INSTRUCTION = (
-    "Fill each unescaped [name] or [name: type] with its replacement value in the required "
-    "output structure, not the completed template. Interpret each field from its position "
-    "in the sentence and the relevant context, not its name alone. Follow declared types, "
-    "allowed values, constraints, and descriptions, including those on nested fields and "
-    "collection elements. Keep the template's fixed text unchanged; values must fit it "
-    "grammatically and semantically without changing the facts. Return the complete "
-    "requested value, without duplicating surrounding template text or adding commentary. "
-    "For 'The capital is [city].', return city='Paris', not 'The capital is Paris.'. "
-    "Keep punctuation, delimiters, multiword names, and full sentences when they belong to "
-    "that value. Escaped brackets are literal text; brackets inside type declarations are "
-    "not additional fields. Keep related fields consistent."
+
+def _template_fill_instruction(fill: str, give: str) -> str:
+    return (
+        f"Fill each unescaped [name] or [name: type] {fill}, not the completed template. "
+        "Interpret each field from its position "
+        "in the sentence and the relevant context, not its name alone. Follow declared types, "
+        "allowed values, constraints, and descriptions, including those on nested fields and "
+        "collection elements. Keep the template's fixed text unchanged; values must fit it "
+        f"grammatically and semantically without changing the facts. {give.capitalize()} the "
+        "complete requested value, without duplicating surrounding template text or adding "
+        f"commentary. For 'The capital is [city].', {give} city='Paris', not 'The capital is "
+        "Paris.'. Keep punctuation, delimiters, multiword names, and full sentences when they "
+        "belong to that value. Escaped brackets are literal text; brackets inside type "
+        "declarations are not additional fields. Keep related fields consistent."
+    )
+
+
+_TEMPLATE_FILL_INSTRUCTION = _template_fill_instruction(
+    "with its replacement value in the required output structure", "return"
 )
+# With ``submit_outputs``, code submits each field instead of the model's answer holding it.
+_TEMPLATE_SUBMIT_INSTRUCTION = _template_fill_instruction(
+    "by submitting its replacement value from code with submit_output_field", "submit"
+)
+
 _DECISION_INSTRUCTION = (
     "Evaluate each marked decision field using its question, criteria, and the context below."
 )
@@ -122,23 +134,26 @@ class KediTemplatePromptBuilder:
     template: str
     output_fields: tuple[str, ...]
     mode: TemplatePromptMode = "completion"
+    # With ``submit_outputs``: the fields, their types and how to submit them, after the
+    # template, which stays as written.
+    fields_section: str | None = None
 
     def build(self) -> PromptDraft:
         fields = ", ".join(self.output_fields)
         if self.mode == "decision":
-            return PromptDraft(
-                content=(
-                    f"{_DECISION_INSTRUCTION}\n"
-                    f"Decision fields: ({fields}).\n\nContext:\n{self.template}"
-                ),
-                kind="template",
+            content = (
+                f"{_DECISION_INSTRUCTION}\n"
+                f"Decision fields: ({fields}).\n\nContext:\n{self.template}"
             )
-        if self.mode != "completion":
+        elif self.mode == "completion":
+            content = (
+                "Fields to be substituted into the template string for final construction: "
+                f"({fields}).\n\nThe template string:\n{self.template}"
+            )
+        else:
             raise ValueError("Template prompt mode must be 'completion' or 'decision'")
-        content = (
-            "Fields to be substituted into the template string for final construction: "
-            f"({fields}).\n\nThe template string:\n{self.template}"
-        )
+        if self.fields_section is not None:
+            content = f"{content}\n\n{self.fields_section}"
         return PromptDraft(content=content, kind="template")
 
     def instruction_parts(self) -> tuple[InstructionPart, ...]:
@@ -151,7 +166,11 @@ class KediTemplatePromptBuilder:
             InstructionPart(
                 identity="template.instructions",
                 source="runtime",
-                content=f"<TemplateInstructions>\n{_TEMPLATE_FILL_INSTRUCTION}\n</TemplateInstructions>",
+                content=(
+                    "<TemplateInstructions>\n"
+                    f"{_TEMPLATE_FILL_INSTRUCTION if self.fields_section is None else _TEMPLATE_SUBMIT_INSTRUCTION}"
+                    "\n</TemplateInstructions>"
+                ),
             ),
         )
 

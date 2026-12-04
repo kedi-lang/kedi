@@ -55,7 +55,12 @@ from kedi.agent_adapter.tools.execution import (
 )
 from kedi.agent_adapter.tools.scope import ToolScope
 from kedi.agent_adapter.tools.specs import ToolSpec
-from kedi.agent_profile import AgentProfile, CodeModeSettings, normalize_codemode_settings
+from kedi.agent_profile import (
+    AgentProfile,
+    CodeModeSettings,
+    adapter_codemode_settings,
+    normalize_codemode_settings,
+)
 from kedi.agent_profile.settings import (
     CODEX_AGENT_SETTING_KEYS,
     codex_agent_settings,
@@ -162,7 +167,7 @@ class CodexAdapter(HookRegistrationMixin):
         }
         self._turn_timeout = turn_timeout
         self._subagent_failure_policy: DelegationFailurePolicy = subagent_failure_policy
-        self.codemode = normalize_codemode_settings(codemode)
+        self.codemode = adapter_codemode_settings(codemode)
         self._client = client or CodexAppServerClient(
             command,
             env=env,

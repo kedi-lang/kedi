@@ -3,7 +3,14 @@ from __future__ import annotations
 from typing import Any, Protocol
 
 from .context import agent_run_request_scope
-from .models import AdapterCallOptions, AgentRunRequest, SchemaOutput, TextOutput, TypedOutput
+from .models import (
+    AdapterCallOptions,
+    AgentRunRequest,
+    SchemaOutput,
+    SubmittedOutput,
+    TextOutput,
+    TypedOutput,
+)
 
 
 class RequestLoweringAdapter(Protocol):
@@ -24,7 +31,8 @@ def lower_request_sync(
     if request.instruction_text is not None:
         kwargs["instructions"] = request.instruction_text
     with agent_run_request_scope(request):
-        if isinstance(request.output, TextOutput):
+        # Submitted fields run as a CodeMode text turn; the adapter reads them from the request.
+        if isinstance(request.output, (TextOutput, SubmittedOutput)):
             return adapter.invoke_sync(prompt=request.prompt.content, **kwargs)
         if isinstance(request.output, SchemaOutput):
             return adapter.produce_sync(

@@ -127,7 +127,7 @@ from kedi.agent_adapter.tools.scope import (
     required_tool_call_scope,
 )
 from kedi.agent_adapter.tools.specs import ToolSpec
-from kedi.agent_profile import AgentProfile, CodeModeSettings, normalize_codemode_settings
+from kedi.agent_profile import AgentProfile, CodeModeSettings, adapter_codemode_settings
 from kedi.agent_profile.settings import (
     KEDI_RUNTIME_SETTING_KEYS,
     PYDANTIC_MODEL_SETTING_KEYS,
@@ -191,6 +191,7 @@ class PydanticAdapter(HookRegistrationMixin, Agent[AgentDepsT, OutputDataT]):
         supports_effort=True,
         supports_settings=True,
         supports_codemode=True,
+        supports_codemode_submit_outputs=True,
         supports_native_approvals=True,
         supports_native_approval_handler=True,
         supports_subagents=True,
@@ -356,7 +357,7 @@ class PydanticAdapter(HookRegistrationMixin, Agent[AgentDepsT, OutputDataT]):
         self.subagent_approval_resolution = subagent_approval_resolution
         self._subagent_failure_policy: DelegationFailurePolicy = subagent_failure_policy
         self._default_usage_limits = default_usage_limits
-        self.codemode = normalize_codemode_settings(codemode)
+        self.codemode = adapter_codemode_settings(codemode)
         self._model_overrides: dict[tuple[PackageModel | None, str], Model] = {}
         logical_model = model if isinstance(model, str) else None
         if isinstance(model, str):
@@ -721,17 +722,14 @@ class PydanticAdapter(HookRegistrationMixin, Agent[AgentDepsT, OutputDataT]):
             run_kwargs = self._run_kwargs(run_kwargs, tool_specs=tool_specs)
             run_kwargs.update(self._profile_override_kwargs(self.active_profile))
             self._add_nested_native_toolsets(run_kwargs)
-        return str(
-            (
-                await self._run_agent(
-                    agent,
-                    prompt,
-                    run_kwargs,
-                    tool_specs=tool_specs,
-                    emit_final=True,
-                )
-            ).output
+        result = await self._run_agent(
+            agent,
+            prompt,
+            run_kwargs,
+            tool_specs=tool_specs,
+            emit_final=True,
         )
+        return _final_text(result.output)
 
     @overload
     def iter(
@@ -902,7 +900,9 @@ class PydanticAdapter(HookRegistrationMixin, Agent[AgentDepsT, OutputDataT]):
                             conversation, agent_run, response_complete=True
                         )
                         if event_resolver is not None:
-                            event_resolver.complete_run(final_text=str(agent_run.result.output))
+                            event_resolver.complete_run(
+                                final_text=_final_text(agent_run.result.output)
+                            )
 
     async def _run_agent(
         self,
@@ -1006,7 +1006,9 @@ class PydanticAdapter(HookRegistrationMixin, Agent[AgentDepsT, OutputDataT]):
                         )
                     )
             if event_resolver is not None:
-                event_resolver.complete_run(final_text=str(result.output) if emit_final else None)
+                event_resolver.complete_run(
+                    final_text=_final_text(result.output) if emit_final else None
+                )
             return result
 
     async def _user_prompt(
@@ -1330,3 +1332,10 @@ class PydanticAdapter(HookRegistrationMixin, Agent[AgentDepsT, OutputDataT]):
             resolved = cast(Model, factory())
             self._model_overrides[key] = resolved
         return resolved
+
+
+def _final_text(output: Any) -> str:
+    """A text turn's reply. A submit-mode turn may end with an empty message (``None``): its
+    result is the fields code submitted."""
+
+    return "" if output is None else str(output)
