@@ -65,7 +65,10 @@ class SubmittedFields:
 
     The adapter's run submits from its event loop's worker threads while Kedi reads the
     result, so every state change holds a lock. ``on_accept(name, value)`` runs once per
-    field, outside the lock, when the field is accepted.
+    field, outside the lock, when the field is accepted. ``record(name, type_text, value,
+    artifact)``, given with ``> history: enabled``, builds how the conversation records an
+    accepted field (:func:`submission_record`). ``artifacts``, the scope's artifact manager when
+    artifacts are enabled, lets code submit a field by an artifact's ``ref_id``.
     """
 
     def __init__(
@@ -73,6 +76,8 @@ class SubmittedFields:
         fields: Mapping[str, Any],
         *,
         on_accept: Callable[[str, Any], None] | None = None,
+        record: Callable[[str, str, Any, dict[str, Any] | None], dict[str, Any]] | None = None,
+        artifacts: Any = None,
     ) -> None:
         if not fields:
             raise ValueError("a submit-mode request needs at least one output field")
@@ -87,6 +92,11 @@ class SubmittedFields:
         self._values: dict[str, Any] = {}
         self._lock = threading.Lock()
         self._on_accept = on_accept
+        self._record = record
+        self._records: dict[str, dict[str, Any]] = {}
+        self._unreported: list[str] = []
+        self._artifacts = artifacts
+        self._finalized = False
 
     @property
     def names(self) -> tuple[str, ...]:
@@ -107,9 +117,45 @@ class SubmittedFields:
                 if field.required and name not in self._values
             )
 
+    @property
+    def finalized(self) -> bool:
+        """Whether ``finalize()`` has returned ``True``: the run ends after that cell."""
+
+        with self._lock:
+            return self._finalized
+
     def submit(self, name: str, value: Any) -> str:
         """Validate and accept one field; raise ``ValueError`` with the reason otherwise."""
 
+        return self._accept(name, lambda: (value, None))
+
+    def submit_artifact(self, name: str, artifact: Any) -> str:
+        """Accept one field from an artifact, read and validated here: the value never enters
+        the sandbox or the prompt. ``artifact`` is its ``ref_id``, or the reference holding it."""
+
+        ref_id = artifact.get("ref_id") if isinstance(artifact, Mapping) else artifact
+        if not isinstance(ref_id, str) or not ref_id:
+            raise ValueError("artifact takes an artifact's ref_id, or a reference that has one")
+        if self._artifacts is None:
+            raise ValueError("artifacts are not enabled here, so submit the field's value")
+        manager = self._artifacts
+
+        def read() -> tuple[Any, dict[str, Any]]:
+            from kedi.artifacts import ArtifactRef
+            from kedi.artifacts.errors import ArtifactError
+
+            try:
+                metadata = manager.metadata(ref_id)
+                value = manager.get_value(ref_id)
+            except ArtifactError as exc:
+                raise ValueError(f"artifact {ref_id!r} cannot be read: {exc}") from None
+            return value, {
+                key: metadata[key] for key in ArtifactRef.model_fields if key in metadata
+            }
+
+        return self._accept(name, read)
+
+    def _accept(self, name: str, resolve: Callable[[], tuple[Any, dict[str, Any] | None]]) -> str:
         field = self._fields.get(name)
         type_text = "unknown" if field is None else field.type_text
         with codemode_span(
@@ -122,6 +168,9 @@ class SubmittedFields:
                 raise ValueError(
                     f"unknown output field {name!r}; the fields are: {', '.join(self._fields)}"
                 )
+            value, artifact = resolve()
+            if artifact is not None:
+                active.set_attribute("kedi.codemode.submit.artifact", artifact["ref_id"])
             try:
                 encoded = _field_json(name, value)
             except ValueError as exc:
@@ -151,6 +200,11 @@ class SubmittedFields:
                     f"final. {self._state()}"
                 )
             active.set_attribute("kedi.codemode.submit.outcome", "accepted")
+        if self._record is not None:
+            entry = self._record(name, field.type_text, validated, artifact)
+            with self._lock:
+                self._records[name] = entry
+                self._unreported.append(name)
         if self._on_accept is not None:
             self._on_accept(name, validated)
         return f"{name} accepted"
@@ -164,7 +218,25 @@ class SubmittedFields:
                 f"Missing output fields: {self._listing(missing)}. Submit them with "
                 "submit_output_field, then call finalize() again."
             )
+        with self._lock:
+            self._finalized = True
         return True
+
+    def take_records(self) -> list[dict[str, Any]]:
+        """The history records of the fields accepted since the last call, in acceptance order.
+
+        ``execute_code`` reports them in the cell's result, so the conversation keeps them.
+        """
+
+        with self._lock:
+            names, self._unreported = self._unreported, []
+            return [self._records[name] for name in names]
+
+    def history_records(self) -> list[dict[str, Any]]:
+        """Every accepted field's history record, in field order: the turn's portable result."""
+
+        with self._lock:
+            return [self._records[name] for name in self._fields if name in self._records]
 
     def missing_message(self) -> str:
         """What a correction turn tells the model when it ended with fields still missing."""
@@ -198,6 +270,11 @@ class SubmittedFields:
                 f"- {name}: {field.type_text} ({status})"
                 + (f": {description}" if description else "")
             )
+        if self._artifacts is not None:
+            lines.append(
+                "A value held in an artifact is submitted by its ref_id, without reading it: "
+                "`await submit_output_field(name, artifact=ref_id)`."
+            )
         if self._definitions:
             lines.extend(("", "\n\n".join(self._definitions)))
         return "\n".join(lines)
@@ -215,6 +292,99 @@ class SubmittedFields:
 
     def _listing(self, names: tuple[str, ...]) -> str:
         return ", ".join(f"{name}: {self._fields[name].type_text}" for name in names)
+
+
+class MissingOutputCorrections:
+    """Corrections for turns that end with required fields missing, like Pydantic AI's output
+    retries: at most ``retries``; after that the run ends and Kedi fails the call with
+    "missing outputs"."""
+
+    def __init__(self, submissions: SubmittedFields, *, retries: int) -> None:
+        self.submissions = submissions
+        self.retries = retries
+        self.sent = 0
+
+    def next(self) -> str | None:
+        """The correction to send after a turn ended, or ``None`` to let the run end."""
+
+        if self.sent >= self.retries or not self.submissions.missing():
+            return None
+        self.sent += 1
+        return self.submissions.missing_message()
+
+
+def request_submissions() -> SubmittedFields | None:
+    """The fields this adapter run fills from code: those of Kedi's own submit-mode request.
+
+    ``None`` for any other request, outside a Kedi call, and for a subagent child, whose
+    request is its parent's.
+    """
+
+    from ..request import SubmittedOutput, current_request, has_current_request
+
+    if not has_current_request():
+        return None
+    output = current_request().output
+    return output.fields if isinstance(output, SubmittedOutput) else None
+
+
+def submission_record(
+    name: str,
+    type_text: str,
+    value: Any,
+    artifact: dict[str, Any] | None = None,
+    *,
+    manager: Any = None,
+    policy: Any = None,
+) -> dict[str, Any]:
+    """How the conversation records one accepted field (``> history: enabled``).
+
+    The record names the field, its type and size. A field submitted from an artifact keeps
+    that reference. Otherwise the value follows the artifact policy: under the threshold it is
+    recorded inline, above it as an artifact reference that a later turn reads with the artifact
+    tools. Without artifacts, or for media, the record holds no value. The capture itself always
+    holds the native value.
+    """
+
+    from kedi.media import contains_media
+
+    if contains_media(value):
+        return {"field": name, "type": type_text, "size": "media"}
+    jsonable = to_jsonable_python(value)
+    encoded = json.dumps(jsonable, ensure_ascii=False, separators=(",", ":"))
+    record: dict[str, Any] = {
+        "field": name,
+        "type": type_text,
+        "size": _size_text(jsonable, len(encoded.encode())),
+    }
+    if artifact is not None:
+        return {**record, "artifact": artifact}
+    if manager is None or policy is None or not policy.resolved().enabled:
+        return record
+
+    from kedi.artifacts import ArtifactHandle
+    from kedi.artifacts.errors import ArtifactError
+
+    try:
+        stored = manager.artifactize(jsonable, policy=policy, source=f"output:{name}")
+    except ArtifactError as exc:
+        # The field is accepted either way; the history then holds no copy of its value.
+        return {**record, "artifact_error": str(exc)}
+    if isinstance(stored, ArtifactHandle):
+        return {**record, "artifact": stored.as_ref().model_dump(mode="json")}
+    return {**record, "value": jsonable}
+
+
+def _size_text(jsonable: Any, size_bytes: int) -> str:
+    if isinstance(jsonable, str):
+        count, unit = len(jsonable), "char"
+    elif isinstance(jsonable, list):
+        count, unit = len(jsonable), "item"
+    elif isinstance(jsonable, dict):
+        count, unit = len(jsonable), "key"
+    else:
+        count, unit = size_bytes, "byte"
+    return f"{count} {unit}" if count == 1 else f"{count} {unit}s"
 
 
 def _field_json(name: str, value: Any) -> str:
@@ -333,7 +503,10 @@ def _define(model: type[BaseModel], definitions: list[str]) -> None:
 __all__ = [
     "SUBMIT_FUNCTION_NAMES",
     "SUBMIT_INSTRUCTIONS",
+    "MissingOutputCorrections",
     "SubmittedFields",
     "SubmittedOutputsInterrupted",
     "python_type_text",
+    "request_submissions",
+    "submission_record",
 ]

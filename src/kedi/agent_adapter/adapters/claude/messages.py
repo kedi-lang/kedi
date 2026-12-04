@@ -130,6 +130,15 @@ def _structured_output_value(value: Any, output_type: type[Any]) -> Any:
     return TypeAdapter(output_type).validate_python(value, context=context)
 
 
+def _claude_final_text(message: Any, *, may_be_empty: bool) -> str:
+    """The run's final text. With ``submit_outputs`` the fields are the result, so a model
+    that ends with no text after ``finalize()`` is done (``may_be_empty``)."""
+
+    if may_be_empty and not isinstance(getattr(message, "result", None), str):
+        return ""
+    return _claude_text_response(message)
+
+
 def _claude_text_response(message: Any) -> str:
     result = getattr(message, "result", None)
     if isinstance(result, str):

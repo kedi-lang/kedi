@@ -297,6 +297,74 @@ normal artifact policy:
 Use `run_artifact_code` when the source values are already artifact references.
 CodeMode and artifact code have separate responsibilities.
 
+## Output Fields From Code
+
+With `submit_outputs: enabled`, code fills typed captures instead of the model
+writing them as a structured answer:
+
+```kedi
+> codemode:
+    submit_outputs: enabled
+
+>> Find order <order_id>. Summarize it as [summary: str] and give its lines as [lines: list[OrderLine]].
+[note] << Write a delivery note for <lines>.
+```
+
+Templates with outputs and typed raw invokes (`[x: T] << ...`) in that scope
+run as CodeMode text turns without structured output. Their prompt keeps its
+text and ends with the fields in Python notation. Code fills each field, then
+calls `finalize()`:
+
+```python
+order = await get_order(order_id="ord_8Kq2Zp")
+await submit_output_field("lines", order["lines"])
+await submit_output_field("summary", f"{len(order['lines'])} lines")
+await finalize()
+```
+
+- **Validated at once.** A submitted value is checked as the model's answer
+  for that field would be. A rejected value raises inside the script with the
+  reason, the field's type, and which fields are accepted and still missing.
+- **Final.** An accepted field stays accepted across `execute_code` calls.
+  Resubmitting an equal value changes nothing; a different value raises.
+- **Ending the run.** `finalize()` returns `True` when every required field
+  is filled, and the run then ends after that cell with no further model
+  request. A model that ends its turn without `finalize()` is done too; its
+  final message is not the result.
+  A turn that ends with required fields missing gets a correction that names
+  them, in the same conversation and sandbox, within the output retry limit:
+  `retries={"output": n}` on Pydantic AI and `output_retries` on LangChain,
+  Claude Agent SDK and Codex App Server, `1` by default. After that the call
+  fails with `missing outputs: ...`. An optional field never submitted is
+  `None`.
+- **Artifacts.** With artifacts enabled, a field can be filled from an
+  artifact the run can see, such as one an earlier turn recorded, without
+  reading it into the sandbox:
+
+  ```python
+  await submit_output_field("rows", artifact="artifact_3")
+  ```
+
+  Kedi reads and validates the artifact itself, so the value enters neither
+  the sandbox nor the prompt, and the history keeps that reference. A nested
+  tool result over the sandbox's [size limits](codemode-sandbox.md#lifecycle-and-limits)
+  still fails in the cell.
+- **Early dependents.** With parallel execution, each field resolves when it
+  is accepted, so `[note]` above starts as soon as `lines` is submitted. A call
+  that fails after a field was accepted is not rerun.
+- **History.** With `> history: enabled`, each `execute_code` result lists the
+  fields its cell submitted under `submitted`: name, type, size, and the value
+  under the [artifact policy](#artifact-boundary). A value under the threshold
+  is inline, a larger one is an `ArtifactRef` that later turns read with the
+  artifact tools, and with artifacts disabled the entry holds no value. The
+  capture itself always holds the native value.
+
+Plain text calls are unchanged, and a `Stream[...]`, speech or image capture in
+such a scope is refused. Both functions count toward `max_nested_calls`;
+neither is a catalog tool. `submit_outputs` runs on Pydantic AI, LangChain,
+Claude Agent SDK, and Codex App Server (capability `codemode_submit_outputs`,
+see the [capability matrix](../reference/capability-matrix.md)).
+
 ## Lifecycle and Limits
 
 Catalogs, hydration, and variable state are isolated per run. See

@@ -24,9 +24,6 @@ if TYPE_CHECKING:
         OutputDataT as OutputDataT,
     )
     from .adapter import (
-        _callable_json_schema as _callable_json_schema,
-    )
-    from .adapter import (
         _codex_command_risk as _codex_command_risk,
     )
     from .adapter import (
@@ -88,7 +85,6 @@ _EXPORTS = {
     "_CodexRun": ("adapter", "_CodexRun"),
     "CodexAdapter": ("adapter", "CodexAdapter"),
     "_dynamic_tool_spec": ("adapter", "_dynamic_tool_spec"),
-    "_callable_json_schema": ("adapter", "_callable_json_schema"),
     "_output_json_schema": ("adapter", "_output_json_schema"),
     "_parse_structured_result": ("adapter", "_parse_structured_result"),
     "_json_object_result": ("adapter", "_json_object_result"),

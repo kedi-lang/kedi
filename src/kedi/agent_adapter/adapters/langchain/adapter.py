@@ -38,6 +38,7 @@ from kedi.agent_adapter.adapters.langchain.tools import (
 )
 from kedi.agent_adapter.approvals.policy import ApprovalPolicy
 from kedi.agent_adapter.codemode import CodeModeLimits
+from kedi.agent_adapter.codemode.submissions import SubmittedFields, request_submissions
 from kedi.agent_adapter.codemode.tool_specs import (
     CodeModeProjection,
     append_codemode_instructions,
@@ -183,6 +184,7 @@ class LangChainAdapter(HookRegistrationMixin):
         supports_effort=True,
         supports_settings=True,
         supports_codemode=True,
+        supports_codemode_submit_outputs=True,
         supports_native_approvals=True,
         supports_native_approval_handler=True,
         supports_subagents=True,
@@ -539,11 +541,15 @@ class LangChainAdapter(HookRegistrationMixin):
 
     @hooked_agent_run("prompt")
     async def invoke(self, *, prompt: str, **kwargs: Any) -> str:
-        return _langchain_text_response(
-            await self._run_plain_agent(
-                prompt, kwargs, model=self._chat_model_for_run(), emit_final=True
-            )
+        submissions = request_submissions()
+        result = await self._run_plain_agent(
+            prompt,
+            kwargs,
+            model=self._chat_model_for_run(),
+            emit_final=True,
+            submissions=submissions,
         )
+        return _final_text(result, submissions)
 
     async def _speak(self, prompt: str, kwargs: dict[str, Any]) -> Audio:
         """``[speech: Audio] << Read this aloud.``: an audio model speaks, without tools."""
@@ -570,17 +576,27 @@ class LangChainAdapter(HookRegistrationMixin):
         return speech_response(result, label)
 
     async def _run_plain_agent(
-        self, prompt: str, kwargs: dict[str, Any], *, model: Any, emit_final: bool
+        self,
+        prompt: str,
+        kwargs: dict[str, Any],
+        *,
+        model: Any,
+        emit_final: bool,
+        submissions: SubmittedFields | None = None,
     ) -> Any:
-        """Run the agent without a response format and return its raw result."""
+        """Run the agent without a response format and return its raw result.
+
+        With ``submissions``, code fills the request's output fields (``submit_outputs``).
+        """
 
         instructions = self.active_profile.call_instructions(kwargs.pop("instructions", None))
-        async with self._projected_tools_for_run() as projection:
+        async with self._projected_tools_for_run(submissions) as projection:
             system_prompt = self._cache_aware_system_prompt(
                 append_codemode_instructions(
                     instructions,
                     enabled=projection.enabled,
                     preloaded_tools=projection.preloaded_tools,
+                    submit_outputs=submissions is not None,
                 ),
                 model=model,
             )
@@ -594,12 +610,15 @@ class LangChainAdapter(HookRegistrationMixin):
                     model,
                     tools,
                     codemode_enabled=projection.enabled,
+                    submissions=submissions,
                 ),
             )
             content = await self._user_content(prompt, model)
             payload = {"messages": self._messages_for_prompt(content, model=model), **kwargs}
             async with model_responses_turn(model):
-                return await self._invoke_agent(agent, payload, emit_final=emit_final)
+                return await self._invoke_agent(
+                    agent, payload, emit_final=emit_final, submissions=submissions
+                )
 
     @asynccontextmanager
     async def responses_session(self) -> AsyncGenerator[None, None]:
@@ -723,6 +742,7 @@ class LangChainAdapter(HookRegistrationMixin):
         payload: Mapping[str, Any],
         *,
         emit_final: bool,
+        submissions: SubmittedFields | None = None,
     ) -> Any:
         from kedi.agent_adapter.adapters.langchain.runtime import langchain_run_scope
         from kedi.agent_adapter.request.context import tool_media_scope
@@ -806,7 +826,7 @@ class LangChainAdapter(HookRegistrationMixin):
                 )
             if resolver is not None:
                 resolver.complete_run(
-                    final_text=_langchain_text_response(result) if emit_final else None
+                    final_text=_final_text(result, submissions) if emit_final else None
                 )
             return result
 
@@ -1148,6 +1168,7 @@ class LangChainAdapter(HookRegistrationMixin):
         output_model: type[BaseModel] | None = None,
         output_state: SubagentOutputState | None = None,
         fallbacks: bool = True,
+        submissions: SubmittedFields | None = None,
     ) -> list[Any]:
         from kedi.agent_adapter.adapters.langchain.duplicate_output import (
             LangChainDuplicateOutputMiddleware,
@@ -1160,6 +1181,7 @@ class LangChainAdapter(HookRegistrationMixin):
         from kedi.agent_adapter.adapters.langchain.runtime import (
             LangChainOutputCorrectionMiddleware,
             LangChainRunMiddleware,
+            LangChainSubmittedOutputMiddleware,
         )
         from kedi.agent_adapter.adapters.langchain.tool_media import (
             LangChainToolMediaMiddleware,
@@ -1174,6 +1196,12 @@ class LangChainAdapter(HookRegistrationMixin):
                 )
             ]
             if structured
+            else [
+                LangChainSubmittedOutputMiddleware(
+                    retries=self._output_retries, submissions=submissions
+                )
+            ]
+            if submissions is not None
             else []
         )
         selected = self.active_profile.fallback_models
@@ -1220,7 +1248,9 @@ class LangChainAdapter(HookRegistrationMixin):
         ]
 
     @asynccontextmanager
-    async def _projected_tools_for_run(self) -> AsyncGenerator[CodeModeProjection, None]:
+    async def _projected_tools_for_run(
+        self, submissions: SubmittedFields | None = None
+    ) -> AsyncGenerator[CodeModeProjection, None]:
         native_tools = await self._tools_for_run()
         admission = current_artifact_admission()
         if admission is not None:
@@ -1242,6 +1272,8 @@ class LangChainAdapter(HookRegistrationMixin):
             self.active_profile.codemode or getattr(self, "codemode", None)
         )
         if settings is None or not settings.enabled:
+            if submissions is not None:
+                raise ValueError("submit_outputs requires CodeMode to be enabled")
             if self.active_tool_reason:
                 from .reason import tools_with_reason
 
@@ -1270,6 +1302,7 @@ class LangChainAdapter(HookRegistrationMixin):
             adapter_shortname=self.shortname,
             tool_reason=self.active_tool_reason,
             preload_tools=settings.preload_tools,
+            submissions=submissions,
         )
         try:
             yield projection
@@ -1327,6 +1360,15 @@ class LangChainAdapter(HookRegistrationMixin):
                 {"kedi.mcp.tool_count": len(tools)},
             )
             return tools
+
+
+def _final_text(result: Any, submissions: SubmittedFields | None) -> str:
+    """The run's final text; ``""`` when ``finalize()`` ended it after a cell, whose result is
+    then its last message."""
+
+    if submissions is not None and submissions.finalized:
+        return ""
+    return _langchain_text_response(result)
 
 
 def _accept_typed_output(output_model: type[BaseModel], output: Any) -> BaseModel:

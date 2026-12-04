@@ -201,11 +201,26 @@ class _SubmittedCall:
         )
         self.attempt: Any = None
 
-    def start_attempt(self) -> Any:
-        from kedi.agent_adapter.codemode.submissions import SubmittedFields
+    def start_attempt(self, conversation_state: Any, profile: Any, artifacts: Any) -> Any:
+        """Fresh fields for an attempt. With ``> history: enabled`` (a conversation), each
+        accepted field also gets its history record, under the scope's artifact policy. With
+        artifacts enabled, code may submit a field by an artifact of ``artifacts``."""
 
+        from functools import partial
+
+        from kedi.agent_adapter.codemode.submissions import SubmittedFields, submission_record
+
+        policy = profile.artifacts
+        enabled = policy is not None and policy.resolved().enabled
         self.attempt = SubmittedFields(
-            self.fields, on_accept=self._accept if self.futures is not None else None
+            self.fields,
+            on_accept=self._accept if self.futures is not None else None,
+            record=(
+                None
+                if conversation_state is None
+                else partial(submission_record, manager=artifacts, policy=policy)
+            ),
+            artifacts=artifacts if enabled else None,
         )
         return self.attempt
 
@@ -362,7 +377,11 @@ def _invoke_text_parts(
         from kedi.agent_adapter.tools.specs import SupportsToolRegistration
 
         prompt, media = compose_prompt(resolved_parts, namer=_media_namer(conversation_state))
-        submissions = submitted.start_attempt() if submitted is not None else None
+        submissions = (
+            submitted.start_attempt(conversation_state, block_profile, self.artifacts)
+            if submitted is not None
+            else None
+        )
         if submissions is not None:
             prompt = f"{prompt}\n\n{submissions.prompt_section()}"
 
@@ -751,7 +770,11 @@ def _kedi_run(
             tool_ctx = tool_adapter.tool_scope()
 
         captured_evidence: list[Any] = []
-        submissions = submitted.start_attempt() if submitted is not None else None
+        submissions = (
+            submitted.start_attempt(conversation_state, block_profile, self.artifacts)
+            if submitted is not None
+            else None
+        )
 
         def produce_and_validate(request: AgentRunRequest) -> Dict[str, Any]:
             with collect_decision_evidence() as evidence:

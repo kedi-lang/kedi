@@ -24,6 +24,7 @@ part of the base adapter protocol rather than an optional capability.
 | Effort | yes | yes |
 | Settings | yes | yes |
 | Code mode | yes | yes |
+| Code mode output fields | yes | yes |
 | Native approvals | yes | yes |
 | Dynamic native approval handler | yes | yes |
 | Foreground subagents | yes | yes |
@@ -61,6 +62,7 @@ part of the base adapter protocol rather than an optional capability.
 | Effort | yes | yes | no | no |
 | Settings | yes | yes | yes | no |
 | Code mode | yes | yes | no | no |
+| Code mode output fields | yes | yes | no | no |
 | Native approvals | yes | yes | no | no |
 | Dynamic native approval handler | yes | no | no | no |
 | Foreground subagents | yes | yes | no | yes |
