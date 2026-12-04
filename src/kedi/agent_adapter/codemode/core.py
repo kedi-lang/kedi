@@ -475,15 +475,20 @@ class CodeModeSession:
             try:
                 # Media stay with the request; the code receives their placeholders.
                 jsonable, size = _json_boundary_value(sandbox_value(result, tool_name=tool.name))
+                # Fatal for the call (see CodeModeResultError), so the message names the setting.
                 if size > self.limits.max_tool_result_bytes:
                     raise CodeModeBoundaryError(
-                        f"Tool {tool.name!r} returned {size} bytes; CodeMode allows "
-                        f"{self.limits.max_tool_result_bytes} bytes per nested result"
+                        f"Tool {tool.name!r} returned {size} bytes, over CodeMode's limit of "
+                        f"{self.limits.max_tool_result_bytes} bytes per nested result; raise "
+                        "`max_tool_result_bytes` in `> codemode:` or have the tool return less"
                     )
                 total_result_bytes += size
                 if total_result_bytes > self.limits.max_total_tool_result_bytes:
                     raise CodeModeBoundaryError(
-                        "CodeMode nested tool results exceeded the aggregate byte budget"
+                        "CodeMode nested tool results exceeded the aggregate byte budget of "
+                        f"{self.limits.max_total_tool_result_bytes} bytes per execution; raise "
+                        "`max_total_tool_result_bytes` in `> codemode:` or have the tools "
+                        "return less"
                     )
             except Exception as exc:
                 error = CodeModeResultError(
