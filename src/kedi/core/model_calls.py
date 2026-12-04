@@ -1,13 +1,14 @@
 from __future__ import annotations
 
-from concurrent.futures import Future
-from contextlib import nullcontext
+from concurrent.futures import CancelledError, Future, InvalidStateError
+from contextlib import contextmanager, nullcontext
 from dataclasses import dataclass
 from typing import (
     TYPE_CHECKING,
     Annotated,
     Any,
     Dict,
+    Generator,
     Iterable,
     List,
     Sequence,
@@ -182,6 +183,87 @@ def _media_output_instruction() -> Any:
     )
 
 
+def _submits_outputs(profile: Any) -> bool:
+    """Whether typed captures in this scope are filled by CodeMode code (``submit_outputs``)."""
+
+    codemode = profile.codemode
+    return codemode is not None and codemode.enabled and codemode.submit_outputs
+
+
+class _SubmittedCall:
+    """One submit-mode call: a fresh set of fields per attempt and, in the parallel engine, a
+    promise per field that resolves when code submits it."""
+
+    def __init__(self, fields: Dict[str, Any], *, parallel: bool) -> None:
+        self.fields = fields
+        self.futures: Dict[str, Future[Any]] | None = (
+            {name: Future() for name in fields} if parallel else None
+        )
+        self.attempt: Any = None
+
+    def start_attempt(self) -> Any:
+        from kedi.agent_adapter.codemode.submissions import SubmittedFields
+
+        self.attempt = SubmittedFields(
+            self.fields, on_accept=self._accept if self.futures is not None else None
+        )
+        return self.attempt
+
+    @contextmanager
+    def no_rerun_after_acceptance(self) -> Generator[None, None, None]:
+        """After a field was accepted, a failure Kedi would retry fails the call instead: work
+        on that field may have started."""
+
+        from kedi.agent_adapter.codemode.submissions import SubmittedOutputsInterrupted
+        from kedi.engine import RetryPolicy
+
+        try:
+            yield
+        except Exception as exc:
+            accepted = self.attempt.accepted()
+            if not accepted or not RetryPolicy().is_retryable(exc):
+                raise
+            raise SubmittedOutputsInterrupted(
+                f"The call failed after code submitted {', '.join(accepted)}: {exc}"
+            ) from exc
+
+    def views(self, job: Future[Any]) -> Dict[str, KediPromise]:
+        assert self.futures is not None
+        job.add_done_callback(self._settle)
+        return {name: KediPromise(future, name) for name, future in self.futures.items()}
+
+    def _accept(self, name: str, value: Any) -> None:
+        assert self.futures is not None
+        _settle_future(self.futures[name], {name: value})
+
+    def _settle(self, job: Future[Any]) -> None:
+        """Resolve the fields code never submitted (optional ones) or fail the unresolved."""
+
+        assert self.futures is not None
+        try:
+            error = job.exception()
+        except CancelledError as cancelled:
+            error = cancelled
+        for name, future in self.futures.items():
+            if error is not None:
+                _settle_future(future, error=error)
+            else:
+                _settle_future(future, {name: job.result()[name]})
+
+
+def _settle_future(
+    future: Future[Any], value: Any = None, *, error: BaseException | None = None
+) -> None:
+    # An accept can race the job's end (a cancelled script's submission still finishing).
+    try:
+        if error is not None:
+            future.set_exception(error)
+        else:
+            future.set_result(value)
+    except InvalidStateError:
+        pass
+
+
 def _invoke_text_parts(
     self: KediRuntime,
     parts: Sequence[Any],
@@ -221,7 +303,13 @@ def _invoke_text_parts(
     # or raw text, streams before their value.
     stream_kind = capture_stream_kind(output_type)
     stream = StreamBuffer() if stream_kind is not None else None
+    submit_outputs = _submits_outputs(block_profile)
     if stream_kind is not None:
+        if submit_outputs:
+            raise ValueError(
+                "A Stream capture cannot run where CodeMode submit_outputs is enabled: code "
+                "submits typed values, while a stream publishes text as the model writes it"
+            )
         require_stream_capability(adapter, stream_kind)
         output_type = None
     from kedi.agent_adapter.request.media import (
@@ -240,6 +328,17 @@ def _invoke_text_parts(
     )
     if names_audio:
         output_type, output_media = NamedAudio, None
+    if submit_outputs and (output_media is not None or names_audio):
+        raise ValueError(
+            "A speech or image capture cannot run where CodeMode submit_outputs is enabled: "
+            "the model produces that media itself, so code has nothing to submit"
+        )
+    # ``[x: T] << ...``: code submits ``x``, as for a template's field.
+    submitted = (
+        _SubmittedCall({capture_key: output_type}, parallel=parallel)
+        if submit_outputs and output_type is not None and capture_key is not None
+        else None
+    )
     # Speech stays outside the conversation: it neither reads nor records history, so a later
     # text turn never replays an audio-only reply.
     conversation_state, conversation_ticket, lane_identity = (
@@ -254,6 +353,7 @@ def _invoke_text_parts(
         from kedi.agent_adapter.meta import SupportsProfileOverride
         from kedi.agent_adapter.request import (
             RawPromptBuilder,
+            SubmittedOutput,
             TextOutput,
             TypedOutput,
             compose_prompt,
@@ -262,6 +362,9 @@ def _invoke_text_parts(
         from kedi.agent_adapter.tools.specs import SupportsToolRegistration
 
         prompt, media = compose_prompt(resolved_parts, namer=_media_namer(conversation_state))
+        submissions = submitted.start_attempt() if submitted is not None else None
+        if submissions is not None:
+            prompt = f"{prompt}\n\n{submissions.prompt_section()}"
 
         profile = block_profile
         override_ctx = nullcontext()
@@ -290,6 +393,11 @@ def _invoke_text_parts(
                     lower_request_sync(adapter, request), output_type, explicit_type=True
                 )
 
+            def submitted_request(request: AgentRunRequest) -> Any:
+                assert submissions is not None and capture_key is not None
+                lower_request_sync(adapter, request)
+                return submissions.values()[capture_key]
+
             attachments = _prepare_attachments(
                 self, media, profile=profile, adapter=adapter, tools=captured_tool_specs
             )
@@ -309,11 +417,19 @@ def _invoke_text_parts(
                 if stream is None or stream_kind is None
                 else publish_stream(stream, stream_kind)
             )
-            with override_ctx, streaming:
+            with (
+                override_ctx,
+                streaming,
+                nullcontext() if submitted is None else submitted.no_rerun_after_acceptance(),
+            ):
                 return self._run_conversation_call(
                     adapter,
                     RawPromptBuilder(content=prompt).build().with_media(attachments),
-                    invoke_request if output_type is None else produce_request,
+                    invoke_request
+                    if output_type is None
+                    else produce_request
+                    if submissions is None
+                    else submitted_request,
                     instructions=instruction_parts,
                     tools=captured_tool_specs,
                     profile=profile,
@@ -322,6 +438,8 @@ def _invoke_text_parts(
                         TextOutput()
                         if output_type is None
                         else TypedOutput(output_type=output_type)
+                        if submissions is None
+                        else SubmittedOutput(fields=submissions)
                     ),
                     conversation_state=conversation_state,
                     conversation_ticket=conversation_ticket,
@@ -377,9 +495,11 @@ def _invoke_text_parts(
     if capture_key is None:
         return {}
     view = (
-        KediPromise(future, capture_key)
-        if stream is None
-        else KediStream(future, capture_key, stream)
+        KediStream(future, capture_key, stream)
+        if stream is not None
+        else submitted.views(future)[capture_key]
+        if submitted is not None
+        else KediPromise(future, capture_key)
     )
     _declare_capture(env, capture_key, view, binding_contract)
     return {capture_key: view}
@@ -588,6 +708,9 @@ def _kedi_run(
     # call site in BOTH modes — symmetric with the tool guard above, instead of surfacing late
     # at drain (wrapped, differently typed) when _produce runs on a parallel worker.
     self._assert_profile_override_supported(block_profile, adapter)
+    submitted = (
+        _SubmittedCall(typed_fields, parallel=parallel) if _submits_outputs(block_profile) else None
+    )
     conversation_state, conversation_ticket, lane_identity = self._reserve_conversation_turn(
         block_profile, adapter, captured_tool_specs
     )
@@ -606,6 +729,7 @@ def _kedi_run(
         from kedi.agent_adapter.request import (
             KediTemplatePromptBuilder,
             SchemaOutput,
+            SubmittedOutput,
             compose_prompt,
             lower_request_sync,
         )
@@ -627,11 +751,15 @@ def _kedi_run(
             tool_ctx = tool_adapter.tool_scope()
 
         captured_evidence: list[Any] = []
+        submissions = submitted.start_attempt() if submitted is not None else None
 
         def produce_and_validate(request: AgentRunRequest) -> Dict[str, Any]:
             with collect_decision_evidence() as evidence:
                 result = lower_request_sync(adapter, request)
             captured_evidence.extend(evidence)
+            if submissions is not None:
+                # What code submitted, validated as each field was accepted.
+                return submissions.values()
             out_map: Dict[str, Any] = {}
             for key in required:
                 value = output_value(result, key, NotFound)
@@ -658,6 +786,7 @@ def _kedi_run(
                     if isinstance(adapter, SupportsTemplatePromptMode)
                     else "completion"
                 ),
+                fields_section=None if submissions is None else submissions.prompt_section(),
             )
             attachments = _prepare_attachments(
                 self, media, profile=profile, adapter=adapter, tools=captured_tool_specs
@@ -670,7 +799,10 @@ def _kedi_run(
             if _may_name_media(typed_fields.values(), attachments, captured_tool_specs, profile):
                 instruction_parts = (*instruction_parts, _media_output_instruction())
 
-            with override_ctx:
+            with (
+                override_ctx,
+                nullcontext() if submitted is None else submitted.no_rerun_after_acceptance(),
+            ):
                 result_map = self._run_conversation_call(
                     adapter,
                     prompt,
@@ -679,7 +811,11 @@ def _kedi_run(
                     tools=captured_tool_specs,
                     profile=profile,
                     call_kind="produce",
-                    output=SchemaOutput(schema=typed_fields),
+                    output=(
+                        SchemaOutput(schema=typed_fields)
+                        if submissions is None
+                        else SubmittedOutput(fields=submissions)
+                    ),
                     conversation_state=conversation_state,
                     conversation_ticket=conversation_ticket,
                     lane_identity=lane_identity,
@@ -780,7 +916,13 @@ def _kedi_run(
 
     future.add_done_callback(_finish_parallel_produce)
     self._register_outstanding(future)
-    views: Dict[str, Any] = {key: KediPromise(future, key) for key in required}
+    # With submit_outputs, each field resolves when code submits it, so its dependents start
+    # before the call ends.
+    views: Dict[str, Any] = (
+        {key: KediPromise(future, key) for key in required}
+        if submitted is None
+        else submitted.views(future)
+    )
     for key in required:
         declare_output(key, views[key])
     return dict(views)

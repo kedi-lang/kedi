@@ -8,7 +8,7 @@ from typing import TYPE_CHECKING, Any, Callable, Mapping, Sequence
 
 from kedi.agent_adapter.history_provenance import history_source_scope
 from kedi.agent_adapter.invocation import observe_invocations
-from kedi.agent_adapter.request import SchemaOutput, TypedOutput
+from kedi.agent_adapter.request import SchemaOutput, SubmittedOutput, TypedOutput
 from kedi.agent_adapter.request_budget import (
     SupportsHistoryTokenEstimate,
     estimate_attachment_tokens,
@@ -74,6 +74,8 @@ def execute_request(
     output_schema = (
         {key: repr(value) for key, value in request.output.schema.items()}
         if isinstance(request.output, SchemaOutput)
+        else dict(request.output.schema)
+        if isinstance(request.output, SubmittedOutput)
         else {"result": _type_display_name(request.output.output_type)}
         if isinstance(request.output, TypedOutput)
         else None

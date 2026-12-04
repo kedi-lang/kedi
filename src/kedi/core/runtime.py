@@ -665,6 +665,11 @@ class KediRuntime:
                 raise AgentProfileOverrideUnsupported(
                     f"CodeMode is not supported by adapter {shortname!r}"
                 )
+            if codemode.submit_outputs and not capabilities.supports("codemode_submit_outputs"):
+                shortname = getattr(adapter, "shortname", type(adapter).__name__)
+                raise AgentProfileOverrideUnsupported(
+                    f"CodeMode submit_outputs is not supported by adapter {shortname!r}"
+                )
 
         hooks = profile.hooks
         if hooks is not None and hooks.active:

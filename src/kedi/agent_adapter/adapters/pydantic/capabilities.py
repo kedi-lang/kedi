@@ -65,6 +65,7 @@ if TYPE_CHECKING:
     from pydantic_ai.agent import AgentRunResult
 
     from kedi.agent_adapter.adapters.pydantic.adapter import PydanticAdapter
+    from kedi.agent_adapter.codemode.submissions import SubmittedFields
     from kedi.streams import TextDeltaSink
 
 
@@ -88,6 +89,30 @@ class _SubagentOutputValidation(AbstractCapability[Any]):
             return accept_subagent_output(output, self.validator, self.output_state)
         except OutputCorrection as exc:
             raise ModelRetry(str(exc)) from exc
+
+
+class _SubmittedOutputValidation(AbstractCapability[Any]):
+    """End a submit-mode turn only when code filled every required output field.
+
+    The model's final text is not the result, and may be empty. A turn that ends with fields
+    missing gets a correction, within the run's output retry limit.
+    """
+
+    def __init__(self, submissions: SubmittedFields) -> None:
+        self.submissions = submissions
+
+    # Process hooks, unlike validate hooks, run for text and for an empty (``None``) reply.
+    async def after_output_process(
+        self,
+        ctx: RunContext[Any],
+        *,
+        output_context: OutputContext,
+        output: Any,
+    ) -> Any:
+        # Past the retry limit the turn ends, and Kedi fails the request with "missing outputs".
+        if self.submissions.missing() and ctx.retry < ctx.max_retries:
+            raise ModelRetry(self.submissions.missing_message())
+        return output
 
 
 class _KediTelemetryCapability(AbstractCapability[Any]):

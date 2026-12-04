@@ -7,7 +7,7 @@ from hashlib import sha256
 from typing import Any
 
 from .media import media_digest_material
-from .models import AgentRunRequest, JsonSchemaOutput, SchemaOutput, TypedOutput
+from .models import AgentRunRequest, JsonSchemaOutput, SchemaOutput, SubmittedOutput, TypedOutput
 
 
 @dataclass(frozen=True, slots=True, kw_only=True)
@@ -41,11 +41,13 @@ def request_diagnostics(request: AgentRunRequest) -> RequestDiagnostics:
         if isinstance(request.output, JsonSchemaOutput)
         else "typed"
         if isinstance(request.output, TypedOutput)
+        else "submitted"
+        if isinstance(request.output, SubmittedOutput)
         else "text"
     )
     output_value = (
         request.output.schema
-        if isinstance(request.output, SchemaOutput | JsonSchemaOutput)
+        if isinstance(request.output, SchemaOutput | JsonSchemaOutput | SubmittedOutput)
         else request.output.output_type
         if isinstance(request.output, TypedOutput)
         else "text"
@@ -93,7 +95,9 @@ def request_diagnostics(request: AgentRunRequest) -> RequestDiagnostics:
         ),
         output_kind=output_kind,
         output_field_count=(
-            len(request.output.schema) if isinstance(request.output, SchemaOutput) else 0
+            len(request.output.schema)
+            if isinstance(request.output, SchemaOutput | SubmittedOutput)
+            else 0
         ),
         output_contract_digest=_digest(output_value),
         stateful=conversation is not None,

@@ -7,6 +7,7 @@ from typing import TYPE_CHECKING, Annotated, Any, Callable, Literal, Mapping, Ty
 if TYPE_CHECKING:
     from pydantic import TypeAdapter
 
+    from ..codemode.submissions import SubmittedFields
     from .media import MediaAttachment
 
 PromptKind: TypeAlias = Literal["raw", "template", "claim"]
@@ -145,7 +146,26 @@ class JsonSchemaOutput:
         object.__setattr__(self, "schema", _frozen_semantic_mapping(self.schema))
 
 
-OutputContract: TypeAlias = TextOutput | SchemaOutput | TypedOutput | JsonSchemaOutput
+@dataclass(frozen=True, slots=True, kw_only=True)
+class SubmittedOutput:
+    """Output fields that CodeMode code submits (``> codemode: submit_outputs: enabled``).
+
+    The request runs as a CodeMode text turn: it has no structured output, and its result is
+    built from ``fields``, the values code accepted with ``submit_output_field``.
+    """
+
+    fields: SubmittedFields
+
+    @property
+    def schema(self) -> Mapping[str, str]:
+        """Each field's type, as the request's prompt lists it."""
+
+        return MappingProxyType({name: self.fields.type_text(name) for name in self.fields.names})
+
+
+OutputContract: TypeAlias = (
+    TextOutput | SchemaOutput | TypedOutput | JsonSchemaOutput | SubmittedOutput
+)
 
 
 @dataclass(frozen=True, slots=True, kw_only=True)
@@ -252,9 +272,10 @@ class AgentRunRequest:
 def output_validator(
     output: OutputContract, *, request: AgentRunRequest | None = None
 ) -> TypeAdapter[Any] | None:
-    """How an adapter validates the model's answer for an output contract; ``None`` for text."""
+    """How an adapter validates the model's answer for an output contract; ``None`` for text
+    and for submitted fields, which are validated as code submits them."""
 
-    if isinstance(output, TextOutput):
+    if isinstance(output, (TextOutput, SubmittedOutput)):
         return None
     from pydantic import AfterValidator, TypeAdapter
 
@@ -285,13 +306,14 @@ def _json_schema_check(schema: Mapping[str, Any]) -> Callable[[Any], Any]:
 def output_json_schema(
     output: OutputContract, *, request: AgentRunRequest | None = None
 ) -> Mapping[str, Any] | None:
-    """The JSON Schema Kedi builds for an output contract, or ``None`` for text.
+    """The JSON Schema Kedi builds for an output contract, or ``None`` for text and for
+    submitted fields, which the request's prompt lists instead.
 
     A template's fields go through ``build_output_model``, so the model docstring and field
     descriptions are included.
     """
 
-    if isinstance(output, TextOutput):
+    if isinstance(output, (TextOutput, SubmittedOutput)):
         return None
     from pydantic import BaseModel, TypeAdapter
 
@@ -349,6 +371,7 @@ __all__ = [
     "RenderedRequest",
     "RunMetadata",
     "SchemaOutput",
+    "SubmittedOutput",
     "TextOutput",
     "ToolDefinition",
     "TypedOutput",

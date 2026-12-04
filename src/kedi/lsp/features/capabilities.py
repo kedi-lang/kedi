@@ -65,6 +65,7 @@ from kedi.lsp.features.capability_state import (
     _AdapterDiagnosticState,
     _merge_adapter_state,
     _profile_adapter_state,
+    _submits_outputs,
     _with_history_state,
     _with_hooks_state,
     _with_requirements_state,
@@ -143,13 +144,14 @@ def _profile_capability_diagnostics(
     for member in profile.codemode_members:
         if _activation_state(member.enabled, member.fields):
             diagnostics.extend(
-                _unsupported_capability_diagnostics(
-                    state,
-                    "codemode",
-                    [_directive_keyword_span(prog, member.loc, "codemode") or member.loc],
-                    "CodeMode tool execution",
-                    severity=lsp.DiagnosticSeverity.Error,
-                    code="K-ADAPTER-CODEMODE",
+                _codemode_capability_diagnostics(
+                    replace(
+                        state,
+                        codemode_loc=_directive_keyword_span(prog, member.loc, "codemode")
+                        or member.loc,
+                        codemode_enabled=True,
+                        codemode_submit_outputs=_submits_outputs(member.fields),
+                    )
                 )
             )
     diagnostics.extend(_explicit_requirement_diagnostics(state))
@@ -328,6 +330,7 @@ def _scan_capability_scope(
                 active,
                 codemode_loc=stmt.loc,
                 codemode_enabled=_activation_state(stmt.enabled, stmt.fields),
+                codemode_submit_outputs=_submits_outputs(stmt.fields),
             )
             diagnostics.extend(_codemode_capability_diagnostics(active))
             continue
@@ -704,11 +707,21 @@ def _codemode_capability_diagnostics(
 ) -> list[lsp.Diagnostic]:
     if state.codemode_enabled is not True or state.codemode_loc is None:
         return []
-    return _unsupported_capability_diagnostics(
+    diagnostics = _unsupported_capability_diagnostics(
         state,
         "codemode",
         [state.codemode_loc],
         "CodeMode tool execution",
+        severity=lsp.DiagnosticSeverity.Error,
+        code="K-ADAPTER-CODEMODE",
+    )
+    if diagnostics or not state.codemode_submit_outputs:
+        return diagnostics
+    return _unsupported_capability_diagnostics(
+        state,
+        "codemode_submit_outputs",
+        [state.codemode_loc],
+        "CodeMode submit_outputs",
         severity=lsp.DiagnosticSeverity.Error,
         code="K-ADAPTER-CODEMODE",
     )
@@ -971,16 +984,24 @@ def _use_capability_diagnostics(
             )
         )
     if "codemode" in capabilities:
-        diagnostics.extend(
-            _unsupported_capability_diagnostics(
+        codemode = _unsupported_capability_diagnostics(
+            merged,
+            "codemode",
+            [target_span],
+            "CodeMode tool execution from this profile",
+            severity=lsp.DiagnosticSeverity.Error,
+            code="K-ADAPTER-CODEMODE",
+        )
+        if not codemode and "codemode_submit_outputs" in capabilities:
+            codemode = _unsupported_capability_diagnostics(
                 merged,
-                "codemode",
+                "codemode_submit_outputs",
                 [target_span],
-                "CodeMode tool execution from this profile",
+                "CodeMode submit_outputs from this profile",
                 severity=lsp.DiagnosticSeverity.Error,
                 code="K-ADAPTER-CODEMODE",
             )
-        )
+        diagnostics.extend(codemode)
     if "hooks" in capabilities:
         local = merged
         if profile.kind == "capability":
@@ -1014,6 +1035,8 @@ def _profile_capability_usage(
         capabilities.add("tool_registration")
     if any(_activation_state(member.enabled, member.fields) for member in profile.codemode_members):
         capabilities.add("codemode")
+        if any(_submits_outputs(member.fields) for member in profile.codemode_members):
+            capabilities.add("codemode_submit_outputs")
     if any(_activation_state(member.enabled, member.fields) for member in profile.hooks_members):
         capabilities.add("hooks")
 

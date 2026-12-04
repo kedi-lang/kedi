@@ -22,6 +22,7 @@ from kedi.agent_adapter.adapters.pydantic.capabilities import (
     _KediRequiredToolCapability,
     _KediTelemetryCapability,
     _KediToolResultCapability,
+    _SubmittedOutputValidation,
 )
 from kedi.agent_adapter.adapters.pydantic.compat import effective_model
 from kedi.agent_adapter.adapters.pydantic.hooks import _KediHookCapability
@@ -35,7 +36,12 @@ from kedi.agent_adapter.compaction.native_settings import with_pydantic_native_c
 from kedi.agent_adapter.conversation import AdapterConversationContext
 from kedi.agent_adapter.hooks import current_hook_dispatcher
 from kedi.agent_adapter.prefix_cache import has_response_cache_settings, pydantic_cache_settings
-from kedi.agent_adapter.request import current_agent_run_request
+from kedi.agent_adapter.request import (
+    SubmittedOutput,
+    current_agent_run_request,
+    current_request,
+    has_current_request,
+)
 from kedi.agent_adapter.tools.specs import ToolSpec
 from kedi.agent_profile import normalize_codemode_settings
 from kedi.agent_profile.settings import PYDANTIC_MODEL_SETTING_KEYS, pydantic_model_settings
@@ -273,6 +279,15 @@ def _run_kwargs(
     codemode = normalize_codemode_settings(
         self.active_profile.codemode or getattr(self, "codemode", None)
     )
+    # Kedi's own request only: a subagent child's request is its parent's.
+    own_request = current_request() if has_current_request() else None
+    submissions = (
+        own_request.output.fields
+        if own_request is not None and isinstance(own_request.output, SubmittedOutput)
+        else None
+    )
+    if submissions is not None and (codemode is None or not codemode.enabled):
+        raise ValueError("submit_outputs requires CodeMode to be enabled")
     if codemode is not None and codemode.enabled:
         if approval_resolution == "external":
             raise ValueError(
@@ -285,7 +300,16 @@ def _run_kwargs(
             lambda: pydantic_code_mode_capability(
                 limits=CodeModeLimits(**codemode.limit_values()),
                 preload_tools=codemode.preload_tools,
+                submissions=submissions,
             ),
+        )
+    if submissions is not None:
+        # The turn's result is the submitted fields; its final text may be empty.
+        run_kwargs["output_type"] = str | None
+        capabilities = _with_capability(
+            capabilities,
+            _SubmittedOutputValidation,
+            lambda: _SubmittedOutputValidation(submissions),
         )
     if approval_resolution == "kedi" and (
         caller_toolsets or toolsets is not None or deferred or self._has_native_approval_tools()
