@@ -57,7 +57,7 @@ def _pydantic_native_history() -> list[ModelMessage]:
     ]
 
 
-def test_pydantic_processor_persists_into_tool_loop_and_resets_continuation_once() -> None:
+def test_pydantic_processor_persists_into_tool_loop_and_keeps_auto_continuation() -> None:
     seen_messages: list[list[ModelMessage]] = []
     seen_settings: list[dict[str, Any]] = []
     request_indices: list[int] = []
@@ -103,7 +103,9 @@ def test_pydantic_processor_persists_into_tool_loop_and_resets_continuation_once
     assert result.output == "done"
     assert request_indices == [1, 2]
     assert all("obsolete" not in str(messages) for messages in seen_messages)
-    assert seen_settings[0]["openai_previous_response_id"] is None
+    # Pydantic AI does not continue across the rewrite (the history digest no longer matches),
+    # so "auto" stays and the first response after the rewrite starts the new chain.
+    assert seen_settings[0]["openai_previous_response_id"] == "auto"
     assert seen_settings[1]["openai_previous_response_id"] == "auto"
     assert seen_settings[0]["openai_prompt_cache_key"].endswith("_e1")
     assert seen_settings[1]["openai_prompt_cache_key"].endswith("_e1")
@@ -206,7 +208,7 @@ def test_pydantic_capability_handles_explicit_and_unknown_model_ids_without_cach
 
     assert model_ids == ["explicit-model", None]
     assert first.model_settings == {
-        "openai_previous_response_id": None,
+        "openai_previous_response_id": "auto",
         "openai_conversation_id": None,
     }
     assert second.model_settings == first.model_settings

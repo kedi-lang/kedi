@@ -10,9 +10,9 @@ def _judge(model: Any, value: Any) -> bool:
 
 
 def test_judgment_asks_the_wrapped_models_fallback_policy():
-    async def should_fallback(value: Any) -> bool:
+    async def matches(value: Any) -> bool:
         return value == "retry"
 
-    model = SimpleNamespace(_predicates=SimpleNamespace(should_fallback=should_fallback))
+    model = SimpleNamespace(_predicates=SimpleNamespace(matches=matches))
     assert _judge(model, "retry") is True
     assert _judge(model, "stop") is False

@@ -73,8 +73,8 @@ class KediAgent(BaseInstalledAgent):
     _MODEL_SETTINGS = PurePosixPath("/installed-agent/kedi-model-settings.json")
     _CODEX_AUTH = PurePosixPath("/installed-agent/kedi-codex-auth.json")
     _KEDI_HOME = PurePosixPath("/installed-agent/kedi-home")
-    _PYDANTIC_RUNTIME = "pydantic-ai-slim[anthropic,google,openai,openrouter]==2.66.0"
-    _CODEX_RUNTIME = "codex-auth-helper[websocket]==1.13.0"
+    _PYDANTIC_RUNTIME = "pydantic-ai-slim[anthropic,google,openai,openrouter]==2.78.0"
+    _CODEX_RUNTIME = "codex-auth-helper[websocket]==2.14.2"
     _LOGFIRE_RUNTIME = "logfire[httpx]==4.41.0"
     _KEDI_OTEL_RUNTIME = "opentelemetry-instrumentation-kedi==0.1.2"
     _UV_RUNTIME = "uv==0.11.21"
