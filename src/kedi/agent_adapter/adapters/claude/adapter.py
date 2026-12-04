@@ -46,7 +46,12 @@ from kedi.agent_adapter.subagents.attempts import DelegationFailurePolicy, deleg
 from kedi.agent_adapter.subagents.limits import SubagentUsageLimits
 from kedi.agent_adapter.tools.scope import ToolScope
 from kedi.agent_adapter.tools.specs import ToolSpec
-from kedi.agent_profile import AgentProfile, CodeModeSettings, normalize_codemode_settings
+from kedi.agent_profile import (
+    AgentProfile,
+    CodeModeSettings,
+    adapter_codemode_settings,
+    normalize_codemode_settings,
+)
 from kedi.agent_profile.settings import (
     CLAUDE_AGENT_SETTING_KEYS,
     claude_agent_settings,
@@ -133,7 +138,7 @@ class ClaudeAdapter(HookRegistrationMixin):
         self._settings = claude_agent_settings(model_settings or {})
         self._extra_kwargs = dict(kwargs)
         self._subagent_failure_policy: DelegationFailurePolicy = subagent_failure_policy
-        self.codemode = normalize_codemode_settings(codemode)
+        self.codemode = adapter_codemode_settings(codemode)
         self._tool_scope = ToolScope()
         self._profile_stack_var: ContextVar[tuple[AgentProfile, ...]] = ContextVar(
             f"kedi_claude_profile_stack_{id(self)}",

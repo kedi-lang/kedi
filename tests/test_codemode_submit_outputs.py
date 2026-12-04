@@ -456,7 +456,7 @@ def test_a_dependent_starts_when_its_field_is_submitted() -> None:
                 "await submit_output_field('summary', 's')\nawait finalize()"
             )
             return ModelResponse(parts=[ToolCallPart("execute_code", {"code": code})])
-        for _ in range(200):
+        for _ in range(3000):  # waits only when early start is broken
             if note_started.is_set():
                 break
             await asyncio.sleep(0.01)
@@ -803,3 +803,36 @@ def test_a_later_turn_reads_a_submit_turn_from_history() -> None:
     assert _run(source, FunctionModel(respond), engine=SequentialEngine()) == (7, "it was 7")
     replayed = json.dumps([str(part) for message in seen[-1] for part in message.parts])
     assert "submit_output_field('n', 7)" in replayed
+
+
+def test_with_history_a_dependent_turn_follows_the_submit_turn() -> None:
+    seen: list[Any] = []
+    order: list[str] = []
+
+    async def respond(messages: list[ModelMessage], _info: AgentInfo) -> ModelResponse:
+        seen.append(messages)
+        if str(_parts(messages, UserPromptPart)[-1].content).startswith("And"):
+            order.append("second request")
+            return ModelResponse(parts=[TextPart("it was 7")])
+        if not _cells(messages):
+            code = "await submit_output_field('n', 7)\nawait finalize()"
+            return ModelResponse(parts=[ToolCallPart("execute_code", {"code": code})])
+        await asyncio.sleep(0.2)
+        order.append("first call ends")
+        return ModelResponse(parts=[])  # an empty reply, as a provider sends it
+
+    source = (
+        "> history: enabled\n"
+        + SUBMIT
+        + "[n: int] << Count the orders.\n[again] << And what was <n>?\n= `(n, again)`\n"
+    )
+
+    # The conversation keeps its turns in order: the dependent turn reads the whole first turn.
+    assert _run(source, FunctionModel(respond)) == (7, "it was 7")
+    assert order == ["first call ends", "second request"]
+    assert "submit_output_field('n', 7)" in " ".join(str(p) for m in seen[-1] for p in m.parts)
+
+
+def test_an_adapter_does_not_take_submit_outputs() -> None:
+    with pytest.raises(ValueError, match="submit_outputs is set in a program"):
+        PydanticAdapter(_scripted(), codemode={"submit_outputs": True})

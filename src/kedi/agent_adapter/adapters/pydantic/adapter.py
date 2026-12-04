@@ -127,7 +127,7 @@ from kedi.agent_adapter.tools.scope import (
     required_tool_call_scope,
 )
 from kedi.agent_adapter.tools.specs import ToolSpec
-from kedi.agent_profile import AgentProfile, CodeModeSettings, normalize_codemode_settings
+from kedi.agent_profile import AgentProfile, CodeModeSettings, adapter_codemode_settings
 from kedi.agent_profile.settings import (
     KEDI_RUNTIME_SETTING_KEYS,
     PYDANTIC_MODEL_SETTING_KEYS,
@@ -357,7 +357,7 @@ class PydanticAdapter(HookRegistrationMixin, Agent[AgentDepsT, OutputDataT]):
         self.subagent_approval_resolution = subagent_approval_resolution
         self._subagent_failure_policy: DelegationFailurePolicy = subagent_failure_policy
         self._default_usage_limits = default_usage_limits
-        self.codemode = normalize_codemode_settings(codemode)
+        self.codemode = adapter_codemode_settings(codemode)
         self._model_overrides: dict[tuple[PackageModel | None, str], Model] = {}
         logical_model = model if isinstance(model, str) else None
         if isinstance(model, str):

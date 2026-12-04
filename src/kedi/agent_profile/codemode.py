@@ -135,6 +135,21 @@ def normalize_codemode_settings(
     return CodeModeSettings(**values)
 
 
+def adapter_codemode_settings(
+    value: CodeModeSettings | Mapping[str, Any] | bool | None,
+) -> CodeModeSettings | None:
+    """An adapter's own ``codemode=`` setting. ``submit_outputs`` changes how Kedi builds a
+    request, so it belongs to the program (``> codemode:``) or an agent profile."""
+
+    settings = normalize_codemode_settings(value)
+    if settings is not None and settings.submit_outputs:
+        raise ValueError(
+            "submit_outputs is set in a program's > codemode: block or an agent profile, "
+            "not on an adapter"
+        )
+    return settings
+
+
 def _normalize_preload_tools(value: str | Sequence[str]) -> tuple[str, ...]:
     values: Sequence[str] = (value,) if isinstance(value, str) else value
     if not isinstance(values, Sequence) or isinstance(values, (bytes, bytearray)):
@@ -157,5 +172,6 @@ __all__ = [
     "CODEMODE_SETTING_FIELDS",
     "CodeModeLimitValues",
     "CodeModeSettings",
+    "adapter_codemode_settings",
     "normalize_codemode_settings",
 ]
