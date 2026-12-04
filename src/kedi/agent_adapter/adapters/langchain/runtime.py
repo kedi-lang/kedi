@@ -21,6 +21,7 @@ from pydantic_ai.exceptions import UnexpectedModelBehavior
 from pydantic_ai.usage import RunUsage
 
 from kedi.agent_adapter.adapters.langchain.request_retry import retain_retry_continuation_reset
+from kedi.agent_adapter.codemode.submissions import MissingOutputCorrections, SubmittedFields
 from kedi.agent_adapter.compaction.archive import HistoryArchiveSettings, cache_epoch_key
 from kedi.agent_adapter.compaction.langchain_archive import LangChainArtifactHistoryProcessor
 from kedi.agent_adapter.conversation import AdapterConversationContext
@@ -369,6 +370,40 @@ class LangChainOutputCorrectionMiddleware(AgentMiddleware):
             correction = HumanMessage(content=feedback)
             corrections += [*failed, correction]
             request = request.override(messages=[*request.messages, *failed, correction])
+
+
+class LangChainSubmittedOutputMiddleware(AgentMiddleware):
+    """Missing-field corrections for ``submit_outputs``, like Pydantic AI's output retries, and
+    the run's end at ``finalize()``.
+
+    A model that ends its turn with required fields still missing gets them named in the same
+    conversation, at most ``retries`` times; after that the run ends and Kedi fails the call
+    with "missing outputs". Outermost, so each correction is an admitted and accounted request.
+    """
+
+    def __init__(self, *, retries: int, submissions: SubmittedFields) -> None:
+        self.submissions = submissions
+        self.corrections = MissingOutputCorrections(submissions, retries=retries)
+
+    @hook_config(can_jump_to=["end"])
+    async def abefore_model(self, state: Any, runtime: Any) -> dict[str, Any] | None:
+        """``finalize()`` returned True: the run ends after that cell, with no further request."""
+
+        del state, runtime
+        return {"jump_to": "end"} if self.submissions.finalized else None
+
+    async def awrap_model_call(self, request: Any, handler: Any) -> Any:
+        from langchain_core.messages import HumanMessage
+
+        corrections: list[Any] = []
+        while True:
+            response = await handler(request)
+            text = self.corrections.next() if _answered_without_output(response.result) else None
+            if text is None:
+                return _with_corrections(response, corrections)
+            correction = HumanMessage(content=text)
+            corrections += [*response.result, correction]
+            request = request.override(messages=[*request.messages, *response.result, correction])
 
 
 _DEFERRED_CORRECTION_KEY = "kedi_deferred_output_correction"

@@ -8,7 +8,7 @@ from typing import Any, Coroutine, Mapping, Sequence, cast
 from kedi.agent_adapter.approvals.policy import ToolRisk
 from kedi.agent_adapter.subagents.runs import safe_subagent_error_message
 from kedi.agent_adapter.tools.execution import arguments_target_secret_file, tool_result_text
-from kedi.agent_adapter.tools.specs import ToolSpec
+from kedi.agent_adapter.tools.specs import ToolSpec, tool_parameters_schema
 from kedi.agent_profile import AgentProfile
 from kedi.errors import KediExecutionError
 from kedi.media import MediaError
@@ -36,7 +36,7 @@ def _claude_sdk_tool(sdk: Any, tool: ToolSpec) -> Any:
     from kedi.artifacts.errors import ArtifactError, artifact_tool_error_message
 
     decorator = getattr(sdk, "tool")
-    json_schema = tool.json_schema or {"type": "object", "properties": {}}
+    json_schema = tool_parameters_schema(tool)
     description = tool.description or tool.name
 
     async def _call(args: dict[str, Any]) -> dict[str, Any]:

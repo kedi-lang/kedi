@@ -17,8 +17,14 @@ from ..hooks.tool_wrapper import (
 from ..tools.execution import resolve_tool_arguments_async
 from ..tools.records import track_tool_call
 from ..tools.scope import defer_artifact_admission
-from ..tools.specs import ToolResultAdmitter, ToolSpec, tool_capability_policy
+from ..tools.specs import (
+    ToolResultAdmitter,
+    ToolSpec,
+    tool_capability_policy,
+    tool_parameters_schema,
+)
 from .core import CodeModeLimits, CodeModeSession, CodeModeTool, codemode_instructions
+from .submissions import SubmittedFields
 
 CONTROL_TOOL_NAMES = frozenset({"search_tools", "get_tool_schema", "execute_code"})
 ToolApprovalResolver = Callable[[ToolSpec], Sequence[ApprovalPolicy | None]]
@@ -111,6 +117,7 @@ class CodeModeToolSpecBridge:
         tool_reason: bool = False,
         preload_tools: Sequence[str] = (),
         policy_resolver: ToolApprovalResolver | None = None,
+        submissions: SubmittedFields | None = None,
     ) -> None:
         self._tools = {tool.name: tool for tool in tools}
         if len(self._tools) != len(tools):
@@ -120,7 +127,8 @@ class CodeModeToolSpecBridge:
         self._policy_resolver = policy_resolver
         self._adapter_shortname = adapter_shortname
         self._tool_reason = tool_reason
-        self._session = CodeModeSession(limits)
+        # The request's output fields, when code submits them (``submit_outputs``).
+        self._session = CodeModeSession(limits, submissions=submissions)
         self._session.update_tools(
             [_codemode_tool(tool, tool_reason=tool_reason) for tool in tools]
         )
@@ -265,8 +273,11 @@ def codemode_projection(
     tool_reason: bool = False,
     preload_tools: Sequence[str] = (),
     policy_resolver: ToolApprovalResolver | None = None,
+    submissions: SubmittedFields | None = None,
 ) -> CodeModeProjection:
     if limits is None:
+        if submissions is not None:
+            raise ValueError("submit_outputs requires CodeMode to be enabled")
         return CodeModeProjection(tools=tuple(tools))
     bridge = CodeModeToolSpecBridge(
         tools,
@@ -276,6 +287,7 @@ def codemode_projection(
         tool_reason=tool_reason,
         preload_tools=preload_tools,
         policy_resolver=policy_resolver,
+        submissions=submissions,
     )
     return CodeModeProjection(tools=bridge.control_tools, bridge=bridge)
 
@@ -285,10 +297,11 @@ def append_codemode_instructions(
     *,
     enabled: bool,
     preloaded_tools: Sequence[Mapping[str, Any]] = (),
+    submit_outputs: bool = False,
 ) -> str | None:
     if not enabled:
         return instructions
-    codemode_text = codemode_instructions(preloaded_tools)
+    codemode_text = codemode_instructions(preloaded_tools, submit_outputs=submit_outputs)
     if not instructions:
         return codemode_text
     return f"{instructions.rstrip()}\n\n{codemode_text}"
@@ -320,7 +333,7 @@ def approval_policies(
 def _codemode_tool(tool: ToolSpec, *, tool_reason: bool = False) -> CodeModeTool:
     if tool.name in CONTROL_TOOL_NAMES:
         raise ValueError(f"CodeMode reserves tool name {tool.name!r}")
-    schema = tool.json_schema or {"type": "object", "properties": {}}
+    schema = tool_parameters_schema(tool)
     if tool_reason and accepts_tool_reason(tool):
         schema = reason_schema(schema, name=tool.name)
     return CodeModeTool(

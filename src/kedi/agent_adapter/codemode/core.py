@@ -48,6 +48,9 @@ _QUERY_TOKEN = re.compile(r"[a-z0-9]+")
 # asyncio, so a tool with one of these names would be unreachable.
 _BUILTIN_NAMES = frozenset(name for name in vars(builtins) if not name.startswith("_"))
 _RESERVED_CALLABLE_NAMES = _BUILTIN_NAMES | {"asyncio"}
+# ``submit_output_field`` called with no value (it takes ``artifact=`` then).
+_NO_VALUE = object()
+
 _FATAL_HOST_ERRORS = (KediExecutionError, RunBudgetExceeded, CodeModeResultError)
 
 CODEMODE_INSTRUCTIONS = """\
@@ -530,9 +533,17 @@ class CodeModeSession:
 
             # Not tools: a rejected value or a missing field raises inside the script, as a
             # Python error the model reads in the cell's result.
-            async def submit_output_field(name: str, value: Any) -> str:
+            async def submit_output_field(
+                name: str, value: Any = _NO_VALUE, *, artifact: Any = None
+            ) -> str:
                 count_submission()
+                if (value is _NO_VALUE) == (artifact is None):
+                    raise TypeError(
+                        "submit_output_field takes a value or artifact=ref_id, exactly one"
+                    )
                 # Accepting a field resolves its promise; dependents run off the loop.
+                if artifact is not None:
+                    return await asyncio.to_thread(submissions.submit_artifact, name, artifact)
                 return await asyncio.to_thread(submissions.submit, name, value)
 
             async def finalize() -> bool:
@@ -600,9 +611,24 @@ class CodeModeSession:
                 f"TypeError: the cell's value contains a {unsupported}, which has no JSON form; "
                 "end the cell with plain data (str, int, float, bool, None, list, dict)"
             )
+        if error is not None and "coroutine" in error:
+            error = f"{error}. {_unawaited_hint(completed)}"
+        # With ``> history: enabled``, the fields this cell submitted are recorded in its
+        # result, so the conversation keeps them: inline or as artifact references.
+        submitted = submissions.take_records() if submissions is not None else []
+        if submitted:
+            return {
+                **({"output": output} if output else {}),
+                **(
+                    {"error": error}
+                    if error is not None
+                    else {"result": result}
+                    if result is not None
+                    else {}
+                ),
+                "submitted": submitted,
+            }
         if error is not None:
-            if "coroutine" in error:
-                error = f"{error}. {_unawaited_hint(completed)}"
             return {"output": output, "error": error}
         if output and result is not None:
             return {"output": output, "result": result}

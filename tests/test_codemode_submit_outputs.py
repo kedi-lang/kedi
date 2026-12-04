@@ -42,6 +42,7 @@ from kedi.agent_adapter.request import (
     request_diagnostics,
 )
 from kedi.agent_adapter.request.models import output_json_schema
+from kedi.agent_profile import AgentProfile
 from kedi.core.model_calls import _settle_future, _SubmittedCall
 from kedi.engine import JobManagerEngine, SequentialEngine
 from kedi.errors import KediExecutionError
@@ -391,7 +392,10 @@ def test_code_fills_a_template(engine: Any) -> None:
     assert prompt.endswith(
         "The template string:\nSummarize the order as [summary] and give its lines as [lines].\n\n"
         "Output fields. Fill each with `await submit_output_field(name, value)`, then "
-        "`await finalize()`:\n- summary: str (required)\n- lines: list[Line] (required)\n\n"
+        "`await finalize()`:\n- summary: str (required)\n- lines: list[Line] (required)\n"
+        # Artifacts are enabled by default, so a field can also be bound to an artifact.
+        "A value held in an artifact is submitted by its ref_id, without reading it: "
+        "`await submit_output_field(name, artifact=ref_id)`.\n\n"
         "class Line(TypedDict):\n    sku: str\n    qty: int"
     )
     # A text turn: no output tool, the rules in the CodeMode instructions.
@@ -453,7 +457,7 @@ def test_a_dependent_starts_when_its_field_is_submitted() -> None:
         if not _cells(messages):
             code = (
                 "await submit_output_field('lines', ['x'])\n"
-                "await submit_output_field('summary', 's')\nawait finalize()"
+                "await submit_output_field('summary', 's')"
             )
             return ModelResponse(parts=[ToolCallPart("execute_code", {"code": code})])
         for _ in range(3000):  # waits only when early start is broken
@@ -555,7 +559,7 @@ def test_field_promises_settle_with_the_call() -> None:
     call = _SubmittedCall({"a": int, "b": int}, parallel=True)
     job: Future[Any] = Future()
     views = call.views(job)
-    call.start_attempt().submit("a", 1)
+    call.start_attempt(None, AgentProfile(), None).submit("a", 1)
     job.set_exception(RuntimeError("boom"))
 
     assert views["a"].resolve() == 1
@@ -585,7 +589,9 @@ def test_code_fills_a_typed_raw_invoke() -> None:
     assert _run(SUBMIT + "[n: int] << Count the orders.\n= `n + 1`\n", model) == 4
     assert _prompt(seen[0][0]) == (
         "Count the orders.\n\nOutput fields. Fill each with `await submit_output_field(name, value)`, "
-        "then `await finalize()`:\n- n: int (required)"
+        "then `await finalize()`:\n- n: int (required)\n"
+        "A value held in an artifact is submitted by its ref_id, without reading it: "
+        "`await submit_output_field(name, artifact=ref_id)`."
     )
 
 
@@ -747,7 +753,7 @@ def test_code_submits_media_by_the_name_its_request_gave_it(
     cells: list[Any] = []
     model = _scripted(
         "photo = await snap()\nprint(photo)\nawait submit_output_field('best', photo)\n"
-        "await submit_output_field('label', 'cat')\nawait finalize()",
+        "await submit_output_field('label', 'cat')",
         seen=cells,
     )
     source = (
@@ -773,7 +779,7 @@ def test_a_name_that_names_no_media_is_rejected() -> None:
     seen: list[Any] = []
     model = _scripted(
         "try:\n    await submit_output_field('best', 'photo_9')\nexcept ValueError as e:\n"
-        "    print(e)\nawait finalize()",
+        "    print(e)",
         seen=seen,
     )
 
@@ -815,7 +821,7 @@ def test_with_history_a_dependent_turn_follows_the_submit_turn() -> None:
             order.append("second request")
             return ModelResponse(parts=[TextPart("it was 7")])
         if not _cells(messages):
-            code = "await submit_output_field('n', 7)\nawait finalize()"
+            code = "await submit_output_field('n', 7)"
             return ModelResponse(parts=[ToolCallPart("execute_code", {"code": code})])
         await asyncio.sleep(0.2)
         order.append("first call ends")

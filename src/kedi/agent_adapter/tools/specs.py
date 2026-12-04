@@ -10,6 +10,7 @@ from typing import (
     Literal,
     Protocol,
     Sequence,
+    cast,
     runtime_checkable,
 )
 
@@ -53,6 +54,42 @@ class ToolSpec:
         Callable[[Mapping[str, Any]], CapabilityToolPolicy | None] | None
     ) = field(default=None, repr=False, compare=False)
     deferred_capability: str | None = None
+
+
+def tool_parameters_schema(tool: ToolSpec) -> dict[str, Any]:
+    """The JSON Schema of a tool's arguments: its declared ``json_schema``, else one built from
+    its callable's signature. Positional-only and variadic parameters cannot be passed by name,
+    so a tool with them must declare its schema."""
+
+    if tool.json_schema is not None:
+        return tool.json_schema
+    import inspect
+    from typing import get_type_hints
+
+    from pydantic import create_model
+
+    signature = inspect.signature(tool.fn)
+    resolved_hints = True
+    try:
+        hints = get_type_hints(tool.fn)
+    except (NameError, TypeError):
+        resolved_hints = False
+        hints = {}
+    fields: dict[str, tuple[Any, Any]] = {}
+    for parameter in signature.parameters.values():
+        if parameter.kind in {inspect.Parameter.VAR_POSITIONAL, inspect.Parameter.VAR_KEYWORD}:
+            raise TypeError(f"Tool {tool.name!r} cannot use variadic parameters.")
+        if parameter.kind is inspect.Parameter.POSITIONAL_ONLY:
+            raise TypeError(f"Tool {tool.name!r} cannot use positional-only parameters.")
+        annotation = hints.get(parameter.name, parameter.annotation)
+        if (not resolved_hints and isinstance(annotation, str)) or (
+            annotation is inspect.Parameter.empty
+        ):
+            annotation = Any
+        default = ... if parameter.default is inspect.Parameter.empty else parameter.default
+        fields[parameter.name] = (annotation, default)
+    model = create_model(f"_{tool.name}_ToolInput", **cast(dict[str, Any], fields))
+    return model.model_json_schema()
 
 
 def tool_capability_policy(

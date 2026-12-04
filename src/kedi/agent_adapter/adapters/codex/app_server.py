@@ -71,6 +71,9 @@ class CodexTurnResult:
     turn: JsonObject
     thread_id: str = ""
     compacted: bool = False
+    # Kedi ended the turn after a tool call, as ``finish_when`` asked: not the model, not an
+    # interruption.
+    finished: bool = False
 
 
 @dataclass(frozen=True)
@@ -107,6 +110,7 @@ class _TurnState:
     usage_total: int | None = None
     model_requests: int = 0
     tool_calls: int = 0
+    finish_requested: bool = False
 
 
 class CodexAppServerClient:
@@ -147,6 +151,7 @@ class CodexAppServerClient:
         self._thread_tools: dict[str, dict[str, _ToolBinding]] = {}
         self._thread_approvals: dict[str, _ApprovalBinding] = {}
         self._thread_event_resolvers: dict[str, AgentMessageResolver] = {}
+        self._thread_finish: dict[str, Callable[[], bool]] = {}
         self._retained_threads: set[str] = set()
         self._stderr_tail: deque[str] = deque(maxlen=40)
         self._next_request_id = 1
@@ -173,6 +178,9 @@ class CodexAppServerClient:
         approval_handler: ServerApprovalHandler | None = None,
         approval_context: Context | None = None,
         event_resolver: AgentMessageResolver | None = None,
+        follow_up: Callable[[], str | None] | None = None,
+        final_message_optional: bool = False,
+        finish_when: Callable[[], bool] | None = None,
     ) -> CodexTurnResult:
         loop = asyncio.get_running_loop()
         return await run_cancellable_turn(
@@ -187,6 +195,9 @@ class CodexAppServerClient:
                 event_resolver=event_resolver,
                 await_result=_await_result_in_loop(loop),
                 stop_event=stop,
+                follow_up=follow_up,
+                final_message_optional=final_message_optional,
+                finish_when=finish_when,
             )
         )
 
@@ -202,6 +213,9 @@ class CodexAppServerClient:
         approval_handler: ServerApprovalHandler | None = None,
         approval_context: Context | None = None,
         event_resolver: AgentMessageResolver | None = None,
+        follow_up: Callable[[], str | None] | None = None,
+        final_message_optional: bool = False,
+        finish_when: Callable[[], bool] | None = None,
     ) -> CodexTurnResult:
         loop = asyncio.get_running_loop()
         return await run_cancellable_turn(
@@ -217,6 +231,9 @@ class CodexAppServerClient:
                 event_resolver=event_resolver,
                 await_result=_await_result_in_loop(loop),
                 stop_event=stop,
+                follow_up=follow_up,
+                final_message_optional=final_message_optional,
+                finish_when=finish_when,
             )
         )
 
@@ -233,6 +250,9 @@ class CodexAppServerClient:
         await_result: AwaitResult | None = None,
         event_resolver: AgentMessageResolver | None = None,
         stop_event: Event | None = None,
+        follow_up: Callable[[], str | None] | None = None,
+        final_message_optional: bool = False,
+        finish_when: Callable[[], bool] | None = None,
     ) -> CodexTurnResult:
         return self._run_turn_sync(
             thread_id=None,
@@ -247,6 +267,9 @@ class CodexAppServerClient:
             await_result=await_result,
             event_resolver=event_resolver,
             stop_event=stop_event,
+            follow_up=follow_up,
+            final_message_optional=final_message_optional,
+            finish_when=finish_when,
         )
 
     def run_conversation_turn_sync(
@@ -263,6 +286,9 @@ class CodexAppServerClient:
         await_result: AwaitResult | None = None,
         event_resolver: AgentMessageResolver | None = None,
         stop_event: Event | None = None,
+        follow_up: Callable[[], str | None] | None = None,
+        final_message_optional: bool = False,
+        finish_when: Callable[[], bool] | None = None,
     ) -> CodexTurnResult:
         return self._run_turn_sync(
             thread_id=thread_id,
@@ -277,6 +303,9 @@ class CodexAppServerClient:
             await_result=await_result,
             event_resolver=event_resolver,
             stop_event=stop_event,
+            follow_up=follow_up,
+            final_message_optional=final_message_optional,
+            finish_when=finish_when,
         )
 
     def _run_turn_sync(
@@ -294,7 +323,17 @@ class CodexAppServerClient:
         await_result: AwaitResult | None,
         event_resolver: AgentMessageResolver | None,
         stop_event: Event | None,
+        follow_up: Callable[[], str | None] | None = None,
+        final_message_optional: bool = False,
+        finish_when: Callable[[], bool] | None = None,
     ) -> CodexTurnResult:
+        """Run one turn, then each follow-up turn ``follow_up()`` asks for on the same thread.
+
+        ``final_message_optional``: the turn's result does not need a final message.
+        ``finish_when()``, asked after each tool call's result is sent, ends the turn there
+        (``submit_outputs``: ``finalize()`` returned True), with no follow-up.
+        """
+
         control = current_live_input()
         revision = current_live_revision(control) if control is not None else 0
         ensure_turn_current(control, revision, stop_event)
@@ -338,88 +377,115 @@ class CodexAppServerClient:
                 )
             if event_resolver is not None:
                 self._thread_event_resolvers[resolved_thread_id] = event_resolver
-        turn_id: str | None = None
+            if finish_when is not None:
+                self._thread_finish[resolved_thread_id] = finish_when
+        turn_ids: list[str] = []
         completed = False
         try:
-            ensure_turn_current(control, revision, stop_event)
-            turn_response = self.request(
-                "turn/start", {**turn_params, "threadId": resolved_thread_id}
-            )
-            turn_id = _required_string(_required_object(turn_response, "turn"), "id")
-            if control is not None:
-                control.confirm_contents(
-                    tuple(
-                        part["text"]
-                        for part in turn_params.get("input", ())
-                        if isinstance(part, dict)
-                        and part.get("type") == "text"
-                        and isinstance(part.get("text"), str)
-                    )
+            input_params = turn_params
+            usage: dict[str, int] = {}
+            model_requests = 0
+            tool_calls = 0
+            any_compacted = False
+            finished = False
+            # A follow-up turn continues the same thread, its sandbox and tools: a missing-field
+            # correction for ``submit_outputs``.
+            while True:
+                ensure_turn_current(control, revision, stop_event)
+                turn_response = self.request(
+                    "turn/start", {**input_params, "threadId": resolved_thread_id}
                 )
-            state = self._turn_state(turn_id)
-            deadline = time.monotonic() + turn_timeout
-            interrupted = False
-            while not state.done.wait(timeout=0.02):
-                if (stop_event is not None and stop_event.is_set()) or (
-                    control is not None and control.revision != revision
-                ):
-                    self._request_turn_control(
-                        "turn/interrupt",
-                        {"threadId": resolved_thread_id, "turnId": turn_id},
-                        state,
+                turn_id = _required_string(_required_object(turn_response, "turn"), "id")
+                turn_ids.append(turn_id)
+                if control is not None and input_params is turn_params:
+                    control.confirm_contents(
+                        tuple(
+                            part["text"]
+                            for part in turn_params.get("input", ())
+                            if isinstance(part, dict)
+                            and part.get("type") == "text"
+                            and isinstance(part.get("text"), str)
+                        )
                     )
-                    if not state.done.wait(timeout=5.0):
-                        raise TimeoutError("Codex interrupt did not reach terminal completion")
-                    interrupted = True
-                    break
-                if control is not None and control.pending:
-                    items = control.take_pending(revision=revision)
-                    if items:
-                        delivered = self._request_turn_control(
-                            "turn/steer",
-                            {
-                                "threadId": resolved_thread_id,
-                                "expectedTurnId": turn_id,
-                                "input": [
-                                    {"type": "text", "text": item.render()} for item in items
-                                ],
-                            },
+                state = self._turn_state(turn_id)
+                deadline = time.monotonic() + turn_timeout
+                interrupted = False
+                while not state.done.wait(timeout=0.02):
+                    # finish_when asked to end the turn: the tool's result is already sent, so
+                    # the thread stays whole.
+                    finish = state.finish_requested
+                    if (
+                        finish
+                        or (stop_event is not None and stop_event.is_set())
+                        or (control is not None and control.revision != revision)
+                    ):
+                        self._request_turn_control(
+                            "turn/interrupt",
+                            {"threadId": resolved_thread_id, "turnId": turn_id},
                             state,
                         )
-                        if delivered:
-                            control.mark_delivered(items)
-                        else:
-                            control.restore_pending(items)
-                if time.monotonic() >= deadline:
-                    self._interrupt_turn(resolved_thread_id, turn_id)
-                    raise TimeoutError(
-                        f"Codex turn {turn_id!r} did not complete within {turn_timeout:g}s."
+                        if not state.done.wait(timeout=5.0):
+                            raise TimeoutError("Codex interrupt did not reach terminal completion")
+                        interrupted = True
+                        finished = finish
+                        break
+                    if control is not None and control.pending:
+                        items = control.take_pending(revision=revision)
+                        if items:
+                            delivered = self._request_turn_control(
+                                "turn/steer",
+                                {
+                                    "threadId": resolved_thread_id,
+                                    "expectedTurnId": turn_id,
+                                    "input": [
+                                        {"type": "text", "text": item.render()} for item in items
+                                    ],
+                                },
+                                state,
+                            )
+                            if delivered:
+                                control.mark_delivered(items)
+                            else:
+                                control.restore_pending(items)
+                    if time.monotonic() >= deadline:
+                        self._interrupt_turn(resolved_thread_id, turn_id)
+                        raise TimeoutError(
+                            f"Codex turn {turn_id!r} did not complete within {turn_timeout:g}s."
+                        )
+                error, completed_turn, messages, compacted = self._turn_snapshot(turn_id)
+                if error is not None:
+                    raise error
+                if completed_turn is None:
+                    raise CodexAppServerProtocolError("Codex turn completed without turn data.")
+                status = completed_turn.get("status")
+                if status != "completed" and not (interrupted and status == "interrupted"):
+                    error = completed_turn.get("error")
+                    message = error.get("message") if isinstance(error, Mapping) else None
+                    raise CodexAppServerError(
+                        str(message or f"Codex turn finished with status {status!r}.")
                     )
-            error, completed_turn, messages, compacted = self._turn_snapshot(turn_id)
-            if error is not None:
-                raise error
-            if completed_turn is None:
-                raise CodexAppServerProtocolError("Codex turn completed without turn data.")
-            status = completed_turn.get("status")
-            if status != "completed" and not (interrupted and status == "interrupted"):
-                error = completed_turn.get("error")
-                message = error.get("message") if isinstance(error, Mapping) else None
-                raise CodexAppServerError(
-                    str(message or f"Codex turn finished with status {status!r}.")
-                )
+                with self._state_lock:
+                    for key, value in state.usage.items():
+                        usage[key] = usage.get(key, 0) + value
+                    model_requests += state.model_requests
+                    tool_calls += state.tool_calls
+                any_compacted = any_compacted or compacted
+                follow_up_text = None if interrupted or follow_up is None else follow_up()
+                if follow_up_text is None:
+                    break
+                input_params = {
+                    **turn_params,
+                    "input": [{"type": "text", "text": follow_up_text}],
+                }
             final_message = _final_turn_message(messages)
-            if final_message is None and not interrupted:
+            if final_message is None and not interrupted and not final_message_optional:
                 raise CodexAppServerProtocolError(
                     "Codex turn completed without a final agent message."
                 )
             completed = True
-            with self._state_lock:
-                if state.usage:
-                    completed_turn = {
-                        **completed_turn,
-                        "usage": {**state.usage, "requests": state.model_requests},
-                    }
-                completed_turn = {**completed_turn, "toolCalls": state.tool_calls}
+            if usage:
+                completed_turn = {**completed_turn, "usage": {**usage, "requests": model_requests}}
+            completed_turn = {**completed_turn, "toolCalls": tool_calls}
             if retain_thread:
                 with self._state_lock:
                     self._retained_threads.add(resolved_thread_id)
@@ -427,14 +493,16 @@ class CodexAppServerClient:
                 text=final_message.text if final_message is not None else "",
                 turn=completed_turn,
                 thread_id=resolved_thread_id,
-                compacted=compacted,
+                compacted=any_compacted,
+                finished=finished,
             )
         finally:
             with self._state_lock:
                 self._thread_tools.pop(resolved_thread_id, None)
                 self._thread_approvals.pop(resolved_thread_id, None)
                 self._thread_event_resolvers.pop(resolved_thread_id, None)
-                if turn_id is not None:
+                self._thread_finish.pop(resolved_thread_id, None)
+                for turn_id in turn_ids:
                     self._turns.pop(turn_id, None)
                     self._finished_turn_ids.append(turn_id)
             try:
@@ -784,6 +852,7 @@ class CodexAppServerClient:
             self._tool_response(request_id, False, f"Unknown Kedi tool: {tool_name}")
             return
         turn_id = params.get("turnId")
+        state = None
         if isinstance(turn_id, str):
             with self._state_lock:
                 state = self._known_turn_state_locked(turn_id)
@@ -796,6 +865,11 @@ class CodexAppServerClient:
             if isinstance(exc, (KeyboardInterrupt, SystemExit)):
                 raise
             self._tool_response(request_id, False, f"{type(exc).__name__}: {exc}")
+        with self._state_lock:
+            finish = self._thread_finish.get(thread_id)
+        if state is not None and finish is not None and finish():
+            with self._state_lock:
+                state.finish_requested = True
 
     def _handle_native_approval_request(
         self,

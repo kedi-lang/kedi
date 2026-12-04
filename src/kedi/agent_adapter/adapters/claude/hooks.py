@@ -12,6 +12,7 @@ from kedi.agent_adapter.adapters.claude.tools import (
     _claude_tool_specs_by_native_name,
 )
 from kedi.agent_adapter.approvals.policy import ApprovalCancelled, ApprovalPolicy
+from kedi.agent_adapter.codemode.submissions import MissingOutputCorrections, SubmittedFields
 from kedi.agent_adapter.hooks import (
     HookDeniedError,
     HookExecutionError,
@@ -145,6 +146,47 @@ def _with_kedi_approval_hook(
             )
         )
     return hooks
+
+
+def _with_submitted_output_hook(
+    sdk: Any,
+    hooks: Mapping[str, list[Any]],
+    submissions: SubmittedFields,
+    *,
+    retries: int,
+    cell_tool: str,
+) -> dict[str, list[Any]]:
+    """``submit_outputs``: end the run at ``finalize()``, and name missing fields at a stop.
+
+    - After a ``cell_tool`` call in which ``finalize()`` returned True, Claude stops: the run
+      ends with no further model request.
+    - When the model stops with required fields unsubmitted, the Stop hook keeps the same
+      conversation going, at most ``retries`` times, like Pydantic AI's output retries; after
+      that the run ends and Kedi fails the call with "missing outputs".
+    """
+
+    corrections = MissingOutputCorrections(submissions, retries=retries)
+
+    async def stop(
+        input_data: Mapping[str, Any], tool_use_id: str | None, context: Any
+    ) -> dict[str, Any]:
+        del input_data, tool_use_id, context
+        correction = corrections.next()
+        return {} if correction is None else {"decision": "block", "reason": correction}
+
+    async def after_cell(
+        input_data: Mapping[str, Any], tool_use_id: str | None, context: Any
+    ) -> dict[str, Any]:
+        del input_data, tool_use_id, context
+        if not submissions.finalized:
+            return {}
+        return {"continue_": False, "stopReason": "Every output field is submitted."}
+
+    matcher_cls = _claude_hook_matcher_class(sdk)
+    merged = {event: list(matchers) for event, matchers in hooks.items()}
+    merged.setdefault("PostToolUse", []).append(matcher_cls(matcher=cell_tool, hooks=[after_cell]))
+    merged.setdefault("Stop", []).append(matcher_cls(matcher=None, hooks=[stop]))
+    return merged
 
 
 def _claude_hook_matcher_class(sdk: Any) -> Any:

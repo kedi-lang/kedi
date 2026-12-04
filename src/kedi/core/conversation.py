@@ -147,6 +147,7 @@ def _execute_conversation_call(
                 return execute(request)
 
             from kedi.agent_adapter.conversation import SupportsConversationState
+            from kedi.agent_adapter.request import SubmittedOutput
             from kedi.lang.compiler.environment import model_value
 
             capabilities = adapter.capabilities
@@ -198,7 +199,13 @@ def _execute_conversation_call(
                     request.prompt.content,
                     AdapterRunOutcome(
                         value=result,
-                        portable_result=model_value(result),
+                        # Submitted fields are recorded as the cell results reported them:
+                        # inline under the artifact threshold, as references above it.
+                        portable_result=(
+                            output.fields.history_records()
+                            if isinstance(output, SubmittedOutput)
+                            else model_value(result)
+                        ),
                         continuation_state=conversation.result_state,
                         cleanup=conversation.cleanup,
                         cache_prefix_changed=conversation.cache_prefix_changed,

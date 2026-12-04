@@ -283,6 +283,10 @@ for raw_line in sys.stdin:
         continue
     if request_id in pending_tools and "result" in message:
         turn_id = pending_tools.pop(request_id)
+        if os.getenv("KEDI_CODEX_FAKE_HOLD_AFTER_TOOL"):
+            # As a real server does, the turn goes on to its next model request; only an
+            # interrupt ends it.
+            continue
         result = message["result"]
         content = result["contentItems"][0]["text"]
         complete_turn(

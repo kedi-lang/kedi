@@ -342,6 +342,10 @@ class PydanticCodeModeToolset(WrapperToolset[Any]):
         )
         if tool.result_admitter is not None:
             result = await tool.result_admitter(result, "execute_code")
+        if self.submissions is not None and self.submissions.finalized:
+            # finalize() returned True: the run ends after this cell, with no further model
+            # request. The fields are the result; the text output is the run's empty answer.
+            await ctx.submit_output(next(iter(ctx.output_tools)), {"response": ""})
         return ToolReturn(
             return_value=result,
             metadata={

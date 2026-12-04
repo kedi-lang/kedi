@@ -5,14 +5,18 @@ from contextvars import ContextVar
 from dataclasses import replace
 from typing import TYPE_CHECKING, Any, Generator, Mapping, Sequence, cast
 
-from kedi.agent_adapter.adapters.claude.hooks import _with_kedi_approval_hook, fatal_hook_errors
+from kedi.agent_adapter.adapters.claude.hooks import (
+    _with_kedi_approval_hook,
+    _with_submitted_output_hook,
+    fatal_hook_errors,
+)
 from kedi.agent_adapter.adapters.claude.media import claude_prompt
 from kedi.agent_adapter.adapters.claude.messages import (
     _active_claude_hook_identities,
+    _claude_final_text,
     _claude_invocation_usage,
     _claude_non_retryable_system_error,
     _claude_session_fingerprint,
-    _claude_text_response,
     _is_result_message,
     _observe_claude_message,
     _output_json_schema,
@@ -26,6 +30,7 @@ from kedi.agent_adapter.adapters.claude.tools import (
 )
 from kedi.agent_adapter.approvals.policy import ApprovalPolicy
 from kedi.agent_adapter.codemode import CodeModeLimits, materialize_mcp_tool_specs
+from kedi.agent_adapter.codemode.submissions import SubmittedFields, request_submissions
 from kedi.agent_adapter.codemode.tool_specs import (
     CONTROL_TOOL_NAMES,
     CodeModeProjection,
@@ -92,6 +97,7 @@ class ClaudeAdapter(HookRegistrationMixin):
         supports_effort=True,
         supports_settings=True,
         supports_codemode=True,
+        supports_codemode_submit_outputs=True,
         supports_native_approvals=True,
         supports_native_approval_handler=True,
         supports_subagents=True,
@@ -125,12 +131,21 @@ class ClaudeAdapter(HookRegistrationMixin):
         subagent_failure_policy: DelegationFailurePolicy = "fail_closed",
         codemode: bool | CodeModeSettings = False,
         query_artifact: bool = False,
+        output_retries: int = 1,
         hook_handler: HookHandler | None = None,
         **kwargs: Any,
     ) -> None:
         self._init_hook_registration(hook_handler)
         if not isinstance(query_artifact, bool):
             raise TypeError("query_artifact must be a boolean")
+        if (
+            isinstance(output_retries, bool)
+            or not isinstance(output_retries, int)
+            or output_retries < 0
+        ):
+            raise ValueError("output_retries must be a non-negative integer")
+        # Corrections Kedi sends per call when a submit_outputs turn ends with fields missing.
+        self._output_retries = output_retries
         self.query_artifact = query_artifact
         if subagent_failure_policy not in {"recover", "fail_closed"}:
             raise ValueError(f"Unknown subagent failure policy: {subagent_failure_policy!r}")
@@ -222,14 +237,16 @@ class ClaudeAdapter(HookRegistrationMixin):
 
     @hooked_agent_run("prompt")
     async def invoke(self, *, prompt: str, **kwargs: Any) -> str:
+        submissions = request_submissions()
         result = await self._query_result(
             prompt=prompt,
             output_type=None,
             output_schema=None,
             kwargs=kwargs,
             emit_final=True,
+            submissions=submissions,
         )
-        return _claude_text_response(result)
+        return _claude_final_text(result, may_be_empty=submissions is not None)
 
     async def _query_result(
         self,
@@ -239,6 +256,7 @@ class ClaudeAdapter(HookRegistrationMixin):
         output_schema: dict[str, Any] | None,
         kwargs: Mapping[str, Any],
         emit_final: bool,
+        submissions: SubmittedFields | None = None,
     ) -> ResultMessage:
         sdk = _claude_sdk()
         run_kwargs = dict(kwargs)
@@ -251,7 +269,7 @@ class ClaudeAdapter(HookRegistrationMixin):
             media_limit=media_limit_bytes(self.active_profile.settings),
         )
         async with AsyncExitStack() as stack:
-            projection, codemode_settings = await self._projected_tools_for_run(stack)
+            projection, codemode_settings = await self._projected_tools_for_run(stack, submissions)
             options, session_fingerprint = self._options_for_run(
                 sdk,
                 output_type=output_type,
@@ -261,6 +279,7 @@ class ClaudeAdapter(HookRegistrationMixin):
                 tools=cast(Sequence[ToolSpec], projection.tools),
                 codemode_settings=codemode_settings,
                 codemode_preloaded_tools=projection.preloaded_tools,
+                submissions=submissions,
             )
             result: ResultMessage | None = None
             message_index = 0
@@ -331,7 +350,11 @@ class ClaudeAdapter(HookRegistrationMixin):
                         conversation.mark_completed()
                 if resolver is not None:
                     resolver.complete_run(
-                        final_text=_claude_text_response(result) if emit_final else None
+                        final_text=(
+                            _claude_final_text(result, may_be_empty=submissions is not None)
+                            if emit_final
+                            else None
+                        )
                     )
                 return result
 
@@ -431,6 +454,7 @@ class ClaudeAdapter(HookRegistrationMixin):
         tools: Sequence[ToolSpec] | None = None,
         codemode_settings: CodeModeSettings | None = None,
         codemode_preloaded_tools: Sequence[Mapping[str, Any]] = (),
+        submissions: SubmittedFields | None = None,
     ) -> tuple[Any, str]:
         run_tools = tuple(self.scoped_tools if tools is None else tools)
         codemode_enabled = codemode_settings is not None and codemode_settings.enabled
@@ -450,6 +474,7 @@ class ClaudeAdapter(HookRegistrationMixin):
             self.active_profile.call_instructions(instructions),
             enabled=codemode_enabled,
             preloaded_tools=codemode_preloaded_tools,
+            submit_outputs=submissions is not None,
         )
         _set_claude_system_prompt(
             options_kwargs,
@@ -519,6 +544,14 @@ class ClaudeAdapter(HookRegistrationMixin):
                 else frozenset()
             ),
         )
+        if submissions is not None:
+            options_kwargs["hooks"] = _with_submitted_output_hook(
+                sdk,
+                options_kwargs["hooks"],
+                submissions,
+                retries=self._output_retries,
+                cell_tool=f"{_CLAUDE_KEDI_MCP_TOOL_PREFIX}execute_code",
+            )
         options_cls = getattr(sdk, "ClaudeAgentOptions")
         return options_cls(**options_kwargs), session_fingerprint
 
@@ -540,11 +573,14 @@ class ClaudeAdapter(HookRegistrationMixin):
     async def _projected_tools_for_run(
         self,
         stack: AsyncExitStack,
+        submissions: SubmittedFields | None = None,
     ) -> tuple[CodeModeProjection, CodeModeSettings | None]:
         settings = normalize_codemode_settings(
             self.active_profile.codemode or getattr(self, "codemode", None)
         )
         if settings is None or not settings.enabled:
+            if submissions is not None:
+                raise ValueError("submit_outputs requires CodeMode to be enabled")
             return CodeModeProjection(tools=tuple(self.scoped_tools)), None
 
         mcp_tools = await materialize_mcp_tool_specs(
@@ -561,6 +597,7 @@ class ClaudeAdapter(HookRegistrationMixin):
             ),
             adapter_shortname=self.shortname,
             preload_tools=settings.preload_tools,
+            submissions=submissions,
         )
         stack.push_async_callback(projection.close)
         return projection, settings

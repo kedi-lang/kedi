@@ -32,15 +32,13 @@ from kedi.agent_adapter.codemode.pydantic import (
     PydanticCodeModeCapability,
     pydantic_code_mode_capability,
 )
+from kedi.agent_adapter.codemode.submissions import request_submissions
 from kedi.agent_adapter.compaction.native_settings import with_pydantic_native_compaction
 from kedi.agent_adapter.conversation import AdapterConversationContext
 from kedi.agent_adapter.hooks import current_hook_dispatcher
 from kedi.agent_adapter.prefix_cache import has_response_cache_settings, pydantic_cache_settings
 from kedi.agent_adapter.request import (
-    SubmittedOutput,
     current_agent_run_request,
-    current_request,
-    has_current_request,
 )
 from kedi.agent_adapter.tools.specs import ToolSpec
 from kedi.agent_profile import normalize_codemode_settings
@@ -279,13 +277,7 @@ def _run_kwargs(
     codemode = normalize_codemode_settings(
         self.active_profile.codemode or getattr(self, "codemode", None)
     )
-    # Kedi's own request only: a subagent child's request is its parent's.
-    own_request = current_request() if has_current_request() else None
-    submissions = (
-        own_request.output.fields
-        if own_request is not None and isinstance(own_request.output, SubmittedOutput)
-        else None
-    )
+    submissions = request_submissions()
     if submissions is not None and (codemode is None or not codemode.enabled):
         raise ValueError("submit_outputs requires CodeMode to be enabled")
     if codemode is not None and codemode.enabled:

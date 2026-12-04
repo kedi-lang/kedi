@@ -1,6 +1,5 @@
 from __future__ import annotations
 
-import inspect
 import json
 import os
 from contextlib import AbstractContextManager, contextmanager
@@ -8,9 +7,9 @@ from contextvars import ContextVar, copy_context
 from copy import deepcopy
 from dataclasses import dataclass, replace
 from hashlib import sha256
-from typing import Any, Callable, Generator, Mapping, Sequence, cast, get_type_hints
+from typing import Any, Callable, Generator, Mapping, Sequence, cast
 
-from pydantic import TypeAdapter, create_model
+from pydantic import TypeAdapter
 
 from kedi.agent_adapter.adapters.codex.app_server import (
     CodexAppServerClient,
@@ -27,6 +26,11 @@ from kedi.agent_adapter.approvals.policy import (
     resolve_tool_approval_async,
 )
 from kedi.agent_adapter.codemode import CodeModeLimits
+from kedi.agent_adapter.codemode.submissions import (
+    MissingOutputCorrections,
+    SubmittedFields,
+    request_submissions,
+)
 from kedi.agent_adapter.codemode.tool_specs import (
     CodeModeToolSpecBridge,
     append_codemode_instructions,
@@ -54,7 +58,7 @@ from kedi.agent_adapter.tools.execution import (
     with_approval_policies,
 )
 from kedi.agent_adapter.tools.scope import ToolScope
-from kedi.agent_adapter.tools.specs import ToolSpec
+from kedi.agent_adapter.tools.specs import ToolSpec, tool_parameters_schema
 from kedi.agent_profile import (
     AgentProfile,
     CodeModeSettings,
@@ -96,6 +100,7 @@ class _CodexRun:
     thread_fingerprint: str
     output_type: type[Any] | None = None
     codemode_bridge: CodeModeToolSpecBridge | None = None
+    submissions: SubmittedFields | None = None
 
 
 class CodexAdapter(HookRegistrationMixin):
@@ -112,6 +117,7 @@ class CodexAdapter(HookRegistrationMixin):
         supports_effort=True,
         supports_settings=True,
         supports_codemode=True,
+        supports_codemode_submit_outputs=True,
         supports_native_approvals=True,
         supports_native_approval_handler=False,
         supports_subagents=True,
@@ -151,12 +157,21 @@ class CodexAdapter(HookRegistrationMixin):
         subagent_failure_policy: DelegationFailurePolicy = "fail_closed",
         codemode: bool | CodeModeSettings = False,
         query_artifact: bool = False,
+        output_retries: int = 1,
         hook_handler: HookHandler | None = None,
         **kwargs: Any,
     ) -> None:
         self._init_hook_registration(hook_handler)
         if not isinstance(query_artifact, bool):
             raise TypeError("query_artifact must be a boolean")
+        if (
+            isinstance(output_retries, bool)
+            or not isinstance(output_retries, int)
+            or output_retries < 0
+        ):
+            raise ValueError("output_retries must be a non-negative integer")
+        # Corrections Kedi sends per call when a submit_outputs turn ends with fields missing.
+        self._output_retries = output_retries
         self.query_artifact = query_artifact
         if subagent_failure_policy not in {"recover", "fail_closed"}:
             raise ValueError(f"Unknown subagent failure policy: {subagent_failure_policy!r}")
@@ -222,7 +237,7 @@ class CodexAdapter(HookRegistrationMixin):
 
     @hooked_agent_run("prompt")
     async def invoke(self, *, prompt: str, **kwargs: Any) -> str:
-        run = self._prepare_invoke(prompt, kwargs)
+        run = self._prepare_invoke(prompt, kwargs, request_submissions())
         result = await self._run_async(run, emit_final=True)
         return result.text
 
@@ -351,6 +366,14 @@ class CodexAdapter(HookRegistrationMixin):
                 conversation = self._conversation_var.get()
                 tool_context = copy_context()
                 approval_context = copy_context()
+                submissions = run.submissions
+                follow_up = (
+                    None
+                    if submissions is None
+                    else MissingOutputCorrections(submissions, retries=self._output_retries).next
+                )
+                # finalize() returned True: the turn ends after that cell.
+                finish_when = None if submissions is None else (lambda: submissions.finalized)
                 if conversation is None:
                     result = await self._client.run_stateless_turn(
                         thread_params=run.thread_params,
@@ -361,6 +384,9 @@ class CodexAdapter(HookRegistrationMixin):
                         approval_handler=run.native_approval_handler,
                         approval_context=approval_context,
                         event_resolver=resolver,
+                        follow_up=follow_up,
+                        final_message_optional=submissions is not None,
+                        finish_when=finish_when,
                     )
                 else:
                     thread_id = self._conversation_thread_id(conversation, run)
@@ -374,6 +400,9 @@ class CodexAdapter(HookRegistrationMixin):
                         approval_handler=run.native_approval_handler,
                         approval_context=approval_context,
                         event_resolver=resolver,
+                        follow_up=follow_up,
+                        final_message_optional=submissions is not None,
+                        finish_when=finish_when,
                     )
                     self._commit_conversation_turn(conversation, run, result, thread_id)
                 if invocation_observer() is not None:
@@ -387,9 +416,9 @@ class CodexAdapter(HookRegistrationMixin):
                 control = current_live_input()
                 if control is not None:
                     await control.wait_quiescent()
-                    if result.turn.get(
-                        "status"
-                    ) == "interrupted" or control.revision != current_live_revision(control):
+                    if (
+                        result.turn.get("status") == "interrupted" and not result.finished
+                    ) or control.revision != current_live_revision(control):
                         raise RunInterrupted
                 if resolver is not None:
                     resolver.complete_run(final_text=result.text if emit_final else None)
@@ -483,8 +512,11 @@ class CodexAdapter(HookRegistrationMixin):
         self,
         prompt: str,
         kwargs: Mapping[str, Any],
+        submissions: SubmittedFields | None = None,
     ) -> _CodexRun:
-        return self._prepare_turn(prompt, kwargs, output_schema=None, output_type=None)
+        return self._prepare_turn(
+            prompt, kwargs, output_schema=None, output_type=None, submissions=submissions
+        )
 
     def _prepare_turn(
         self,
@@ -493,6 +525,7 @@ class CodexAdapter(HookRegistrationMixin):
         *,
         output_schema: dict[str, Any] | None,
         output_type: type[Any] | None,
+        submissions: SubmittedFields | None = None,
     ) -> _CodexRun:
         profile = self.active_profile
         if profile.mcp_servers:
@@ -513,6 +546,8 @@ class CodexAdapter(HookRegistrationMixin):
         codemode_settings = self._codemode_settings()
         policies = self._approval_policies(profile.approval)
         codemode_bridge = None
+        if submissions is not None and codemode_settings is None:
+            raise ValueError("submit_outputs requires CodeMode to be enabled")
         if codemode_settings is not None:
             codemode_bridge = CodeModeToolSpecBridge(
                 self.scoped_tools,
@@ -523,6 +558,7 @@ class CodexAdapter(HookRegistrationMixin):
                 ),
                 adapter_shortname=self.shortname,
                 preload_tools=codemode_settings.preload_tools,
+                submissions=submissions,
             )
             projected_tools = codemode_bridge.control_tools
         else:
@@ -536,6 +572,7 @@ class CodexAdapter(HookRegistrationMixin):
             preloaded_tools=(
                 codemode_bridge.preloaded_tools if codemode_bridge is not None else ()
             ),
+            submit_outputs=submissions is not None,
         )
         dispatcher = current_hook_dispatcher()
         if dispatcher is not None and any(
@@ -603,6 +640,7 @@ class CodexAdapter(HookRegistrationMixin):
             ),
             output_type=output_type,
             codemode_bridge=codemode_bridge,
+            submissions=submissions,
         )
 
     def _conversation_thread_id(
@@ -675,45 +713,13 @@ class CodexAdapter(HookRegistrationMixin):
 
 
 def _dynamic_tool_spec(tool: ToolSpec) -> dict[str, Any]:
-    input_schema = tool.json_schema or _callable_json_schema(tool)
+    input_schema = tool_parameters_schema(tool)
     return {
         "type": "function",
         "name": tool.name,
         "description": tool.description or tool.name,
         "inputSchema": _codex_json_schema(input_schema),
     }
-
-
-def _callable_json_schema(tool: ToolSpec) -> dict[str, Any]:
-    signature = inspect.signature(tool.fn)
-    resolved_hints = True
-    try:
-        hints = get_type_hints(tool.fn)
-    except (NameError, TypeError):
-        resolved_hints = False
-        hints = {}
-    fields: dict[str, tuple[Any, Any]] = {}
-    for parameter in signature.parameters.values():
-        if parameter.kind in {
-            inspect.Parameter.VAR_POSITIONAL,
-            inspect.Parameter.VAR_KEYWORD,
-        }:
-            raise TypeError(f"Codex dynamic tool {tool.name!r} cannot use variadic parameters.")
-        if parameter.kind is inspect.Parameter.POSITIONAL_ONLY:
-            raise TypeError(
-                f"Codex dynamic tool {tool.name!r} cannot use positional-only parameters."
-            )
-        annotation = hints.get(parameter.name, parameter.annotation)
-        if not resolved_hints and isinstance(annotation, str):
-            annotation = Any
-        if annotation is inspect.Parameter.empty:
-            annotation = Any
-        default = parameter.default
-        if default is inspect.Parameter.empty:
-            default = ...
-        fields[parameter.name] = (annotation, default)
-    model = create_model(f"_{tool.name}_CodexToolInput", **cast(dict[str, Any], fields))
-    return model.model_json_schema()
 
 
 def _output_json_schema(output_type: Any) -> dict[str, Any]:
