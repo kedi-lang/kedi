@@ -348,7 +348,8 @@ await finalize()
   Kedi reads and validates the artifact itself, so the value enters neither
   the sandbox nor the prompt, and the history keeps that reference. A nested
   tool result over the sandbox's [size limits](codemode-sandbox.md#lifecycle-and-limits)
-  still fails in the cell.
+  is a result delivery error rather than a value: code in the cell cannot
+  catch it, and its message names the `> codemode:` setting to raise.
 - **Early dependents.** With parallel execution, each field resolves when it
   is accepted, so `[note]` above starts as soon as `lines` is submitted. A call
   that fails after a field was accepted is not rerun.

@@ -860,13 +860,18 @@ def test_codemode_bounds_code_arguments_and_nested_result_bytes() -> None:
         async def large(_name: str, _arguments: dict[str, Any]) -> Any:
             return "abcde"
 
-        with pytest.raises(CodeModeExecutionError, match="per nested result"):
+        with pytest.raises(
+            CodeModeExecutionError, match="per nested result; raise `max_tool_result_bytes`"
+        ):
             await session.execute_code(
                 code="await lookup(value=1)",
                 invoke=large,
                 restart=True,
             )
-        with pytest.raises(CodeModeExecutionError, match="aggregate byte budget"):
+        with pytest.raises(
+            CodeModeExecutionError,
+            match="budget of 9 bytes per execution; raise `max_total_tool_result_bytes`",
+        ):
             await session.execute_code(
                 code="await lookup(value=1)\nawait lookup(value=2)",
                 invoke=small,
