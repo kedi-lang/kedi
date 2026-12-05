@@ -105,13 +105,16 @@ instead of eager composition; it defaults to `false`. See
 `max_search_limit`, `max_hydrated_tools`, `max_discovery_result_bytes`,
 `max_code_chars`, `max_nested_calls`, `max_concurrent_calls`,
 `max_tool_result_bytes`, `max_total_tool_result_bytes`, `max_print_bytes`,
-`max_memory_bytes`, `max_feed_seconds`, `request_timeout`, and
+`max_memory_bytes`, `max_feed_seconds`, `request_timeout`, `snapshots`, and
 `submit_outputs`. `preload_tools` may be one exact exposed name or an indented
 list; preloading resolves schemas without executing tools. See
 [CodeMode](../agentic-engineering/codemode.md#preload-known-tools).
 `submit_outputs: enabled` has code fill typed captures with
 `submit_output_field` and `finalize`; see
 [Output Fields From Code](../agentic-engineering/codemode.md#output-fields-from-code).
+`snapshots: enabled` gives each `execute_code` sandbox an id that a later call
+continues; see
+[Sandbox snapshots](../agentic-engineering/codemode.md#sandbox-snapshots).
 
 `> hooks:` fields are `enabled`, `user_prompt_submit`, `pre_tool_use`, `post_tool_use`,
 `post_tool_use_failure`, and `post_tool_result_failure`. Each value is a Python callable or a sequence of

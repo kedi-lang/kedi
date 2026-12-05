@@ -76,6 +76,7 @@ from kedi.agent_adapter.models import (
 )
 from kedi.agent_adapter.output_schema import OutputCorrection, build_output_model
 from kedi.agent_adapter.prefix_cache import langchain_cache_settings
+from kedi.agent_adapter.request.context import run_sandbox_snapshots
 from kedi.agent_adapter.request.media import (
     media_validation_context,
     no_image_to_name,
@@ -450,6 +451,7 @@ class LangChainAdapter(HookRegistrationMixin):
                     instructions,
                     enabled=projection.enabled,
                     preloaded_tools=projection.preloaded_tools,
+                    snapshots=projection.snapshots,
                 ),
                 model=model,
             )
@@ -505,6 +507,7 @@ class LangChainAdapter(HookRegistrationMixin):
                     instructions,
                     enabled=projection.enabled,
                     preloaded_tools=projection.preloaded_tools,
+                    snapshots=projection.snapshots,
                 ),
                 model=model,
             )
@@ -596,6 +599,7 @@ class LangChainAdapter(HookRegistrationMixin):
                     instructions,
                     enabled=projection.enabled,
                     preloaded_tools=projection.preloaded_tools,
+                    snapshots=projection.snapshots,
                     submit_outputs=submissions is not None,
                 ),
                 model=model,
@@ -1303,6 +1307,7 @@ class LangChainAdapter(HookRegistrationMixin):
             tool_reason=self.active_tool_reason,
             preload_tools=settings.preload_tools,
             submissions=submissions,
+            snapshots=run_sandbox_snapshots(settings),
         )
         try:
             yield projection

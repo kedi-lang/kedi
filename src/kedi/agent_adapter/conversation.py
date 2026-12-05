@@ -135,6 +135,10 @@ class ConversationState:
 
         # One namer for every request of the conversation: a name never means two media.
         self.media_namer = MediaNamer()
+        from kedi.agent_adapter.codemode.snapshots import SandboxSnapshots
+
+        # CodeMode sandboxes that turns continue by id. Process-local: not in checkpoints.
+        self.sandbox_snapshots = SandboxSnapshots()
         self._lock = RLock()
         self._turn_condition = Condition(self._lock)
         self._turns: list[ConversationTurn] = []

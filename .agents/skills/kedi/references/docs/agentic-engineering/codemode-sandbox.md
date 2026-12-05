@@ -31,8 +31,12 @@ Generators are not supported. This is not general CPython execution.
 Every agent run receives an isolated catalog, hydration set, Monty process
 checkout, and variable state. Kedi closes the session and cancels active host
 callbacks on normal completion, errors, cancellation, and early close.
-After a worker crash or watchdog timeout, its session is discarded. A subsequent
-cell starts with empty variables. Cancellation also discards the interrupted
+After a worker crash, a watchdog timeout, or a cell stopped at its memory or
+time limit, the session is discarded and replaced by itself. The cell's error
+ends with "The sandbox restarted, so the variables of earlier cells are gone",
+and a subsequent cell starts with empty variables. Monty stops a script at a
+limit mid-operation and does not vouch for its memory afterwards, which is why
+the sandbox is not reused. Cancellation also discards the interrupted
 session; it must not reuse partially executed state or automatically replay tools.
 Preloaded schemas count toward the same hydration set. Restarting Monty clears
 variables but preserves that run's hydrated allowlist; it never carries the
@@ -58,11 +62,64 @@ model-correctable errors rather than silent fallbacks.
 | `max_tool_result_bytes` | `256000` | Serialized bound for one nested result. |
 | `max_total_tool_result_bytes` | `1000000` | Aggregate nested-result bound per execution. |
 | `max_print_bytes` | `256000` | Captured standard-output bound. |
+| `max_memory_bytes` | `268435456` | Sandbox memory ceiling (256 MiB). A cell that reaches it fails and the sandbox restarts. |
+| `max_feed_seconds` | `60` | Execution time of one cell, not counting time spent waiting for tools. A cell that reaches it fails and the sandbox restarts. |
 | `request_timeout` | `60` | Worker-response watchdog in seconds; expiry discards the session. Host tool execution has separate application/run limits. |
+
+### Result limits and memory
+
+`max_tool_result_bytes` and `max_total_tool_result_bytes` stand in for the
+memory ceiling: a nested result enters the sandbox as Python values, which take
+several times its JSON size, and the host holds it too. A result over either
+limit is a result delivery error that ends the call, and its message names the
+setting to raise. Measured at the 256 MiB default with pydantic-monty 1.4:
+
+| What | Fits | Does not fit |
+| --- | --- | --- |
+| One result of rows (a list of small objects) | 8.5 MB of JSON | 10.7 MB: the worker is ended |
+| One result of text (a single string) | 64 MB | |
+| Rows kept in variables across cells | about 20 MB | the next delivery ends the worker |
+
+- The defaults, 256 KB per result and 1 MB per execution, leave a wide margin:
+  about 1/35 and 1/9 of what one structured result can take.
+- Raising them to a few megabytes is safe at the default memory ceiling. Past
+  that, raise `max_memory_bytes` with them.
+- The host pays as well: its peak memory was about 190 MB at 4 MB of rows and
+  550 MB at 17 MB.
+- A delivered value that pushes the worker over its memory ceiling ends the
+  worker. The cell fails with a `MemoryError` and the sandbox restarts.
 
 CodeMode telemetry records payload-free `search tools`, `get tool schema`, and
 `execute code` spans. It records counts, byte totals, restart state, duration,
 and outcome without recording query text, code, arguments, or tool results.
+
+## Sandbox Snapshots
+
+With `snapshots: enabled` (see
+[Sandbox snapshots](codemode.md#sandbox-snapshots)), a sandbox outlasts the run
+that made it.
+
+- **Held on the host.** After each cell Kedi saves the sandbox as Monty's dump
+  of it, replacing the snapshot's previous state. The model sees only the id.
+  Ids are unguessable, and an id belongs to the conversation, or the call, that
+  made it.
+- **Lifetime.** The conversation with `> history: enabled`, the call otherwise.
+- **Fixed limits.** A conversation keeps its 8 most recently used snapshots; an
+  older one expires. A snapshot holds up to 16 MiB of dumped state, about
+  4.7 MB of rows. A sandbox that grows past that gets no id: its result carries
+  `snapshot_error` in place of `snapshot_id`, and it cannot be continued, in
+  the same run either. Keep large data out of variables you do not need.
+- **After the sandbox restarts** (a limit, a crash), the cell is not saved. The
+  snapshot is back at the state its last cell left, the error says so, and the
+  result still carries the id. A sandbox that ends in its first cell has no id.
+- **Bound to its limits.** A restored sandbox keeps the memory and time limits
+  it was saved under, so a snapshot saved under other `max_memory_bytes` or
+  `max_feed_seconds` expires.
+- **Not in checkpoints.** Snapshots stay in the process that made them. Monty
+  does not authenticate a dump, so Kedi loads only states it saved itself: a
+  restored or portable conversation starts with every id expired.
+- **Disabled by default.** Without the setting, `execute_code` keeps its
+  schema, its results and the run's one implicit sandbox.
 
 ## Recover Without Repeating Effects
 
@@ -74,6 +131,13 @@ a write that completed before a later expression failed is still a real write.
 `restart=True` resets sandbox variables, not external effects. Application-tool
 failures, policy denials, and execution-limit errors remain failed tool calls.
 Do not treat an empty printed output as evidence that nothing ran.
+
+Three errors end the call instead of going back to the model, whatever the
+cell does with them: a run budget that is used up, a Kedi execution error, and
+a result that could not be delivered to the sandbox (for example one over a
+result limit). The tool body already ran in the last case, so the model must
+not be asked to repeat it. This holds on Pydantic AI, LangChain, Claude Agent
+SDK and Codex App Server.
 
 ## Different From an Artifact Query
 

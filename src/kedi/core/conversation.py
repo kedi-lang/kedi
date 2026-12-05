@@ -118,11 +118,15 @@ def _execute_conversation_call(
         hook_context = nullcontext(None)
 
     state = conversation_state
-    from kedi.agent_adapter.request.context import conversation_media_scope
+    from kedi.agent_adapter.request.context import (
+        conversation_media_scope,
+        conversation_sandbox_scope,
+    )
 
     try:
         with (
             conversation_media_scope(state.media_namer if state is not None else None),
+            conversation_sandbox_scope(state.sandbox_snapshots if state is not None else None),
             hook_context as prepared,
         ):
             if prepared is None:

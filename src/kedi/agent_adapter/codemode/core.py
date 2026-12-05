@@ -22,6 +22,7 @@ from pydantic_monty import (
     CollectString,
     MontyCrashedError,
     MontyError,
+    MontyRuntimeError,
 )
 
 from kedi.agent_adapter.tools.media import sandbox_value
@@ -30,6 +31,7 @@ from kedi.run_budget import RunBudgetExceeded
 
 from ..tools.dispatch import SequentialDispatchGate as _SequentialDispatchGate
 from ..tools.records import ToolResultHandoff, defer_tool_handoff
+from ..tools.specs import ToolResultAdmitter
 from .errors import (
     CodeModeBoundaryError,
     CodeModeCatalogError,
@@ -38,6 +40,7 @@ from .errors import (
     CodeModeHydrationError,
     CodeModeResultError,
 )
+from .snapshots import SandboxSnapshots
 from .submissions import SUBMIT_FUNCTION_NAMES, SUBMIT_INSTRUCTIONS, SubmittedFields
 from .telemetry import codemode_span
 
@@ -51,7 +54,9 @@ _RESERVED_CALLABLE_NAMES = _BUILTIN_NAMES | {"asyncio"}
 # ``submit_output_field`` called with no value (it takes ``artifact=`` then).
 _NO_VALUE = object()
 
-_FATAL_HOST_ERRORS = (KediExecutionError, RunBudgetExceeded, CodeModeResultError)
+# Raised out of ``execute_code`` whatever the script does with them: the call cannot go on.
+FATAL_HOST_ERRORS = (KediExecutionError, RunBudgetExceeded, CodeModeResultError)
+_RESTARTED = "The sandbox restarted, so the variables of earlier cells are gone."
 
 CODEMODE_INSTRUCTIONS = """\
 CodeMode is enabled. Application tools are available only through three control tools:
@@ -76,9 +81,38 @@ Treat `execute_code` calls as persistent notebook cells: assign reusable outputs
 continue from those variables in later calls. Never repeat a successful application tool call merely
 to inspect, reformat, or recompute its result; printing or returning a variable does not consume it.
 On failure, `execute_code` returns separate `output` and `error` fields. Variables assigned before
-the error are kept: use the captured output to locate progress, correct the error, and continue from
-them. The sandbox lasts for this run only; a later run starts with an empty sandbox.
+the error are kept, unless the error says the sandbox restarted: use the captured output to locate
+progress, correct the error, and continue from them.
+The sandbox lasts for this run only; a later run starts with an empty sandbox.
 """
+_RUN_SANDBOX = "The sandbox lasts for this run only; a later run starts with an empty sandbox."
+_SNAPSHOT_SANDBOX = (
+    "Every `execute_code` result carries a `snapshot_id` that names its sandbox. Pass it back as\n"
+    "`snapshot_id` to continue that sandbox with its variables and definitions in place, in this run\n"
+    "or a later one. A call without `snapshot_id` starts an empty sandbox."
+)
+EXECUTE_CODE_DESCRIPTION = (
+    "Execute one bounded Monty-compatible notebook cell using only tools previously "
+    "hydrated with get_tool_schema. Variables persist across calls in this run, "
+    "including those assigned before an error; continue from them instead of "
+    "repeating successful application tool calls. "
+    "Failures return captured output and the error in separate fields."
+)
+SNAPSHOT_ID_DESCRIPTION = (
+    "The snapshot_id of an earlier result, to continue that sandbox. Omit it to start an empty "
+    "sandbox."
+)
+SNAPSHOT_RESTART_DESCRIPTION = (
+    "Empty the sandbox that snapshot_id names before executing this code; it keeps its id."
+)
+SNAPSHOT_EXECUTE_CODE_DESCRIPTION = (
+    "Execute one bounded Monty-compatible notebook cell using only tools previously "
+    "hydrated with get_tool_schema. Each result names its sandbox as `snapshot_id`; pass it "
+    "back to continue with that sandbox's variables, including those assigned before an "
+    "error, instead of repeating successful application tool calls. A call without "
+    "`snapshot_id` starts an empty sandbox. "
+    "Failures return captured output and the error in separate fields."
+)
 
 ToolInvoker = Callable[[str, dict[str, Any]], Awaitable[Any]]
 
@@ -307,10 +341,15 @@ class CodeModeSession:
         limits: CodeModeLimits | None = None,
         *,
         submissions: SubmittedFields | None = None,
+        snapshots: SandboxSnapshots | None = None,
     ) -> None:
         self.limits = limits or CodeModeLimits()
         # The request's output fields, when code submits them (``submit_outputs``).
         self.submissions = submissions
+        # Sandbox snapshots (``snapshots``): each cell names its sandbox, and a call continues
+        # one by id. ``_sandbox_id`` is the snapshot the live Monty session holds.
+        self.snapshots = snapshots
+        self._sandbox_id: str | None = None
         self._secret = secrets.token_bytes(32)
         self._catalog = CodeModeCatalog((), secret=self._secret)
         self._hydrated: set[str] = set()
@@ -414,7 +453,16 @@ class CodeModeSession:
         code: str,
         invoke: ToolInvoker,
         restart: bool = False,
+        snapshot_id: str | None = None,
+        admit: ToolResultAdmitter | None = None,
     ) -> Any:
+        """Run one cell and return what the model reads.
+
+        ``admit`` is the artifact boundary the cell's result crosses. With sandbox snapshots the
+        result also names the sandbox, outside that boundary, so the id is never stored away.
+        """
+        if snapshot_id is not None and self.snapshots is None:
+            raise CodeModeExecutionError("snapshot_id needs `snapshots: enabled` in `> codemode:`")
         if len(code) > self.limits.max_code_chars:
             raise CodeModeExecutionError(
                 f"CodeMode accepts at most {self.limits.max_code_chars} code characters"
@@ -511,8 +559,8 @@ class CodeModeSession:
                 raise
             except Exception as exc:
                 if host_error is None or (
-                    not isinstance(host_error, _FATAL_HOST_ERRORS)
-                    and isinstance(exc, _FATAL_HOST_ERRORS)
+                    not isinstance(host_error, FATAL_HOST_ERRORS)
+                    and isinstance(exc, FATAL_HOST_ERRORS)
                 ):
                     host_error = exc
                 raise
@@ -568,42 +616,63 @@ class CodeModeSession:
             },
         ) as active:
             async with self._execution_lock:
-                if restart:
-                    await self.reset()
-                session = await self._get_monty_session()
+                if self.snapshots is not None:
+                    session = await self._enter_sandbox(self.snapshots, snapshot_id, restart)
+                else:
+                    if restart:
+                        await self.reset()
+                    session = await self._get_monty_session()
+                sandbox_id = self._sandbox_id
                 capture = CollectString(max_bytes=self.limits.max_print_bytes)
                 error: str | None = None
                 accepted = False
+                ended = False
                 try:
                     result = await session.feed_run(
                         code,
                         external_lookup=external_lookup,
                         print_callback=capture,
                     )
-                    if isinstance(host_error, _FATAL_HOST_ERRORS):
-                        await self._cancel_host_tasks()
-                        raise host_error
-                    accepted = True
                 except asyncio.CancelledError:
                     dispatch_cancelled = True
                     await self._cancel_host_tasks()
                     await self.reset()
                     raise
-                except MontyError as exc:
+                except (MontyError, RuntimeError) as exc:
+                    # Monty's driver gives up with a bare RuntimeError, for example when a cell
+                    # awaits a coroutine an earlier cell made, and finishes the checkout.
+                    if not isinstance(exc, MontyError) and session.worker_pid is not None:
+                        raise
                     await self._cancel_host_tasks()
-                    if isinstance(exc, MontyCrashedError):
+                    ended = _ends_sandbox(exc, session)
+                    if ended:
                         await self.reset()
-                    if host_error is not None:
-                        if isinstance(host_error, _FATAL_HOST_ERRORS):
-                            raise host_error
-                        raise CodeModeExecutionError(str(exc)) from host_error
+                    message = str(exc) if isinstance(exc, MontyError) else f"RuntimeError: {exc}"
+                    if ended:
+                        message = f"{message} {self._restart_note(sandbox_id)}"
+                    if isinstance(host_error, FATAL_HOST_ERRORS):
+                        raise host_error
                     result = None
-                    error = str(exc)
+                    error = message
+                else:
+                    if isinstance(host_error, FATAL_HOST_ERRORS):
+                        await self._cancel_host_tasks()
+                        raise host_error
+                    accepted = True
                 finally:
                     # A failed script may have consumed some results, but Monty
                     # does not acknowledge individual deliveries. Report unknown.
                     for handoff in handoffs:
                         handoff.finish(accepted=accepted)
+                sandbox = await self._sandbox_fields(session, sandbox_id, ended=ended)
+                if submissions is not None:
+                    submissions.sandbox_snapshot = sandbox.get("snapshot_id")
+                if error is not None and host_error is not None:
+                    # A tool failed: a failed call for the model, not a cell result. It has no
+                    # fields, so the sandbox it can continue is named in the text.
+                    raise CodeModeExecutionError(
+                        f"{error}{_sandbox_text(sandbox, ended=ended)}"
+                    ) from host_error
             active.set_attribute("kedi.codemode.execute.nested_calls", call_count)
             active.set_attribute(
                 "kedi.codemode.execute.nested_result_bytes",
@@ -621,8 +690,9 @@ class CodeModeSession:
         # With ``> history: enabled``, the fields this cell submitted are recorded in its
         # result, so the conversation keeps them: inline or as artifact references.
         submitted = submissions.take_records() if submissions is not None else []
+        fields: dict[str, Any] | None
         if submitted:
-            return {
+            fields = {
                 **({"output": output} if output else {}),
                 **(
                     {"error": error}
@@ -633,18 +703,88 @@ class CodeModeSession:
                 ),
                 "submitted": submitted,
             }
-        if error is not None:
-            return {"output": output, "error": error}
-        if output and result is not None:
-            return {"output": output, "result": result}
-        if output:
-            return {"output": output}
-        return result
+        elif error is not None:
+            fields = {"output": output, "error": error}
+        elif output and result is not None:
+            fields = {"output": output, "result": result}
+        elif output:
+            fields = {"output": output}
+        else:
+            fields = None
+        cell = result if fields is None else fields
+        admitted = cell if admit is None else await admit(cell, "execute_code")
+        if self.snapshots is None:
+            return admitted
+        if fields is not None and (admitted is cell or admitted == cell):
+            return {**fields, **sandbox}
+        return {**({} if admitted is None else {"result": admitted}), **sandbox}
 
     async def reset(self) -> None:
         await self._session_stack.aclose()
         self._session_stack = AsyncExitStack()
         self._monty_session = None
+        self._sandbox_id = None
+
+    async def _enter_sandbox(
+        self, snapshots: SandboxSnapshots, snapshot_id: str | None, restart: bool
+    ) -> AsyncMontySession:
+        """The sandbox a cell runs in: the one ``snapshot_id`` names, or a new, empty one."""
+        if snapshot_id is None:
+            await self.reset()
+            self._sandbox_id = snapshots.new_id()
+            return await self._get_monty_session()
+        if snapshot_id == self._sandbox_id and self._monty_session is not None and not restart:
+            return self._monty_session
+        state = snapshots.load(snapshot_id, self._sandbox_limits)
+        await self.reset()
+        session = await self._get_monty_session()
+        if not restart:
+            try:
+                await session.load_session(state)
+            except (MontyError, RuntimeError) as exc:
+                await self.reset()
+                snapshots.discard(snapshot_id)
+                raise CodeModeExecutionError(
+                    f"Snapshot {snapshot_id!r} could not be restored and has expired ({exc}). "
+                    "Call execute_code without snapshot_id to start an empty sandbox."
+                ) from exc
+        self._sandbox_id = snapshot_id
+        return session
+
+    async def _sandbox_fields(
+        self, session: AsyncMontySession, sandbox_id: str | None, *, ended: bool
+    ) -> dict[str, str]:
+        """Save the cell's sandbox and name it in the result; empty without snapshots."""
+        snapshots = self.snapshots
+        if snapshots is None:
+            return {}
+        assert sandbox_id is not None
+        if ended:
+            # Not saved: the snapshot stays at the state its last cell left.
+            return {"snapshot_id": sandbox_id} if snapshots.holds(sandbox_id) else {}
+        refused = snapshots.save(sandbox_id, await session.dump(), self._sandbox_limits)
+        if refused is None:
+            return {"snapshot_id": sandbox_id}
+        self._sandbox_id = None
+        return {
+            "snapshot_error": f"This sandbox cannot be continued: {refused}. "
+            "The next call starts an empty sandbox."
+        }
+
+    def _restart_note(self, sandbox_id: str | None) -> str:
+        if self.snapshots is None:
+            return _RESTARTED
+        assert sandbox_id is not None
+        if self.snapshots.holds(sandbox_id):
+            return (
+                f"The sandbox restarted: snapshot {sandbox_id!r} is back at its last saved state."
+            )
+        return "The sandbox restarted, so its variables are gone."
+
+    @property
+    def _sandbox_limits(self) -> tuple[int, float]:
+        # A restored sandbox keeps the limits it was saved under, so a snapshot is bound to them.
+        return (self.limits.max_memory_bytes, self.limits.max_feed_seconds)
 
     async def close(self) -> None:
         await self._cancel_host_tasks()
@@ -719,6 +859,31 @@ class CodeModeSession:
         return jsonable
 
 
+def _sandbox_text(sandbox: Mapping[str, str], *, ended: bool) -> str:
+    """What a failed call says about its sandbox; a restart note already names the snapshot."""
+    if "snapshot_error" in sandbox:
+        return f" {sandbox['snapshot_error']}"
+    if "snapshot_id" in sandbox and not ended:
+        return (
+            " Variables assigned before the error are kept: continue with snapshot_id "
+            f"{sandbox['snapshot_id']!r}."
+        )
+    return ""
+
+
+def _ends_sandbox(exc: Exception, session: AsyncMontySession) -> bool:
+    """Whether the sandbox cannot be fed again after ``exc``.
+
+    A crash, or a delivered value over the memory limit, leaves no worker. A script stopped at
+    its memory or time limit keeps one, but Monty stops it mid-operation and does not vouch
+    for its heap afterwards.
+    """
+    if isinstance(exc, MontyCrashedError) or session.worker_pid is None:
+        return True
+    stopped = exc.exception() if isinstance(exc, MontyRuntimeError) else None
+    return isinstance(stopped, (MemoryError, TimeoutError)) and "limit exceeded" in str(stopped)
+
+
 def _external_tool(
     tool: CodeModeTool,
     call: Callable[[CodeModeTool, tuple[Any, ...], dict[str, Any]], Awaitable[Any]],
@@ -735,8 +900,11 @@ def codemode_instructions(
     preloaded_tools: Sequence[Mapping[str, Any]] = (),
     *,
     submit_outputs: bool = False,
+    snapshots: bool = False,
 ) -> str:
     instructions = CODEMODE_INSTRUCTIONS
+    if snapshots:
+        instructions = instructions.replace(_RUN_SANDBOX, _SNAPSHOT_SANDBOX)
     if submit_outputs:
         instructions = f"{instructions.rstrip()}\n\n{SUBMIT_INSTRUCTIONS}"
     if not preloaded_tools:

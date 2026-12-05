@@ -87,6 +87,11 @@ required fields still missing, a Kedi `Stop` hook keeps the same session going
 with a message that names them, at most `output_retries` times per call
 (`ClaudeAdapter(output_retries=1)` is the default).
 
+A budget, Kedi execution, or result delivery error raised while a cell runs
+ends the call. The SDK answers the model with the failed tool call, Kedi stops
+the session at its next hook or message, and the error is raised from the call.
+Other tool errors still go back to the model.
+
 ## Subagent Lifecycle
 
 Claude supports foreground/background children and native resume using the SDK

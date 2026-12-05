@@ -17,8 +17,18 @@ from typing_extensions import NotRequired, Self, TypedDict
 from ..adapters.pydantic.compat import build_nested_tool_manager
 from ..tools.scope import defer_artifact_admission
 from ..tools.specs import ToolResultAdmitter, ToolSpec
-from .core import CodeModeLimits, CodeModeSession, CodeModeTool, codemode_instructions
+from .core import (
+    EXECUTE_CODE_DESCRIPTION,
+    SNAPSHOT_EXECUTE_CODE_DESCRIPTION,
+    SNAPSHOT_ID_DESCRIPTION,
+    SNAPSHOT_RESTART_DESCRIPTION,
+    CodeModeLimits,
+    CodeModeSession,
+    CodeModeTool,
+    codemode_instructions,
+)
 from .errors import CodeModeError, CodeModeResultError
+from .snapshots import SandboxSnapshots
 from .submissions import SubmittedFields
 
 
@@ -60,17 +70,28 @@ class _ExecuteCodeArguments(TypedDict):
     ]
 
 
+class _ExecuteSnapshotCodeArguments(TypedDict):
+    """``execute_code`` with sandbox snapshots (``> codemode: snapshots: enabled``)."""
+
+    code: Annotated[str, Field(description="Monty-compatible Python code to execute.")]
+    snapshot_id: NotRequired[Annotated[str | None, Field(description=SNAPSHOT_ID_DESCRIPTION)]]
+    restart: NotRequired[Annotated[bool, Field(description=SNAPSHOT_RESTART_DESCRIPTION)]]
+
+
 _SEARCH_ADAPTER = TypeAdapter(_SearchToolsArguments)
 _SCHEMA_ADAPTER = TypeAdapter(_GetToolSchemaArguments)
 _EXECUTE_ADAPTER = TypeAdapter(_ExecuteCodeArguments)
+_EXECUTE_SNAPSHOT_ADAPTER = TypeAdapter(_ExecuteSnapshotCodeArguments)
 
 _SEARCH_SCHEMA = _SEARCH_ADAPTER.json_schema()
 _SCHEMA_SCHEMA = _SCHEMA_ADAPTER.json_schema()
 _EXECUTE_SCHEMA = _EXECUTE_ADAPTER.json_schema()
+_EXECUTE_SNAPSHOT_SCHEMA = _EXECUTE_SNAPSHOT_ADAPTER.json_schema()
 
 _SEARCH_VALIDATOR = cast("SchemaValidatorProt", _SEARCH_ADAPTER.validator)
 _SCHEMA_VALIDATOR = cast("SchemaValidatorProt", _SCHEMA_ADAPTER.validator)
 _EXECUTE_VALIDATOR = cast("SchemaValidatorProt", _EXECUTE_ADAPTER.validator)
+_EXECUTE_SNAPSHOT_VALIDATOR = cast("SchemaValidatorProt", _EXECUTE_SNAPSHOT_ADAPTER.validator)
 
 _CONTROL_KIND = Literal["search", "schema", "execute"]
 
@@ -89,10 +110,13 @@ class PydanticCodeModeToolset(WrapperToolset[Any]):
     limits: CodeModeLimits = field(default_factory=CodeModeLimits)
     preload_tools: tuple[str, ...] = ()
     submissions: SubmittedFields | None = None
+    snapshots: SandboxSnapshots | None = None
     _session: CodeModeSession = field(default_factory=CodeModeSession, init=False, repr=False)
 
     def __post_init__(self) -> None:
-        self._session = CodeModeSession(self.limits, submissions=self.submissions)
+        self._session = CodeModeSession(
+            self.limits, submissions=self.submissions, snapshots=self.snapshots
+        )
 
     async def for_run(self, ctx: RunContext[Any]) -> AbstractToolset[Any]:
         wrapped = await self.wrapped.for_run(ctx)
@@ -101,6 +125,7 @@ class PydanticCodeModeToolset(WrapperToolset[Any]):
             limits=self.limits,
             preload_tools=self.preload_tools,
             submissions=self.submissions,
+            snapshots=self.snapshots,
         )
 
     async def for_run_step(self, ctx: RunContext[Any]) -> AbstractToolset[Any]:
@@ -127,7 +152,9 @@ class PydanticCodeModeToolset(WrapperToolset[Any]):
     ) -> str | InstructionPart | Sequence[str | InstructionPart] | None:
         _, _, preloaded_tools = await self._prepare_catalog(ctx)
         instructions = codemode_instructions(
-            preloaded_tools, submit_outputs=self.submissions is not None
+            preloaded_tools,
+            submit_outputs=self.submissions is not None,
+            snapshots=self.snapshots is not None,
         )
         upstream = await self.wrapped.get_instructions(ctx)
         if upstream is None:
@@ -138,6 +165,7 @@ class PydanticCodeModeToolset(WrapperToolset[Any]):
 
     async def get_tools(self, ctx: RunContext[Any]) -> dict[str, ToolsetTool[Any]]:
         wrapped_tools, result_admitter, _ = await self._prepare_catalog(ctx)
+        snapshots = self.snapshots is not None
         native_tools: dict[str, ToolsetTool[Any]] = {}
         for name, tool in wrapped_tools.items():
             definition = tool.tool_def
@@ -170,14 +198,10 @@ class PydanticCodeModeToolset(WrapperToolset[Any]):
         result["execute_code"] = self._control_tool(
             kind="execute",
             description=(
-                "Execute one bounded Monty-compatible notebook cell using only tools previously "
-                "hydrated with get_tool_schema. Variables persist across calls in this run, "
-                "including those assigned before an error; continue from them instead of "
-                "repeating successful application tool calls. "
-                "Failures return captured output and the error in separate fields."
+                SNAPSHOT_EXECUTE_CODE_DESCRIPTION if snapshots else EXECUTE_CODE_DESCRIPTION
             ),
-            schema=_EXECUTE_SCHEMA,
-            validator=_EXECUTE_VALIDATOR,
+            schema=_EXECUTE_SNAPSHOT_SCHEMA if snapshots else _EXECUTE_SCHEMA,
+            validator=_EXECUTE_SNAPSHOT_VALIDATOR if snapshots else _EXECUTE_VALIDATOR,
             wrapped_tools=wrapped_tools,
             result_admitter=result_admitter,
         )
@@ -338,10 +362,10 @@ class PydanticCodeModeToolset(WrapperToolset[Any]):
         result = await self._session.execute_code(
             code=args["code"],
             restart=args.get("restart", False),
+            snapshot_id=args.get("snapshot_id"),
             invoke=invoke,
+            admit=tool.result_admitter,
         )
-        if tool.result_admitter is not None:
-            result = await tool.result_admitter(result, "execute_code")
         if self.submissions is not None and self.submissions.finalized:
             # finalize() returned True: the run ends after this cell, with no further model
             # request. The fields are the result; the text output is the run's empty answer.
@@ -363,6 +387,7 @@ class PydanticCodeModeCapability(AbstractCapability[Any]):
     limits: CodeModeLimits = field(default_factory=CodeModeLimits)
     preload_tools: tuple[str, ...] = ()
     submissions: SubmittedFields | None = None
+    snapshots: SandboxSnapshots | None = None
 
     def get_wrapper_toolset(
         self,
@@ -373,6 +398,7 @@ class PydanticCodeModeCapability(AbstractCapability[Any]):
             limits=self.limits,
             preload_tools=self.preload_tools,
             submissions=self.submissions,
+            snapshots=self.snapshots,
         )
 
     async def before_model_request(
@@ -424,11 +450,13 @@ def pydantic_code_mode_capability(
     limits: CodeModeLimits | None = None,
     preload_tools: Sequence[str] = (),
     submissions: SubmittedFields | None = None,
+    snapshots: SandboxSnapshots | None = None,
 ) -> PydanticCodeModeCapability:
     return PydanticCodeModeCapability(
         limits=limits or CodeModeLimits(),
         preload_tools=tuple(preload_tools),
         submissions=submissions,
+        snapshots=snapshots,
     )
 
 

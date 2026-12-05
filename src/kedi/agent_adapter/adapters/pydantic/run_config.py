@@ -40,6 +40,7 @@ from kedi.agent_adapter.prefix_cache import has_response_cache_settings, pydanti
 from kedi.agent_adapter.request import (
     current_agent_run_request,
 )
+from kedi.agent_adapter.request.context import run_sandbox_snapshots
 from kedi.agent_adapter.tools.specs import ToolSpec
 from kedi.agent_profile import normalize_codemode_settings
 from kedi.agent_profile.settings import PYDANTIC_MODEL_SETTING_KEYS, pydantic_model_settings
@@ -293,6 +294,7 @@ def _run_kwargs(
                 limits=CodeModeLimits(**codemode.limit_values()),
                 preload_tools=codemode.preload_tools,
                 submissions=submissions,
+                snapshots=run_sandbox_snapshots(codemode),
             ),
         )
     if submissions is not None:

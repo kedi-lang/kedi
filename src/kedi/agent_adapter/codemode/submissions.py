@@ -97,6 +97,8 @@ class SubmittedFields:
         self._unreported: list[str] = []
         self._artifacts = artifacts
         self._finalized = False
+        # With sandbox snapshots: the snapshot the last cell left, which a correction names.
+        self.sandbox_snapshot: str | None = None
 
     @property
     def names(self) -> tuple[str, ...]:
@@ -241,10 +243,16 @@ class SubmittedFields:
     def missing_message(self) -> str:
         """What a correction turn tells the model when it ended with fields still missing."""
 
-        return (
+        message = (
             f"Missing outputs: {self._listing(self.missing())}. Submit them with "
             "`await submit_output_field(name, value)` from execute_code, then call "
             "`await finalize()`."
+        )
+        if self.sandbox_snapshot is None:
+            return message
+        return (
+            f'{message} Pass `snapshot_id="{self.sandbox_snapshot}"` to continue the sandbox '
+            "of your last cell."
         )
 
     def values(self) -> dict[str, Any]:

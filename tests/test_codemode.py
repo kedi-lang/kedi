@@ -426,6 +426,162 @@ def test_codemode_replaces_session_after_worker_timeout() -> None:
     asyncio.run(run())
 
 
+def test_codemode_restarts_after_a_delivered_value_ends_the_worker() -> None:
+    """A result that pushes the worker over its memory limit ends it; the session restarts."""
+
+    async def run() -> None:
+        rows = [{"id": i, "customer": "c-000123", "status": "open"} for i in range(40_000)]
+        session = CodeModeSession(
+            CodeModeLimits(
+                max_memory_bytes=32 * 1024 * 1024,
+                max_tool_result_bytes=8_000_000,
+                max_total_tool_result_bytes=8_000_000,
+            )
+        )
+        session.update_tools([_integer_tool("fetch_rows")])
+        session.get_tool_schema(tool_names=["fetch_rows"])
+
+        async def invoke(name: str, arguments: dict[str, Any]) -> Any:
+            return rows
+
+        try:
+            assert await session.execute_code(code="kept = 41", invoke=invoke) is None
+            ended = await session.execute_code(
+                code="rows = await fetch_rows(value=1)\nlen(rows)", invoke=invoke
+            )
+            assert ended["error"].startswith("MemoryError: ")
+            assert ended["error"].endswith(
+                "The sandbox restarted, so the variables of earlier cells are gone."
+            )
+            assert await session.execute_code(code="kept", invoke=invoke) == {
+                "output": "",
+                "error": "NameError: name 'kept' is not defined",
+            }
+            assert await session.execute_code(code="1 + 1", invoke=invoke) == 2
+        finally:
+            await session.close()
+
+    asyncio.run(run())
+
+
+@pytest.mark.parametrize(
+    ("code", "error"),
+    [
+        ("big = [0] * 100_000_000", "MemoryError: memory limit exceeded"),
+        ("n = 0\nwhile True:\n    n += 1", "TimeoutError: feed time limit exceeded"),
+    ],
+)
+def test_codemode_restarts_after_a_script_stops_at_a_resource_limit(code: str, error: str) -> None:
+    """Monty stops such a script mid-operation and does not vouch for its heap afterwards."""
+
+    async def run() -> None:
+        session = CodeModeSession(
+            CodeModeLimits(max_memory_bytes=8 * 1024 * 1024, max_feed_seconds=0.5)
+        )
+
+        async def invoke(name: str, arguments: dict[str, Any]) -> Any:
+            raise AssertionError("No host tool should be invoked")
+
+        try:
+            assert await session.execute_code(code="kept = 41", invoke=invoke) is None
+            stopped = await session.execute_code(code=code, invoke=invoke)
+            assert stopped["error"].startswith(error)
+            assert stopped["error"].endswith(
+                "The sandbox restarted, so the variables of earlier cells are gone."
+            )
+            assert "NameError" in (await session.execute_code(code="kept", invoke=invoke))["error"]
+        finally:
+            await session.close()
+
+    asyncio.run(run())
+
+
+@pytest.mark.parametrize(
+    ("code", "error"),
+    [
+        ("missing", "NameError: name 'missing' is not defined"),
+        ("1 +", "Expected an expression"),
+        ("1 + 'a'", "TypeError"),
+        ("1 / 0", "ZeroDivisionError"),
+        ("raise MemoryError('mine')", "MemoryError: mine"),
+        ("raise TimeoutError('mine')", "TimeoutError: mine"),
+    ],
+)
+def test_codemode_keeps_the_sandbox_after_an_ordinary_error(code: str, error: str) -> None:
+    async def run() -> None:
+        session = CodeModeSession()
+
+        async def invoke(name: str, arguments: dict[str, Any]) -> Any:
+            raise AssertionError("No host tool should be invoked")
+
+        try:
+            assert await session.execute_code(code="kept = 41", invoke=invoke) is None
+            failed = await session.execute_code(code=code, invoke=invoke)
+            assert failed["error"].startswith(error)
+            assert "restarted" not in failed["error"]
+            assert await session.execute_code(code="kept", invoke=invoke) == 41
+        finally:
+            await session.close()
+
+    asyncio.run(run())
+
+
+def test_codemode_restarts_when_montys_driver_gives_up() -> None:
+    """Awaiting a coroutine that an earlier cell made ends the checkout with a bare error."""
+
+    async def run() -> None:
+        session = CodeModeSession()
+        session.update_tools([_integer_tool("math.double")])
+        session.get_tool_schema(tool_names=["math.double"])
+
+        async def invoke(name: str, arguments: dict[str, Any]) -> Any:
+            return arguments["value"] * 2
+
+        try:
+            assert (
+                await session.execute_code(
+                    code="kept = 41\npending = math_double(value=4)", invoke=invoke
+                )
+                is None
+            )
+            given_up = await session.execute_code(code="await pending", invoke=invoke)
+            assert given_up["error"].startswith("RuntimeError: ")
+            assert given_up["error"].endswith(
+                "The sandbox restarted, so the variables of earlier cells are gone."
+            )
+            assert "NameError" in (await session.execute_code(code="kept", invoke=invoke))["error"]
+        finally:
+            await session.close()
+
+    asyncio.run(run())
+
+
+def test_codemode_raises_an_error_of_its_own_machinery() -> None:
+    """A bare error that leaves the worker running is not the sandbox's: it is not a cell error."""
+
+    class Broken:
+        worker_pid = 1
+
+        async def feed_run(self, code: str, **kwargs: Any) -> Any:
+            raise RuntimeError("not Monty's")
+
+    async def run() -> None:
+        session = CodeModeSession()
+
+        async def invoke(name: str, arguments: dict[str, Any]) -> Any:
+            raise AssertionError("No host tool should be invoked")
+
+        async def broken() -> Any:
+            return Broken()
+
+        setattr(session, "_get_monty_session", broken)
+        with pytest.raises(RuntimeError, match="not Monty's"):
+            await session.execute_code(code="1", invoke=invoke)
+        await session.close()
+
+    asyncio.run(run())
+
+
 def test_codemode_restart_waits_for_active_execution() -> None:
     async def run() -> None:
         session = CodeModeSession()

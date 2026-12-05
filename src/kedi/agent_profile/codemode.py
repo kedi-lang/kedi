@@ -24,6 +24,7 @@ CODEMODE_LIMIT_FIELDS: Final[frozenset[str]] = frozenset(
 CODEMODE_SETTING_FIELDS: Final[frozenset[str]] = CODEMODE_LIMIT_FIELDS | {
     "enabled",
     "preload_tools",
+    "snapshots",
     "submit_outputs",
 }
 
@@ -52,6 +53,8 @@ class CodeModeSettings:
     preload_tools: tuple[str, ...] = ()
     # Typed captures are filled by code with ``submit_output_field`` (#330).
     submit_outputs: bool = False
+    # ``execute_code`` names its sandbox, and a later call continues it by id (#331).
+    snapshots: bool = False
     default_search_limit: int = 10
     max_search_limit: int = 50
     max_hydrated_tools: int = 64
@@ -71,6 +74,8 @@ class CodeModeSettings:
             raise TypeError("codemode enabled must be a boolean")
         if not isinstance(self.submit_outputs, bool):
             raise TypeError("codemode submit_outputs must be a boolean")
+        if not isinstance(self.snapshots, bool):
+            raise TypeError("codemode snapshots must be a boolean")
         object.__setattr__(self, "preload_tools", _normalize_preload_tools(self.preload_tools))
         integer_fields = {
             name: getattr(self, name)
