@@ -130,6 +130,10 @@ that made it.
   restores its sandboxes only when loaded with `trusted=True`
   (`--trust-snapshot`); otherwise their ids are expired and everything else is
   restored.
+- **Which format.** A portable session snapshot exists only for a conversation
+  without artifact history, and a cell of a program with application tools
+  leaves it. Dump such a session in the Python format; a CodeMode session with
+  no application tools can use either.
 - **Disabled by default.** Without the setting, `execute_code` keeps its
   schema, its results and the run's one implicit sandbox.
 

@@ -192,4 +192,5 @@ def _install_conversation(target: Any, source: Any) -> None:
         target._adapter_states = source._adapter_states
         target._adapter_lane_identities = source._adapter_lane_identities
         target._cache_epoch = source._cache_epoch
+        target.sandbox_snapshots = source.sandbox_snapshots
         target._owns_artifacts = True
