@@ -625,8 +625,8 @@ def test_a_failed_tool_call_names_the_sandbox_it_left() -> None:
             snapshot_id = snapshots.latest
             assert snapshot_id is not None
             assert str(raised.value).endswith(
-                "Variables assigned before the error are kept: continue with snapshot_id "
-                f"{snapshot_id!r}."
+                "bad input. Variables assigned before the error are kept: continue with "
+                f"snapshot_id {snapshot_id!r}."
             )
             assert await session.execute_code(
                 code="kept", invoke=_no_tools, snapshot_id=snapshot_id
@@ -638,12 +638,14 @@ def test_a_failed_tool_call_names_the_sandbox_it_left() -> None:
             with pytest.raises(CodeModeExecutionError) as stopped:
                 await session.execute_code(code=caught, invoke=failing, snapshot_id=snapshot_id)
             assert str(stopped.value).endswith(
-                f"The sandbox restarted: snapshot {snapshot_id!r} is back at its last saved state."
+                f". The sandbox restarted: snapshot {snapshot_id!r} is back at its last saved state."
             )
 
             # A sandbox too large to keep says so in the failed call too.
             grown = "rows = list(range(5_000))\nawait broken()"
-            with pytest.raises(CodeModeExecutionError, match="This sandbox cannot be continued"):
+            with pytest.raises(
+                CodeModeExecutionError, match=r"bad input\. This sandbox cannot be continued"
+            ):
                 await session.execute_code(code=grown, invoke=failing)
         finally:
             await session.close()

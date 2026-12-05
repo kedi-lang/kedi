@@ -450,8 +450,9 @@ def test_codemode_restarts_after_a_delivered_value_ends_the_worker() -> None:
                 code="rows = await fetch_rows(value=1)\nlen(rows)", invoke=invoke
             )
             assert ended["error"].startswith("MemoryError: ")
+            # The note is a sentence of its own after the error.
             assert ended["error"].endswith(
-                "The sandbox restarted, so the variables of earlier cells are gone."
+                ". The sandbox restarted, so the variables of earlier cells are gone."
             )
             assert await session.execute_code(code="kept", invoke=invoke) == {
                 "output": "",
