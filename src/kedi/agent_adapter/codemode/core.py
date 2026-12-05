@@ -667,7 +667,7 @@ class CodeModeSession:
                         note = self._restart_note(sandbox_id)
                         if fork:
                             note = f"{note} Snapshot {snapshot_id!r} is as it was."
-                        message = f"{message} {note}"
+                        message = _with_note(message, note)
                     if isinstance(host_error, FATAL_HOST_ERRORS):
                         raise host_error
                     result = None
@@ -689,7 +689,7 @@ class CodeModeSession:
                     # A tool failed: a failed call for the model, not a cell result. It has no
                     # fields, so the sandbox it can continue is named in the text.
                     raise CodeModeExecutionError(
-                        f"{error}{_sandbox_text(sandbox, ended=ended)}"
+                        _with_note(error, _sandbox_text(sandbox, ended=ended))
                     ) from host_error
             active.set_attribute("kedi.codemode.execute.nested_calls", call_count)
             active.set_attribute(
@@ -889,13 +889,20 @@ class CodeModeSession:
 def _sandbox_text(sandbox: Mapping[str, str], *, ended: bool) -> str:
     """What a failed call says about its sandbox; a restart note already names the snapshot."""
     if "snapshot_error" in sandbox:
-        return f" {sandbox['snapshot_error']}"
+        return sandbox["snapshot_error"]
     if "snapshot_id" in sandbox and not ended:
         return (
-            " Variables assigned before the error are kept: continue with snapshot_id "
+            "Variables assigned before the error are kept: continue with snapshot_id "
             f"{sandbox['snapshot_id']!r}."
         )
     return ""
+
+
+def _with_note(error: str, note: str) -> str:
+    """``error`` with ``note`` after it as a sentence of its own."""
+    if not note:
+        return error
+    return f"{error if error.endswith(('.', '!', '?')) else f'{error}.'} {note}"
 
 
 def _ends_sandbox(exc: Exception, session: AsyncMontySession) -> bool:
