@@ -20,6 +20,7 @@ from ..tools.specs import ToolResultAdmitter, ToolSpec
 from .core import (
     EXECUTE_CODE_DESCRIPTION,
     SNAPSHOT_EXECUTE_CODE_DESCRIPTION,
+    SNAPSHOT_FORK_DESCRIPTION,
     SNAPSHOT_ID_DESCRIPTION,
     SNAPSHOT_RESTART_DESCRIPTION,
     CodeModeLimits,
@@ -75,6 +76,7 @@ class _ExecuteSnapshotCodeArguments(TypedDict):
 
     code: Annotated[str, Field(description="Monty-compatible Python code to execute.")]
     snapshot_id: NotRequired[Annotated[str | None, Field(description=SNAPSHOT_ID_DESCRIPTION)]]
+    fork: NotRequired[Annotated[bool, Field(description=SNAPSHOT_FORK_DESCRIPTION)]]
     restart: NotRequired[Annotated[bool, Field(description=SNAPSHOT_RESTART_DESCRIPTION)]]
 
 
@@ -363,6 +365,7 @@ class PydanticCodeModeToolset(WrapperToolset[Any]):
             code=args["code"],
             restart=args.get("restart", False),
             snapshot_id=args.get("snapshot_id"),
+            fork=args.get("fork", False),
             invoke=invoke,
             admit=tool.result_admitter,
         )

@@ -10,7 +10,7 @@ from typing import TYPE_CHECKING, Any
 
 from pydantic import BaseModel
 
-from ..agent_adapter.conversation import ConversationState
+from ..agent_adapter.conversation import ConversationState, drop_sandbox_snapshots
 from ..decisions import DecisionRecord, DecisionReference, decision_info_for_env
 from ..lang.compiler.environment import BindingMetadata, ScopeFrame
 from ..lang.compiler.program_compiler import ProgramCompiler
@@ -42,7 +42,15 @@ class ExecutedFragment:
 
 
 def dump_session(session: InteractiveSession, path: str | Path) -> Path:
-    return write_snapshot(path, _build_snapshot_payload(session))
+    payload = _build_snapshot_payload(session)
+    try:
+        return write_snapshot(path, payload)
+    except SessionDumpError:
+        # Over the size limit: sandbox snapshots are left out before the dump fails for them.
+        conversation = payload["conversation"]
+        if conversation is None or not drop_sandbox_snapshots(conversation):
+            raise
+        return write_snapshot(path, payload)
 
 
 def load_session(
@@ -68,6 +76,7 @@ def load_session(
         conversation_state, owns_conversation = _load_conversation(
             payload["conversation"],
             conversation_state,
+            trusted=trusted,
         )
         if close_conversation_state is not None:
             owns_conversation = close_conversation_state
@@ -115,6 +124,8 @@ def load_session(
 def _load_conversation(
     data: dict[str, Any] | None,
     supplied: ConversationState | None,
+    *,
+    trusted: bool,
 ) -> tuple[ConversationState | None, bool]:
     if data is None:
         if supplied is not None:
@@ -122,7 +133,7 @@ def _load_conversation(
                 "The snapshot did not own conversation state, but one was supplied"
             )
         return None, False
-    restored = ConversationState.from_portable(data)
+    restored = ConversationState.from_portable(data, trusted=trusted)
     if supplied is None:
         return restored, True
     issues = _supplied_conversation_issues(supplied)
@@ -141,6 +152,7 @@ def _load_conversation(
         supplied._adapter_states = dict(restored._adapter_states)
         supplied._adapter_lane_identities = dict(restored._adapter_lane_identities)
         supplied.media_namer.restore(restored.media_namer.names)
+        supplied.sandbox_snapshots = restored.sandbox_snapshots
     restored.close()
     return supplied, False
 

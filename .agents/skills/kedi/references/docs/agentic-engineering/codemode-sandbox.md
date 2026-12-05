@@ -115,9 +115,21 @@ that made it.
 - **Bound to its limits.** A restored sandbox keeps the memory and time limits
   it was saved under, so a snapshot saved under other `max_memory_bytes` or
   `max_feed_seconds` expires.
-- **Not in checkpoints.** Snapshots stay in the process that made them. Monty
-  does not authenticate a dump, so Kedi loads only states it saved itself: a
-  restored or portable conversation starts with every id expired.
+- **Forks.** `fork=True` copies a snapshot under a new id, from its saved
+  state. Each copy is a snapshot of its own and counts toward the 8.
+- **In checkpoints.** A conversation checkpoint holds the most recently used
+  snapshots whose states fit 8 MiB together; a restored conversation continues
+  those, and the others expire. At that budget a checkpoint grows by about
+  11 MB and takes about 50 ms more to write; a typical sandbox of a few
+  kilobytes costs nothing measurable. This covers the A2A session store, which
+  writes a checkpoint per task, and interactive session snapshots. A checkpoint
+  with no room left for the sandboxes leaves them out rather than fail.
+- **Trust.** Monty does not authenticate a dump, so a state is restored only
+  from storage the application owns or from a file the caller trusts. A Python
+  session snapshot already loads only as trusted. A portable session snapshot
+  restores its sandboxes only when loaded with `trusted=True`
+  (`--trust-snapshot`); otherwise their ids are expired and everything else is
+  restored.
 - **Disabled by default.** Without the setting, `execute_code` keeps its
   schema, its results and the run's one implicit sandbox.
 

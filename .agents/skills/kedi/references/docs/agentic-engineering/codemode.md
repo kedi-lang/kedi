@@ -261,7 +261,7 @@ enabled` gives every sandbox an id that lasts:
 ```
 
 ```text
-execute_code(*, code: str, snapshot_id: str | None = None, restart: bool = False)
+execute_code(*, code: str, snapshot_id: str | None = None, fork: bool = False, restart: bool = False)
 ```
 
 ```text
@@ -282,6 +282,18 @@ turn 2
   never runs in a sandbox it did not ask for.
 - **A call with `snapshot_id` continues that sandbox**, in the same run or a
   later one. `restart=True` empties it and keeps its id.
+- **`fork=True` runs the code in a copy** of the sandbox that `snapshot_id`
+  names. The copy gets a new id and the original stays as it was, so the model
+  can try something it may abandon:
+
+  ```text
+  execute_code(code="order['lines'] = order['lines'][:10]\nlen(order['lines'])", snapshot_id="snap_3f2aQ0vLx1Yd", fork=True)
+    -> {"result": 10, "snapshot_id": "snap_8Zk1mPq0TtRw"}
+  ```
+
+  A copy holds variables only: it does not undo what tools did, and it does
+  not take back a submitted output field. `fork` needs `snapshot_id` and cannot
+  be combined with `restart`.
 - **Lifetime.** With `> history: enabled`, the conversation; otherwise the
   call. A missing-fields correction of
   [`submit_outputs`](#output-fields-from-code) names the id of the last cell.

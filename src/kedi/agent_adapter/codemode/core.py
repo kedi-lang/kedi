@@ -89,7 +89,9 @@ _RUN_SANDBOX = "The sandbox lasts for this run only; a later run starts with an 
 _SNAPSHOT_SANDBOX = (
     "Every `execute_code` result carries a `snapshot_id` that names its sandbox. Pass it back as\n"
     "`snapshot_id` to continue that sandbox with its variables and definitions in place, in this run\n"
-    "or a later one. A call without `snapshot_id` starts an empty sandbox."
+    "or a later one. A call without `snapshot_id` starts an empty sandbox. With `fork=True` the code\n"
+    "runs in a copy of that sandbox, which gets a new id, and the original stays as it was: use it\n"
+    "to try something you may abandon. A copy holds variables only; it does not undo what tools did."
 )
 EXECUTE_CODE_DESCRIPTION = (
     "Execute one bounded Monty-compatible notebook cell using only tools previously "
@@ -104,6 +106,10 @@ SNAPSHOT_ID_DESCRIPTION = (
 )
 SNAPSHOT_RESTART_DESCRIPTION = (
     "Empty the sandbox that snapshot_id names before executing this code; it keeps its id."
+)
+SNAPSHOT_FORK_DESCRIPTION = (
+    "Run this code in a copy of the sandbox that snapshot_id names. The copy gets a new id and "
+    "the original stays as it was."
 )
 SNAPSHOT_EXECUTE_CODE_DESCRIPTION = (
     "Execute one bounded Monty-compatible notebook cell using only tools previously "
@@ -454,6 +460,7 @@ class CodeModeSession:
         invoke: ToolInvoker,
         restart: bool = False,
         snapshot_id: str | None = None,
+        fork: bool = False,
         admit: ToolResultAdmitter | None = None,
     ) -> Any:
         """Run one cell and return what the model reads.
@@ -461,8 +468,14 @@ class CodeModeSession:
         ``admit`` is the artifact boundary the cell's result crosses. With sandbox snapshots the
         result also names the sandbox, outside that boundary, so the id is never stored away.
         """
-        if snapshot_id is not None and self.snapshots is None:
-            raise CodeModeExecutionError("snapshot_id needs `snapshots: enabled` in `> codemode:`")
+        if (snapshot_id is not None or fork) and self.snapshots is None:
+            raise CodeModeExecutionError(
+                "snapshot_id and fork need `snapshots: enabled` in `> codemode:`"
+            )
+        if fork and (snapshot_id is None or restart):
+            raise CodeModeExecutionError(
+                "fork copies the sandbox that snapshot_id names: pass snapshot_id, and not restart"
+            )
         if len(code) > self.limits.max_code_chars:
             raise CodeModeExecutionError(
                 f"CodeMode accepts at most {self.limits.max_code_chars} code characters"
@@ -617,7 +630,9 @@ class CodeModeSession:
         ) as active:
             async with self._execution_lock:
                 if self.snapshots is not None:
-                    session = await self._enter_sandbox(self.snapshots, snapshot_id, restart)
+                    session = await self._enter_sandbox(
+                        self.snapshots, snapshot_id, restart=restart, fork=fork
+                    )
                 else:
                     if restart:
                         await self.reset()
@@ -649,7 +664,10 @@ class CodeModeSession:
                         await self.reset()
                     message = str(exc) if isinstance(exc, MontyError) else f"RuntimeError: {exc}"
                     if ended:
-                        message = f"{message} {self._restart_note(sandbox_id)}"
+                        note = self._restart_note(sandbox_id)
+                        if fork:
+                            note = f"{note} Snapshot {snapshot_id!r} is as it was."
+                        message = f"{message} {note}"
                     if isinstance(host_error, FATAL_HOST_ERRORS):
                         raise host_error
                     result = None
@@ -726,14 +744,22 @@ class CodeModeSession:
         self._sandbox_id = None
 
     async def _enter_sandbox(
-        self, snapshots: SandboxSnapshots, snapshot_id: str | None, restart: bool
+        self,
+        snapshots: SandboxSnapshots,
+        snapshot_id: str | None,
+        *,
+        restart: bool,
+        fork: bool,
     ) -> AsyncMontySession:
-        """The sandbox a cell runs in: the one ``snapshot_id`` names, or a new, empty one."""
+        """The sandbox a cell runs in: the one ``snapshot_id`` names, a copy of it under a new
+        id (``fork``), or a new, empty one."""
         if snapshot_id is None:
             await self.reset()
             self._sandbox_id = snapshots.new_id()
             return await self._get_monty_session()
-        if snapshot_id == self._sandbox_id and self._monty_session is not None and not restart:
+        live = snapshot_id == self._sandbox_id and self._monty_session is not None
+        if live and not restart and not fork:
+            assert self._monty_session is not None
             return self._monty_session
         state = snapshots.load(snapshot_id, self._sandbox_limits)
         await self.reset()
@@ -748,7 +774,8 @@ class CodeModeSession:
                     f"Snapshot {snapshot_id!r} could not be restored and has expired ({exc}). "
                     "Call execute_code without snapshot_id to start an empty sandbox."
                 ) from exc
-        self._sandbox_id = snapshot_id
+        # A copy starts from the saved state, which every cell leaves equal to the live one.
+        self._sandbox_id = snapshots.new_id() if fork else snapshot_id
         return session
 
     async def _sandbox_fields(
