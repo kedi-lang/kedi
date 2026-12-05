@@ -27,6 +27,7 @@ from .core import (
     EXECUTE_CODE_DESCRIPTION,
     FATAL_HOST_ERRORS,
     SNAPSHOT_EXECUTE_CODE_DESCRIPTION,
+    SNAPSHOT_FORK_DESCRIPTION,
     SNAPSHOT_ID_DESCRIPTION,
     SNAPSHOT_RESTART_DESCRIPTION,
     CodeModeLimits,
@@ -101,6 +102,11 @@ SNAPSHOT_EXECUTE_CODE_SCHEMA: dict[str, Any] = {
             "anyOf": [{"type": "string"}, {"type": "null"}],
             "default": None,
             "description": SNAPSHOT_ID_DESCRIPTION,
+        },
+        "fork": {
+            "type": "boolean",
+            "default": False,
+            "description": SNAPSHOT_FORK_DESCRIPTION,
         },
         "restart": {
             "type": "boolean",
@@ -247,13 +253,19 @@ class CodeModeToolSpecBridge:
         return self._session.get_tool_schema(tool_names=tool_names)
 
     async def execute_code(
-        self, *, code: str, snapshot_id: str | None = None, restart: bool = False
+        self,
+        *,
+        code: str,
+        snapshot_id: str | None = None,
+        fork: bool = False,
+        restart: bool = False,
     ) -> Any:
         try:
             return await self._session.execute_code(
                 code=code,
                 restart=restart,
                 snapshot_id=snapshot_id,
+                fork=fork,
                 invoke=self._invoke,
                 admit=self._result_admitter,
             )

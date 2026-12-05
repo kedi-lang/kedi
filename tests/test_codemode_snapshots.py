@@ -354,7 +354,12 @@ def test_the_bridge_shows_snapshot_id_only_when_snapshots_are_on() -> None:
     assert "snapshot_id" not in str(plain.description)
 
     with_snapshots = bridge(snapshots=SandboxSnapshots()).control_tools[-1]
-    assert list(with_snapshots.json_schema["properties"]) == ["code", "snapshot_id", "restart"]
+    assert list(with_snapshots.json_schema["properties"]) == [
+        "code",
+        "snapshot_id",
+        "fork",
+        "restart",
+    ]
     assert "A call without `snapshot_id` starts an empty sandbox." in str(
         with_snapshots.description
     )
@@ -600,21 +605,6 @@ def test_codex_runs_with_snapshots() -> None:
     assert "A call without `snapshot_id`" in seen["thread_params"]["developerInstructions"]
 
 
-def test_a_restored_conversation_starts_with_every_snapshot_expired() -> None:
-    from kedi.agent_adapter.conversation import ConversationState
-
-    state = ConversationState()
-    state.sandbox_snapshots.save("snap_kept", b"state", (1, 1.0))
-    # Monty does not authenticate a dump, so states stay in the process that saved them.
-    portable = state.export_portable()
-    assert "snap_kept" not in str(portable)
-    restored = ConversationState.from_portable(portable)
-    assert state.sandbox_snapshots.holds("snap_kept")
-    assert not restored.sandbox_snapshots.holds("snap_kept")
-    state.close()
-    restored.close()
-
-
 def test_a_failed_tool_call_names_the_sandbox_it_left() -> None:
     """A tool failure is a failed call with no result fields, so its text carries the id."""
     from kedi.agent_adapter.codemode import CodeModeTool
@@ -696,3 +686,418 @@ def test_codex_continues_a_snapshot_in_a_later_turn_of_the_conversation() -> Non
     runtime = compile_program(parse_program(source), adapter=adapter, engine=SequentialEngine())
 
     assert runtime.run_main() == "7"
+
+
+# ------------------------------------------------------------------ checkpoints
+
+
+def _conversation_with_a_sandbox() -> tuple[Any, str]:
+    """A conversation whose store holds one real sandbox: ``kept = 41``."""
+    from kedi.agent_adapter.conversation import ConversationState
+
+    state = ConversationState()
+
+    async def run() -> str:
+        session = CodeModeSession(snapshots=state.sandbox_snapshots)
+        try:
+            return (await session.execute_code(code="kept = 41", invoke=_no_tools))["snapshot_id"]
+        finally:
+            await session.close()
+
+    return state, asyncio.run(run())
+
+
+def _kept(snapshots: SandboxSnapshots, snapshot_id: str) -> Any:
+    """What a new run reads from the sandbox, or the error it gets."""
+
+    async def run() -> Any:
+        session = CodeModeSession(snapshots=snapshots)
+        try:
+            return await session.execute_code(
+                code="kept", invoke=_no_tools, snapshot_id=snapshot_id
+            )
+        except CodeModeExecutionError as exc:
+            return str(exc)
+        finally:
+            await session.close()
+
+    return asyncio.run(run())
+
+
+def test_a_checkpoint_holds_the_sandbox_and_a_restored_conversation_continues_it() -> None:
+    import json
+
+    from kedi.agent_adapter.conversation import ConversationState
+
+    state, snapshot_id = _conversation_with_a_sandbox()
+    # As the A2A store and a Python snapshot keep it: through JSON.
+    checkpoint = json.loads(json.dumps(state.export_checkpoint("pydantic")))
+    restored = ConversationState.from_checkpoint(
+        checkpoint, adapter_shortname="pydantic", artifacts=state.artifacts
+    )
+
+    assert _kept(restored.sandbox_snapshots, snapshot_id) == {
+        "result": 41,
+        "snapshot_id": snapshot_id,
+    }
+    restored.close()
+    state.close()
+
+
+def test_a_portable_snapshot_restores_sandboxes_only_when_trusted() -> None:
+    import json
+
+    from kedi.agent_adapter.conversation import ConversationState
+
+    state, snapshot_id = _conversation_with_a_sandbox()
+    portable = json.loads(json.dumps(state.export_portable()))
+    state.close()
+
+    trusted = ConversationState.from_portable(portable, trusted=True)
+    assert _kept(trusted.sandbox_snapshots, snapshot_id)["result"] == 41
+    trusted.close()
+
+    # Monty does not authenticate a dump: from a file nobody vouched for, the ids are expired.
+    untrusted = ConversationState.from_portable(portable)
+    assert "Unknown or expired snapshot_id" in _kept(untrusted.sandbox_snapshots, snapshot_id)
+    untrusted.close()
+
+
+def test_a_conversation_without_sandboxes_keeps_its_checkpoint_form() -> None:
+    from kedi.agent_adapter.conversation import ConversationState, drop_sandbox_snapshots
+
+    state = ConversationState()
+    assert "sandbox_snapshots" not in state.export_checkpoint("pydantic")
+    assert "sandbox_snapshots" not in state.export_portable()
+    assert drop_sandbox_snapshots(state.export_portable()) is False
+    state.close()
+
+    kept, _snapshot_id = _conversation_with_a_sandbox()
+    exported = kept.export_portable()
+    assert drop_sandbox_snapshots(exported) is True
+    assert "sandbox_snapshots" not in exported
+    kept.close()
+
+
+def test_a_checkpoint_keeps_the_most_recently_used_states_that_fit() -> None:
+    snapshots = SandboxSnapshots()
+    for name, size in (("snap_old", 40), ("snap_big", 90), ("snap_new", 40)):
+        snapshots.save(name, b"x" * size, (1, 1.0))
+
+    # 100 bytes of room: the newest, not the 90-byte one, then the oldest.
+    exported = snapshots.export(max_bytes=100)
+    assert [entry["id"] for entry in exported] == ["snap_old", "snap_new"]
+
+    restored = SandboxSnapshots()
+    restored.restore(exported)
+    assert restored.latest == "snap_new"
+    assert restored.load("snap_old", (1, 1.0)) == b"x" * 40
+    assert not restored.holds("snap_big")
+
+
+@pytest.mark.parametrize(
+    "exported",
+    [
+        None,
+        {"id": "snap_1"},
+        ["snap_1"],
+        [{"id": "snap_1", "limits": [1, 1.0]}],
+        [{"id": "snap_1", "limits": [1], "state": "c3RhdGU="}],
+        [{"id": "snap_1", "limits": [1, "soon"], "state": "c3RhdGU="}],
+        [{"id": "snap_1", "limits": [1, 1.0], "state": "not base64!"}],
+        [{"id": "snap_1", "limits": [1, 1.0], "state": 5}],
+    ],
+)
+def test_an_entry_that_is_not_a_snapshot_is_left_out(exported: Any) -> None:
+    """A damaged entry expires its id; it never makes a conversation unrestorable."""
+    snapshots = SandboxSnapshots()
+    snapshots.restore(exported)
+    assert not snapshots.holds("snap_1")
+    snapshots.restore([*([] if not isinstance(exported, list) else exported), _VALID_ENTRY])
+    assert snapshots.load("snap_2", (1, 1.0)) == b"state"
+
+
+_VALID_ENTRY = {"id": "snap_2", "limits": [1, 1.0], "state": "c3RhdGU="}
+
+
+def test_an_a2a_checkpoint_over_its_cap_leaves_the_sandboxes_out(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    import json
+    from types import SimpleNamespace
+
+    import kedi.a2a.runtime as a2a_runtime
+
+    state, _snapshot_id = _conversation_with_a_sandbox()
+    served = SimpleNamespace(
+        artifacts=SimpleNamespace(export_checkpoint=lambda: {}), conversation=state
+    )
+    server = SimpleNamespace(adapter=SimpleNamespace(shortname="pydantic"))
+    checkpoint = a2a_runtime.A2AServedProgram._session_checkpoint  # the method under test
+
+    with_sandboxes = len(json.dumps(checkpoint(server, served)))
+    assert "sandbox_snapshots" in checkpoint(server, served)["conversation"]
+
+    # Room for the conversation but not for its sandboxes.
+    monkeypatch.setattr(a2a_runtime, "DEFAULT_A2A_MAX_CHECKPOINT_BYTES", with_sandboxes - 1)
+    assert "sandbox_snapshots" not in checkpoint(server, served)["conversation"]
+
+    # No room for the conversation either: the task fails, as before.
+    monkeypatch.setattr(a2a_runtime, "DEFAULT_A2A_MAX_CHECKPOINT_BYTES", 10)
+    with pytest.raises(ValueError, match="exceeds the 64 MiB limit"):
+        checkpoint(server, served)
+    served.conversation = None
+    with pytest.raises(ValueError, match="exceeds the 64 MiB limit"):
+        checkpoint(server, served)
+    state.close()
+
+
+# ------------------------------------------------------------------ fork
+
+
+def test_a_fork_runs_in_a_copy_and_leaves_the_original_as_it_was() -> None:
+    async def run() -> None:
+        snapshots = SandboxSnapshots(max_snapshots=2)
+        session = CodeModeSession(snapshots=snapshots)
+        try:
+            original = (await session.execute_code(code="rows = [1, 2]", invoke=_no_tools))[
+                "snapshot_id"
+            ]
+            other = (await session.execute_code(code="rows = []", invoke=_no_tools))["snapshot_id"]
+            forked = await session.execute_code(
+                code="rows.append(3)\nrows", invoke=_no_tools, snapshot_id=original, fork=True
+            )
+            copy = forked["snapshot_id"]
+            assert forked == {"result": [1, 2, 3], "snapshot_id": copy}
+            assert copy not in (original, other)
+            # The store was full: the copy took the place of the sandbox used least recently,
+            # not of its original.
+            assert [snapshots.holds(name) for name in (original, other, copy)] == [
+                True,
+                False,
+                True,
+            ]
+            assert await session.execute_code(
+                code="rows", invoke=_no_tools, snapshot_id=original
+            ) == {"result": [1, 2], "snapshot_id": original}
+            assert await session.execute_code(code="rows", invoke=_no_tools, snapshot_id=copy) == {
+                "result": [1, 2, 3],
+                "snapshot_id": copy,
+            }
+        finally:
+            await session.close()
+
+    _run(run)
+
+
+def test_a_copy_that_ends_in_its_first_cell_has_no_id() -> None:
+    async def run() -> None:
+        session = CodeModeSession(
+            CodeModeLimits(max_feed_seconds=0.5), snapshots=SandboxSnapshots()
+        )
+        try:
+            original = (await session.execute_code(code="kept = 41", invoke=_no_tools))[
+                "snapshot_id"
+            ]
+            ended = await session.execute_code(
+                code="kept = 0\nwhile True:\n    pass",
+                invoke=_no_tools,
+                snapshot_id=original,
+                fork=True,
+            )
+            assert "snapshot_id" not in ended
+            assert ended["error"].endswith(
+                f"The sandbox restarted, so its variables are gone. Snapshot {original!r} is as "
+                "it was."
+            )
+            assert await session.execute_code(
+                code="kept", invoke=_no_tools, snapshot_id=original
+            ) == {"result": 41, "snapshot_id": original}
+        finally:
+            await session.close()
+
+    _run(run)
+
+
+@pytest.mark.parametrize(
+    ("arguments", "snapshots", "message"),
+    [
+        ({"fork": True}, True, "pass snapshot_id, and not restart"),
+        ({"fork": True, "snapshot_id": "snap_1", "restart": True}, True, "and not restart"),
+        ({"fork": True, "snapshot_id": "snap_guess"}, True, "Unknown or expired snapshot_id"),
+        ({"fork": True}, False, "snapshot_id and fork need `snapshots: enabled`"),
+    ],
+)
+def test_fork_needs_a_snapshot_to_copy(
+    arguments: dict[str, Any], snapshots: bool, message: str
+) -> None:
+    async def run() -> None:
+        session = CodeModeSession(snapshots=SandboxSnapshots() if snapshots else None)
+        try:
+            with pytest.raises(CodeModeExecutionError, match=message):
+                await session.execute_code(code="1", invoke=_no_tools, **arguments)
+        finally:
+            await session.close()
+
+    _run(run)
+
+
+def test_a_model_forks_through_the_pydantic_tool_and_a_bridge() -> None:
+    from pydantic_ai.messages import ModelResponse, TextPart, ToolCallPart
+    from pydantic_ai.models.function import FunctionModel
+
+    from kedi.agent_adapter.adapters import PydanticAdapter
+    from kedi.agent_adapter.codemode.tool_specs import CodeModeToolSpecBridge
+    from kedi.lang import compile_program, parse_program
+
+    seen: list[Any] = []
+
+    def respond(messages: list[Any], info: Any) -> ModelResponse:
+        seen.append(info)
+        results = _tool_results(messages)
+        if not results:
+            return ModelResponse(parts=[ToolCallPart("execute_code", {"code": "rows = [1]"})])
+        if len(results) == 1:
+            arguments = {
+                "code": "rows.append(2)\nrows",
+                "snapshot_id": results[0]["snapshot_id"],
+                "fork": True,
+            }
+            return ModelResponse(parts=[ToolCallPart("execute_code", arguments)])
+        assert results[1]["snapshot_id"] != results[0]["snapshot_id"]
+        return ModelResponse(parts=[TextPart(str(results[1]["result"]))])
+
+    source = SNAPSHOTS + "[reply] << Try it in a copy.\n= `reply`\n"
+    runtime = compile_program(
+        parse_program(source), adapter=PydanticAdapter(FunctionModel(respond))
+    )
+    assert runtime.run_main() == "[1, 2]"
+    execute_code = next(tool for tool in seen[0].function_tools if tool.name == "execute_code")
+    assert "fork" in execute_code.parameters_json_schema["properties"]
+    assert "With `fork=True`" in str(seen[0].instructions)
+
+    async def bridged() -> None:
+        bridge = CodeModeToolSpecBridge(
+            (),
+            limits=CodeModeLimits(),
+            policies=(),
+            adapter_shortname="test",
+            snapshots=SandboxSnapshots(),
+        )
+        try:
+            first = await bridge.execute_code(code="rows = [1]")
+            forked = await bridge.execute_code(
+                code="rows.append(2)\nrows", snapshot_id=first["snapshot_id"], fork=True
+            )
+            assert forked["result"] == [1, 2]
+            assert forked["snapshot_id"] != first["snapshot_id"]
+        finally:
+            await bridge.close()
+
+    _run(bridged)
+
+
+# ------------------------------------------------------------------ interactive sessions
+
+
+def _sandbox_in(conversation: Any) -> str:
+    """Save one real sandbox, ``kept = 41``, in the conversation's store."""
+
+    async def run() -> str:
+        session = CodeModeSession(snapshots=conversation.sandbox_snapshots)
+        try:
+            return (await session.execute_code(code="kept = 41", invoke=_no_tools))["snapshot_id"]
+        finally:
+            await session.close()
+
+    return asyncio.run(run())
+
+
+def test_a_portable_session_snapshot_carries_sandboxes_for_a_trusted_load(
+    tmp_path: Any, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    import kedi
+    from kedi._interactive import persistence
+    from kedi._interactive.persistence import SessionDumpError
+    from kedi.agent_adapter.conversation import ConversationState
+
+    conversation = ConversationState(session_id="portable-session")
+    snapshot_id = _sandbox_in(conversation)
+    snapshot = tmp_path / "session.kedi-state"
+    smaller = tmp_path / "smaller.kedi-state"
+    with kedi.InteractiveSession(conversation_state=conversation) as session:
+        session.dump(snapshot)
+        # No room for the sandboxes: the dump leaves them out and succeeds.
+        monkeypatch.setattr(persistence, "MAX_SNAPSHOT_BYTES", snapshot.stat().st_size - 1)
+        session.dump(smaller)
+        # No room for the session either: the dump fails, as before.
+        monkeypatch.setattr(persistence, "MAX_SNAPSHOT_BYTES", 10)
+        with pytest.raises(SessionDumpError, match="snapshot is"):
+            session.dump(tmp_path / "none.kedi-state")
+    with kedi.InteractiveSession() as without_conversation:
+        with pytest.raises(SessionDumpError, match="snapshot is"):
+            without_conversation.dump(tmp_path / "none.kedi-state")
+    monkeypatch.undo()
+    conversation.close()
+
+    def loaded(path: Any, **options: Any) -> Any:
+        supplied = ConversationState(session_id="portable-session")
+        restored = kedi.load_session(path, conversation_state=supplied, **options)
+        try:
+            return _kept(supplied.sandbox_snapshots, snapshot_id)
+        finally:
+            restored.close()
+            supplied.close()
+
+    assert loaded(snapshot, trusted=True) == {"result": 41, "snapshot_id": snapshot_id}
+    assert "Unknown or expired snapshot_id" in loaded(snapshot)
+    assert "Unknown or expired snapshot_id" in loaded(smaller, trusted=True)
+
+
+def test_a_python_session_snapshot_carries_sandboxes(
+    tmp_path: Any, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    import kedi
+    from kedi._interactive import python_state
+    from kedi._interactive.persistence import SessionDumpError
+    from kedi.agent_adapter.conversation import ConversationState
+
+    conversation = ConversationState(session_id="python-session")
+    snapshot_id = _sandbox_in(conversation)
+    snapshot = tmp_path / "session.state"
+    smaller = tmp_path / "smaller.state"
+    write = python_state.write_python_bundle
+
+    def no_room_for_sandboxes(path: Any, graph: Any, metadata: Any, *rest: Any) -> Any:
+        if any(
+            "sandbox_snapshots" in c["checkpoint"] for c in metadata["resources"]["conversations"]
+        ):
+            raise ValueError("snapshot metadata and graph exceed 64 MiB")
+        return write(path, graph, metadata, *rest)
+
+    def no_room() -> Any:
+        raise ValueError("snapshot metadata and graph exceed 64 MiB")
+
+    with kedi.InteractiveSession(conversation_state=conversation) as session:
+        session.dump(snapshot, format="python")
+        monkeypatch.setattr(python_state, "write_python_bundle", no_room_for_sandboxes)
+        session.dump(smaller, format="python")
+        monkeypatch.setattr(python_state, "write_python_bundle", lambda *_: no_room())
+        with pytest.raises(SessionDumpError, match="exceed 64 MiB"):
+            session.dump(tmp_path / "none.state", format="python")
+    with kedi.InteractiveSession() as without_sandboxes:
+        with pytest.raises(SessionDumpError, match="exceed 64 MiB"):
+            without_sandboxes.dump(tmp_path / "none.state", format="python")
+    monkeypatch.undo()
+    conversation.close()
+
+    # A Python snapshot loads only when trusted, so its sandboxes come back with it.
+    with kedi.InteractiveSession.load(snapshot, trusted=True) as restored:
+        assert _kept(restored._conversation_state.sandbox_snapshots, snapshot_id) == {
+            "result": 41,
+            "snapshot_id": snapshot_id,
+        }
+    with kedi.InteractiveSession.load(smaller, trusted=True) as restored:
+        assert "Unknown or expired snapshot_id" in _kept(
+            restored._conversation_state.sandbox_snapshots, snapshot_id
+        )

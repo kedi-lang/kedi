@@ -11,7 +11,7 @@ from pathlib import Path
 from threading import Lock
 from typing import TYPE_CHECKING, Any, Awaitable, Callable, cast
 
-from kedi.agent_adapter.conversation import ConversationState
+from kedi.agent_adapter.conversation import ConversationState, drop_sandbox_snapshots
 from kedi.agent_adapter.execution import run_sync
 from kedi.agent_adapter.meta import AgentAdapter
 from kedi.agent_adapter.registry import build_adapter
@@ -214,11 +214,15 @@ class A2AServedProgram:
                 else None
             ),
         }
-        if (
-            len(json.dumps(checkpoint, allow_nan=False).encode("utf-8"))
-            > DEFAULT_A2A_MAX_CHECKPOINT_BYTES
-        ):
-            raise ValueError("A2A session checkpoint exceeds the 64 MiB limit")
+        if _checkpoint_bytes(checkpoint) > DEFAULT_A2A_MAX_CHECKPOINT_BYTES:
+            conversation = checkpoint["conversation"]
+            # Sandbox snapshots are left out before the task fails for them: their ids expire.
+            if not (
+                conversation is not None
+                and drop_sandbox_snapshots(conversation)
+                and _checkpoint_bytes(checkpoint) <= DEFAULT_A2A_MAX_CHECKPOINT_BYTES
+            ):
+                raise ValueError("A2A session checkpoint exceeds the 64 MiB limit")
         return checkpoint
 
     async def _restore_session(
@@ -502,6 +506,10 @@ def prepare_a2a_program(
             original_error=exc,
         )
         raise
+
+
+def _checkpoint_bytes(checkpoint: dict[str, Any]) -> int:
+    return len(json.dumps(checkpoint, allow_nan=False).encode("utf-8"))
 
 
 def _source_fingerprint(source_path: Path, program: Any, source_text: str) -> str:

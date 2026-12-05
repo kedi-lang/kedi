@@ -438,7 +438,10 @@ def _run_notebook_command(arguments: list[str]) -> int:
 @click.option(
     "--trust-snapshot",
     is_flag=True,
-    help="Allow executable Python snapshot loading; requires --idle --load",
+    help=(
+        "Trust the loaded snapshot: allow executable Python snapshot loading and restore "
+        "CodeMode sandbox snapshots; requires --idle --load"
+    ),
 )
 @click.option(
     "--highlight/--no-color",

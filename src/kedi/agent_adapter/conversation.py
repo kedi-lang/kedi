@@ -80,6 +80,19 @@ class AdapterConversationContext:
         return self.cache_epoch
 
 
+_SANDBOX_SNAPSHOTS = "sandbox_snapshots"
+
+
+def drop_sandbox_snapshots(exported: dict[str, Any]) -> bool:
+    """Take the sandbox snapshots out of an exported conversation that has no room for them.
+
+    Their ids expire in the restored conversation; everything else is kept. Returns whether
+    there were any.
+    """
+
+    return exported.pop(_SANDBOX_SNAPSHOTS, None) is not None
+
+
 @dataclass(frozen=True, slots=True, kw_only=True)
 class ConversationTurnTicket:
     sequence: int
@@ -137,7 +150,7 @@ class ConversationState:
         self.media_namer = MediaNamer()
         from kedi.agent_adapter.codemode.snapshots import SandboxSnapshots
 
-        # CodeMode sandboxes that turns continue by id. Process-local: not in checkpoints.
+        # CodeMode sandboxes that turns continue by id. A checkpoint holds those that fit.
         self.sandbox_snapshots = SandboxSnapshots()
         self._lock = RLock()
         self._turn_condition = Condition(self._lock)
@@ -372,6 +385,7 @@ class ConversationState:
                 "state": state,
                 # Names only: a restored conversation gives new media new names.
                 "media_names": sorted(self.media_namer.names),
+                **self._exported_sandbox_snapshots(),
             }
             json.dumps(checkpoint, allow_nan=False)
             return checkpoint
@@ -397,6 +411,8 @@ class ConversationState:
         conversation._turns = _parse_turns(data.get("turns"))
         conversation._cache_epoch = cache_epoch
         conversation.media_namer.restore(_parse_media_names(data.get("media_names", [])))
+        # A checkpoint is the application's own storage, or a Python snapshot the caller trusts.
+        conversation.sandbox_snapshots.restore(data.get(_SANDBOX_SNAPSHOTS))
         if state:
             conversation._adapter_states[adapter_shortname] = state
             conversation._adapter_lane_identities[adapter_shortname] = lane_identity
@@ -444,13 +460,25 @@ class ConversationState:
                     for adapter_shortname, state in self._adapter_states.items()
                 },
                 "media_names": sorted(self.media_namer.names),
+                **self._exported_sandbox_snapshots(),
             }
             json.dumps(data, allow_nan=False)
             return data
 
+    def _exported_sandbox_snapshots(self) -> dict[str, Any]:
+        """The checkpoint's sandbox snapshots; no key without any, so other checkpoints keep
+        their form."""
+        exported = self.sandbox_snapshots.export()
+        return {_SANDBOX_SNAPSHOTS: exported} if exported else {}
+
     @classmethod
-    def from_portable(cls, data: Any) -> ConversationState:
-        """Rebuild a conversation exported by `export_portable`."""
+    def from_portable(cls, data: Any, *, trusted: bool = False) -> ConversationState:
+        """Rebuild a conversation exported by `export_portable`.
+
+        A portable file can come from anywhere, and Monty does not authenticate a sandbox dump:
+        its sandbox snapshots are restored only when the caller trusts the file. Otherwise
+        their ids are expired.
+        """
 
         if not isinstance(data, dict) or not isinstance(data.get("session_id"), str):
             raise ValueError("conversation session ID is invalid")
@@ -464,6 +492,8 @@ class ConversationState:
         conversation._turns = _parse_turns(data.get("turns"))
         conversation._cache_epoch = cache_epoch
         conversation.media_namer.restore(_parse_media_names(data.get("media_names")))
+        if trusted is True:
+            conversation.sandbox_snapshots.restore(data.get(_SANDBOX_SNAPSHOTS))
         for adapter_shortname, lane in lanes.items():
             if not isinstance(lane, dict) or not isinstance(lane.get("identity"), str):
                 raise ValueError(f"conversation lane {adapter_shortname!r} is invalid")

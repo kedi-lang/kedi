@@ -8,6 +8,7 @@ from dataclasses import asdict
 from pathlib import Path
 from typing import Any
 
+from ..agent_adapter.conversation import drop_sandbox_snapshots
 from .bundle import read_python_bundle, write_python_bundle
 from .persistence import SessionDumpError, SessionLoadError
 from .resources import (
@@ -39,7 +40,17 @@ def dump_session(session: Any, path: str | Path) -> Path:
             "root_conversation": resources.identities.get(id(session._conversation_state)),
         }
         graph, modules = dumps_session(session, resources.identities)
-        result = write_python_bundle(path, graph, metadata, resources.files, modules)
+        try:
+            result = write_python_bundle(path, graph, metadata, resources.files, modules)
+        except ValueError:
+            # Over a size limit: sandbox snapshots are left out before the dump fails for them.
+            dropped = [
+                drop_sandbox_snapshots(saved["checkpoint"])
+                for saved in resources.metadata["conversations"]
+            ]
+            if not any(dropped):
+                raise
+            result = write_python_bundle(path, graph, metadata, resources.files, modules)
         session._snapshot_format = "python"
         return result
     except SessionDumpError:
