@@ -336,6 +336,12 @@ def _settings_field_markdown(field: SettingsField) -> str:
             "Exact exposed tool names whose schemas and sandbox callable names are included "
             "in the first CodeMode request. Preloading hydrates tools but does not call them."
         ),
+        "snapshots": (
+            "Sandbox snapshots: every `execute_code` result carries a `snapshot_id`, and a "
+            "later call passes it back to continue that sandbox with its variables in place. "
+            "A call without one starts an empty sandbox. With `> history: enabled` a snapshot "
+            "lasts for the conversation; otherwise for the call."
+        ),
         "submit_outputs": (
             "Code fills typed captures: templates and typed raw invokes in this scope run as "
             "CodeMode text turns, and each field is set with "

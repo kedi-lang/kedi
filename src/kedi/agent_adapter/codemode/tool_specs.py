@@ -23,7 +23,18 @@ from ..tools.specs import (
     tool_capability_policy,
     tool_parameters_schema,
 )
-from .core import CodeModeLimits, CodeModeSession, CodeModeTool, codemode_instructions
+from .core import (
+    EXECUTE_CODE_DESCRIPTION,
+    FATAL_HOST_ERRORS,
+    SNAPSHOT_EXECUTE_CODE_DESCRIPTION,
+    SNAPSHOT_ID_DESCRIPTION,
+    SNAPSHOT_RESTART_DESCRIPTION,
+    CodeModeLimits,
+    CodeModeSession,
+    CodeModeTool,
+    codemode_instructions,
+)
+from .snapshots import SandboxSnapshots
 from .submissions import SubmittedFields
 
 CONTROL_TOOL_NAMES = frozenset({"search_tools", "get_tool_schema", "execute_code"})
@@ -81,6 +92,26 @@ EXECUTE_CODE_SCHEMA: dict[str, Any] = {
     "additionalProperties": False,
 }
 
+# With sandbox snapshots (``> codemode: snapshots: enabled``).
+SNAPSHOT_EXECUTE_CODE_SCHEMA: dict[str, Any] = {
+    "type": "object",
+    "properties": {
+        "code": EXECUTE_CODE_SCHEMA["properties"]["code"],
+        "snapshot_id": {
+            "anyOf": [{"type": "string"}, {"type": "null"}],
+            "default": None,
+            "description": SNAPSHOT_ID_DESCRIPTION,
+        },
+        "restart": {
+            "type": "boolean",
+            "default": False,
+            "description": SNAPSHOT_RESTART_DESCRIPTION,
+        },
+    },
+    "required": ["code"],
+    "additionalProperties": False,
+}
+
 
 @dataclass(frozen=True, slots=True)
 class CodeModeProjection:
@@ -98,6 +129,11 @@ class CodeModeProjection:
         if self.bridge is None:
             return ()
         return self.bridge.preloaded_tools
+
+    @property
+    def snapshots(self) -> bool:
+        """Whether ``execute_code`` names its sandbox and continues one by id."""
+        return self.bridge is not None and self.bridge.snapshots
 
     async def close(self) -> None:
         if self.bridge is not None:
@@ -118,8 +154,13 @@ class CodeModeToolSpecBridge:
         preload_tools: Sequence[str] = (),
         policy_resolver: ToolApprovalResolver | None = None,
         submissions: SubmittedFields | None = None,
+        snapshots: SandboxSnapshots | None = None,
+        on_fatal_error: Callable[[Exception], None] | None = None,
     ) -> None:
         self._tools = {tool.name: tool for tool in tools}
+        # Told of a fatal host error before it is raised out of ``execute_code``, by a harness
+        # that shows a tool's exception to its model as a failed call and has to end the run.
+        self._on_fatal_error = on_fatal_error
         if len(self._tools) != len(tools):
             duplicates = _duplicate_tool_names(tools)
             raise ValueError("Duplicate CodeMode tool names: " + ", ".join(duplicates))
@@ -128,7 +169,7 @@ class CodeModeToolSpecBridge:
         self._adapter_shortname = adapter_shortname
         self._tool_reason = tool_reason
         # The request's output fields, when code submits them (``submit_outputs``).
-        self._session = CodeModeSession(limits, submissions=submissions)
+        self._session = CodeModeSession(limits, submissions=submissions, snapshots=snapshots)
         self._session.update_tools(
             [_codemode_tool(tool, tool_reason=tool_reason) for tool in tools]
         )
@@ -142,7 +183,12 @@ class CodeModeToolSpecBridge:
         return self._preloaded_tools
 
     @property
+    def snapshots(self) -> bool:
+        return self._session.snapshots is not None
+
+    @property
     def control_tools(self) -> tuple[ToolSpec, ...]:
+        snapshots = self.snapshots
         return (
             ToolSpec(
                 fn=self.search_tools,
@@ -174,13 +220,9 @@ class CodeModeToolSpecBridge:
                 fn=self.execute_code,
                 name="execute_code",
                 description=(
-                    "Execute one bounded Monty-compatible notebook cell using only tools previously "
-                    "hydrated with get_tool_schema. Variables persist across calls in this run, "
-                    "including those assigned before an error; continue from them instead of "
-                    "repeating successful application tool calls. "
-                    "Failures return captured output and the error in separate fields."
+                    SNAPSHOT_EXECUTE_CODE_DESCRIPTION if snapshots else EXECUTE_CODE_DESCRIPTION
                 ),
-                json_schema=EXECUTE_CODE_SCHEMA,
+                json_schema=SNAPSHOT_EXECUTE_CODE_SCHEMA if snapshots else EXECUTE_CODE_SCHEMA,
                 metadata={
                     "kind": "codemode_control",
                     "code_arg_name": "code",
@@ -204,15 +246,21 @@ class CodeModeToolSpecBridge:
     def get_tool_schema(self, *, tool_names: list[str]) -> dict[str, Any]:
         return self._session.get_tool_schema(tool_names=tool_names)
 
-    async def execute_code(self, *, code: str, restart: bool = False) -> Any:
-        result = await self._session.execute_code(
-            code=code,
-            restart=restart,
-            invoke=self._invoke,
-        )
-        if self._result_admitter is not None:
-            result = await self._result_admitter(result, "execute_code")
-        return result
+    async def execute_code(
+        self, *, code: str, snapshot_id: str | None = None, restart: bool = False
+    ) -> Any:
+        try:
+            return await self._session.execute_code(
+                code=code,
+                restart=restart,
+                snapshot_id=snapshot_id,
+                invoke=self._invoke,
+                admit=self._result_admitter,
+            )
+        except FATAL_HOST_ERRORS as exc:
+            if self._on_fatal_error is not None:
+                self._on_fatal_error(exc)
+            raise
 
     async def close(self) -> None:
         await self._session.close()
@@ -274,6 +322,8 @@ def codemode_projection(
     preload_tools: Sequence[str] = (),
     policy_resolver: ToolApprovalResolver | None = None,
     submissions: SubmittedFields | None = None,
+    snapshots: SandboxSnapshots | None = None,
+    on_fatal_error: Callable[[Exception], None] | None = None,
 ) -> CodeModeProjection:
     if limits is None:
         if submissions is not None:
@@ -288,6 +338,8 @@ def codemode_projection(
         preload_tools=preload_tools,
         policy_resolver=policy_resolver,
         submissions=submissions,
+        snapshots=snapshots,
+        on_fatal_error=on_fatal_error,
     )
     return CodeModeProjection(tools=bridge.control_tools, bridge=bridge)
 
@@ -298,10 +350,13 @@ def append_codemode_instructions(
     enabled: bool,
     preloaded_tools: Sequence[Mapping[str, Any]] = (),
     submit_outputs: bool = False,
+    snapshots: bool = False,
 ) -> str | None:
     if not enabled:
         return instructions
-    codemode_text = codemode_instructions(preloaded_tools, submit_outputs=submit_outputs)
+    codemode_text = codemode_instructions(
+        preloaded_tools, submit_outputs=submit_outputs, snapshots=snapshots
+    )
     if not instructions:
         return codemode_text
     return f"{instructions.rstrip()}\n\n{codemode_text}"

@@ -68,6 +68,18 @@ def _claude_stop_hook(error: Exception) -> dict[str, Any]:
     }
 
 
+def record_fatal_error(error: Exception) -> None:
+    """End the running session with ``error``, raised by something that is not a hook.
+
+    The SDK answers the model with a tool's exception and goes on. A recorded error stops the
+    session at its next hook, and the query raises it. Outside a session nothing is recorded.
+    """
+
+    errors = _fatal_hook_error.get()
+    if errors is not None and not errors:
+        errors.append(error)
+
+
 def _fatal_hook_guard(
     callback: Callable[[Any, str | None, Any], Awaitable[dict[str, Any]]],
 ) -> Callable[[Any, str | None, Any], Awaitable[dict[str, Any]]]:

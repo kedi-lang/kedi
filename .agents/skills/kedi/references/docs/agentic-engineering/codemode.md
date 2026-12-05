@@ -59,9 +59,15 @@ configuration. `> settings:` does not accept a `codemode` field.
 Every sandbox session has a 256 MiB memory ceiling and a 60-second execution
 ceiling per cell by default. `max_memory_bytes` and `max_feed_seconds` configure
 those limits; `request_timeout` independently bounds the sandbox request.
-Hitting a sandbox resource limit returns a script error; resetting the session
-starts with fresh state. Catching a host-side budget, Kedi execution, or result
-delivery error inside generated code cannot suppress that fatal error.
+A cell stopped at either limit returns a script error, and the sandbox restarts
+by itself: the error ends with "The sandbox restarted, so the variables of
+earlier cells are gone." See
+[Lifecycle and Limits](codemode-sandbox.md#lifecycle-and-limits) for how the
+result limits relate to the memory ceiling.
+
+A budget, Kedi execution, or result delivery error raised while a cell runs
+ends the call, on every adapter. Code in the cell cannot catch it, and the
+model is not asked to continue.
 
 The equivalent Python API is available on every supported adapter:
 
@@ -170,6 +176,8 @@ to the same callable name are rejected when the catalog is built.
 execute_code(*, code: str, restart: bool = False)
 ```
 
+With [sandbox snapshots](#sandbox-snapshots) it also takes `snapshot_id`.
+
 Only hydrated tools exist in the sandbox. Tool functions are async and accept
 keyword arguments. The following snippets illustrate code generated after the
 named tools have been registered, discovered, and hydrated; they are not host
@@ -204,9 +212,10 @@ Tool functions are async, and these calls are used without await: list_users on 
 ```
 
 Assigning a call, `pending = list_users(team="runtime")`, is allowed and is
-awaited later. If such a coroutine is then used without `await`, the sandbox
-error adds the same hint and names the tools that already ran in that snippet,
-so the model does not repeat them.
+awaited later in the same cell. If such a coroutine is then used without
+`await`, the sandbox error adds the same hint and names the tools that already
+ran in that snippet, so the model does not repeat them. A coroutine cannot be
+awaited by a later cell: that ends the sandbox, which restarts.
 
 A sequential tool runs exclusively relative to the other nested calls in that
 snippet. Merely hydrating it does not serialize unrelated independent calls.
@@ -233,9 +242,60 @@ repeating successful host calls. Application-tool failures, approval denials,
 and Kedi execution limits remain failed tool calls rather than successful
 sandbox results.
 
-A worker crash or watchdog timeout is different: Monty has lost that session.
-Kedi discards it, and the next cell starts with empty variables. Cancellation
-also discards the interrupted session. No completed host tool is automatically replayed.
+A worker crash, a watchdog timeout, and a cell stopped at its memory or time
+limit are different: that session cannot be used again. Kedi discards it, the
+cell's error says that the sandbox restarted, and the next cell starts with
+empty variables. Cancellation also discards the interrupted session. No
+completed host tool is automatically replayed.
+
+### Sandbox snapshots
+
+By default the sandbox belongs to one run: a later turn of the conversation
+starts with an empty one, and the model cannot name a sandbox. `snapshots:
+enabled` gives every sandbox an id that lasts:
+
+```kedi
+> history: enabled
+> codemode:
+    snapshots: enabled
+```
+
+```text
+execute_code(*, code: str, snapshot_id: str | None = None, restart: bool = False)
+```
+
+```text
+turn 1
+  execute_code(code="order = await get_order(order_id='ord_8Kq2Zp')\nlen(order['lines'])")
+    -> {"result": 200, "snapshot_id": "snap_3f2aQ0vLx1Yd"}
+  execute_code(code="total = sum(l['qty'] for l in order['lines'])\ntotal", snapshot_id="snap_3f2aQ0vLx1Yd")
+    -> {"result": 4180, "snapshot_id": "snap_3f2aQ0vLx1Yd"}
+turn 2
+  execute_code(code="total, len(order['lines'])", snapshot_id="snap_3f2aQ0vLx1Yd")
+    -> {"result": [4180, 200], "snapshot_id": "snap_3f2aQ0vLx1Yd"}
+```
+
+- **Every result names its sandbox** as `snapshot_id`, next to the cell's
+  `result`, `output` and `error`. The id is stable: running code in a sandbox
+  changes its state, not its id.
+- **A call without `snapshot_id` always starts a new, empty sandbox.** Code
+  never runs in a sandbox it did not ask for.
+- **A call with `snapshot_id` continues that sandbox**, in the same run or a
+  later one. `restart=True` empties it and keeps its id.
+- **Lifetime.** With `> history: enabled`, the conversation; otherwise the
+  call. A missing-fields correction of
+  [`submit_outputs`](#output-fields-from-code) names the id of the last cell.
+- **An unknown or expired id** is an error that tells the model to call
+  `execute_code` without one.
+- **A tool failure inside a cell** is a failed call with no result fields. The
+  sandbox is saved all the same, and the failure's text names the
+  `snapshot_id` to continue with.
+
+A snapshot holds the sandbox's variables and definitions. The hydrated tools
+are the run's, whichever sandbox it continues. See
+[Sandbox Snapshots](codemode-sandbox.md#sandbox-snapshots) for storage and
+limits. The setting runs on Pydantic AI, LangChain, Claude Agent SDK, and Codex
+App Server.
 
 ## Supported Sandbox Subset
 

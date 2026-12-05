@@ -84,6 +84,10 @@ Kedi starts a follow-up turn on the same thread that names them, at most
 default). The sandbox and its variables carry over to that turn, and its usage
 counts toward the same call.
 
+A budget, Kedi execution, or result delivery error raised while a cell runs
+ends the call. Kedi answers the failed tool call, ends the turn, and raises the
+error, as for any failed turn. Other tool errors still go back to the model.
+
 ## Structured Output
 
 Kedi passes JSON Schema through `turn/start.outputSchema`, parses the returned

@@ -9,6 +9,7 @@ from kedi.agent_adapter.adapters.claude.hooks import (
     _with_kedi_approval_hook,
     _with_submitted_output_hook,
     fatal_hook_errors,
+    record_fatal_error,
 )
 from kedi.agent_adapter.adapters.claude.media import claude_prompt
 from kedi.agent_adapter.adapters.claude.messages import (
@@ -46,6 +47,7 @@ from kedi.agent_adapter.invocation import invocation_observer, report_invocation
 from kedi.agent_adapter.meta import AdapterCapabilities, AgentAdapterKind, HookCapabilities
 from kedi.agent_adapter.output_schema import build_output_model
 from kedi.agent_adapter.request import take_prompt_media
+from kedi.agent_adapter.request.context import run_sandbox_snapshots
 from kedi.agent_adapter.subagents import SubagentConversationContext, SubagentExecutionRequest
 from kedi.agent_adapter.subagents.attempts import DelegationFailurePolicy, delegation_scope
 from kedi.agent_adapter.subagents.limits import SubagentUsageLimits
@@ -475,6 +477,7 @@ class ClaudeAdapter(HookRegistrationMixin):
             enabled=codemode_enabled,
             preloaded_tools=codemode_preloaded_tools,
             submit_outputs=submissions is not None,
+            snapshots=codemode_settings is not None and codemode_settings.snapshots,
         )
         _set_claude_system_prompt(
             options_kwargs,
@@ -598,6 +601,8 @@ class ClaudeAdapter(HookRegistrationMixin):
             adapter_shortname=self.shortname,
             preload_tools=settings.preload_tools,
             submissions=submissions,
+            snapshots=run_sandbox_snapshots(settings),
+            on_fatal_error=record_fatal_error,
         )
         stack.push_async_callback(projection.close)
         return projection, settings

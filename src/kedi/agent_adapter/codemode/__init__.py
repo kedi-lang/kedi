@@ -15,6 +15,7 @@ from .errors import (
     CodeModeHydrationError,
 )
 from .mcp import materialize_mcp_tool_specs
+from .snapshots import SandboxSnapshots
 from .tool_specs import (
     CONTROL_TOOL_NAMES,
     CodeModeProjection,
@@ -36,6 +37,7 @@ __all__ = [
     "CodeModeLimits",
     "CodeModeSession",
     "CodeModeTool",
+    "SandboxSnapshots",
     "codemode_instructions",
     "CONTROL_TOOL_NAMES",
     "CodeModeProjection",

@@ -8,6 +8,9 @@ from typing import TYPE_CHECKING, Callable, Generator
 from .models import AgentRunRequest, RenderedRequest
 
 if TYPE_CHECKING:
+    from kedi.agent_profile import CodeModeSettings
+
+    from ..codemode.snapshots import SandboxSnapshots
     from .media import MediaAttachment, MediaNamer
 
 _CURRENT_AGENT_RUN_REQUEST: ContextVar[AgentRunRequest | None] = ContextVar(
@@ -37,6 +40,10 @@ _TOOL_MEDIA_NAMER: ContextVar[MediaNamer | None] = ContextVar(
 _TOOL_MEDIA_START: ContextVar[int] = ContextVar("kedi_tool_media_start", default=0)
 _CONVERSATION_NAMER: ContextVar[MediaNamer | None] = ContextVar(
     "kedi_conversation_media_namer",
+    default=None,
+)
+_CONVERSATION_SANDBOXES: ContextVar[SandboxSnapshots | None] = ContextVar(
+    "kedi_conversation_sandbox_snapshots",
     default=None,
 )
 
@@ -71,6 +78,34 @@ def conversation_media_scope(namer: MediaNamer | None) -> Generator[None, None, 
         yield
     finally:
         _CONVERSATION_NAMER.reset(token)
+
+
+@contextmanager
+def conversation_sandbox_scope(
+    snapshots: SandboxSnapshots | None,
+) -> Generator[None, None, None]:
+    """Keep the sandbox snapshots of requests inside this scope in ``snapshots``: a
+    conversation's, or ``None``. Every Kedi request sets it, like its media namer."""
+
+    token = _CONVERSATION_SANDBOXES.set(snapshots)
+    try:
+        yield
+    finally:
+        _CONVERSATION_SANDBOXES.reset(token)
+
+
+def run_sandbox_snapshots(settings: CodeModeSettings) -> SandboxSnapshots | None:
+    """Where the CodeMode run an adapter starts here keeps its sandbox snapshots.
+
+    ``None`` unless ``snapshots`` is enabled. Inside a conversation they last as long as it
+    does; any other run gets its own, so they last for the call.
+    """
+
+    if not settings.snapshots:
+        return None
+    from ..codemode.snapshots import SandboxSnapshots
+
+    return _CONVERSATION_SANDBOXES.get() or SandboxSnapshots()
 
 
 def prompt_media() -> tuple[MediaAttachment, ...]:
@@ -242,6 +277,7 @@ def take_prompt_media() -> tuple[MediaAttachment, ...]:
 __all__ = [
     "agent_run_request_scope",
     "conversation_media_scope",
+    "conversation_sandbox_scope",
     "current_agent_run_request",
     "current_request",
     "has_current_request",
@@ -249,6 +285,7 @@ __all__ = [
     "prompt_media",
     "prompt_media_scope",
     "request_tool_media",
+    "run_sandbox_snapshots",
     "subagent_entry_scope",
     "take_prompt_media",
     "tool_media_namer",
