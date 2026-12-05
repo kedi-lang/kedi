@@ -94,6 +94,52 @@ def test_bound_surface_replays_native_history_and_applies_profile() -> None:
     conversation.close()
 
 
+def test_a_bound_surface_keeps_sandbox_snapshots_in_its_conversation() -> None:
+    from kedi.agent_profile.codemode import CodeModeSettings
+
+    async def respond(messages: list[ModelMessage], _info: AgentInfo) -> ModelResponse:
+        prompts = [
+            m
+            for m in messages
+            if isinstance(m, ModelRequest) and m.parts[0].part_kind == "user-prompt"
+        ]
+        cells = [
+            part.content
+            for message in messages
+            for part in message.parts
+            if isinstance(part, ToolReturnPart) and part.tool_name == "execute_code"
+        ]
+        if len(prompts) == 1:
+            if not cells:
+                return ModelResponse(parts=[ToolCallPart("execute_code", {"code": "kept = 41"})])
+            return ModelResponse(parts=[TextPart("kept")])
+        if len(cells) == 1:
+            # The second run continues the sandbox the first one left, by the id in its history.
+            call = {"code": "kept + 1", "snapshot_id": cells[0]["snapshot_id"]}
+            return ModelResponse(parts=[ToolCallPart("execute_code", call)])
+        return ModelResponse(parts=[TextPart(str(cells[1]["result"]))])
+
+    adapter = PydanticAdapter(FunctionModel(respond))
+    conversation = ConversationState()
+    surface = KediRuntime(adapter=adapter, conversation_state=conversation).bind_agent(
+        profile=AgentProfile(
+            history=True,
+            codemode=CodeModeSettings(snapshots=True),
+            artifacts=ArtifactPolicy(enabled=False),
+        )
+    )
+
+    with surface.run_scope():
+        assert adapter.run_sync("first prompt").output == "kept"
+    snapshot_id = conversation.sandbox_snapshots.latest
+    assert snapshot_id is not None
+    with surface.run_scope():
+        assert adapter.run_sync("second prompt").output == "42"
+    assert conversation.sandbox_snapshots.latest == snapshot_id
+    surface.close()
+    conversation.close()
+
+
 def test_bound_surface_rolls_back_native_iter_closed_before_result() -> None:
     observed: list[list[ModelMessage]] = []
 

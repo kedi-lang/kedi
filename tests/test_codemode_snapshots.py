@@ -1103,3 +1103,102 @@ def test_a_python_session_snapshot_carries_sandboxes(
         assert "Unknown or expired snapshot_id" in _kept(
             restored._conversation_state.sandbox_snapshots, snapshot_id
         )
+
+
+def test_a_served_agent_continues_its_sandbox_after_a_restart(tmp_path: Any) -> None:
+    """An A2A session's sandbox is in its stored checkpoint: a second server over the same
+    state directory continues it by the id in the restored history."""
+    import httpx
+    from pydantic_ai.messages import (
+        ModelRequest,
+        ModelResponse,
+        TextPart,
+        ToolCallPart,
+        ToolReturnPart,
+    )
+    from pydantic_ai.models.function import FunctionModel
+
+    from kedi.a2a.runtime import prepare_a2a_program
+    from kedi.a2a.server import create_a2a_app
+    from kedi.agent_adapter.adapters import PydanticAdapter
+
+    def respond(messages: Any, _info: Any) -> ModelResponse:
+        prompts = [
+            m
+            for m in messages
+            if isinstance(m, ModelRequest) and m.parts[0].part_kind == "user-prompt"
+        ]
+        cells = [
+            part.content
+            for message in messages
+            for part in message.parts
+            if isinstance(part, ToolReturnPart) and part.tool_name == "execute_code"
+        ]
+        if len(prompts) == 1:
+            if not cells:
+                return ModelResponse(parts=[ToolCallPart("execute_code", {"code": "kept = 41"})])
+            return ModelResponse(parts=[TextPart("kept")])
+        if len(cells) == 1:
+            call = {"code": "kept + 1", "snapshot_id": cells[0]["snapshot_id"]}
+            return ModelResponse(parts=[ToolCallPart("execute_code", call)])
+        return ModelResponse(parts=[TextPart(str(cells[1]))])
+
+    source = tmp_path / "agent.kedi"
+    source.write_text(
+        "> profile: remote:\n"
+        "    > approval: allow\n"
+        "    > history:\n"
+        "        enabled: true\n"
+        "    > codemode:\n"
+        "        snapshots: enabled\n\n"
+        "> export:\n"
+        "    remote\n",
+        encoding="utf-8",
+    )
+
+    async def turn(prompt: str, context_id: str | None) -> tuple[str, str]:
+        program = prepare_a2a_program(
+            source, entry="remote", model="test", adapter=PydanticAdapter(FunctionModel(respond))
+        )
+        app = create_a2a_app(
+            program,
+            public_url="http://127.0.0.1:8000",
+            auth=None,
+            allow_unauthenticated_loopback=True,
+            state_dir=tmp_path / "state",
+        )
+        async with (
+            app.router.lifespan_context(app),
+            httpx.AsyncClient(
+                transport=httpx.ASGITransport(app=app),
+                base_url="http://127.0.0.1:8000",
+                headers={"A2A-Version": "1.0"},
+            ) as client,
+        ):
+            message = {
+                "messageId": prompt,
+                "role": "ROLE_USER",
+                "parts": [{"text": prompt}],
+                **({"contextId": context_id} if context_id else {}),
+            }
+            response = await client.post(
+                "/a2a",
+                json={
+                    "jsonrpc": "2.0",
+                    "id": prompt,
+                    "method": "SendMessage",
+                    "params": {"message": message},
+                },
+            )
+            task = response.json()["result"]["task"]
+            assert task["status"]["state"] == "TASK_STATE_COMPLETED", task
+            return task["artifacts"][0]["parts"][0]["text"], task["contextId"]
+
+    async def scenario() -> None:
+        first, context_id = await turn("first", None)
+        assert first == "kept"
+        # A second server object: the session comes back from its stored checkpoint.
+        second, _ = await turn("second", context_id)
+        assert "'result': 42" in second, second
+
+    asyncio.run(scenario())

@@ -117,6 +117,12 @@ class AgentSurface:
                     if self._conversation_adapter is None:  # pragma: no cover - constructor guard
                         raise RuntimeError("Bound conversation adapter is unavailable")
                     stack.enter_context(self._conversation_adapter.conversation_scope(conversation))
+                    # As a Kedi request does: CodeMode sandboxes outlast the run in the conversation.
+                    from .agent_adapter.request.context import conversation_sandbox_scope
+
+                    stack.enter_context(
+                        conversation_sandbox_scope(self.conversation_state.sandbox_snapshots)
+                    )
                 yield
         finally:
             self._run_lock.release()
