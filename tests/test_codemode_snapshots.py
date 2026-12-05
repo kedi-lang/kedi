@@ -1103,6 +1103,93 @@ def test_a_python_session_snapshot_carries_sandboxes(
         assert "Unknown or expired snapshot_id" in _kept(
             restored._conversation_state.sandbox_snapshots, snapshot_id
         )
+    # A conversation the caller supplies receives them too.
+    supplied = ConversationState(session_id="python-session")
+    with kedi.InteractiveSession.load(snapshot, trusted=True, conversation_state=supplied):
+        assert _kept(supplied.sandbox_snapshots, snapshot_id) == {
+            "result": 41,
+            "snapshot_id": snapshot_id,
+        }
+    supplied.close()
+
+
+def _two_turn_model() -> Any:
+    """A model that keeps 41 in turn one and continues that sandbox by id in turn two."""
+    from pydantic_ai.messages import ModelResponse, TextPart, ToolCallPart, ToolReturnPart
+    from pydantic_ai.models.function import FunctionModel
+
+    def respond(messages: Any, _info: Any) -> ModelResponse:
+        prompts = sum(1 for m in messages for part in m.parts if part.part_kind == "user-prompt")
+        cells = [
+            part.content
+            for message in messages
+            for part in message.parts
+            if isinstance(part, ToolReturnPart) and part.tool_name == "execute_code"
+        ]
+        if prompts == 1:
+            if not cells:
+                return ModelResponse(parts=[ToolCallPart("execute_code", {"code": "kept = 41"})])
+            return ModelResponse(parts=[TextPart("kept")])
+        if len(cells) == 1:
+            call = {"code": "kept + 1", "snapshot_id": cells[0]["snapshot_id"]}
+            return ModelResponse(parts=[ToolCallPart("execute_code", call)])
+        return ModelResponse(parts=[TextPart(str(cells[1]))])
+
+    return FunctionModel(respond)
+
+
+SESSION = "> history: enabled\n> approval: allow\n" + SNAPSHOTS
+
+
+@pytest.mark.parametrize("format", ["portable", "python"])
+def test_a_session_dump_carries_the_sandbox_a_model_made(tmp_path: Any, format: str) -> None:
+    """Through the adapter, not a store filled by hand: a cell the model ran is in the dump,
+    and the model continues it after a trusted load."""
+    import kedi
+    from kedi.agent_adapter.adapters import PydanticAdapter
+    from kedi.agent_adapter.conversation import ConversationState
+
+    dumped = tmp_path / "session.state"
+    conversation = ConversationState()
+    with kedi.InteractiveSession(
+        adapter=PydanticAdapter(_two_turn_model()), conversation_state=conversation
+    ) as session:
+        session.execute(SESSION + "[first] << Keep 41.\n")
+        assert session.value("first") == "kept"
+        session.dump(dumped, format=format)
+    conversation.close()
+
+    with kedi.load_session(
+        dumped, trusted=True, adapter=PydanticAdapter(_two_turn_model())
+    ) as restored:
+        restored.execute("[second] << Add one.\n")
+        assert "'result': 42" in restored.value("second")
+    if format == "portable":
+        # A portable file nobody vouched for: the id is expired.
+        with kedi.load_session(dumped, adapter=PydanticAdapter(_two_turn_model())) as untrusted:
+            untrusted.execute("[second] << Add one.\n")
+            assert "Unknown or expired snapshot_id" in untrusted.value("second")
+
+
+def test_a_session_with_an_application_tool_has_no_portable_dump(tmp_path: Any) -> None:
+    """A cell of a program with application tools leaves artifact history, which a portable
+    snapshot cannot carry: such a session, and its sandbox, is dumped in the Python format."""
+    import kedi
+    from kedi._interactive.persistence import SessionDumpError
+    from kedi.agent_adapter.adapters import PydanticAdapter
+    from kedi.agent_adapter.conversation import ConversationState
+
+    conversation = ConversationState()
+    with kedi.InteractiveSession(
+        adapter=PydanticAdapter(_two_turn_model()), conversation_state=conversation
+    ) as session:
+        session.execute("@lookup() -> int:\n  = `7`\n")
+        session.execute(SESSION + "> use:\n    lookup\n[first] << Keep 41.\n")
+        assert session.value("first") == "kept"
+        with pytest.raises(SessionDumpError, match="artifact history"):
+            session.dump(tmp_path / "session.kedi-state")
+        session.dump(tmp_path / "session.state", format="python")
+    conversation.close()
 
 
 def test_a_served_agent_continues_its_sandbox_after_a_restart(tmp_path: Any) -> None:
