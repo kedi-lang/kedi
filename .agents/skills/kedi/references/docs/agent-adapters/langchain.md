@@ -276,8 +276,9 @@ Caller callbacks are preserved when Kedi streaming callbacks are added.
 
 Filesystem, terminal, dynamic-workflow, subagent and artifact errors use the same
 Kedi correction messages as Pydantic AI. The model may correct a failed tool call
-up to `tool_retries=3` times per tool per run by default. The adapter does not
-automatically execute the same command again. Unclassified application exceptions
+up to `tool_retries=3` times per tool per run by default; parallel failing calls
+of a tool in one model turn count as one. The adapter does not automatically
+execute the same command again. Unclassified application exceptions
 and cancellation still propagate.
 
 Structured output that fails parsing or validation, including a subagent result's

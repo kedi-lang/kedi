@@ -52,7 +52,8 @@ Current hook behavior:
 - runs `make prod`
 - `make prod` runs `make check` and `make check-coverage`
 - `make check` runs `ruff check`, `ruff format --check`, `ty check src`, and `basedpyright src`
-- `make check-coverage` runs the full test suite with 100% coverage enforcement
+- `make check-coverage` runs the full test suite with 100% coverage enforcement, in parallel
+  with pytest-xdist (`PYTEST_WORKERS`, `auto` by default)
 
 The hook is intentionally strict and can take longer than a lightweight formatter hook. If it
 fails, fix the reported issue, re-stage any changed files, and commit again.
@@ -76,7 +77,8 @@ Formatting and validation:
 
 Tests and coverage:
 
-- `make tests`: run the full test suite with `pytest`
+- `make tests`: run the full test suite with `pytest`, in parallel (`PYTEST_WORKERS=auto`; `0` runs
+  it in one process, which a test that depends on timing may need when you debug it)
 - `make coverage`: run tests with coverage reporting
 - `make check-coverage`: enforce 100% coverage (HTTP cassettes replay with `--record-mode=none`)
 

@@ -586,3 +586,61 @@ def test_interactive_session_value_reads_a_top_level_binding() -> None:
             session._execute_lock.release()
     with pytest.raises(RuntimeError, match="closed"):
         session.value("total")
+
+
+def _tools_given_to(fragments: list[str], *, dump: str | None, tmp_path: Path) -> list[str]:
+    """The tool names the model gets for `ask('hi')` after ``fragments``, as separate cells."""
+    from pydantic_ai.messages import ModelResponse, TextPart
+    from pydantic_ai.models.function import FunctionModel
+
+    from kedi.agent_adapter.adapters import PydanticAdapter
+
+    seen: list[list[str]] = []
+
+    def respond(_messages: Any, info: Any) -> ModelResponse:
+        seen.append(sorted(tool.name for tool in info.function_tools))
+        return ModelResponse(parts=[TextPart("ok")])
+
+    def adapter() -> PydanticAdapter:
+        return PydanticAdapter(FunctionModel(respond))
+
+    with kedi.InteractiveSession(adapter=adapter()) as session:
+        for fragment in fragments:
+            session.execute(fragment)
+        if dump is None:
+            session.execute("[reply: str] = `ask('hi')`")
+            assert session.value("reply") == "ok"
+        else:
+            path = session.dump(tmp_path / "session.state", format=dump)
+    if dump is not None:
+        with kedi.load_session(path, trusted=True, adapter=adapter()) as restored:
+            restored.execute("[reply: str] = `ask('hi')`")
+            assert restored.value("reply") == "ok"
+    return seen[0]
+
+
+_DIRECTIVES = "> artifacts:\n    enabled: false\n> codemode: enabled\n"
+_ASK = "@ask(prompt: str) -> str:\n  [answer] << <prompt>\n  = <answer>\n"
+_CODEMODE_TOOLS = ["execute_code", "get_tool_schema", "search_tools"]
+
+
+@pytest.mark.parametrize("dump", [None, "portable", "python"])
+def test_a_procedure_of_a_later_cell_is_defined_under_the_earlier_cells_directives(
+    tmp_path: Path, dump: str | None
+) -> None:
+    """As at that point of a file (#345), and still after the session is restored."""
+    later_cell = _tools_given_to([_DIRECTIVES, _ASK], dump=dump, tmp_path=tmp_path)
+    same_cell = _tools_given_to([_DIRECTIVES + "\n" + _ASK], dump=dump, tmp_path=tmp_path)
+    assert later_cell == same_cell == _CODEMODE_TOOLS
+
+
+def test_a_procedure_is_not_defined_under_directives_of_later_cells(tmp_path: Path) -> None:
+    tools = _tools_given_to([_ASK, _DIRECTIVES], dump=None, tmp_path=tmp_path)
+    assert "execute_code" not in tools
+    # The default profile: artifacts are on, so the model gets the artifact tools.
+    assert "read_artifact" in tools
+
+
+def test_a_cell_adds_its_own_directives_to_the_earlier_cells(tmp_path: Path) -> None:
+    fragments = ["> artifacts:\n    enabled: false\n", "> codemode: enabled\n\n" + _ASK]
+    assert _tools_given_to(fragments, dump="portable", tmp_path=tmp_path) == _CODEMODE_TOOLS

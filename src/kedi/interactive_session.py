@@ -105,9 +105,12 @@ class InteractiveSession:
             # error leaves it free for a later fragment.
             self._source_names.add(resolved_name)
             try:
+                # A procedure of this cell is defined after the earlier cells' directives.
+                defined_under = self._top_level_state.active_profile
                 prepared = self._compiler.prepare_fragment(
                     program,
                     import_source_path=self._import_source_path(resolved_name),
+                    active_profile=defined_under,
                 )
             except BaseException:
                 self._persistence_blockers.append(
@@ -115,7 +118,11 @@ class InteractiveSession:
                     "partially changed compiler state"
                 )
                 raise
-            self._fragments.append(ExecutedFragment(source, resolved_name))
+            self._fragments.append(
+                ExecutedFragment(
+                    source, resolved_name, defined_under if program.procedures else None
+                )
+            )
             return self._compiler.execute_fragment(
                 prepared,
                 self._env,

@@ -58,6 +58,7 @@ if TYPE_CHECKING:
     )
 
     from .capture import CapturedAgentProfile
+    from .profile import AgentProfile
 
 
 def profile_stmt_to_definition(stmt: ProfileDefStmt) -> ProfileDefinition:
@@ -352,7 +353,13 @@ def capture_procedure_profiles(
     prog: Program,
     *,
     captures: dict[int, CapturedAgentProfile] | None = None,
+    active_profile: AgentProfile | None = None,
 ) -> dict[int, Callable[..., Any]]:
+    """Give each procedure of ``prog`` the profile active where it is defined.
+
+    ``active_profile`` is the profile at the start of the source: the runtime's default, or
+    what earlier cells of an interactive session left.
+    """
     from kedi.lang.ast import (
         AdapterDirectiveStmt,
         AgentDirectiveStmt,
@@ -393,7 +400,6 @@ def capture_procedure_profiles(
         eval_skills_directive,
         eval_system_directive,
     )
-    from .profile import AgentProfile
     from .use_resolution import eval_use_directive, use_needs_lazy_capture
 
     last_procedure = max(
@@ -419,7 +425,9 @@ def capture_procedure_profiles(
 
     registry = effective_profile_registry(rt)
     env = build_capture_env(rt)
-    active: AgentProfile | CapturedAgentProfile = rt.default_agent_profile
+    active: AgentProfile | CapturedAgentProfile = (
+        rt.default_agent_profile if active_profile is None else active_profile
+    )
     defined_procedures: set[str] = set(rt._procedures.keys())
 
     evaluators: dict[type, Callable[..., AgentProfile]] = {

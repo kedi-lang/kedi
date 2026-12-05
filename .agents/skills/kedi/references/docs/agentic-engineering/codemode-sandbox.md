@@ -106,9 +106,11 @@ that made it.
 - **Lifetime.** The conversation with `> history: enabled`, the call otherwise.
 - **Fixed limits.** A conversation keeps its 8 most recently used snapshots; an
   older one expires. A snapshot holds up to 16 MiB of dumped state, about
-  4.7 MB of rows. A sandbox that grows past that gets no id: its result carries
-  `snapshot_error` in place of `snapshot_id`, and it cannot be continued, in
-  the same run either. Keep large data out of variables you do not need.
+  4.7 MB of rows. A sandbox that grows past that is not saved: it stays the
+  run's sandbox, as without snapshots, and its result carries a `snapshot_note`
+  next to its `snapshot_id`. That id continues it in the same run only: a later
+  run cannot, it cannot be forked, and starting or continuing another sandbox
+  ends it. Keep large data out of variables you do not need across runs.
 - **After the sandbox restarts** (a limit, a crash), the cell is not saved. The
   snapshot is back at the state its last cell left, the error says so, and the
   result still carries the id. A sandbox that ends in its first cell has no id.

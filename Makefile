@@ -5,6 +5,8 @@ RESET := \033[0m
 UV ?= uv
 PYTHON_VERSIONS ?= 3.11 3.12 3.13 3.14
 MATRIX_ENV_ROOT ?= /tmp/kedi-python-matrix
+# pytest-xdist workers for the test targets; `make prod PYTEST_WORKERS=0` runs in one process.
+PYTEST_WORKERS ?= auto
 
 .PHONY: all format check-formatted lint ty basedpyright check check-docs check-skill-docs check-locks check-release tests coverage check-coverage check-matrix playground-tree-sitter prod
 
@@ -73,17 +75,17 @@ playground-tree-sitter:
 
 tests:
 	@printf "$(BLUE)==>$(RESET) Running pytest...\n"
-	@$(UV) run --group dev pytest
+	@$(UV) run --group dev pytest -n $(PYTEST_WORKERS)
 	@printf "$(GREEN)✔ Tests complete.$(RESET)\n"
 
 coverage:
 	@printf "$(BLUE)==>$(RESET) Running pytest with coverage...\n"
-	@$(UV) run --group dev pytest --cov=src/kedi -q
+	@$(UV) run --group dev pytest -n $(PYTEST_WORKERS) --cov=src/kedi -q
 	@printf "$(GREEN)✔ Coverage run complete.$(RESET)\n"
 
 check-coverage:
 	@printf "$(BLUE)==>$(RESET) Checking full test coverage...\n"
-	@$(UV) run --group dev pytest --record-mode=none --cov=src/kedi --cov-report=term-missing --cov-fail-under=100 -q
+	@$(UV) run --group dev pytest -n $(PYTEST_WORKERS) --record-mode=none --cov=src/kedi --cov-report=term-missing --cov-fail-under=100 -q
 	@printf "$(GREEN)✔ Coverage threshold satisfied.$(RESET)\n"
 
 check-matrix:
