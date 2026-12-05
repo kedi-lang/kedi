@@ -26,6 +26,16 @@ TEMPLATE_INSTRUCTIONS = (
 )
 
 
+def _raised(caught: list[warnings.WarningMessage]) -> list[warnings.WarningMessage]:
+    """The warnings the code under test raised.
+
+    A ``ResourceWarning`` comes from the garbage collector, whenever it runs: pydantic-ai's
+    ``run_sync`` leaves an unclosed event loop behind in tests that call it directly, and the
+    collector reports it inside whichever later test it happens to run in.
+    """
+    return [warning for warning in caught if not issubclass(warning.category, ResourceWarning)]
+
+
 @pytest.mark.parametrize("scope", ["top", "procedure", "profile"])
 @pytest.mark.parametrize("multiline", [False, True])
 def test_instructions_preserve_scoped_rendering(scope, multiline):
@@ -56,7 +66,7 @@ def test_instructions_preserve_scoped_rendering(scope, multiline):
             runtime.run_main()
         finally:
             runtime.artifacts.close()
-    assert caught == []
+    assert _raised(caught) == []
     expected = "Use a direct tone." + ("\nKeep it short." if multiline else "")
     assert adapter.instruction_calls == [
         f"{TEMPLATE_INSTRUCTIONS}\n\n{expected}\n\n{artifact_instructions()}"
@@ -75,7 +85,7 @@ def test_removed_system_directive_is_rejected_without_warnings(scope, multiline)
         warnings.simplefilter("always")
         with pytest.raises(KediParseError):
             parse_program(source)
-    assert caught == []
+    assert _raised(caught) == []
 
 
 def test_interactive_session_rejects_system_and_accepts_instructions():
@@ -126,7 +136,7 @@ def test_compilation_does_not_emit_unrelated_editor_warnings():
         warnings.simplefilter("always")
         runtime = compile_program(program)
     runtime.artifacts.close()
-    assert caught == []
+    assert _raised(caught) == []
 
 
 def test_editor_warning_does_not_hide_a_real_parse_error():
