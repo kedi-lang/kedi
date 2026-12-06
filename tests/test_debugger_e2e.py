@@ -5,6 +5,7 @@ import os
 import queue
 import subprocess
 import sys
+import tempfile
 import threading
 from pathlib import Path
 
@@ -20,12 +21,15 @@ class Client:
         environment["PYTHONPATH"] = os.pathsep.join(
             [str(root / "debugger/src"), str(root / "src"), environment.get("PYTHONPATH", "")]
         )
+        # Started outside the checkout: Kedi loads the `.env` above its working directory, and
+        # the developer's holds real keys (the conftest guard covers this process only).
         self.process = subprocess.Popen(
             [sys.executable, "-m", "kedi_debugger", "--stdio"],
             stdin=subprocess.PIPE,
             stdout=subprocess.PIPE,
             stderr=subprocess.PIPE,
             env=environment,
+            cwd=tempfile.gettempdir(),
         )
         self.messages = queue.Queue()
         self.history = []

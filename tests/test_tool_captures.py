@@ -659,8 +659,11 @@ def test_the_editor_offers_quick_fixes_for_use_and_a_spaced_at() -> None:
 
 
 def test_the_editor_names_an_unknown_procedure_and_the_reserved_key() -> None:
+    # Tools are tools (Q7): a name the editor cannot see, such as a Python function, gets the
+    # same diagnostic and quick fix as a procedure.
     [unknown] = _editor(">> F [w @nope].\n", ("K-CAPTURE-UNKNOWN", "K-CAPTURE-TOOL"))
-    assert unknown.code == "K-CAPTURE-UNKNOWN"
+    assert unknown.code == "K-CAPTURE-TOOL"
+    assert _fixed(">> F [w @nope].\n", [unknown]) == "> use: nope\n>> F [w @nope].\n"
     reserved = _editor(">> F [kedi_tool_calls].\n", ("K-RESERVED-FIELD",))
     assert [d.code for d in reserved] == ["K-RESERVED-FIELD"]
     with pytest.raises(Exception, match="kedi_tool_calls is reserved"):
@@ -1255,3 +1258,49 @@ def test_a_run_started_inside_a_captured_tool_is_not_bound_by_the_capture() -> N
     outer = LangChainAdapter(Outer(messages=iter([])))
     assert kedi.query(agent=outer, env={"ask_inner": ask_inner})(ask)() == "hi"
     assert len(inner_turns) == 1
+
+
+def test_an_at_capture_is_refused_in_a_task_prompt() -> None:
+    # The child fills a task's fields itself; the tool would never run (Q8).
+    source = (
+        "> profile: helper:\n  > instructions: Help.\n> profile: boss:\n  > subagent: helper\n"
+        "> use: boss\n> task[h]: helper:\n  >> Find [t @get_time].\n= `1`\n"
+    )
+    with pytest.raises(KediParseError, match="write \\[x\\] in a task prompt"):
+        parse_program(TOOLS + source)
+
+
+@pytest.mark.parametrize("scope", ["top", "procedure"])
+def test_the_editor_checks_captures_in_a_return(scope: str) -> None:
+    # `= Time: [now @get_time]` is a model call; the editor checks it as the runtime does (#359).
+    body = ["= Time: [now @get_time]", "= Time: [kedi_tool_calls]"]
+    if scope == "procedure":
+        body = [f"@ask() -> str:\n  {line}\n" for line in body]
+    else:
+        body = [f"{line}\n" for line in body]
+    [missing] = _editor(body[0], ("K-CAPTURE-TOOL",))
+    assert "needs > use: get_time" in missing.message
+    assert [d.code for d in _editor(body[1], ("K-RESERVED-FIELD",))] == ["K-RESERVED-FIELD"]
+
+
+def test_hover_explains_a_capture_in_a_top_level_return() -> None:
+    from lsprotocol import types as lsp
+
+    from kedi.lsp.features.hover import compute_hover
+
+    source = TOOLS + "> use: get_time\n= Time: [now @get_time]\n"
+    line = len(source.split("\n")) - 2
+    column = source.split("\n")[line].index("now") + 1
+    hover = compute_hover(source, None, lsp.Position(line=line, character=column))
+    assert hover is not None and "Holds the result of `get_time`" in hover.contents.value
+
+
+def test_the_use_quick_fix_keeps_the_files_line_endings() -> None:
+    from kedi.lsp.features import compute_code_actions
+    from kedi.lsp.features.diagnostics import compute_diagnostics
+
+    source = "@get_weather(city: str) -> str:\r\n  = sunny\r\n\r\n>> Forecast [w @get_weather].\r\n"
+    diagnostics = [d for d in compute_diagnostics(source, None) if d.code == "K-CAPTURE-TOOL"]
+    [action] = compute_code_actions(source, "file:///a.kedi", diagnostics)
+    [edit] = action.edit.changes["file:///a.kedi"]
+    assert edit.new_text == "> use: get_weather\r\n"

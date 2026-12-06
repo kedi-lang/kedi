@@ -74,14 +74,24 @@ def test_an_unpaired_delimiter_names_itself_its_column_and_its_escape(
         ("@f(a: str) -> str:", None),
         ("> model: openai:gpt-6-luna", None),
         ("```", None),
-        ("  continued <here", ("<", 13, True)),
+        (">> Start\n  continued <here", ("<", 13, True)),
+        (">> Start\n  first part\n\n  continued <here", ("<", 13, True)),
         (">> <a] b", ("]", 6, False)),
         (">> [a> b", (">", 6, False)),
         (">> one <a> two <b", ("<", 16, True)),
+        # A continuation belongs to the line above it with less indentation (#359).
+        ("> tool:\n    description maps a -> b", None),
+        ("~T(a: int,\n   b -> str)", None),
+        (">> Summarize\n  [s] then <doc", ("<", 12, True)),
+        ("> show: hello <output there", ("<", 15, True)),
+        ("> instructions: hello output> there", (">", 29, False)),
+        ("= ```", None),
+        ("[x] = ```python", None),
     ],
 )
 def test_the_scan_reads_template_text_only(line: str, found: tuple[str, int, bool] | None) -> None:
-    assert unpaired_delimiter(line) == found
+    lines = line.split("\n")
+    assert unpaired_delimiter(lines, len(lines) - 1) == found
 
 
 def test_another_syntax_error_keeps_its_own_message() -> None:
@@ -101,3 +111,64 @@ def test_another_syntax_error_keeps_its_own_message() -> None:
 def test_lines_after_the_error_do_not_take_its_message(source: str) -> None:
     # The error starts on a line without template text; later lines keep their own reading.
     assert "at column" not in _error(source).message
+
+
+@pytest.mark.parametrize(
+    "source",
+    [
+        "@f(a) -> str:\n  > tool:\n      description maps a -> b\n      risk: read_only\n  = <a>\n",
+        "> settings:\n    base_url http://h/[x]>\n>> Hi [x].\n",
+        "> import: pricing:\n  Item ->\n  quote\n",
+        "~T(a: int,\n   b -> str)\n",
+        "> hooks:\n    pre_tool_use <x\n",
+        "[x] = ```\nx = 1\n",
+    ],
+    ids=["tool-body", "settings", "import-list", "type", "hooks", "unterminated-fence-init"],
+)
+def test_a_line_that_is_not_template_text_keeps_its_own_error(source: str) -> None:
+    # A legal `<`, `>` or fence is not reported as an unpaired delimiter (#359).
+    assert "at column" not in _error(source).message
+
+
+@pytest.mark.parametrize(
+    ("source", "line", "expected"),
+    [
+        (">> Pick `x now [r]\n>> next [n]\n", 1, "the backtick at column 9 is never closed"),
+        ("[a] = hello `x\n>> next [n]\n", 1, "the backtick at column 13 is never closed"),
+        (">> Summarize\n  [s] then <doc\n", 2, "'<' at column 12 is never closed"),
+        ("> show: hello <output there\n", 1, "'<' at column 15 is never closed"),
+    ],
+    ids=["backtick", "backtick-init", "continuation-capture", "show"],
+)
+def test_more_unpaired_delimiters_name_themselves(source: str, line: int, expected: str) -> None:
+    diagnostic = _error(source)
+    assert diagnostic.message.startswith(expected)
+    assert diagnostic.span.start_line == line
+
+
+def test_one_line_names_its_delimiter_once() -> None:
+    with pytest.raises(KediParseError) as caught:
+        parse_program("@f(a) -> str:\n  >> Summarize [s2: str now [s]\n  = <s>\n")
+    messages = [d.message for d in caught.value.diagnostics if "at column" in d.message]
+    assert messages == ["'[' at column 16 is never closed; write '\\[' for a literal '['"]
+
+
+@pytest.mark.parametrize(
+    "source",
+    [
+        "[m] = `[a @ b]`\n@f(a: dict[str, int) -> str:\n  = <a>\n",
+        "# [w @ get_weather]\n>> Weather [w @get_weather\n= `w`\n",
+        ">> Compute <`[a @ b]`> and [r\n= `r`\n",
+        ">> Compute and [r  # [w @ x]\n= `r`\n",
+    ],
+    ids=["python-above", "comment-above", "python-same-line", "comment-same-line"],
+)
+def test_a_spaced_at_in_python_or_a_comment_is_not_a_capture(source: str) -> None:
+    # The real error is reported, and no quick fix touches the Python (#359).
+    assert _error(source).code != "K-CAPTURE-SPACE"
+
+
+@pytest.mark.parametrize("text", ["Weather [w @ get_weather].", "Weather \\[ [w @ get_weather]."])
+def test_a_spaced_capture_in_template_text_is_still_named(text: str) -> None:
+    diagnostic = _error(f"@get_weather() -> str:\n  = sunny\n\n>> {text}\n")
+    assert diagnostic.code == "K-CAPTURE-SPACE"

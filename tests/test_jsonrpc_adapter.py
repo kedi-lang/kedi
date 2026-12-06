@@ -2326,3 +2326,28 @@ def test_a_malformed_compaction_or_purpose_is_refused(adapters: list) -> None:
     adapters.append(adapter)
     with pytest.raises(JsonRpcError, match="unknown purpose 'title'"):
         adapter._parse_model_call({"runId": "r", "messages": [], "purpose": "title"})
+
+
+@pytest.mark.skipif(sys.platform == "win32", reason="POSIX non-blocking stderr")
+def test_the_stderr_reader_takes_a_bounded_part_of_a_flood_per_lock_hold(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    # The state lock is released between rounds, so dispatch does not wait out a flood (#359).
+    from kedi.agent_adapter.adapters.jsonrpc import connection as connection_module
+
+    monkeypatch.setattr(connection_module, "_STDERR_READ", 1024)
+    read_fd, write_fd = os.pipe()
+    os.set_blocking(read_fd, False)
+    reader = object.__new__(Connection)
+    reader._stderr_fd, reader._stderr_partial = read_fd, b""
+    reader._stderr = connection_module.deque(maxlen=connection_module._STDERR_LINES)
+    try:
+        os.write(write_fd, (b"x" * 255 + b"\n") * 8)  # two reads of 1 KiB
+        assert reader._take_stderr(chunks=1) is True
+        assert len(reader._stderr) == 4
+        assert reader._take_stderr(chunks=1) is True
+        assert len(reader._stderr) == 8
+        os.close(write_fd)
+        assert reader._take_stderr(chunks=1) is False
+    finally:
+        os.close(read_fd)

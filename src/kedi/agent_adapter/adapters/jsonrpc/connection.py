@@ -41,6 +41,8 @@ NotificationHandler = Callable[[str, JsonObject], None]
 
 _STDERR_LINES = 50
 _STDERR_READ = 64 * 1024
+# Reads of a stderr flood per hold of the state lock (1 MiB).
+_STDERR_CHUNKS_PER_HOLD = 16
 
 
 class Connection:
@@ -333,23 +335,29 @@ class Connection:
             while True:
                 poller.poll()
                 with self._state_lock:
-                    if not self._take_stderr():
+                    if not self._take_stderr(chunks=_STDERR_CHUNKS_PER_HOLD):
                         return
 
-    def _take_stderr(self) -> bool:
-        """Record the stderr lines the bridge has written so far, under the state lock;
-        ``False`` once the stream has ended (or is read by the Windows thread)."""
+    def _take_stderr(self, chunks: int | None = None) -> bool:
+        """Record the stderr lines the bridge has written so far, under the state lock, at
+        most ``chunks`` reads of it; ``False`` once the stream has ended (or is read by the
+        Windows thread)."""
 
         fd = self._stderr_fd
         if fd is None:
             return False
+        read = 0
         while True:
+            if chunks is not None and read >= chunks:
+                # The lock is released between rounds, so a flood does not stall dispatch.
+                return True
             try:
                 chunk = os.read(fd, _STDERR_READ)
             except BlockingIOError:
                 return True
             if not chunk:
                 break
+            read += 1
             *lines, self._stderr_partial = (self._stderr_partial + chunk).split(b"\n")
             if len(self._stderr_partial) >= _STDERR_READ:  # a line without end
                 lines.append(self._stderr_partial)

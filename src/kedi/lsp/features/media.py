@@ -95,7 +95,9 @@ def _media_calls(prog: AnyProgram) -> frozenset[str]:
 
 
 def _scopes(prog: AnyProgram) -> Iterator[tuple[Sequence[object], ProcedureDef | None]]:
-    yield prog.toplevel_body, None
+    # The top-level return is kept apart from the body; its prompt is the program's too.
+    final = [] if prog.toplevel_return is None else [prog.toplevel_return]
+    yield [*prog.toplevel_body, *final], None
     for proc, _ in _procedure_scope_entries(prog):
         yield proc.body, proc
 

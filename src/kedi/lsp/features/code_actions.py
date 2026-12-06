@@ -13,9 +13,10 @@ def compute_code_actions(
     """The quick fixes for ``diagnostics``, the ones the editor sends for a range."""
 
     lines = source.split("\n")
+    newline = "\r\n" if "\r\n" in source else "\n"
     actions: list[lsp.CodeAction] = []
     for diagnostic in diagnostics:
-        edit = _fix(diagnostic, lines)
+        edit = _fix(diagnostic, lines, newline)
         if edit is not None:
             title, text_edit = edit
             actions.append(
@@ -30,7 +31,9 @@ def compute_code_actions(
     return actions
 
 
-def _fix(diagnostic: lsp.Diagnostic, lines: list[str]) -> tuple[str, lsp.TextEdit] | None:
+def _fix(
+    diagnostic: lsp.Diagnostic, lines: list[str], newline: str
+) -> tuple[str, lsp.TextEdit] | None:
     if diagnostic.code == "K-CAPTURE-SPACE":
         # `[x @ proc]`: the diagnostic covers `@` and the space after it.
         return "Attach the procedure to @", lsp.TextEdit(range=diagnostic.range, new_text="@")
@@ -44,6 +47,6 @@ def _fix(diagnostic: lsp.Diagnostic, lines: list[str]) -> tuple[str, lsp.TextEdi
         start = lsp.Position(line=line, character=0)
         name = data["use"]
         return f"Add > use: {name}", lsp.TextEdit(
-            range=lsp.Range(start=start, end=start), new_text=f"{indent}> use: {name}\n"
+            range=lsp.Range(start=start, end=start), new_text=f"{indent}> use: {name}{newline}"
         )
     return None

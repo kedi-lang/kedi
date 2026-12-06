@@ -1084,6 +1084,18 @@ def _walk_task_or_await(self: _Walker, node: Node) -> TaskStmt | AwaitStmt | Sen
             loc=self._span(node),
         )
     assert binder is not None and subagent is not None
+    if any(
+        isinstance(segment, OutputSegment) and segment.tools
+        for line in template.lines
+        for segment in line.segments
+    ):
+        # The child fills a task's fields itself: the runtime never ran the tool (#359 Q8).
+        self._error(
+            template_node,
+            "A task's child fills its fields itself, and an @ capture holds the result of a tool "
+            "the model calls: write [x] in a task prompt",
+            code="K-PARSE",
+        )
     return TaskStmt(
         binder=_identifier_name(self.source, binder),
         binder_loc=self._span(binder),
