@@ -21,7 +21,7 @@ from pydantic_ai.exceptions import UnexpectedModelBehavior
 from pydantic_ai.usage import RunUsage
 
 from kedi.agent_adapter.adapters.langchain.request_retry import retain_retry_continuation_reset
-from kedi.agent_adapter.codemode.submissions import MissingOutputCorrections, SubmittedFields
+from kedi.agent_adapter.codemode.submissions import MissingOutputCorrections
 from kedi.agent_adapter.compaction.archive import HistoryArchiveSettings, cache_epoch_key
 from kedi.agent_adapter.compaction.langchain_archive import LangChainArtifactHistoryProcessor
 from kedi.agent_adapter.conversation import AdapterConversationContext
@@ -35,6 +35,7 @@ from kedi.agent_adapter.output_schema import OutputCorrection
 from kedi.agent_adapter.subagents import SubagentConversationContext
 from kedi.agent_adapter.tools.dispatch import SequentialDispatchGate
 from kedi.agent_adapter.tools.errors import TerminalToolFailure
+from kedi.agent_adapter.tools.scope import RequiredToolCalls
 from kedi.errors import KediExecutionError
 from kedi.run_budget import admit_run_operation, assert_no_hidden_model_retries
 
@@ -316,9 +317,23 @@ class LangChainOutputCorrectionMiddleware(AgentMiddleware):
     accounted request; failed responses and their feedback stay in the run's messages.
     """
 
-    def __init__(self, *, retries: int, accept: Callable[[Any], Any] | None = None) -> None:
+    def __init__(
+        self,
+        *,
+        retries: int,
+        accept: Callable[[Any], Any] | None = None,
+        required: RequiredToolCalls | None = None,
+    ) -> None:
         self.retries = retries
         self.accept = accept
+        # Tools that must return before the answer (an agent-mode `@` capture's tool).
+        self.required = required
+
+    def _accept(self, structured: Any) -> Any:
+        correction = None if self.required is None else self.required.correction()
+        if correction is not None:
+            raise OutputCorrection(correction)
+        return structured if self.accept is None else self.accept(structured)
 
     async def awrap_model_call(self, request: Any, handler: Any) -> Any:
         from langchain_core.messages import HumanMessage
@@ -353,11 +368,11 @@ class LangChainOutputCorrectionMiddleware(AgentMiddleware):
                     if attempt >= self.retries:
                         return _with_corrections(response, corrections)
                     failed, feedback = list(response.result), _MISSING_OUTPUT_FEEDBACK
-                elif structured is None or self.accept is None:
+                elif structured is None or (self.accept is None and self.required is None):
                     return _with_corrections(response, corrections)
                 else:
                     try:
-                        accepted = self.accept(structured)
+                        accepted = self._accept(structured)
                     except OutputCorrection as exc:
                         if attempt >= self.retries:
                             # The caller's final validation reports it, as without corrections.
@@ -379,24 +394,26 @@ class LangChainOutputCorrectionMiddleware(AgentMiddleware):
 
 
 class LangChainSubmittedOutputMiddleware(AgentMiddleware):
-    """Missing-field corrections for ``submit_outputs``, like Pydantic AI's output retries, and
-    the run's end at ``finalize()``.
+    """Missing-work corrections for a text turn, like Pydantic AI's output retries: fields
+    ``submit_outputs`` code has not submitted, then tools the call requires (an agent-mode `@`
+    capture's tool). Also ends a ``submit_outputs`` run at ``finalize()``.
 
-    A model that ends its turn with required fields still missing gets them named in the same
-    conversation, at most ``retries`` times; after that the run ends and Kedi fails the call
-    with "missing outputs". Outermost, so each correction is an admitted and accounted request.
+    A model that ends its turn with work still missing gets it named in the same conversation,
+    at most ``retries`` times; after that the run ends and Kedi fails the call. Outermost, so
+    each correction is an admitted and accounted request.
     """
 
-    def __init__(self, *, retries: int, submissions: SubmittedFields) -> None:
-        self.submissions = submissions
-        self.corrections = MissingOutputCorrections(submissions, retries=retries)
+    def __init__(self, *, corrections: MissingOutputCorrections) -> None:
+        self.submissions = corrections.submissions
+        self.corrections = corrections
 
     @hook_config(can_jump_to=["end"])
     async def abefore_model(self, state: Any, runtime: Any) -> dict[str, Any] | None:
         """``finalize()`` returned True: the run ends after that cell, with no further request."""
 
         del state, runtime
-        return {"jump_to": "end"} if self.submissions.finalized else None
+        finalized = self.submissions is not None and self.submissions.finalized
+        return {"jump_to": "end"} if finalized else None
 
     async def awrap_model_call(self, request: Any, handler: Any) -> Any:
         from langchain_core.messages import HumanMessage

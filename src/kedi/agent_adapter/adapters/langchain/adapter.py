@@ -1229,13 +1229,25 @@ class LangChainAdapter(HookRegistrationMixin):
             else self.active_profile.retries
         )
         # The correction middleware is outermost, so the run middleware admits each correction.
+        from kedi.agent_adapter.codemode.submissions import turn_corrections
+        from kedi.agent_adapter.tools.scope import current_required_tool_calls
+
+        # Missing submitted fields, then tools the call requires (`@` captures) when this run
+        # offers them: a child run with its own tools is not bound by its parent's.
+        offered = [getattr(tool, "name", "") for tool in tools]
+        text_corrections = turn_corrections(submissions, retries=output_retries, offered=offered)
+        required = current_required_tool_calls()
         correction = (
-            [LangChainOutputCorrectionMiddleware(retries=output_retries, accept=accept_output)]
-            if structured
-            else [
-                LangChainSubmittedOutputMiddleware(retries=output_retries, submissions=submissions)
+            [
+                LangChainOutputCorrectionMiddleware(
+                    retries=output_retries,
+                    accept=accept_output,
+                    required=required if required and required.names <= set(offered) else None,
+                )
             ]
-            if submissions is not None
+            if structured
+            else [LangChainSubmittedOutputMiddleware(corrections=text_corrections)]
+            if text_corrections is not None
             else []
         )
         selected = self.active_profile.fallback_models

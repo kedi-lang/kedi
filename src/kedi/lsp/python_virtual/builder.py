@@ -36,6 +36,9 @@ class VirtualBuilder:
         self.mappings: list[dict[str, Any]] = []
         self.regions: list[dict[str, Any]] = []
         self.symbols: list[dict[str, Any]] = []
+        # The program's procedures, its own and imported: an `@` capture's type is the return
+        # type of its procedure.
+        self.procedures: dict[str, Any] = {}
 
     @property
     def line(self) -> int:

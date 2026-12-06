@@ -13,15 +13,18 @@ import threading
 import types
 import typing
 from collections import abc
-from collections.abc import Callable, Mapping
+from collections.abc import Callable, Collection, Mapping
 from datetime import date, datetime, time
-from typing import Annotated, Any, Literal, Union
+from typing import TYPE_CHECKING, Annotated, Any, Literal, Union
 
 from pydantic import BaseModel, ValidationError
 from pydantic_core import to_jsonable_python
 
 from ..output_schema import build_output_model, output_field_metadata, output_value
 from .telemetry import codemode_span
+
+if TYPE_CHECKING:
+    from ..tools.scope import RequiredToolCalls
 
 SUBMIT_FUNCTION_NAMES = frozenset({"submit_output_field", "finalize"})
 
@@ -303,22 +306,52 @@ class SubmittedFields:
 
 
 class MissingOutputCorrections:
-    """Corrections for turns that end with required fields missing, like Pydantic AI's output
-    retries: at most ``retries``; after that the run ends and Kedi fails the call with
-    "missing outputs"."""
+    """Corrections for turns that end with required work missing, like Pydantic AI's output
+    retries: output fields code has not submitted, then tools that must return first (an
+    agent-mode `@` capture's tool). At most ``retries``; after that the run ends and Kedi fails
+    the call."""
 
-    def __init__(self, submissions: SubmittedFields, *, retries: int) -> None:
+    def __init__(
+        self,
+        submissions: SubmittedFields | None,
+        *,
+        retries: int,
+        required: RequiredToolCalls | None = None,
+    ) -> None:
         self.submissions = submissions
+        self.required = required
         self.retries = retries
         self.sent = 0
 
     def next(self) -> str | None:
         """The correction to send after a turn ended, or ``None`` to let the run end."""
 
-        if self.sent >= self.retries or not self.submissions.missing():
+        if self.sent >= self.retries:
             return None
-        self.sent += 1
-        return self.submissions.missing_message()
+        if self.submissions is not None and self.submissions.missing():
+            text: str | None = self.submissions.missing_message()
+        else:
+            text = None if self.required is None else self.required.correction()
+        if text is not None:
+            self.sent += 1
+        return text
+
+
+def turn_corrections(
+    submissions: SubmittedFields | None, *, retries: int, offered: Collection[str]
+) -> MissingOutputCorrections | None:
+    """The corrections a run's turn needs: for submitted fields, and for the tools the current
+    call requires when this run offers them all (a child run with its own tools is not bound
+    by its parent's), or ``None`` when it has neither."""
+
+    from ..tools.scope import current_required_tool_calls
+
+    required = current_required_tool_calls()
+    if required is not None and not required.names <= set(offered):
+        required = None
+    if submissions is None and required is None:
+        return None
+    return MissingOutputCorrections(submissions, retries=retries, required=required)
 
 
 def request_submissions() -> SubmittedFields | None:
@@ -512,6 +545,7 @@ __all__ = [
     "SUBMIT_FUNCTION_NAMES",
     "SUBMIT_INSTRUCTIONS",
     "MissingOutputCorrections",
+    "turn_corrections",
     "SubmittedFields",
     "SubmittedOutputsInterrupted",
     "python_type_text",

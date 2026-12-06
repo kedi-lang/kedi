@@ -81,6 +81,8 @@ class DirectOutput:
     # `@` captures (#172): each field, with the tools whose call fills it. The answer holds the
     # call's arguments; the field holds the call's result.
     captures: tuple[tuple[str, tuple[ToolSpec, ...]], ...] = ()
+    # A raw invoke's `@` capture (`[x @tool] << ...`): the whole answer is that capture's call.
+    call: str | None = None
 
     @property
     def text(self) -> bool:
@@ -130,21 +132,29 @@ def lower_direct_request_sync(
         TypedOutput,
         agent_run_request_scope,
     )
+    from kedi.agent_adapter.tools.capture_results import procedure_name
 
     contract = request.output
-    if isinstance(contract, TextOutput):
+    # A capture names its procedure; ``> tool:`` metadata may give the tool another name.
+    by_name = {procedure_name(tool): tool for tool in tools}
+    captured = tuple(
+        (field, tuple(by_name[name] for name in names)) for field, names in (captures or {}).items()
+    )
+    if isinstance(contract, TextOutput) and captured:
+        # `[x @tool] << ...`: the answer is the call.
+        [(capture, alternatives)] = captured
+        output = call_output(capture, alternatives)
+    elif isinstance(contract, TextOutput):
         output = replace(direct_output(None), stream=stream)
     elif isinstance(contract, SchemaOutput):
         from kedi.agent_adapter.output_schema import build_output_model
-        from kedi.agent_adapter.tools.capture_results import procedure_name
 
         fields = dict(contract.schema)
-        # A capture names its procedure; ``> tool:`` metadata may give the tool another name.
-        by_name = {procedure_name(tool): tool for tool in tools}
-        captured = tuple(
-            (field, tuple(by_name[name] for name in names))
-            for field, names in (captures or {}).items()
-        )
+        if TOOL_CALLS_KEY in fields:
+            raise ValueError(
+                f"{TOOL_CALLS_KEY} is reserved for the tool calls of a direct answer; rename the "
+                "capture (K-RESERVED-FIELD)"
+            )
         plain = {key: value for key, value in fields.items() if key not in (captures or {})}
         # A template whose fields are all `@` captures asks for their calls only.
         model = build_output_model(plain) if plain else create_model("KediCaptures")
@@ -197,9 +207,38 @@ def direct_output(
     )
 
 
+def call_output(capture: str, alternatives: tuple[ToolSpec, ...]) -> DirectOutput:
+    """The output of a raw invoke's `@` capture: the whole answer is the tool's arguments, or
+    for ``@a | @b`` one ``{"tool", "args"}`` choice (under ``WRAPPED_KEY``, since it is not an
+    object)."""
+
+    defs: dict[str, Any] = {}
+    description = _capture_description(capture, alternatives)
+    wrapped = len(alternatives) != 1
+    if len(alternatives) == 1:
+        schema: dict[str, Any] = {**_parameters(alternatives[0], defs), "description": description}
+    else:
+        choice = {"anyOf": [_call_variant(tool, defs) for tool in alternatives]}
+        schema = {
+            "type": "object",
+            "properties": {WRAPPED_KEY: {**choice, "description": description}},
+            "required": [WRAPPED_KEY],
+        }
+    if defs:
+        schema["$defs"] = defs
+    return DirectOutput(
+        output_type=dict,
+        json_schema=schema,
+        wrapped=wrapped,
+        tools=(),
+        captures=((capture, alternatives),),
+        call=capture,
+    )
+
+
 def read_answer(output: DirectOutput, data: Any, *, answer: str) -> tuple[Any, list[DirectCall]]:
     """The value of a direct answer and the validated calls it asks for: each `@` capture's
-    call, then the calls under ``TOOL_CALLS_KEY``."""
+    call, then the calls under ``TOOL_CALLS_KEY``. A call answer's value is the call itself."""
 
     from kedi.agent_adapter.request.media import media_validation_context
 
@@ -211,6 +250,10 @@ def read_answer(output: DirectOutput, data: Any, *, answer: str) -> tuple[Any, l
             raise DirectAnswerError(f"The answer is not JSON: {exc}", answer=answer) from exc
     if not isinstance(data, dict):
         raise DirectAnswerError("The answer is not a JSON object", answer=answer)
+    if output.call is not None:
+        [(name, alternatives)] = output.captures
+        raw = data.get(WRAPPED_KEY) if output.wrapped else data
+        return data, [_captured_call(name, alternatives, raw, answer=answer)]
     fields = dict(data)
     raw_calls = fields.pop(TOOL_CALLS_KEY, None) if output.tools else None
     captured = [
@@ -315,6 +358,9 @@ async def run_tool_calls(
             captured[call.capture] = result
     if not captured:
         return value
+    if not isinstance(value, BaseModel):
+        # A raw invoke's call answer: only its capture binds.
+        return captured
     from kedi.agent_adapter.output_schema import output_value
 
     names = [info.alias or name for name, info in type(value).model_fields.items()]
@@ -427,6 +473,17 @@ def _described(tool: ToolSpec) -> str:
     return f"{tool.name}: {tool.description}" if tool.description else tool.name
 
 
+def _capture_description(name: str, alternatives: tuple[ToolSpec, ...]) -> str:
+    if len(alternatives) == 1:
+        what = f"the arguments of {_described(alternatives[0])}"
+    else:
+        what = "one call of " + "; ".join(_described(tool) for tool in alternatives)
+    return (
+        f"Write {what}. The program makes the call after your answer, and {name!r} holds its "
+        "result; the result does not come back to you."
+    )
+
+
 def _with_captures(
     schema: dict[str, Any], captures: tuple[tuple[str, tuple[ToolSpec, ...]], ...]
 ) -> dict[str, Any]:
@@ -439,17 +496,9 @@ def _with_captures(
     for name, alternatives in captures:
         if len(alternatives) == 1:
             field = _parameters(alternatives[0], defs)
-            what = f"the arguments of {_described(alternatives[0])}"
         else:
             field = {"anyOf": [_call_variant(tool, defs) for tool in alternatives]}
-            what = "one call of " + "; ".join(_described(tool) for tool in alternatives)
-        properties[name] = {
-            **field,
-            "description": (
-                f"Write {what}. The program makes the call after your answer, and {name!r} "
-                "holds its result; the result does not come back to you."
-            ),
-        }
+        properties[name] = {**field, "description": _capture_description(name, alternatives)}
     schema["properties"] = properties
     schema["required"] = [*schema.get("required", ()), *(name for name, _ in captures)]
     if defs:

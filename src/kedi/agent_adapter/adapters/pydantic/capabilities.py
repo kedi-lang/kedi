@@ -268,7 +268,8 @@ def _is_empty_list_result(part: Any) -> bool:
 
 
 class _KediRequiredToolCapability(AbstractCapability[Any]):
-    """Reject output until every required Kedi tool has completed."""
+    """Reject output until every required Kedi tool has completed, within the run's output
+    retries; past them the run ends and Kedi fails the call naming the missing tool."""
 
     async def after_output_process(
         self,
@@ -277,8 +278,10 @@ class _KediRequiredToolCapability(AbstractCapability[Any]):
         output_context: Any,
         output: Any,
     ) -> Any:
-        del ctx, output_context
-        return _validate_required_tool_calls(output)
+        del output_context
+        if ctx.retry < ctx.max_retries:
+            return _validate_required_tool_calls(output)
+        return output
 
 
 class _KediAgentEventCapability(AbstractCapability[Any]):

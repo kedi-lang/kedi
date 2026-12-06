@@ -358,10 +358,13 @@ def _invoke_text_parts(
     output_type: Any | None = None,
     binding_contract: Any | None = None,
     attaches: bool = False,
+    capture_tools: tuple[str, ...] = (),
 ) -> Dict[str, Any]:
     """Run a raw prompt: a text ``invoke``, or a typed ``produce`` when ``output_type`` is set.
 
-    ``attaches`` tells whether the prompt references values (``<<x>>``).
+    ``attaches`` tells whether the prompt references values (``<<x>>``). ``capture_tools``
+    (`[x @tool] << ...`) makes the capture hold the result of a call of one of those tools: in
+    direct mode the answer is the call, in agent mode the agent's last call of it.
     """
     if capture_key is not None:
         from kedi.lang.compiler.environment import assert_not_cli_args_identifier
@@ -381,6 +384,8 @@ def _invoke_text_parts(
         if direct
         else self._resolve_agent_tool_specs(block_profile, adapter)
     )
+    captures = {capture_key: capture_tools} if capture_key is not None and capture_tools else {}
+    _check_capture_tools(captures, captured_tool_specs)
     self._assert_profile_override_supported(block_profile, adapter)
     from kedi.streams import (
         KediStream,
@@ -477,13 +482,20 @@ def _invoke_text_parts(
         if isinstance(adapter, SupportsToolRegistration):
             tool_adapter = adapter
             tool_ctx = tool_adapter.tool_scope()
+        # An agent-mode `@` capture holds its tool's last result in this call.
+        calls = ToolResults()
+        call_tools = (
+            captured_tool_specs
+            if direct or not captures
+            else recorded_tools(captured_tool_specs, captures, calls)
+        )
 
         # Speech and drawn images come from the model's own media output in either mode, so
         # they keep the adapter's path, with no tools.
         lowered_directly = direct and output_media is None
         with tool_ctx:
             if tool_adapter is not None and not direct:
-                for spec in captured_tool_specs:
+                for spec in call_tools:
                     tool_adapter.register_tool(spec)
             instruction_parts = (
                 _direct_instruction_parts(profile)
@@ -498,12 +510,18 @@ def _invoke_text_parts(
                     request,
                     direct=lowered_directly,
                     profile=profile,
-                    tools=captured_tool_specs,
+                    tools=call_tools,
                     stream=stream if stream_kind == "text" else None,
+                    captures=captures,
                 )
 
             def invoke_request(request: AgentRunRequest) -> str:
                 return str(send(request))
+
+            def capture_request(request: AgentRunRequest) -> Any:
+                assert capture_key is not None
+                bound = send(request)
+                return bound[capture_key] if direct else calls.result(capture_key, capture_tools)
 
             def produce_request(request: AgentRunRequest) -> Any:
                 # A capture is the program's value, never an artifact: artifacts are what an
@@ -542,13 +560,15 @@ def _invoke_text_parts(
                 return self._run_conversation_call(
                     adapter,
                     RawPromptBuilder(content=prompt).build().with_media(attachments),
-                    invoke_request
+                    capture_request
+                    if captures
+                    else invoke_request
                     if output_type is None
                     else produce_request
                     if submissions is None
                     else submitted_request,
                     instructions=instruction_parts,
-                    tools=captured_tool_specs,
+                    tools=call_tools,
                     profile=profile,
                     call_kind="invoke" if output_type is None else "produce",
                     output=(
@@ -902,11 +922,7 @@ def _kedi_run(
         call_tools = (
             captured_tool_specs
             if direct or not capture_procedures
-            else recorded_tools(
-                captured_tool_specs,
-                {name for names in capture_procedures.values() for name in names},
-                calls,
-            )
+            else recorded_tools(captured_tool_specs, capture_procedures, calls)
         )
         submissions = (
             submitted.start_attempt(conversation_state, block_profile, self.artifacts)

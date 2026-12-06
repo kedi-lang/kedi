@@ -346,8 +346,11 @@ class KediRuntime:
         capture: str | None = None,
         output_type: Any | None = None,
         binding_contract: Any | None = None,
+        tools: tuple[str, ...] = (),
     ) -> Any:
-        """Send a raw prompt; ``output_type`` requests that type instead of the text reply."""
+        """Send a raw prompt; ``output_type`` requests that type instead of the text reply, and
+        ``tools`` (`[x @tool] << ...`) makes the answer a call of one of them, whose result the
+        capture holds."""
         env = self._current_env.get()
         if env is None:
             raise RuntimeError("invoke() called outside of a kedi procedure context")
@@ -371,6 +374,7 @@ class KediRuntime:
             output_type=output_type,
             binding_contract=binding_contract,
             attaches=any(isinstance(expr, ReferenceExpr) for expr in expressions),
+            capture_tools=tools,
         )
         if capture is None:
             return None
@@ -501,6 +505,7 @@ class KediRuntime:
         output_type: Any | None = None,
         binding_contract: Any | None = None,
         attaches: bool = False,
+        capture_tools: tuple[str, ...] = (),
     ) -> Dict[str, Any]:
         return _model_calls._invoke_text_parts(
             self,
@@ -511,6 +516,7 @@ class KediRuntime:
             output_type=output_type,
             binding_contract=binding_contract,
             attaches=attaches,
+            capture_tools=capture_tools,
         )
 
     def _evaluate_claim(self, claim: str | Sequence[Any]) -> bool:

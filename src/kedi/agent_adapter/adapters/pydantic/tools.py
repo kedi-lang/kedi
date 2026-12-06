@@ -604,12 +604,7 @@ def _mcp_toolsets_for_profile(self: PydanticAdapter[Any, Any], profile: AgentPro
 
 def _validate_required_tool_calls(output: Any) -> Any:
     state = current_required_tool_calls()
-    if state is None or state.names <= state.returned:
+    correction = None if state is None else state.correction()
+    if correction is None:
         return output
-
-    from kedi.agent_adapter.request.prompts import required_tools_correction
-
-    missing_names = state.names - state.returned
-    raise ModelRetry(
-        required_tools_correction(missing_names, attempted=bool(missing_names & state.attempted))
-    )
+    raise ModelRetry(correction)

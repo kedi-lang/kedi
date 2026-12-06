@@ -47,10 +47,10 @@ from ..request import (
     tool_definition,
 )
 from ..request.models import OutputContract
-from ..request.prompts import output_correction, protocol_correction, required_tools_correction
+from ..request.prompts import output_correction, protocol_correction
 from ..tools.execution import with_approval
 from ..tools.media import refuse_tool_media
-from ..tools.scope import ToolScope
+from ..tools.scope import ToolScope, required_correction, required_groups
 from ..tools.specs import ToolSpec, tool_approval_policy
 
 
@@ -281,7 +281,7 @@ class WebGPUAdapter(HookRegistrationMixin):
             validator = output_validator(request.output, request=request)
             messages: list[dict[str, Any]] = [{"role": "user", "content": rendered.user}]
             tool_contracts = [_tool_contract(tool) for tool in tools]
-            required = {tool.name for tool in rendered.tools if tool.required_before_output}
+            required = required_groups([tool.spec for tool in tools])
             called: set[str] = set()
             attempted: set[str] = set()
             for step in range(self._max_tool_steps):
@@ -305,16 +305,9 @@ class WebGPUAdapter(HookRegistrationMixin):
                 )
                 kind = response.get("kind", "final")
                 if kind == "final":
-                    missing = required - called
-                    if missing:
-                        messages.append(
-                            {
-                                "role": "user",
-                                "content": required_tools_correction(
-                                    missing, attempted=bool(missing & attempted)
-                                ),
-                            }
-                        )
+                    correction = required_correction(required, returned=called, attempted=attempted)
+                    if correction is not None:
+                        messages.append({"role": "user", "content": correction})
                         continue
                     if validator is None:
                         return _text_response(response)
