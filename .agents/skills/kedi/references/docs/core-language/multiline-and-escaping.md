@@ -89,12 +89,12 @@ Backslash escapes syntax characters in text:
 | --- | --- |
 | `\<` / `\>` | Literal `<` / `>` |
 | `\[` / `\]` | Literal `[` / `]` |
-| `\=` | Literal `=` |
+| `\=` | Literal `=` (accepted; `=` is already plain inside text) |
 | `\@` | Literal `@` |
 | `\,` | Literal comma, especially inside a call argument |
 | `\\` | Literal backslash |
 | `\#` | Literal `#` rather than a comment |
-| `\~` or `~~` | Literal `~` |
+| `\~` | Literal `~` (accepted; `~` is already plain inside text, and `~~` is two tildes) |
 | ``\` `` | Literal backtick |
 | `\(` / `\)` | Literal parentheses |
 | `\t` / `\n` / `\s` | Tab, newline, or one preserved space |

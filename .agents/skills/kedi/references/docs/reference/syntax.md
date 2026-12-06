@@ -131,8 +131,8 @@ ordinary executable template block.
 | `\[` `\]` | square brackets |
 | `\(` `\)` | parentheses |
 | `\,` | comma |
-| `\=` `\@` `\#` | equals, at, hash |
-| `\~` or `~~` | tilde |
+| `\=` `\@` `\#` | equals, at, hash (`=` and `@` are already plain inside text) |
+| `\~` | tilde (already plain inside text; `~~` is two tildes) |
 | ``\` `` | backtick |
 | `\\` | backslash |
 | `\t` `\n` `\s` | tab, newline, preserved space |

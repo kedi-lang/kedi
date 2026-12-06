@@ -1174,13 +1174,12 @@ def test_incomplete_directive_fields_raise_parse_errors(source: str) -> None:
 
 
 def test_invalid_template_escape_raises_parse_error() -> None:
+    # `=` is plain text (#340); a backslash before a character that cannot be escaped is not.
+    parse_program(">> value=a [result]\n")
     with pytest.raises(KediParseError) as info:
-        parse_program(">> value=a [result]\n")
+        parse_program(">> value\\qa [result]\n")
 
-    assert any(
-        diagnostic.code == "K-TEXT-ESCAPE" and "Literal '=' must be escaped" in diagnostic.message
-        for diagnostic in info.value.diagnostics
-    )
+    assert any(diagnostic.code == "K-TEXT-ESCAPE" for diagnostic in info.value.diagnostics)
 
 
 @pytest.mark.parametrize(
@@ -1322,12 +1321,12 @@ def test_template_text_escapes_decoded():
     assert "= eq" in text
 
 
-def test_tilde_double_escape_decoded():
+def test_double_tilde_is_two_characters():
     prog = parse_program("= literal ~~Person\n")
     assert isinstance(prog.toplevel_return, ReturnStmt)
     seg = prog.toplevel_return.segments[0]
     assert isinstance(seg, TextSegment)
-    assert "~Person" in seg.text
+    assert "~~Person" in seg.text
 
 
 def test_line_continuation_collapses_to_single_space():

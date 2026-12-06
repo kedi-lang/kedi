@@ -1495,13 +1495,14 @@ def test_diagnostics_handle_incomplete_directive_fields(source: str) -> None:
 
 
 def test_diagnostics_report_invalid_template_escape() -> None:
+    # `=` is plain text (#340); a backslash before a character that cannot be escaped is not.
+    assert lsp_diagnostics_module.compute_diagnostics(">> value=a [result]\n", "example.kedi") == []
     diagnostics = lsp_diagnostics_module.compute_diagnostics(
-        ">> value=a [result]\n", "example.kedi"
+        ">> value\\qa [result]\n", "example.kedi"
     )
 
     assert len(diagnostics) == 1
     assert diagnostics[0].code == "K-TEXT-ESCAPE"
-    assert "Literal '=' must be escaped" in diagnostics[0].message
 
 
 def test_missing_import_diagnostics_ignore_corrupt_import_without_a_span(

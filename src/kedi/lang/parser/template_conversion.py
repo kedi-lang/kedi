@@ -294,6 +294,9 @@ def _strip_leading_template_indent(self: _Walker, segs: List[Segment]) -> None:
 
 def _walk_segment(self: _Walker, node: Node) -> Segment:
     t = node.type
+    if t == "plain_mark":
+        # `=`, `~` or `@` where the scanner stopped for a statement start that is not one (#340).
+        return TextSegment(text=_src_text(self.source, node), loc=self._span(node))
     if t in ("text_segment", "condition_text_segment"):
         raw = _src_text(self.source, node)
         # NOTE: do NOT strip leading/trailing whitespace here. The
