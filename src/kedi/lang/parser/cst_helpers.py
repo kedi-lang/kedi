@@ -286,7 +286,11 @@ def _delimiter_error(self: _Walker, node: Node) -> bool:
 
 
 # `[x @ proc]`: an `@` capture's procedure written apart from its `@` (#172).
-_SPACED_CAPTURE = re.compile(r"\[\s*[A-Za-z_]\w*\s+(?:@[A-Za-z_]\w*\s*\|\s*)*(@)\s+([A-Za-z_]\w*)")
+# The capture closes after its procedures, so `[a @ b for a in c]` in Python never matches.
+_SPACED_CAPTURE = re.compile(
+    r"\[\s*[A-Za-z_]\w*\s+(?:@\s*[A-Za-z_]\w*\s*\|\s*)*(@)\s+([A-Za-z_]\w*)"
+    r"\s*(?:\|\s*@\s*[A-Za-z_]\w*\s*)*\]"
+)
 
 
 def _spaced_capture_error(self: _Walker, node: Node) -> bool:

@@ -1235,6 +1235,9 @@ class LangChainAdapter(HookRegistrationMixin):
         # Missing submitted fields, then tools the call requires (`@` captures) when this run
         # offers them: a child run with its own tools is not bound by its parent's.
         offered = [getattr(tool, "name", "") for tool in tools]
+        if codemode_enabled:
+            # Code calls the Kedi tools through `execute_code`.
+            offered += [spec.name for spec in self.scoped_tool_specs]
         text_corrections = turn_corrections(submissions, retries=output_retries, offered=offered)
         required = current_required_tool_calls()
         correction = (
