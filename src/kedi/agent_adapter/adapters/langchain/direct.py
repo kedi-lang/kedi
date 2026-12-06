@@ -1,0 +1,191 @@
+"""Direct mode on LangChain (#172): one chat model call, no agent graph.
+
+A text call is one ``ainvoke``. A typed call binds the output object with
+``with_structured_output``: the provider's JSON schema output where its model profile has
+structured output, else one function call. ``> retries:`` sends the validation error back and asks
+again. History keeps the prompt and the answer's text as one plain exchange.
+"""
+
+from __future__ import annotations
+
+import json
+from typing import TYPE_CHECKING, Any
+
+from kedi.agent_adapter.direct import (
+    OUTPUT_NAME,
+    DirectAnswerError,
+    DirectOutput,
+    DirectRetriesExhausted,
+    answer_text,
+    read_answer,
+    retry_message,
+    run_tool_calls,
+)
+from kedi.agent_adapter.invocation import InvocationUsage, report_invocation
+from kedi.run_budget import admit_run_operation
+
+if TYPE_CHECKING:
+    from .adapter import LangChainAdapter
+
+
+async def direct_request(
+    adapter: LangChainAdapter,
+    *,
+    prompt: str,
+    output: DirectOutput,
+    instructions: str | None,
+    retries: int,
+) -> Any:
+    """Send one chat model call for ``output`` (plus ``retries`` corrections)."""
+
+    from langchain_core.messages import AIMessage, HumanMessage, SystemMessage, ToolMessage
+
+    from kedi.agent_adapter.conversation import AdapterConversationContext
+
+    from .adapter import _chat_model_instance
+    from .messages import _capture_langchain_typesafe_decision_evidence
+
+    model = adapter._chat_model_for_run()
+    chat = _chat_model_instance(model)
+    system = adapter._cache_aware_system_prompt(
+        adapter.active_profile.call_instructions(instructions), model=model
+    )
+    content = await adapter._user_content(prompt, model)
+    messages: list[Any] = adapter._messages_for_prompt(content, model=model)
+    current = messages[-1]
+    history = messages[:-1]
+    if isinstance(system, str):
+        system = SystemMessage(content=system)
+    sent = [system, *messages] if system is not None else list(messages)
+    runnable = chat if output.text else _structured(chat, output)
+    attempts = 0
+    while True:
+        attempts += 1
+        raw, parsed, error = await _request(runnable, sent, structured=not output.text)
+        try:
+            value, calls = _read(output, raw, parsed, error)
+        except DirectAnswerError as exc:
+            if attempts > retries:
+                raise DirectRetriesExhausted(exc, attempts=attempts) from exc
+            call = (raw.tool_calls or [None])[0] if isinstance(raw, AIMessage) else None
+            correction = (
+                ToolMessage(content=retry_message(exc), tool_call_id=call["id"])
+                if call is not None and call.get("id")
+                else HumanMessage(content=retry_message(exc))
+            )
+            sent = [*sent, raw, correction]
+            continue
+        break
+    _capture_langchain_typesafe_decision_evidence({"messages": [raw]})
+    if calls:
+        await run_tool_calls(
+            calls, profile=adapter.active_profile, adapter_shortname=adapter.shortname
+        )
+    conversation = adapter._conversation_var.get()
+    if isinstance(conversation, AdapterConversationContext):
+        _record(conversation, history, current, value, raw)
+    return value
+
+
+def _structured(chat: Any, output: DirectOutput) -> Any:
+    schema = {"title": OUTPUT_NAME, **dict(output.json_schema or {})}
+    profile = getattr(chat, "profile", None) or {}
+    if isinstance(profile, dict) and profile.get("structured_output") is True:
+        try:
+            return chat.with_structured_output(schema, method="json_schema", include_raw=True)
+        except (TypeError, ValueError, NotImplementedError):
+            pass
+    return chat.with_structured_output(schema, include_raw=True)
+
+
+async def _request(runnable: Any, messages: list[Any], *, structured: bool) -> tuple[Any, Any, Any]:
+    from kedi.streams import direct_text_sink
+
+    admit_run_operation("request")
+    sink = None if structured else direct_text_sink()
+    try:
+        if sink is None:
+            result = await runnable.ainvoke(messages)
+        else:
+            # A ``Stream[str]`` call's text goes to the stream as it arrives.
+            result = None
+            async for chunk in runnable.astream(messages):
+                sink.publish_direct(_text(chunk))
+                result = chunk if result is None else result + chunk
+    except BaseException:
+        report_invocation(
+            InvocationUsage(requests=1, input_tokens=None, output_tokens=None, total_tokens=None)
+        )
+        raise
+    raw, parsed, error = (
+        (result.get("raw"), result.get("parsed"), result.get("parsing_error"))
+        if structured and isinstance(result, dict)
+        else (result, None, None)
+    )
+    usage = getattr(raw, "usage_metadata", None) or {}
+    details = usage.get("input_token_details") or {}
+    report_invocation(
+        InvocationUsage(
+            requests=1,
+            input_tokens=usage.get("input_tokens"),
+            cache_read_tokens=details.get("cache_read"),
+            output_tokens=usage.get("output_tokens"),
+            total_tokens=usage.get("total_tokens"),
+        )
+    )
+    return raw, parsed, error
+
+
+def _read(output: DirectOutput, raw: Any, parsed: Any, error: Any) -> tuple[Any, list[Any]]:
+    text = _text(raw)
+    if output.text:
+        return text, []
+    if parsed is not None:
+        return read_answer(output, parsed, answer=json.dumps(parsed, default=str))
+    call = (getattr(raw, "tool_calls", None) or [None])[0]
+    if call is not None:
+        return read_answer(
+            output, call.get("args"), answer=json.dumps(call.get("args"), default=str)
+        )
+    if error is not None and not text:
+        raise DirectAnswerError(str(error), answer=text)
+    return read_answer(output, text.strip(), answer=text)
+
+
+def _text(message: Any) -> str:
+    content = getattr(message, "content", "")
+    if isinstance(content, str):
+        return content
+    if isinstance(content, list):
+        return "".join(
+            block.get("text", "") if isinstance(block, dict) else str(block) for block in content
+        )
+    return str(content)
+
+
+def _record(conversation: Any, history: list[Any], current: Any, value: Any, raw: Any) -> None:
+    """Keep the prompt and the answer's text in the conversation, as one plain exchange."""
+
+    from langchain_core.messages import AIMessage, message_to_dict
+
+    from kedi.agent_adapter.request_budget import capture_history_usage
+
+    from .adapter import _langchain_without_cache_control
+
+    usage = getattr(raw, "usage_metadata", None) or {}
+    answer = AIMessage(content=answer_text(value), usage_metadata=usage or None)
+    messages = [*history, current, answer]
+    conversation.result_state["langchain_messages"] = [
+        message_to_dict(_langchain_without_cache_control(message)) for message in messages
+    ]
+    capture_history_usage(
+        conversation.result_state,
+        "langchain_messages",
+        input_tokens=usage.get("input_tokens", 0),
+        output_tokens=usage.get("output_tokens", 0),
+        trailing_messages=[],
+    )
+    conversation.mark_completed()
+
+
+__all__ = ["direct_request"]

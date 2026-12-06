@@ -19,7 +19,7 @@ def test_template_tool_requests_replacements_and_keeps_intentional_sentences():
 
     runtime = compile_program(
         parse_program(">> The message is [message: str].\n= `message`\n"),
-        adapter=PydanticAdapter(FunctionModel(respond)),
+        agent=PydanticAdapter(FunctionModel(respond)),
     )
     try:
         assert runtime.run_main() == "The message is a sentence."
@@ -58,7 +58,7 @@ def test_decision_template_does_not_receive_completion_output_guidance():
         parse_program(
             ">> Two plus two equals four, so approval is [approved: bool].\n= `approved`\n"
         ),
-        adapter=PydanticAdapter(DecisionModel(respond)),
+        agent=PydanticAdapter(DecisionModel(respond)),
     )
     try:
         assert runtime.run_main() is True

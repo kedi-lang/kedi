@@ -106,7 +106,7 @@ class EmptyMockAdapter(AgentAdapter[Any]):
 
 def _run_with_responses(src: str, responses: Dict[str, Any]) -> Any:
     """Run a kedi program with specific LLM responses."""
-    runtime = compile_program(parse_program(src), adapter=TypeCoercionMockAdapter(responses))
+    runtime = compile_program(parse_program(src), agent=TypeCoercionMockAdapter(responses))
     return runtime.run_main()
 
 
@@ -256,7 +256,7 @@ class TestEdgeCases:
         src = '\n        ```\n        from pydantic import BaseModel\n        \n        class Person(BaseModel):\n            name: str\n        ```\n        \n        >> [person: Person] is a person.\n        \n        = "Success"\n        '
 
         # Empty responses - should cause missing key error
-        runtime = compile_program(parse_program(src), adapter=EmptyMockAdapter())
+        runtime = compile_program(parse_program(src), agent=EmptyMockAdapter())
 
         with pytest.raises(ValueError, match="LLM did not return required key: person"):
             runtime.run_main()

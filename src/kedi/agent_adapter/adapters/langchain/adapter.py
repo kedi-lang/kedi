@@ -48,6 +48,7 @@ from kedi.agent_adapter.codemode.tool_specs import (
 from kedi.agent_adapter.compaction.archive import HistoryArchiveSettings
 from kedi.agent_adapter.compaction.native_settings import langchain_settings_with_native_compaction
 from kedi.agent_adapter.conversation import AdapterConversationContext
+from kedi.agent_adapter.direct import DirectOutput
 from kedi.agent_adapter.events import agent_event_run
 from kedi.agent_adapter.history_processing import (
     HistoryProcessorCallback,
@@ -645,6 +646,35 @@ class LangChainAdapter(HookRegistrationMixin):
                 await close_typesafe_model_current(model)
 
         return run_sync(invoke_and_close())
+
+    def direct_sync(
+        self,
+        *,
+        prompt: str,
+        output: DirectOutput,
+        instructions: str | None = None,
+        retries: int = 0,
+    ) -> Any:
+        """One direct-mode chat model call (#172), plus ``retries`` corrections: no agent."""
+        from kedi.agent_adapter.execution import run_sync
+
+        from .direct import direct_request
+
+        model = self._model_for_run()
+
+        async def request_and_close() -> Any:
+            try:
+                return await direct_request(
+                    self,
+                    prompt=prompt,
+                    output=output,
+                    instructions=instructions,
+                    retries=retries,
+                )
+            finally:
+                await close_typesafe_model_current(model)
+
+        return run_sync(request_and_close())
 
     def produce_sync(
         self,

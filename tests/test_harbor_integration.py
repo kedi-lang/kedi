@@ -1857,7 +1857,7 @@ def test_runner_executes_the_real_benchmark_profile(
     real_bind = runner.kedi.bind
 
     def bind_with_test_model(**kwargs: Any) -> Any:
-        kwargs["adapter"] = PydanticAdapter(TestModel(call_tools=[]))
+        kwargs["agent"] = PydanticAdapter(TestModel(call_tools=[]))
         kwargs.pop("model", None)
         kwargs.pop("effort", None)
         return real_bind(**kwargs)
@@ -1944,7 +1944,7 @@ def test_runner_uses_raw_output_without_losing_tools(
     real_bind = runner.kedi.bind
 
     def bind_with_test_model(**kwargs: Any) -> Any:
-        kwargs["adapter"] = PydanticAdapter(FunctionModel(respond))
+        kwargs["agent"] = PydanticAdapter(FunctionModel(respond))
         kwargs.pop("model", None)
         kwargs.pop("effort", None)
         return real_bind(**kwargs)
@@ -2204,7 +2204,7 @@ def test_runner_scopes_generous_configurable_model_budgets(
     captured: dict[str, Any] = {}
 
     def fake_bind(**kwargs: Any) -> Any:
-        captured["adapter"] = kwargs["adapter"]
+        captured["adapter"] = kwargs["agent"]
 
         def decorate(_: Any) -> Any:
             def invoke(_: str) -> str:

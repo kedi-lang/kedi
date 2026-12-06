@@ -60,7 +60,7 @@ def _run(
     with installed_recording_backend(backend):
         runtime = compile_program(
             parse_program(source, source_path=source_path),
-            adapter=PydanticAdapter(FunctionModel(model)),
+            agent=PydanticAdapter(FunctionModel(model)),
             forms=forms,
         )
         try:
@@ -74,7 +74,7 @@ def _rejection(source: str, forms: dict[str, Form]) -> str:
     model = _Model()
     with pytest.raises(FormError) as caught:
         compile_program(
-            parse_program(source), adapter=PydanticAdapter(FunctionModel(model)), forms=forms
+            parse_program(source), agent=PydanticAdapter(FunctionModel(model)), forms=forms
         )
     assert model.prompts == []
     return str(caught.value)
@@ -159,7 +159,7 @@ def test_an_optimizer_result_runs_as_an_optimizer_form() -> None:
     model = _Model()
     backend = RecordingTelemetryBackend(capture=frozenset({"content"}))
     with installed_recording_backend(backend):
-        runtime = compile_program(program, adapter=PydanticAdapter(FunctionModel(model)))
+        runtime = compile_program(program, agent=PydanticAdapter(FunctionModel(model)))
         try:
             runtime.run_main()
         finally:
@@ -403,7 +403,7 @@ def test_scope_rules_follow_the_enclosing_blocks(key: str, text: str, detail: st
 
 def _runtime(source: str, model: _Model, **kwargs: Any) -> Any:
     return compile_program(
-        parse_program(source), adapter=PydanticAdapter(FunctionModel(model)), **kwargs
+        parse_program(source), agent=PydanticAdapter(FunctionModel(model)), **kwargs
     )
 
 
@@ -505,7 +505,7 @@ def test_proposals_reach_imported_modules(tmp_path: Path) -> None:
     model = _Model()
     runtime = compile_program(
         parse_program(root.read_text(), source_path=str(root)),
-        adapter=PydanticAdapter(FunctionModel(model)),
+        agent=PydanticAdapter(FunctionModel(model)),
     )
     try:
         runtime.propose_form("lib/helpers:helper.draft", "[answer] << Answer <x> tersely.")

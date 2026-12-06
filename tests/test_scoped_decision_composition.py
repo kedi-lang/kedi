@@ -53,7 +53,7 @@ def test_composition_uses_scoped_judge_and_bounded_revision(revise):
     try:
         runtime = compile_program(
             parse_program((ROOT / "reply.kedi").read_text()),
-            adapter=adapter,
+            agent=adapter,
             engine=engine,
             runtime_globals={
                 "policy": POLICY,
@@ -93,7 +93,7 @@ async def test_writer_and_scoped_judge_execute_on_the_host_event_loop(monkeypatc
     engine = SequentialEngine()
     runtime = compile_program(
         parse_program((ROOT / "reply.kedi").read_text()),
-        adapter=adapter,
+        agent=adapter,
         engine=engine,
         runtime_globals={
             "policy": POLICY,

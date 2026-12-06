@@ -72,7 +72,7 @@ def test_dsl_owned_tools_keep_policies_hooks_and_registration_after_reset(kind, 
     )
     runtime = compile_program(
         parse_program(source),
-        adapter=adapter_for(kind),
+        agent=adapter_for(kind),
         runtime_globals={
             "read_document": read_document,
             "write_document": write_document,
@@ -103,7 +103,7 @@ def test_native_adapters_honor_exact_artifact_exclusions(kind):
             "> use: read_document\n> use: write_document\n"
             "[reply] << Read and write the document.\n= <reply>\n"
         ),
-        adapter=adapter_for(kind),
+        agent=adapter_for(kind),
         runtime_globals={"read_document": read_document, "write_document": write_document},
     )
     try:
@@ -146,7 +146,7 @@ def test_native_eager_procedure_capture_evaluates_use_only_once(kind):
             "@review() -> str:\n  [reply] << Review the document.\n  = <reply>\n"
             "= <review()>\n"
         ),
-        adapter=adapter_for(kind),
+        agent=adapter_for(kind),
         runtime_globals={
             "choose_mode": choose_mode,
             "read_document": read_document,

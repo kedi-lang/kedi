@@ -25,21 +25,38 @@ def _resolve_tool_specs(self: KediRuntime, profile: Any, adapter: Any) -> tuple[
     if not tool_names:
         return ()
 
-    from kedi.agent_adapter.tools.conversion import (
-        kedi_procedure_tool_spec,
-        python_callable_tool_spec,
-    )
     from kedi.agent_adapter.tools.execution import with_approval
     from kedi.agent_adapter.tools.specs import SupportsToolRegistration, tool_approval_policy
     from kedi.agent_profile import AgentToolOverrideUnsupported
-    from kedi.agent_profile.capabilities import capability_tool_policy
-    from kedi.agent_profile.use_resolution import procedure_def_for_tool, python_callable_for_tool
 
     if not isinstance(adapter, SupportsToolRegistration):
         raise AgentToolOverrideUnsupported(
             f"Active adapter does not support tool registration (requested tools={tool_names!r})"
         )
+    specs = _direct_tool_specs(self, profile)
+    if self._adapter_uses_native_approvals(adapter):
+        return specs
+    return tuple(
+        with_approval(
+            spec,
+            policy=tool_approval_policy(spec, profile.approval),
+            adapter_shortname=getattr(adapter, "shortname", None),
+        )
+        for spec in specs
+    )
 
+
+def _direct_tool_specs(self: KediRuntime, profile: Any) -> tuple[Any, ...]:
+    """The tools a statement names (``> use:``), bound but not yet approved: all that direct
+    mode offers (#172), which approves each call itself."""
+    from kedi.agent_adapter.tools.conversion import (
+        kedi_procedure_tool_spec,
+        python_callable_tool_spec,
+    )
+    from kedi.agent_profile.capabilities import capability_tool_policy
+    from kedi.agent_profile.use_resolution import procedure_def_for_tool, python_callable_for_tool
+
+    tool_names = tuple(profile.tools)
     specs: list[Any] = []
     bound_tools = getattr(profile, "tool_bindings", {})
     for tool_name in tool_names:
@@ -55,21 +72,11 @@ def _resolve_tool_specs(self: KediRuntime, profile: Any, adapter: Any) -> tuple[
         if tool_fn is None:
             raise KediExecutionError(f"Unknown tool procedure: {tool_name!r}")
         specs.append(python_callable_tool_spec(tool_name, tool_fn))
-    specs = [
+    return tuple(
         replace(spec, capability_policy=policy)
         if (policy := capability_tool_policy(profile, name, tool=spec)) is not None
         else spec
         for name, spec in zip(tool_names, specs, strict=True)
-    ]
-    if self._adapter_uses_native_approvals(adapter):
-        return tuple(specs)
-    return tuple(
-        with_approval(
-            spec,
-            policy=tool_approval_policy(spec, profile.approval),
-            adapter_shortname=getattr(adapter, "shortname", None),
-        )
-        for spec in specs
     )
 
 

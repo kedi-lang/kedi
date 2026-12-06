@@ -76,7 +76,7 @@ def adapters() -> Iterator[list[JsonRpcAdapter]]:
 
 
 def run(source: str, adapter: JsonRpcAdapter, **globals_: Any) -> Any:
-    runtime = compile_program(parse_program(source), adapter=adapter, runtime_globals=globals_)
+    runtime = compile_program(parse_program(source), agent=adapter, runtime_globals=globals_)
     try:
         return runtime.run_main()
     finally:
@@ -883,7 +883,7 @@ def test_kedi_runs_its_children_on_a_governed_bridge(adapters: list) -> None:
     assert adapter.capabilities.supports_subagents is True
     assert adapter.capabilities.supports_background_subagents is True
     assert adapter.supports_native_subagent_resume is True
-    runtime = compile_program(parse_program(SUBAGENTS), adapter=adapter)
+    runtime = compile_program(parse_program(SUBAGENTS), agent=adapter)
     tools = delegation_tools(runtime, adapter)
     first = asyncio.run(tools["delegate_task"].fn(subagent="worker", task="Find q."))
     replies = json.loads(first["task_summary"])
@@ -943,9 +943,7 @@ def test_a_childs_limits_stop_the_step_before_the_bridge_takes_it(
 ) -> None:
     adapter = peer("subagents")
     adapters.append(adapter)
-    runtime = compile_program(
-        parse_program(SUBAGENTS), adapter=adapter, subagent_usage_limits=limits
-    )
+    runtime = compile_program(parse_program(SUBAGENTS), agent=adapter, subagent_usage_limits=limits)
     tools = delegation_tools(runtime, adapter)
     with pytest.raises(KediExecutionError, match=message):
         asyncio.run(tools["delegate_task"].fn(subagent="worker", task="Find q."))
@@ -958,7 +956,7 @@ def test_a_childs_bridge_tools_answer_to_its_parents_policy(adapters: list) -> N
     source = SUBAGENTS.replace(
         "> profile: manager:\n    > approval: allow", "> profile: manager:\n    > approval: deny"
     )
-    runtime = compile_program(parse_program(source), adapter=adapter)
+    runtime = compile_program(parse_program(source), agent=adapter)
     tools = delegation_tools(runtime, adapter)
     replies = json.loads(
         asyncio.run(tools["delegate_task"].fn(subagent="worker", task="Find q."))["task_summary"]
@@ -971,7 +969,7 @@ def test_a_childs_bridge_tools_answer_to_its_parents_policy(adapters: list) -> N
 def test_structured_children_are_corrected_with_kedis_feedback(adapters: list) -> None:
     adapter = peer("subagents")
     adapters.append(adapter)
-    runtime = compile_program(parse_program(SUBAGENTS), adapter=adapter)
+    runtime = compile_program(parse_program(SUBAGENTS), agent=adapter)
     tools = delegation_tools(runtime, adapter)
     schema = {
         "type": "object",
@@ -990,7 +988,7 @@ def test_without_sessions_kedi_replays_the_childs_turns(adapters: list) -> None:
     adapter = peer("subagents-stateless")
     adapters.append(adapter)
     assert adapter.supports_native_subagent_resume is False
-    runtime = compile_program(parse_program(SUBAGENTS), adapter=adapter)
+    runtime = compile_program(parse_program(SUBAGENTS), agent=adapter)
     tools = delegation_tools(runtime, adapter)
     first = asyncio.run(tools["delegate_task"].fn(subagent="worker", task="Find q."))
     second = asyncio.run(tools["continue_subagent"].fn(run_id=first["run_id"], task="Again."))
@@ -1054,7 +1052,7 @@ def test_cancelling_a_background_child_cancels_its_bridge_run(adapters: list) ->
 def test_a_bridge_that_dies_during_a_child_releases_its_slot_once() -> None:
     adapter = peer("subagents-die")
     try:
-        runtime = compile_program(parse_program(SUBAGENTS), adapter=adapter)
+        runtime = compile_program(parse_program(SUBAGENTS), agent=adapter)
         tools = delegation_tools(runtime, adapter)
         with pytest.raises(Exception) as caught:
             asyncio.run(tools["delegate_task"].fn(subagent="worker", task="Find q."))
@@ -1097,7 +1095,7 @@ def test_per_request_usage_counts_tokens_and_holds_a_childs_token_limits() -> No
     try:
         assert adapter.capabilities.supports_token_usage is True
         source = SUBAGENTS + "\n> use: manager\n[r] << Count tokens.\n= <r>\n"
-        runtime = compile_program(parse_program(source), adapter=adapter)
+        runtime = compile_program(parse_program(source), agent=adapter)
         try:
             runtime.run_main()
         finally:
@@ -1107,7 +1105,7 @@ def test_per_request_usage_counts_tokens_and_holds_a_childs_token_limits() -> No
         assert (record.requests, record.input_tokens, record.total_tokens) == (2, 6, 8)
         limited = compile_program(
             parse_program(source),
-            adapter=adapter,
+            agent=adapter,
             subagent_usage_limits=SubagentUsageLimits(total_tokens_limit=5),
         )
         try:
@@ -1746,7 +1744,7 @@ def test_kedis_own_error_keeps_what_the_bridge_reported(adapters: list) -> None:
     adapter = peer("harness-errors")
     adapters.append(adapter)
     runtime = compile_program(
-        parse_program("> budget:\n    request_limit: 1\n[r] << Spend.\n= <r>\n"), adapter=adapter
+        parse_program("> budget:\n    request_limit: 1\n[r] << Spend.\n= <r>\n"), agent=adapter
     )
     try:
         with pytest.raises(KediExecutionError) as caught:

@@ -309,7 +309,7 @@ def test_dsl_delegation_hooks_are_owned_and_do_not_leak_into_children(kind, work
             f"  > workflow: {workflow}\n"
             "> use: host\n[reply] << Review the evidence with both specialists.\n= <reply>\n"
         ),
-        adapter=Pydantic(FunctionModel(respond))
+        agent=Pydantic(FunctionModel(respond))
         if kind == "pydantic"
         else LangChain(ChatModel(responses=[])),
         runtime_globals={"before": before, "after": after},

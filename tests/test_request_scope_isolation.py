@@ -97,7 +97,7 @@ async def test_wire_requests_restore_scoped_config_and_isolate_history(backend, 
                 )
                 + "= `code`"
             ),
-            adapter=adapter,
+            agent=adapter,
             engine=engine,
             conversation_state=state,
             default_agent_profile=profile,

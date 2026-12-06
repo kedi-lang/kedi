@@ -77,6 +77,7 @@ class KediRuntime:
         self,
         *,
         adapter: AgentAdapter[Any] | None = None,
+        agent: AgentAdapter[Any] | None = None,
         executor: Executor | None = None,
         engine: Any | None = None,
         default_agent_profile: Any | None = None,
@@ -92,7 +93,17 @@ class KediRuntime:
         from kedi.agent_profile import AgentProfile
         from kedi.artifacts import ArtifactManager
 
-        self.adapter = adapter
+        if adapter is not None and agent is not None:
+            raise ValueError("adapter and agent are mutually exclusive")
+        if adapter is not None and getattr(adapter, "kind", None) == "agent-harness":
+            raise TypeError(
+                f"{getattr(adapter, 'shortname', type(adapter).__name__)!r} is an agent harness, "
+                "which runs in agent mode: pass it as agent=, not adapter="
+            )
+        # ``adapter=`` is the client of direct mode, ``agent=`` runs agent mode (#172): a call
+        # whose profile names neither mode runs in this one.
+        self.adapter = agent if agent is not None else adapter
+        self.default_mode: Literal["direct", "agent"] = "agent" if agent is not None else "direct"
         self.run_budget = run_budget
         self.executor = executor or DefaultExecutor()
         self._engine = engine if engine is not None else _default_engine()
@@ -709,6 +720,30 @@ class KediRuntime:
                 f"compaction={profile.compaction!r}, codemode={profile.codemode!r})"
             )
 
+    def call_mode(self, profile: Any) -> Literal["direct", "agent"]:
+        """How a call under ``profile`` runs: its ``> adapter:`` (direct) or ``> agent:`` (agent),
+        else the runtime's default."""
+        return getattr(profile, "mode", None) or self.default_mode
+
+    def _check_direct(self, profile: Any, adapter: Any) -> None:
+        """Reject a direct-mode call that needs an agent: an adapter without direct requests,
+        or a setting only agent mode has (``K-AGENT-ONLY``)."""
+        from kedi.agent_adapter.direct import SupportsDirectRequest, agent_only_settings
+
+        if not isinstance(adapter, SupportsDirectRequest):
+            name = getattr(adapter, "shortname", type(adapter).__name__)
+            raise KediExecutionError(
+                f"{name!r} cannot make a direct request: it runs in agent mode. "
+                f"Write > agent: {name}"
+            )
+        found = agent_only_settings(profile)
+        if found:
+            raise KediExecutionError(
+                f"{', '.join(found)} {'is an' if len(found) == 1 else 'are'} agent-mode "
+                f"feature{'' if len(found) == 1 else 's'}, and this call runs in direct mode "
+                "(one request). Select agent mode with > agent: pydantic, or > agent: langchain"
+            )
+
     def _resolve_adapter(self, profile: Any) -> AgentAdapter[Any]:
         shortname = getattr(profile, "adapter_shortname", None)
         if shortname is None:
@@ -790,6 +825,10 @@ class KediRuntime:
         if isinstance(adapter, LazyAdapter):
             return cast("AgentAdapter[Any]", adapter.resolve())
         return adapter
+
+    def _direct_tool_specs(self, profile: Any) -> tuple[Any, ...]:
+        """The tools a direct-mode call offers: the ones it names, approved per call."""
+        return _tool_binding._direct_tool_specs(self, profile)
 
     def _resolve_tool_specs(self, profile: Any, adapter: Any) -> tuple[Any, ...]:
         """Resolve a template's tools to fully-bound ToolSpecs (on the main thread, in scope).

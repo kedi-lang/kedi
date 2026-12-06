@@ -53,7 +53,7 @@ def compile_reader(adapter, *, reset=False, tool=True, **globals):
             + ("> instructions: Replacement instructions.\n" if reset else "")
             + "[reply] << Review the document.\n= <reply>\n"
         ),
-        adapter=adapter,
+        agent=adapter,
         runtime_globals=globals,
     )
 
@@ -179,7 +179,7 @@ def test_defer_expression_is_not_repeated_by_native_loader_retry_or_tool_steps()
             "@review() -> str:\n  [reply] << Review the document.\n  = <reply>\n"
             "= <review()>\n"
         ),
-        adapter=DeferredPydanticAdapter(FunctionModel(respond), retries=3),
+        agent=DeferredPydanticAdapter(FunctionModel(respond), retries=3),
         runtime_globals={"choose_mode": choose_mode, "read_document": read_document},
     )
     try:

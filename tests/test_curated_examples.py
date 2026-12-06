@@ -49,7 +49,7 @@ def example_runtime(monkeypatch, request, tmp_path):
         )
         runtime = compile_program(
             parse_program(source.read_text(), source_path=str(source)),
-            adapter=PydanticAdapter(model) if model is not None else None,
+            agent=PydanticAdapter(model) if model is not None else None,
         )
         runtimes.append(runtime)
         return runtime
@@ -318,7 +318,7 @@ def test_python_query_and_file_binding_pass_the_native_incident(monkeypatch, cap
             value = {"notice": "Checkout requests are timing out. Recovery has not been confirmed."}
         return ModelResponse(parts=[ToolCallPart(info.output_tools[0].name, value)])
 
-    with kedi.context(adapter=PydanticAdapter(FunctionModel(respond)), model=None):
+    with kedi.context(agent=PydanticAdapter(FunctionModel(respond)), model=None):
         if entrypoint:
             runpy.run_path(str(EXAMPLES / "python_api/main.py"), run_name="__main__")
             output = capsys.readouterr().out

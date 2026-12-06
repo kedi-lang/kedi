@@ -58,7 +58,7 @@ def _program(body: str = '`image("cat.png")`', *, head: str = "", returns: str =
 
 
 def _run(source: str, adapter: Any) -> Any:
-    runtime = compile_program(parse_program(source), adapter=adapter)
+    runtime = compile_program(parse_program(source), agent=adapter)
     try:
         return runtime.run_main()
     finally:

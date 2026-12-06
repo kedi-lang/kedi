@@ -135,7 +135,7 @@ def run_langchain(source: str) -> tuple[Any, list[list[Any]]]:
 
 def _run(source: str, adapter: Any, engine: Any) -> Any:
     engine = engine or SequentialEngine()
-    runtime = compile_program(parse_program(source), adapter=adapter, engine=engine)
+    runtime = compile_program(parse_program(source), agent=adapter, engine=engine)
     try:
         return runtime.run_main()
     finally:
@@ -295,7 +295,7 @@ def _stored_log_program(extra: str) -> tuple[list[list[str]], list[str]]:
 """
     engine = SequentialEngine()
     runtime = compile_program(
-        parse_program(source), adapter=PydanticAdapter(FunctionModel(respond)), engine=engine
+        parse_program(source), agent=PydanticAdapter(FunctionModel(respond)), engine=engine
     )
     policy = ArtifactPolicy.patch({"threshold": "1kb"})
     runtime._initial_globals_env["log"] = runtime.artifacts.artifactize(

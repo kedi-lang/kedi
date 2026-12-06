@@ -109,9 +109,7 @@ def test_oversized_inline_tool_result_ends_run_pydantic() -> None:
         seen.append(True)
         return ModelResponse(parts=[TextPart("narrowed")])
 
-    runtime = compile_program(
-        parse_program(PROGRAM), adapter=PydanticAdapter(FunctionModel(respond))
-    )
+    runtime = compile_program(parse_program(PROGRAM), agent=PydanticAdapter(FunctionModel(respond)))
     try:
         _assert_run_raises_without_model_seeing_result(runtime.run_main, seen)
     finally:
@@ -146,7 +144,7 @@ def test_oversized_inline_tool_result_ends_run_langchain() -> None:
                 ]
             )
 
-    runtime = compile_program(parse_program(PROGRAM), adapter=LangChainAdapter(Model(responses=[])))
+    runtime = compile_program(parse_program(PROGRAM), agent=LangChainAdapter(Model(responses=[])))
     try:
         _assert_run_raises_without_model_seeing_result(runtime.run_main, seen)
     finally:

@@ -51,7 +51,7 @@ def run_example(monkeypatch):
     runtimes = []
 
     def run(name, model):
-        runtime = compile_program(parse_program(SOURCES[name]), adapter=PydanticAdapter(model))
+        runtime = compile_program(parse_program(SOURCES[name]), agent=PydanticAdapter(model))
         runtimes.append(runtime)
         return runtime.run_main()
 
@@ -83,7 +83,7 @@ def test_readme_python_api_returns_the_capture(monkeypatch):
     notice = "Checkout is timing out; recovery has not been confirmed."
     model = TestModel(call_tools=[], custom_output_args={"notice": notice})
     namespace = {}
-    with kedi.context(adapter=PydanticAdapter(model), model=None):
+    with kedi.context(agent=PydanticAdapter(model), model=None):
         exec(compile(source[1], str(README), "exec"), namespace)
     assert namespace["notice"] == notice
 
@@ -97,7 +97,7 @@ def test_readme_repl_preserves_typed_captures_between_inputs():
     assert transcript is not None
     stdout, stderr = StringIO(), StringIO()
     model = TestModel(call_tools=[], custom_output_args={"capital": "Stockholm"})
-    with kedi.interactive(adapter=PydanticAdapter(model), model=None) as session:
+    with kedi.interactive(agent=PydanticAdapter(model), model=None) as session:
         console = IdleConsole(session, stdout=stdout, stderr=stderr)
         for line in transcript[1].splitlines():
             if line.startswith("+++ "):

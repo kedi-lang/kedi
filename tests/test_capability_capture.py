@@ -38,7 +38,7 @@ def test_main_evaluates_capability_at_use_not_during_procedure_preparation(wrapp
             "  >> The review is [review: str].\n  = <review>\n"
             "= <review()>\n"
         ),
-        adapter=CapabilityAdapter(),
+        agent=CapabilityAdapter(),
         runtime_globals={"defer_search": defer_search},
     )
     try:
@@ -114,7 +114,7 @@ def test_capability_after_last_procedure_is_not_evaluated_during_capture():
             "@unrelated() -> str:\n  = done\n"
             "> use: search\n= done\n"
         ),
-        adapter=CapabilityAdapter(),
+        agent=CapabilityAdapter(),
         runtime_globals={"record": lambda: evaluations.append("defer")},
     )
     try:
@@ -144,7 +144,7 @@ def test_exported_siblings_share_one_definition_site_evaluation():
             "@second() -> str:\n  >> The result is [result: str].\n  = <result>\n"
             "> instructions: Later caller rules.\n"
         ),
-        adapter=adapter,
+        agent=adapter,
         runtime_globals={"record": record},
     )
     try:
@@ -178,7 +178,7 @@ def test_program_reentry_resolves_new_defer_value_without_mutating_old_callable(
             "  > instructions: Search guidance.\n"
             "> use: search\n@review() -> str:\n  = done\n= done\n"
         ),
-        adapter=CapabilityAdapter(),
+        agent=CapabilityAdapter(),
         runtime_globals={"mode": mode},
     )
     try:
@@ -211,7 +211,7 @@ def test_pending_capture_preserves_order_and_instruction_reset():
             "> use: search\n> instructions: <`instruction()`>\n"
             "@review() -> str:\n  >> The review is [review: str].\n  = <review>\n"
         ),
-        adapter=adapter,
+        agent=adapter,
         runtime_globals={"record": lambda: evaluations.append("defer"), "instruction": instruction},
     )
     try:
@@ -239,7 +239,7 @@ def test_forward_call_and_declaration_share_one_use_evaluation(call_before_use):
             + "@review() -> str:\n  >> The review is [review: str].\n  = <review>\n"
             "= <review()>\n"
         ),
-        adapter=adapter,
+        agent=adapter,
         runtime_globals={"record": lambda: evaluations.append("defer")},
     )
     try:
@@ -266,7 +266,7 @@ def test_defer_expression_runs_once_per_use_graph_not_once_per_diamond_path(use)
             "> capability: right:\n  > use: shared\n"
             "> capability: combined:\n  > use: left\n  > use: right\n" + use + use + "= done\n"
         ),
-        adapter=CapabilityAdapter(),
+        agent=CapabilityAdapter(),
         runtime_globals={"record": lambda: evaluations.append("defer")},
     )
     try:
@@ -283,7 +283,7 @@ def test_runtime_capability_expression_can_read_prior_top_level_binding():
             "[mode: bool] = `True`\n> use: search\n"
             "@review() -> str:\n  = done\n= done\n"
         ),
-        adapter=CapabilityAdapter(),
+        agent=CapabilityAdapter(),
     )
     try:
         runtime.run_main()
@@ -302,7 +302,7 @@ def test_direct_export_uses_definition_environment_not_arguments():
             "@review(mode: bool) -> str:\n"
             "  >> The review is [review: str].\n  = <review>\n"
         ),
-        adapter=adapter,
+        agent=adapter,
         runtime_globals={"mode": False},
     )
     try:
@@ -326,7 +326,7 @@ def test_import_diamond_evaluates_shared_capability_once(tmp_path):
             "> import: left\n> import: right\n> use:\n  left\n  right\n= done\n",
             source_path=str(tmp_path / "main.kedi"),
         ),
-        adapter=CapabilityAdapter(),
+        agent=CapabilityAdapter(),
         runtime_globals={"record": lambda: evaluations.append("defer")},
     )
     try:
@@ -347,7 +347,7 @@ def test_failed_direct_export_does_not_leak_a_type_scope():
             "> use: search\n@review() -> str:\n  = done\n",
             source_path="capture.kedi",
         ),
-        adapter=CapabilityAdapter(),
+        agent=CapabilityAdapter(),
         runtime_globals={"selected": selected},
     )
     try:

@@ -73,7 +73,7 @@ def test_worlds_richest_people_template_passes_item_description_to_model(
         TestModel(call_tools=[], custom_output_args={"persons": ["Example Person"]})
     )
 
-    result = compile_program(parse_program(source), adapter=adapter).run_main()
+    result = compile_program(parse_program(source), agent=adapter).run_main()
 
     assert result == ["Example Person"]
     assert captured[0]["properties"]["persons"]["items"]["description"] == (
@@ -90,7 +90,7 @@ def test_procedure_schema_preserves_descriptions_at_every_level() -> None:
         "  = `items`\n"
     )
     program = parse_program(source)
-    runtime = compile_program(program, adapter=MockAdapter())
+    runtime = compile_program(program, agent=MockAdapter())
     proc = program.procedures[0]
 
     inputs = procedure_json_schema(runtime, proc)["properties"]

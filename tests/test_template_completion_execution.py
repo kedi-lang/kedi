@@ -53,7 +53,7 @@ async def test_templates_execute_effects_and_bind_each_iteration(name):
     engine = ThreadEngine(2)
     runtime = compile_program(
         parse_program((ROOT / f"{name}.kedi").read_text()),
-        adapter=PydanticAdapter(FunctionModel(respond)),
+        agent=PydanticAdapter(FunctionModel(respond)),
         engine=engine,
         runtime_globals={
             "delivery_code": code,

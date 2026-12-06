@@ -62,6 +62,7 @@ def compile_program(
     prog: Program,
     *,
     adapter: AgentAdapter[Any] | None = None,
+    agent: AgentAdapter[Any] | None = None,
     executor: Executor | None = None,
     runtime_globals: dict[str, Any] | None = None,
     engine: Any | None = None,
@@ -78,8 +79,10 @@ def compile_program(
 ) -> KediRuntime:
     """Compile a Kedi program to an executable runtime.
 
-    This is the main entry point for the compiler. ``forms`` replace group bodies by group
-    name, each after it passes the form gate; see :mod:`kedi.forms`.
+    This is the main entry point for the compiler. ``adapter`` is the client of direct mode, the
+    default; ``agent`` runs calls in agent mode instead (#172): a framework or a harness. A
+    call's own ``> adapter:`` or ``> agent:`` overrides either. ``forms`` replace group bodies
+    by group name, each after it passes the form gate; see :mod:`kedi.forms`.
     """
     source_path = _program_source_path(prog)
     display_name = program_name(str(source_path) if source_path is not None else None)
@@ -105,6 +108,7 @@ def compile_program(
 
     compiler = ProgramCompiler(
         adapter,
+        agent=agent,
         executor=executor,
         runtime_globals=runtime_globals,
         engine=engine,
@@ -142,6 +146,7 @@ class ProgramCompiler:
         self,
         adapter: AgentAdapter[Any] | None,
         *,
+        agent: AgentAdapter[Any] | None = None,
         executor: Executor | None = None,
         module_stack: tuple[Path, ...] = (),
         module_loader: _ModuleLoader | None = None,
@@ -161,6 +166,7 @@ class ProgramCompiler:
         module_runtimes: dict[str, KediRuntime] | None = None,
     ):
         self.adapter = adapter
+        self.agent = agent
         self.module_stack = module_stack
         self.module_spec = module_spec
         self.forms = forms
@@ -179,6 +185,7 @@ class ProgramCompiler:
         self.loop_iteration_limit = loop_iteration_limit
         self.rt = KediRuntime(
             adapter=adapter,
+            agent=agent,
             executor=executor,
             engine=engine,
             default_agent_profile=default_agent_profile,
@@ -437,6 +444,7 @@ class ProgramCompiler:
                     # module's runtime state private to its canonical path.
                     return ProgramCompiler(
                         self.adapter,
+                        agent=self.agent,
                         executor=self.rt.executor,
                         module_stack=active_stack,
                         module_loader=self.module_loader,

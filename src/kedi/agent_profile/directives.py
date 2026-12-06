@@ -4,8 +4,7 @@ from collections.abc import Sequence
 from typing import TYPE_CHECKING, Any, cast
 
 from ..agent_adapter.approvals.policy import ApprovalHandler, ApprovalPolicy
-from ..agent_adapter.meta import AgentAdapterKind
-from ..agent_adapter.registry import validate_adapter_kind
+from ..agent_adapter.registry import SelectionDirective, selection_error, validate_adapter_selection
 from ..agent_adapter.requirements import normalize_adapter_requirements
 from ..artifacts import ArtifactPolicy, normalize_artifact_policy
 from ..directive_values import parse_field, validate_field
@@ -209,7 +208,6 @@ def eval_agent_directive(
     return _eval_adapter_selection(
         rt,
         directive_name="agent",
-        expected_kind="agent-harness",
         plain_value=stmt.plain_value,
         backtick_code=stmt.backtick_code,
         command_plain_value=stmt.command_plain_value,
@@ -227,7 +225,6 @@ def eval_adapter_directive(
     return _eval_adapter_selection(
         rt,
         directive_name="adapter",
-        expected_kind="agent-framework",
         plain_value=stmt.plain_value,
         backtick_code=stmt.backtick_code,
         env=env,
@@ -237,8 +234,7 @@ def eval_adapter_directive(
 def _eval_adapter_selection(
     rt: KediRuntime,
     *,
-    directive_name: str,
-    expected_kind: AgentAdapterKind,
+    directive_name: SelectionDirective,
     plain_value: str | None,
     backtick_code: str | None,
     env: dict[str, Any],
@@ -258,14 +254,14 @@ def _eval_adapter_selection(
         return _package_adapter_profile(
             package_adapter,
             directive_name=directive_name,
-            expected_kind=expected_kind,
             has_connection=bool(connection_fields)
             or command_plain_value is not None
             or command_backtick_code is not None,
         )
-    validate_adapter_kind(
-        shortname, expected_kind, imported=rt.package_adapters.names(expected_kind)
-    )
+    imported = rt.package_adapters.names("agent-framework")
+    if directive_name == "agent":
+        imported = (*rt.package_adapters.names("agent-harness"), *imported)
+    kind = validate_adapter_selection(shortname, directive_name, imported=imported)
     command: AgentCommand | None = None
     a2a_connection: A2AConnection | None = None
     if connection_fields:
@@ -298,34 +294,33 @@ def _eval_adapter_selection(
             env=env,
         )
     return AgentProfile(
-        adapter_kind=expected_kind,
+        adapter_kind=kind,
         adapter_shortname=shortname,
         agent_command=command,
         a2a_connection=a2a_connection,
+        mode="agent" if directive_name == "agent" else "direct",
     )
 
 
 def _package_adapter_profile(
     adapter: PackageAdapter,
     *,
-    directive_name: str,
-    expected_kind: AgentAdapterKind,
+    directive_name: SelectionDirective,
     has_connection: bool,
 ) -> AgentProfile:
-    if adapter.adapter_kind != expected_kind:
-        raise KediExecutionError(
-            f"> {directive_name}: cannot select {adapter.name!r}: package {adapter.package!r} "
-            f"declares it as an {adapter.kind}, selected with > {adapter.directive}:"
-        )
+    refused = selection_error(adapter.name, adapter.adapter_kind, directive_name)
+    if refused:
+        raise KediExecutionError(f"{refused} (package {adapter.package!r})")
     if has_connection:
         raise KediExecutionError(
             f"> {directive_name}: {adapter.name!r} comes from package {adapter.package!r}, "
             "which says how to launch it; it takes no connection body"
         )
     return AgentProfile(
-        adapter_kind=expected_kind,
+        adapter_kind=adapter.adapter_kind,
         adapter_shortname=adapter.name,
         package_adapter=adapter,
+        mode="agent" if directive_name == "agent" else "direct",
     )
 
 
@@ -796,7 +791,6 @@ def _member_to_patch(
         return _eval_adapter_selection(
             rt,
             directive_name="agent",
-            expected_kind="agent-harness",
             plain_value=member.plain_value,
             backtick_code=member.backtick_code,
             command_plain_value=member.command_plain_value,
@@ -808,7 +802,6 @@ def _member_to_patch(
         return _eval_adapter_selection(
             rt,
             directive_name="adapter",
-            expected_kind="agent-framework",
             plain_value=member.plain_value,
             backtick_code=member.backtick_code,
             env=env,

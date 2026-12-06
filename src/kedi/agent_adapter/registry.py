@@ -4,7 +4,7 @@ import importlib
 import shutil
 from collections.abc import Callable, Mapping, Sequence
 from dataclasses import dataclass
-from typing import TYPE_CHECKING, Any
+from typing import TYPE_CHECKING, Any, Literal
 
 from kedi.errors import KediExecutionError
 
@@ -62,15 +62,9 @@ def _a2a(model: str | None, kwargs: Mapping[str, Any]) -> AgentAdapter[Any]:
 def _rpc(model: str | None, kwargs: Mapping[str, Any]) -> AgentAdapter[Any]:
     from .adapters.jsonrpc import JsonRpcAdapter
 
+    # Agent mode takes a framework bridge as well as a harness bridge (#172).
     options = dict(kwargs)
-    adapter = JsonRpcAdapter(options.pop("command"), model=model, **options)
-    if adapter.kind != "agent-harness":
-        adapter.close()
-        raise KediExecutionError(
-            f"> agent: rpc: the bridge {adapter.backend['name']!r} is an {adapter.kind} bridge; "
-            "select it from Python with compile_program(adapter=JsonRpcAdapter(...))"
-        )
-    return adapter
+    return JsonRpcAdapter(options.pop("command"), model=model, **options)
 
 
 def _pydantic_capabilities() -> AdapterCapabilities:
@@ -163,29 +157,48 @@ def adapter_factory(shortname: str) -> AdapterFactory:
         ) from exc
 
 
-def validate_adapter_kind(
-    shortname: str, expected_kind: AgentAdapterKind, *, imported: Sequence[str] = ()
-) -> None:
-    """Rejects a built-in shortname of another kind, or a name neither built in nor imported."""
+SelectionDirective = Literal["adapter", "agent"]
 
-    directive = "agent" if expected_kind == "agent-harness" else "adapter"
-    kind_label = "agent harness" if expected_kind == "agent-harness" else "agent framework"
+
+def selection_error(shortname: str, kind: AgentAdapterKind, directive: SelectionDirective) -> str:
+    """Why ``directive`` cannot select ``shortname``, or an empty string when it can.
+
+    ``> agent:`` (agent mode) takes a framework, whose loop runs the agent, or a harness.
+    ``> adapter:`` (direct mode) takes a framework only: it names the client of one request.
+    """
+
+    if directive == "adapter" and kind == "agent-harness":
+        return (
+            f"> adapter: cannot select {shortname!r}: it is an agent harness, which runs in agent "
+            f"mode. Write > agent: {shortname}"
+        )
+    return ""
+
+
+def validate_adapter_selection(
+    shortname: str, directive: SelectionDirective, *, imported: Sequence[str] = ()
+) -> AgentAdapterKind:
+    """The kind of the built-in ``shortname`` that ``directive`` selects; rejects a name that
+    is neither built in nor imported, and a harness selected for direct mode."""
+
     try:
         factory = adapter_factory(shortname)
     except KediExecutionError as exc:
         known = ", ".join(
-            [name for name, candidate in _ADAPTERS.items() if candidate.kind == expected_kind]
+            [
+                name
+                for name, candidate in _ADAPTERS.items()
+                if not selection_error(name, candidate.kind, directive)
+            ]
             + [f"{name} (imported)" for name in imported]
         )
         raise KediExecutionError(
-            f"> {directive}: unknown {kind_label} adapter {shortname!r}. "
-            f"Known {kind_label} adapters: {known}"
+            f"> {directive}: unknown adapter {shortname!r}. Known: {known}"
         ) from exc
-    if factory.kind != expected_kind:
-        actual = "agent" if factory.kind == "agent-harness" else "adapter"
-        raise KediExecutionError(
-            f"> {directive}: cannot select {shortname!r}; it is an {actual} adapter"
-        )
+    refused = selection_error(shortname, factory.kind, directive)
+    if refused:
+        raise KediExecutionError(refused)
+    return factory.kind
 
 
 def package_runtime_environment(package: str) -> dict[str, str]:

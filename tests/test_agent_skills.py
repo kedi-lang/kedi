@@ -217,7 +217,7 @@ def test_native_approval_adapters_receive_skill_tools_without_approval_wrappers(
     source_path.write_text("> skills: enabled\n>> Return [answer].\n", encoding="utf-8")
     runtime = compile_program(
         parse_program(source_path.read_text(encoding="utf-8"), source_path=str(source_path)),
-        adapter=MockAdapter(),
+        agent=MockAdapter(),
     )
 
     tools = runtime._resolve_agent_tool_specs(
@@ -240,7 +240,7 @@ def test_skills_directive_registers_skill_tools_and_instructions(
         parse_program(
             "> instructions: Be concise.\n> skills: enabled\n>> Return [answer].\n= <answer>\n"
         ),
-        adapter=adapter,
+        agent=adapter,
     )
 
     assert runtime.run_main() == "answer-value"
@@ -288,7 +288,7 @@ async def test_runtime_instruction_xml_uses_sibling_pascal_case_sections(
         skills=SkillsSettings(enabled=True, cwd=tmp_path, include_registry=False),
         artifacts=ArtifactPolicy(query_artifacts="enabled" if query_artifact else "disabled"),
     )
-    runtime = KediRuntime(adapter=MockAdapter())
+    runtime = KediRuntime(agent=MockAdapter())
     try:
         parts = (
             *KediTemplatePromptBuilder(
@@ -320,7 +320,7 @@ async def test_runtime_instruction_xml_uses_sibling_pascal_case_sections(
 def test_grounding_instruction_is_only_attached_to_evidence_enabled_profiles():
     from kedi.agent_adapter.tools.specs import ToolSpec
 
-    runtime = KediRuntime(adapter=MockAdapter())
+    runtime = KediRuntime(agent=MockAdapter())
     assert "grounding.instructions" not in {
         p.identity for p in runtime._agent_instruction_parts(AgentProfile(), runtime.adapter)
     }
@@ -342,7 +342,7 @@ def test_skill_tool_without_artifact_boundary_returns_serializable_text(tmp_path
     profile = AgentProfile(
         skills=SkillsSettings(enabled=True, cwd=tmp_path, include_registry=False)
     )
-    runtime = KediRuntime(adapter=MockAdapter())
+    runtime = KediRuntime(agent=MockAdapter())
     tools = runtime._resolve_agent_tool_specs(profile, object.__new__(PydanticAdapter))
     read = next(tool for tool in tools if tool.name == "read_skill")
     value = read.fn(skill_name="example")
@@ -363,7 +363,7 @@ def test_skills_disabled_removes_an_inherited_skill_policy(tmp_path: Path) -> No
             "= `without_skills()`\n",
             source_path=str(tmp_path / "main.kedi"),
         ),
-        adapter=adapter,
+        agent=adapter,
     )
 
     assert runtime.run_main() == "answer-value"
@@ -392,7 +392,7 @@ def test_file_local_skills_do_not_depend_on_process_current_directory(tmp_path: 
         os.chdir(tmp_path)
         runtime = compile_program(
             parse_program(source_path.read_text(encoding="utf-8"), source_path=str(source_path)),
-            adapter=adapter,
+            agent=adapter,
         )
         assert runtime.run_main() == "answer-value"
     finally:
@@ -413,7 +413,7 @@ def test_python_bind_uses_the_bound_file_skill_root(tmp_path: Path) -> None:
     source_path.write_text("> skills: enabled\n>> Return [answer].\n= <answer>\n", encoding="utf-8")
     _write_skill(tmp_path / ".agents" / "skills", "bound-local")
     adapter = SkillReadingAdapter()
-    kedi.configure(adapter=adapter)
+    kedi.configure(agent=adapter)
     try:
 
         @kedi.bind(file=source_path, skills=True)
@@ -441,7 +441,7 @@ def test_profile_skills_directive_enables_skill_tools(
             ">> Return [answer].\n"
             "= <answer>\n"
         ),
-        adapter=adapter,
+        agent=adapter,
     )
 
     assert runtime.run_main() == "answer-value"
@@ -474,7 +474,7 @@ def test_profile_can_combine_skills_with_named_procedure_tools(
             ">> Return [answer].\n"
             "= <answer>\n"
         ),
-        adapter=adapter,
+        agent=adapter,
     )
 
     assert runtime.run_main() == "answer-value"
@@ -495,7 +495,7 @@ def test_procedure_named_skills_keeps_procedure_precedence() -> None:
     adapter = MockAdapter()
     runtime = compile_program(
         parse_program("@skills():\n    = done\n\n> use: skills\n>> Return [answer].\n"),
-        adapter=adapter,
+        agent=adapter,
     )
 
     runtime.run_main()
@@ -520,7 +520,7 @@ def test_skills_directive_requires_adapter_tool_registration() -> None:
 
     runtime = compile_program(
         parse_program("> skills: enabled\n>> Return [answer].\n"),
-        adapter=NoToolAdapter(),
+        agent=NoToolAdapter(),
     )
 
     with pytest.raises(KediExecutionError, match="skill tool registration"):
@@ -533,7 +533,7 @@ def test_python_api_skills_option_registers_skill_tools(
     _write_skill(tmp_path / ".agents" / "skills", "research")
     monkeypatch.chdir(tmp_path)
     adapter = MockAdapter()
-    kedi.configure(adapter=adapter, skills=True)
+    kedi.configure(agent=adapter, skills=True)
     try:
 
         @kedi.query
@@ -564,7 +564,7 @@ def test_python_api_accepts_expanded_skills_settings(tmp_path: Path) -> None:
     _write_skill(custom_root, "research")
     adapter = MockAdapter()
     kedi.configure(
-        adapter=adapter,
+        agent=adapter,
         skills=SkillsSettings(
             enabled=True,
             cwd=tmp_path / "custom",
@@ -762,7 +762,7 @@ def test_expanded_skills_directive_ignores_comments() -> None:
 
 
 def test_legacy_use_skills_is_not_a_compatibility_alias() -> None:
-    runtime = compile_program(parse_program("> use: skills\n= done\n"), adapter=MockAdapter())
+    runtime = compile_program(parse_program("> use: skills\n= done\n"), agent=MockAdapter())
 
     with pytest.raises(KediExecutionError, match="Unknown use target: 'skills'"):
         runtime.run_main()
@@ -781,7 +781,7 @@ def test_grounding_instruction_is_attached_to_mcp_only_profiles() -> None:
     # of `mcp_servers`, so MCP-only profiles never got the instruction.
     from kedi.agent_profile.mcp import McpServerSpec
 
-    runtime = KediRuntime(adapter=MockAdapter())
+    runtime = KediRuntime(agent=MockAdapter())
     profile = AgentProfile(mcp_servers=(McpServerSpec(command="mcp-server"),))
     parts = runtime._agent_instruction_parts(profile, runtime.adapter)
     assert sum(p.identity == "grounding.instructions" for p in parts) == 1

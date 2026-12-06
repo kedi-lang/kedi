@@ -425,7 +425,7 @@ def test_run_source_cli_denies_risky_tools_without_an_explicit_policy(
     )
 
     with pytest.raises(ToolApprovalDenied, match="interactive CLI approval requires a TTY"):
-        app_module.run_source_cli(source, adapter="pydantic", model=None)
+        app_module.run_source_cli(source, adapter="pydantic", mode="agent", model=None)
 
 
 def test_run_source_cli_explicit_allow_overrides_the_cli_default(
@@ -445,7 +445,10 @@ def test_run_source_cli_explicit_allow_overrides_the_cli_default(
         lambda _adapter, _model: _ToolCallingAdapter(),
     )
 
-    assert app_module.run_source_cli(source, adapter="pydantic", model=None) == (0, "safe.txt")
+    assert app_module.run_source_cli(source, adapter="pydantic", mode="agent", model=None) == (
+        0,
+        "safe.txt",
+    )
 
 
 def test_compiler_default_profile_reaches_top_level_and_procedure_tool_approval() -> None:
@@ -467,7 +470,7 @@ def test_compiler_default_profile_reaches_top_level_and_procedure_tool_approval(
 """
     runtime = compile_program(
         parse_program(source),
-        adapter=_ToolCallingAdapter(),
+        agent=_ToolCallingAdapter(),
         default_agent_profile=AgentProfile(approval=ApprovalPolicy.dynamic(approve)),
     )
 
@@ -1010,7 +1013,7 @@ def test_dsl_static_approval_reaches_the_registered_tool() -> None:
 >> Write [answer]
 = <answer>
 """
-    runtime = compile_program(parse_program(source), adapter=_ToolCallingAdapter())
+    runtime = compile_program(parse_program(source), agent=_ToolCallingAdapter())
 
     assert runtime.run_main() == "safe.txt"
 
@@ -1050,7 +1053,7 @@ def test_runtime_enters_approval_profile_without_a_model_override(source: str) -
             return "ok"
 
     adapter = ProfileAwareAdapter()
-    runtime = compile_program(parse_program(source), adapter=adapter)
+    runtime = compile_program(parse_program(source), agent=adapter)
 
     assert runtime.run_main() == "ok"
     assert len(adapter.entered_profiles) == 1
@@ -1069,7 +1072,7 @@ def test_static_approval_reaches_pydantic_native_handler_without_an_override() -
 """
     runtime = compile_program(
         parse_program(source),
-        adapter=PydanticAdapter(TestModel(call_tools=["write_status"])),
+        agent=PydanticAdapter(TestModel(call_tools=["write_status"])),
     )
 
     assert runtime.run_main() == '{"write_status":"saved-a"}'
@@ -1086,7 +1089,7 @@ def test_dsl_static_deny_prevents_the_registered_tool() -> None:
 >> Write [answer]
 = <answer>
 """
-    runtime = compile_program(parse_program(source), adapter=_ToolCallingAdapter())
+    runtime = compile_program(parse_program(source), agent=_ToolCallingAdapter())
 
     with pytest.raises(ToolApprovalDenied, match="static deny policy"):
         runtime.run_main()
@@ -1112,7 +1115,7 @@ def test_dsl_dynamic_approval_handler_is_evaluated_from_python_environment() -> 
 """
     runtime = compile_program(
         parse_program(source),
-        adapter=_ToolCallingAdapter(),
+        agent=_ToolCallingAdapter(),
         runtime_globals={"approve": approve},
     )
 
@@ -1138,7 +1141,7 @@ def approval_handler(_request):
 >> Write [answer]
 = <answer>
 """
-    runtime = compile_program(parse_program(source), adapter=_ToolCallingAdapter())
+    runtime = compile_program(parse_program(source), agent=_ToolCallingAdapter())
 
     assert runtime.run_main() == "safe.txt"
 
@@ -1157,7 +1160,7 @@ def test_procedure_approval_directive_is_applied_in_its_call_scope() -> None:
 
 = <run()>
 """
-    runtime = compile_program(parse_program(source), adapter=_ToolCallingAdapter())
+    runtime = compile_program(parse_program(source), agent=_ToolCallingAdapter())
 
     assert runtime.run_main() == "safe.txt"
 
@@ -1181,7 +1184,7 @@ def test_profile_approval_is_applied_when_profile_is_used() -> None:
 >> Write [answer]
 = <answer>
 """
-    runtime = compile_program(parse_program(source), adapter=_ToolCallingAdapter())
+    runtime = compile_program(parse_program(source), agent=_ToolCallingAdapter())
 
     assert runtime.run_main() == "safe.txt"
 

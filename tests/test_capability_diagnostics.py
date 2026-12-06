@@ -24,7 +24,7 @@ def test_conflicting_approval_reports_both_capability_definition_locations(tmp_p
             "> use: first\n> use: second\n[reply] << Read the revision.\n= <reply>\n",
             source_path=path,
         ),
-        adapter=CapabilityAdapter(TestModel(call_tools=[])),
+        agent=CapabilityAdapter(TestModel(call_tools=[])),
         runtime_globals={"read_document": read_document},
     )
     try:

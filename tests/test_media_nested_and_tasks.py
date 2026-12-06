@@ -44,7 +44,7 @@ def workspace(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> Path:
 
 
 def _run(source: str, adapter: Any) -> Any:
-    runtime = compile_program(parse_program(source), adapter=adapter)
+    runtime = compile_program(parse_program(source), agent=adapter)
     try:
         return runtime.run_main()
     finally:
@@ -157,10 +157,10 @@ def test_substituting_a_value_holding_media_as_text_still_fails(workspace: Path)
 
 TASK_PROGRAM = """> import: media
 > profile: looker:
-    > adapter: pydantic
+    > agent: pydantic
 
 > profile: coordinator:
-    > adapter: pydantic
+    > agent: pydantic
     > subagent: looker
 
 > use: coordinator
@@ -251,10 +251,10 @@ def test_a_delegated_child_gets_none_of_the_parent_prompts_media(workspace: Path
 
     source = """> import: media
 > profile: looker:
-    > adapter: pydantic
+    > agent: pydantic
 
 > profile: coordinator:
-    > adapter: pydantic
+    > agent: pydantic
     > subagent: looker
 
 > use: coordinator
@@ -287,7 +287,7 @@ def test_the_editor_accepts_task_references_and_checks_the_childs_adapter(
     from kedi.agent_adapter.meta import AdapterCapabilities
 
     source = TASK_PROGRAM.replace(
-        "> profile: looker:\n    > adapter: pydantic",
+        "> profile: looker:\n    > agent: pydantic",
         "> profile: looker:\n    > agent: acp:\n        command: acp-server",
     )
 
@@ -365,7 +365,7 @@ def test_a_stored_value_holding_media_is_refused_when_it_must_be_opened(workspac
     source = "> artifacts:\n    enabled: false\n[summary] << Summarize <<log>>.\n= done\n"
     runtime = compile_program(
         parse_program(source),
-        adapter=PydanticAdapter(FunctionModel(lambda *args: calls.append(args))),
+        agent=PydanticAdapter(FunctionModel(lambda *args: calls.append(args))),
     )
     runtime._initial_globals_env["log"] = runtime.artifacts.artifactize(
         {"photo": CAT, "pad": "x" * 5000},

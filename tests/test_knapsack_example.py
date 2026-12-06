@@ -26,7 +26,7 @@ def program():
 
 def test_demo_returns_typed_selection(program):
     model = TestModel(call_tools=[], custom_output_args={"selected": ["C", "D"]})
-    runtime = compile_program(program, adapter=PydanticAdapter(model))
+    runtime = compile_program(program, agent=PydanticAdapter(model))
     assert runtime.run_main() == ["C", "D"]
     assert model.last_model_request_parameters is not None
     schema = model.last_model_request_parameters.output_tools[0].parameters_json_schema
@@ -34,7 +34,7 @@ def test_demo_returns_typed_selection(program):
 
 
 def test_all_dataset_targets_are_optimal(program):
-    runtime = compile_program(program, adapter=None)
+    runtime = compile_program(program, agent=None)
     loader = OptimizationDataLoader(runtime)
     training = loader.load_training_data(program.evals[0], "problems")
     validation = loader.load_test_data(program.evals[0], "problems")
@@ -68,9 +68,7 @@ def test_all_dataset_targets_are_optimal(program):
 def test_metric_scores_feasibility_and_optimality(program, selected, score, feedback):
     runtime = compile_program(
         program,
-        adapter=PydanticAdapter(
-            TestModel(call_tools=[], custom_output_args={"selected": selected})
-        ),
+        agent=PydanticAdapter(TestModel(call_tools=[], custom_output_args={"selected": selected})),
     )
     metric = MetricFactory(runtime).create_metric(
         program.evals[0].metrics[0], program.procedures[0], "problems"
@@ -86,9 +84,7 @@ def test_metric_scores_feasibility_and_optimality(program, selected, score, feed
 def test_metric_accepts_tied_optima(program, selected):
     runtime = compile_program(
         program,
-        adapter=PydanticAdapter(
-            TestModel(call_tools=[], custom_output_args={"selected": selected})
-        ),
+        agent=PydanticAdapter(TestModel(call_tools=[], custom_output_args={"selected": selected})),
     )
     metric = MetricFactory(runtime).create_metric(
         program.evals[0].metrics[0], program.procedures[0], "problems"
@@ -101,7 +97,7 @@ def test_metric_accepts_tied_optima(program, selected):
 def test_metric_accepts_empty_optimum(program, items):
     runtime = compile_program(
         program,
-        adapter=PydanticAdapter(TestModel(call_tools=[], custom_output_args={"selected": []})),
+        agent=PydanticAdapter(TestModel(call_tools=[], custom_output_args={"selected": []})),
     )
     metric = MetricFactory(runtime).create_metric(
         program.evals[0].metrics[0], program.procedures[0], "problems"
@@ -119,7 +115,7 @@ def test_eval_uses_validation_cases_without_running_demo():
             parts=[ToolCallPart(info.output_tools[0].name, {"selected": next(answers)})]
         )
 
-    results = run_evals(EXAMPLE.read_text(), adapter=PydanticAdapter(FunctionModel(respond)))
+    results = run_evals(EXAMPLE.read_text(), agent=PydanticAdapter(FunctionModel(respond)))
     assert len(results) == 1
     assert results[0].procedure == "solve_knapsack"
     assert results[0].metrics[0].name == "optimality"
@@ -132,7 +128,7 @@ def test_eval_uses_validation_cases_without_running_demo():
 def test_optimizer_can_consume_example_types_data_and_metric(program):
     runtime = compile_program(
         program,
-        adapter=PydanticAdapter(TestModel(call_tools=[], custom_output_args={"selected": []})),
+        agent=PydanticAdapter(TestModel(call_tools=[], custom_output_args={"selected": []})),
     )
     proc = program.procedures[0]
     suite = program.evals[0]

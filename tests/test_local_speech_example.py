@@ -57,7 +57,7 @@ def speech_models(monkeypatch: pytest.MonkeyPatch) -> Any:
 def run(source: str, adapter: Any, **values: Any) -> Any:
     runtime = compile_program(
         parse_program(source.read_text(), source_path=str(source)),
-        adapter=adapter,
+        agent=adapter,
         runtime_globals=values,
     )
     try:
@@ -109,7 +109,7 @@ def test_a_transcriber_refuses_typed_output_and_tools(
     clip = run(EXAMPLE / "speak.kedi", LangChainAdapter(speech_models.EmaLightning()), sentence="x")
     runtime = compile_program(
         parse_program(source),
-        adapter=LangChainAdapter(getattr(speech_models, transcriber)(language="en")),
+        agent=LangChainAdapter(getattr(speech_models, transcriber)(language="en")),
         runtime_globals={"clip": clip},
     )
     try:

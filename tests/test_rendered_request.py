@@ -97,7 +97,7 @@ PROGRAM = """> instructions: Be brief.
 
 
 def _run(source: str, adapter: Any) -> Any:
-    return compile_program(parse_program(source), adapter=adapter).run_main()
+    return compile_program(parse_program(source), agent=adapter).run_main()
 
 
 def test_a_native_backend_gets_the_request_as_kedi_rendered_it() -> None:

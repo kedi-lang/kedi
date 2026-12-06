@@ -397,7 +397,7 @@ def test_dsl_condition_only_inherits_constructor_processor(kind):
 [answer] << Complete the task.
 = <answer>
 """
-    assert compile_program(parse_program(source), adapter=adapter).run_main() == "done"
+    assert compile_program(parse_program(source), agent=adapter).run_main() == "done"
     assert not seen
 
 
@@ -450,7 +450,7 @@ def test_condition_runs_on_each_tool_loop_request(kind):
 """
     runtime = compile_program(
         parse_program(source),
-        adapter=adapter,
+        agent=adapter,
         runtime_globals={"inspect_history": processor, "needs_processing": condition},
     )
     assert runtime.run_main() == "done"

@@ -61,7 +61,7 @@ def test_instructions_preserve_scoped_rendering(scope, multiline):
     adapter = MockAdapter()
     with warnings.catch_warnings(record=True) as caught:
         warnings.simplefilter("always")
-        runtime = compile_program(program, adapter=adapter)
+        runtime = compile_program(program, agent=adapter)
         try:
             runtime.run_main()
         finally:
@@ -90,7 +90,7 @@ def test_removed_system_directive_is_rejected_without_warnings(scope, multiline)
 
 def test_interactive_session_rejects_system_and_accepts_instructions():
     adapter = MockAdapter()
-    with kedi.interactive(adapter=adapter, model=None) as session:
+    with kedi.interactive(agent=adapter, model=None) as session:
         with pytest.raises(KediParseError):
             session.execute("> system: Legacy instructions.\n")
         session.execute("> instructions: Updated instructions.\n")
@@ -106,7 +106,7 @@ def test_later_instructions_replace_earlier_profile_instructions():
         "> use: reviewer\n>> The result is [result: str].\n= <result>\n"
     )
     adapter = MockAdapter()
-    runtime = compile_program(parse_program(source), adapter=adapter)
+    runtime = compile_program(parse_program(source), agent=adapter)
     try:
         runtime.run_main()
     finally:

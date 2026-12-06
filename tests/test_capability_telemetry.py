@@ -74,7 +74,7 @@ def test_owned_tool_trace_records_actual_inner_call_and_artifact_policy(kind, co
         arguments={"code": "await read_document()"} if codemode else {},
     )
     runtime = compile_program(
-        parse_program(source), adapter=adapter, runtime_globals={"read_document": read_document}
+        parse_program(source), agent=adapter, runtime_globals={"read_document": read_document}
     )
     try:
         with installed_recording_backend() as backend:
@@ -150,7 +150,7 @@ def test_repeated_tool_calls_correlate_approval_execution_and_artifacts(kind, po
             f"> capability: reader:\n  > approval: {policy}\n  > use: read_document\n"
             "> use: reader\n[reply] << Read both documents.\n= <reply>\n"
         ),
-        adapter=adapter,
+        agent=adapter,
         runtime_globals={"read_document": read_document},
     )
     try:
@@ -188,7 +188,7 @@ def test_executed_reset_reuse_and_request_snapshots_are_observable(kind, capture
             "> show: <first>\n> use: concise\n[second] << Report the status again.\n= <second>\n",
             source_path=source_path,
         ),
-        adapter=make_adapter(kind),
+        agent=make_adapter(kind),
     )
     backend = RecordingTelemetryBackend(
         capture=frozenset({"source_path"}) if capture_source else frozenset()
@@ -248,7 +248,7 @@ def test_native_load_attempts_and_confirmed_activation_remain_run_local():
             "> capability: reader:\n  > defer: true\n  > approval: allow\n"
             "  > use: read_document\n> use: reader\n[reply] << Read the revision.\n= <reply>\n"
         ),
-        adapter=PydanticCapabilities(FunctionModel(respond), retries=3),
+        agent=PydanticCapabilities(FunctionModel(respond), retries=3),
         runtime_globals={"read_document": read_document},
     )
     try:

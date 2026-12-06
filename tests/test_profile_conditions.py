@@ -221,7 +221,7 @@ def test_compiled_program_captures_profile_at_procedure_definition():
 `quality = False`
 = <answer()>
 """),
-        adapter=adapter,
+        agent=adapter,
     )
     try:
         runtime.run_main()
@@ -310,7 +310,7 @@ def test_pydantic_model_flow_uses_only_selected_capability_instructions():
 >> The city of cats is [city].
 = <city>
 """),
-            adapter=PydanticAdapter(model=FunctionModel(respond)),
+            agent=PydanticAdapter(model=FunctionModel(respond)),
         )
         try:
             assert runtime.run_main() == "Istanbul"
@@ -349,7 +349,7 @@ def test_selected_capability_registers_only_its_owned_tool(backend, flag):
 """
             + ("[reply] << Read the document.\n= <reply>\n" if flag else "= done\n")
         ),
-        adapter=scripted_adapter(backend, False, requests),
+        agent=scripted_adapter(backend, False, requests),
         runtime_globals={"flag": flag, "access": access, "forbidden": forbidden},
     )
     try:
@@ -386,7 +386,7 @@ def test_imported_conditional_bundle_retains_private_profile_and_tool(tmp_path):
 """,
             source_path=str(tmp_path / "main.kedi"),
         ),
-        adapter=scripted_adapter("pydantic", False, requests),
+        agent=scripted_adapter("pydantic", False, requests),
     )
     try:
         assert runtime.run_main() == "done"
@@ -417,7 +417,7 @@ def test_conditional_capability_capture_does_not_run_during_compilation():
   = <city>
 = <answer()>
 """),
-        adapter=CapabilityAdapter(),
+        agent=CapabilityAdapter(),
         runtime_globals={"choose": choose},
     )
     try:

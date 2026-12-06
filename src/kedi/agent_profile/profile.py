@@ -28,6 +28,9 @@ if TYPE_CHECKING:
 
 AgentCommand = str | tuple[str, ...]
 WorkflowMode = Literal["delegate", "dynamic", "blocking"]
+# How a model call runs (#172): ``direct`` is one request (``> adapter:``, the default),
+# ``agent`` is an agent loop (``> agent:``), run by a framework or a harness.
+CallMode = Literal["direct", "agent"]
 
 
 @dataclass(frozen=True, kw_only=True)
@@ -39,6 +42,10 @@ class AgentProfile:
     fallback_models: tuple[str, ...] | None = None
     adapter_kind: AgentAdapterKind | None = None
     adapter_shortname: str | None = None
+    mode: CallMode | None = None
+    # Direct mode's corrections of an answer that does not validate (``> retries:``); none
+    # unless set.
+    retries: int | None = None
     # A shortname an imported package declares, resolved where the profile was written.
     package_adapter: PackageAdapter | None = None
     # The package model ``model``'s prefix selected where the profile was written.
@@ -75,6 +82,10 @@ class AgentProfile:
     run_budget: RunBudget | None = None
 
     def __post_init__(self) -> None:
+        if self.retries is not None and (
+            isinstance(self.retries, bool) or not isinstance(self.retries, int) or self.retries < 0
+        ):
+            raise ValueError("retries must be a non-negative integer")
         if self.fallback_models is not None:
             if isinstance(self.fallback_models, (str, bytes)) or not isinstance(
                 self.fallback_models, (list, tuple)
@@ -143,6 +154,10 @@ class AgentProfile:
         elif other.a2a_connection is not None:
             updates["agent_command"] = None
             updates["a2a_connection"] = other.a2a_connection
+        if other.mode is not None:
+            updates["mode"] = other.mode
+        if other.retries is not None:
+            updates["retries"] = other.retries
         if other.model is not None:
             updates["model"] = other.model
             # A model and the package that serves it change together.

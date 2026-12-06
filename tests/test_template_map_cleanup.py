@@ -49,7 +49,7 @@ async def test_failed_map_drains_and_show_respects_early_return(name):
     path = Path(__file__).parent / "files/template_control_flow" / f"{name}.kedi"
     runtime = compile_program(
         parse_program(path.read_text()),
-        adapter=adapter,
+        agent=adapter,
         engine=engine,
         runtime_globals={
             "items": items,

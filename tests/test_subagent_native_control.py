@@ -211,7 +211,7 @@ def test_codex_parent_late_input_reuses_then_releases_its_ephemeral_native_threa
 = <answer>
 """
     adapter, log = _adapter(tmp_path)
-    runtime = compile_program(parse_program(source), adapter=adapter)
+    runtime = compile_program(parse_program(source), agent=adapter)
     try:
         with observe_invocations(add_late_input):
             assert "Updated scope" in runtime.run_main()

@@ -63,7 +63,7 @@ async def thread_boundary(adapter, mode, evidence):
     try:
         runtime = compile_program(
             parse_program((ROOT / "threads.kedi").read_text()),
-            adapter=adapter,
+            agent=adapter,
             engine=engine,
             runtime_globals={
                 "checkpoint": gate.checkpoint,
@@ -196,7 +196,7 @@ async def filesystem_boundary(adapter, mode, evidence):
                 environment.setenv("KEDI_WORKSPACE_POLICY", "strict")
                 runtime = compile_program(
                     parse_program(source, source_path=str(workspace / "main.kedi")),
-                    adapter=adapter,
+                    agent=adapter,
                     engine=engine,
                     runtime_globals={"instruction": instruction, "approve": approve},
                     run_budget=RunBudget(request_limit=5, tool_attempt_limit=3),

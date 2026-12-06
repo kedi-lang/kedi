@@ -310,7 +310,7 @@ def run_trial(
         @kedi.bind(
             file=source_path,
             model=model,
-            adapter=runtime_adapter,
+            agent=runtime_adapter,
             effort=_effort(effort),
             settings=dict(model_settings or {}),
             tools=terminal.tools,

@@ -88,7 +88,7 @@ def test_kedi_capture_keeps_local_provider_confidence_and_typed_output(adapter, 
             if adapter == "pydantic"
             else LangChainAdapter(client.as_langchain_model())
         )
-        with kedi.context(adapter=engine, model=None):
+        with kedi.context(agent=engine, model=None):
             assert route() == {"department": "billing", "provider": "laya", "confidence": 0.8}
 
 
@@ -158,5 +158,5 @@ def test_laya_kedi_settings_control_claims_and_captures(adapter_type, threshold,
             if adapter_type is PydanticAdapter
             else client.as_langchain_model()
         )
-        runtime = compile_program(parse_program(source), adapter=adapter_type(model))
+        runtime = compile_program(parse_program(source), agent=adapter_type(model))
         assert runtime.run_main() is expected

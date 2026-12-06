@@ -46,7 +46,7 @@ def test_native_processor_overrides_constructor_callback(kind, in_profile):
         + "[first] << First task.\n> show: <first>\n"
         + "[second] << Second task.\n= <second>\n"
     )
-    runtime = compile_program(parse_program(source), adapter=adapter)
+    runtime = compile_program(parse_program(source), agent=adapter)
     assert runtime.run_main() == "done"
     assert not seen, "lexical callback must replace, not compose with, constructor callback"
     if kind == "langchain":
@@ -73,7 +73,7 @@ def test_dsl_only_callback_and_source_origins(kind):
 [answer] << Complete the task.
 = <answer>
 """
-    assert compile_program(parse_program(source), adapter=adapter).run_main() == "done"
+    assert compile_program(parse_program(source), agent=adapter).run_main() == "done"
 
 
 @pytest.mark.parametrize("kind", ["pydantic", "langchain"])
@@ -151,7 +151,7 @@ def test_unsupported_adapter_rejects_processor_before_model_io(field):
 = <answer>
 """.replace("processor:", f"{field}:")
         ),
-        adapter=MockAdapter(),
+        agent=MockAdapter(),
     )
     with pytest.raises(Exception, match="history_processing"):
         runtime.run_main()
@@ -181,7 +181,7 @@ def test_explicit_none_dsl_rejects_callback_reset():
 [answer] << Complete the task.
 = <answer>
 """),
-        adapter=adapter,
+        agent=adapter,
     )
     with pytest.raises(Exception, match="expected a callable"):
         runtime.run_main()
@@ -238,7 +238,7 @@ def test_native_procedure_captures_processor_and_restores_caller(kind):
 [reply] << Complete the outer task.
 = <reply>
 """
-    runtime = compile_program(parse_program(source), adapter=adapter)
+    runtime = compile_program(parse_program(source), agent=adapter)
     runner = adapter._history_processor_runner
     original_process = runner.process
 
@@ -290,7 +290,7 @@ def test_lexical_processor_receives_exact_tool_boundary_and_request_source(kind)
             "> history:\n    enabled: true\n    processor: `inspect_history`\n"
             "[reply] << Read the file.\n= <reply>\n"
         ),
-        adapter=adapter,
+        agent=adapter,
         runtime_globals={"inspect_history": processor},
     )
     assert runtime.run_main() == "done"
@@ -323,7 +323,7 @@ def test_captured_processor_ignores_nested_same_name_procedure(kind):
     = <reply>
 = <worker()>
 """
-    assert compile_program(parse_program(source), adapter=_adapter(kind)).run_main() == "done"
+    assert compile_program(parse_program(source), agent=_adapter(kind)).run_main() == "done"
 
 
 @pytest.mark.parametrize("kind", ["pydantic", "langchain"])
@@ -343,7 +343,7 @@ def test_disabled_history_processor_cannot_read_outer_conversation(kind):
 """
     runtime = compile_program(
         parse_program(source),
-        adapter=_adapter(kind),
+        agent=_adapter(kind),
         runtime_globals={"inspect_history": lambda ctx: seen.append(ctx) or ctx.messages},
     )
     assert runtime.run_main() == "done"
@@ -373,4 +373,4 @@ def test_nested_processor_keeps_definition_scope_when_deeper_procedure_shadows_i
     = <nested()>
 = <worker()>
 """
-    assert compile_program(parse_program(source), adapter=_adapter(kind)).run_main() == "done"
+    assert compile_program(parse_program(source), agent=_adapter(kind)).run_main() == "done"

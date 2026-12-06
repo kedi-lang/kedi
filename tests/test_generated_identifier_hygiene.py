@@ -135,7 +135,7 @@ def test_output_names_reserved_by_pydantic_reach_the_model_under_their_kedi_name
     adapter = PydanticAdapter(FunctionModel(_answer_every_property))
     with warnings.catch_warnings():
         warnings.simplefilter("error", UserWarning)
-        assert compile_program(parse_program(source), adapter=adapter).run_main() == 14
+        assert compile_program(parse_program(source), agent=adapter).run_main() == 14
 
 
 def test_webgpu_output_models_alias_reserved_names() -> None:

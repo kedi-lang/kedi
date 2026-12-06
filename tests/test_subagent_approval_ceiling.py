@@ -125,7 +125,7 @@ class SubagentAdapter:
 )
 def test_parent_policy_caps_child_tools(parent_approval: str | None, expected: str) -> None:
     adapter = SubagentAdapter()
-    runtime = compile_program(parse_program(program(parent_approval)), adapter=adapter)
+    runtime = compile_program(parse_program(program(parent_approval)), agent=adapter)
     try:
         runtime.run_main()
     finally:

@@ -36,7 +36,7 @@ def _isolated_gepa_cwd(tmp_path, monkeypatch: pytest.MonkeyPatch) -> None:
 def _prepare(src: str):
     prog = parse_program(src)
     assert isinstance(prog, ProgramWithValidation)
-    rt = compile_program(prog, adapter=RangeAwareAdapter())
+    rt = compile_program(prog, agent=RangeAwareAdapter())
     proc = prog.procedures[0]
     resolver = TypeResolver(rt)
     param_types = resolver.resolve_param_types(proc)

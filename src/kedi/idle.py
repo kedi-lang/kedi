@@ -345,6 +345,7 @@ def run_idle(
     *,
     adapter: str,
     model: str,
+    mode: Literal["direct", "agent"] = "direct",
     record: bool = False,
     load_path: str | Path | None = None,
     highlight: bool = True,
@@ -361,13 +362,15 @@ def run_idle(
     # > agent: keeps its own default model. A loaded snapshot keeps only its profile, so it gets
     # the same adapter.
     default_adapter = _build_lazy_runtime_adapter(adapter, model)
+    # ``--adapter`` makes each call one request, ``--agent`` runs it as an agent (#172).
+    selection = {"agent" if mode == "agent" else "adapter": default_adapter}
     save_history = _configure_readline()
     try:
         try:
             session = (
-                load_session(load_path, adapter=default_adapter, trusted=trust_snapshot)
+                load_session(load_path, trusted=trust_snapshot, **selection)
                 if load_path is not None
-                else interactive(adapter=default_adapter)
+                else interactive(**selection)
             )
         except SnapshotTrustRequired as exc:
             # The API names trusted=True; the terminal user needs the CLI flag.

@@ -591,6 +591,6 @@ def test_real_kedi_program_uses_reason_with_llm_approval(dsl_setting):
 """
     if dsl_setting:
         source = "> settings:\n    tool_reason: enabled\n" + source
-    runtime = compile_program(parse_program(source), adapter=adapter)
+    runtime = compile_program(parse_program(source), agent=adapter)
     assert runtime.run_main() == "done"
     assert len(judge_prompts) == 1

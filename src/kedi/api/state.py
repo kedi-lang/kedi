@@ -17,7 +17,7 @@ from typing_extensions import Sentinel
 
 from kedi.agent_adapter import AgentAdapter, AgentAdapterKind, ConversationState
 from kedi.agent_adapter.adapters.lazy import LazyAdapter
-from kedi.agent_profile import AgentProfile
+from kedi.agent_profile import AgentProfile, CallMode
 
 P = ParamSpec("P")
 
@@ -31,7 +31,8 @@ ClassT = TypeVar("ClassT", bound=builtins.type[Any])
 FrameworkAdapterName = Literal["pydantic", "langchain"]
 
 
-AgentName = Literal["claude", "codex", "acp"]
+# ``agent=`` runs agent mode: a framework's agent loop, or a harness.
+AgentName = Literal["pydantic", "langchain", "claude", "codex", "acp"]
 
 
 AdapterLike: TypeAlias = AgentAdapter[Any] | LazyAdapter
@@ -45,6 +46,7 @@ class _APIConfig:
     adapter: AdapterLike | None = None
     adapter_kind: AgentAdapterKind = "agent-framework"
     adapter_shortname: str = "pydantic"
+    mode: CallMode = "direct"
     model: str | None = None
     adapter_kwargs: Mapping[str, Any] = field(default_factory=dict)
     profile: AgentProfile = field(default_factory=AgentProfile.empty)

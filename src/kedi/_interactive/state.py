@@ -62,6 +62,7 @@ def load_session(
     path: str | Path,
     *,
     adapter: AgentAdapter[Any] | None,
+    agent: AgentAdapter[Any] | None = None,
     executor: Executor | None,
     engine: Any | None,
     conversation_state: ConversationState | None,
@@ -93,6 +94,7 @@ def load_session(
             limits = SubagentUsageLimits(**limits_data)
         session = session_type(
             adapter=adapter,
+            agent=agent,
             executor=executor,
             engine=engine,
             default_agent_profile=default_profile,

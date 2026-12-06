@@ -251,7 +251,7 @@ def test_typesafe_model_rejects_explicit_artifact_contract() -> None:
     adapter = PydanticAdapter(TypeSafeModel(client=client))
     runtime = compile_program(
         parse_program("> if: established\n  = yes\n"),
-        adapter=adapter,
+        agent=adapter,
         default_agent_profile=AgentProfile(artifacts=ArtifactPolicy(enabled=True)),
     )
 
@@ -266,7 +266,7 @@ def test_langchain_typesafe_model_rejects_explicit_artifact_contract() -> None:
     adapter = LangChainAdapter(TypeSafeChatModel(client=client))
     runtime = compile_program(
         parse_program("> if: established\n  = yes\n"),
-        adapter=adapter,
+        agent=adapter,
         default_agent_profile=AgentProfile(artifacts=ArtifactPolicy(enabled=True)),
     )
 

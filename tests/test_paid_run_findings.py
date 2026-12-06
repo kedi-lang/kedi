@@ -59,7 +59,7 @@ def test_pydantic_reports_malformed_subagent_arguments_to_the_model(tool, argume
         return ModelResponse(parts=[TextPart("done")])
 
     runtime = compile_program(
-        parse_program(DELEGATING_HOST), adapter=PydanticAdapter(FunctionModel(respond))
+        parse_program(DELEGATING_HOST), agent=PydanticAdapter(FunctionModel(respond))
     )
     assert _run(runtime) == "done"
     assert len(feedback) == 1
@@ -90,7 +90,7 @@ def test_langchain_reports_malformed_subagent_arguments_to_the_model(tool, argum
             return ChatResult(generations=[ChatGeneration(message=message)])
 
     runtime = compile_program(
-        parse_program(DELEGATING_HOST), adapter=LangChainAdapter(ChatModel(responses=[]))
+        parse_program(DELEGATING_HOST), agent=LangChainAdapter(ChatModel(responses=[]))
     )
     assert _run(runtime) == "done"
     assert len(feedback) == 1
@@ -122,7 +122,7 @@ def test_task_fan_out_beyond_the_concurrency_limit_waits_for_slots():
     )
     runtime = compile_program(
         parse_program(source),
-        adapter=PydanticAdapter(FunctionModel(respond)),
+        agent=PydanticAdapter(FunctionModel(respond)),
         subagent_max_concurrency=3,
     )
     assert _run(runtime) == ["ok"] * count
@@ -143,9 +143,7 @@ def test_task_fan_out_still_honors_max_agents():
         + "".join(f"> await [r{i}]: j{i}\n" for i in range(3))
         + "= `r0.task_summary`\n"
     )
-    runtime = compile_program(
-        parse_program(source), adapter=PydanticAdapter(FunctionModel(respond))
-    )
+    runtime = compile_program(parse_program(source), agent=PydanticAdapter(FunctionModel(respond)))
     with pytest.raises(Exception, match="invocation limit 2"):
         _run(runtime)
 
@@ -159,7 +157,7 @@ def test_request_ceiling_names_the_context_limit_setting():
         raise AssertionError("the request must be rejected before it is sent")
 
     runtime = compile_program(
-        parse_program(_counting_program()), adapter=PydanticAdapter(FunctionModel(respond))
+        parse_program(_counting_program()), agent=PydanticAdapter(FunctionModel(respond))
     )
     with pytest.raises(Exception) as error:
         _run(runtime)
@@ -177,7 +175,7 @@ def test_context_limit_setting_raises_the_ceiling_and_stays_local():
 
     runtime = compile_program(
         parse_program(_counting_program("> settings:\n  context_limit: 1000000\n")),
-        adapter=PydanticAdapter(FunctionModel(respond)),
+        agent=PydanticAdapter(FunctionModel(respond)),
     )
     assert _run(runtime) == 40000
     assert settings_seen and all(
@@ -207,7 +205,7 @@ def test_slot_waiters_on_closed_loops_or_resolved_futures_are_skipped():
 
     runtime = compile_program(
         parse_program("= `1`\n"),
-        adapter=PydanticAdapter(FunctionModel(lambda messages, info: None)),
+        agent=PydanticAdapter(FunctionModel(lambda messages, info: None)),
     )
     coordinator = runtime._subagent_coordinator
     closed = asyncio.new_event_loop()

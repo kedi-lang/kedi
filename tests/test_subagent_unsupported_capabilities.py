@@ -45,7 +45,7 @@ def test_actual_acp_parent_rejects_background_before_process_start(monkeypatch):
             "> profile: leaf:\n  > instructions: Read the task.\n"
             "> profile: manager:\n  > subagent: leaf\n"
         ),
-        adapter=adapter,
+        agent=adapter,
     )
 
     async def scenario():

@@ -427,6 +427,8 @@ def encode_profile(
         if profile.fallback_models is None
         else list(profile.fallback_models),
         "adapter_kind": profile.adapter_kind,
+        "mode": profile.mode,
+        "retries": profile.retries,
         "adapter_shortname": profile.adapter_shortname,
         "package_adapter": _encode_package_adapter(profile.package_adapter),
         "package_model": _encode_package_model(profile.package_model),
@@ -564,6 +566,8 @@ def decode_profile(
         model=encoded.get("model"),
         fallback_models=encoded.get("fallback_models"),
         adapter_kind=encoded.get("adapter_kind"),
+        mode=encoded.get("mode"),
+        retries=encoded.get("retries"),
         adapter_shortname=encoded.get("adapter_shortname"),
         package_adapter=_decode_package_adapter(encoded.get("package_adapter")),
         package_model=_decode_package_model(encoded.get("package_model")),

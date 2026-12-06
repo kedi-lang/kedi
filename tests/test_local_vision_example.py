@@ -59,7 +59,7 @@ def run(reader: Any, key: str) -> Any:
     photo = Image.from_bytes((EXAMPLE / "receipts" / f"{key}.png").read_bytes(), "image/png")
     runtime = compile_program(
         parse_program(PROGRAM.read_text(), source_path=str(PROGRAM)),
-        adapter=LangChainAdapter(reader.MirageReader()),
+        agent=LangChainAdapter(reader.MirageReader()),
         runtime_globals={"photo": photo},
     )
     try:
@@ -111,7 +111,7 @@ def test_the_reader_refuses_typed_output_and_tools(reader: Any, source: str) -> 
     photo = Image.from_bytes((EXAMPLE / "receipts" / "cafe.png").read_bytes(), "image/png")
     runtime = compile_program(
         parse_program(source),
-        adapter=LangChainAdapter(reader.MirageReader()),
+        agent=LangChainAdapter(reader.MirageReader()),
         runtime_globals={"photo": photo},
     )
     try:
@@ -150,7 +150,7 @@ def record(key: str, answer: dict[str, Any]) -> tuple[Any, list[Any]]:
     photo = Image.from_bytes((EXAMPLE / "receipts" / f"{key}.png").read_bytes(), "image/png")
     runtime = compile_program(
         parse_program(RECORD.read_text(), source_path=str(RECORD)),
-        adapter=PydanticAdapter(FunctionModel(answer_with_the_receipt)),
+        agent=PydanticAdapter(FunctionModel(answer_with_the_receipt)),
         runtime_globals={"photo": photo},
     )
     try:
@@ -206,7 +206,7 @@ def compare_pair(first: str, second: str, answer: dict[str, bool]) -> tuple[Any,
 
     runtime = compile_program(
         parse_program(PAIRS.read_text(), source_path=str(PAIRS)),
-        adapter=PydanticAdapter(FunctionModel(answer_the_comparison)),
+        agent=PydanticAdapter(FunctionModel(answer_the_comparison)),
         runtime_globals={"first": photo(first), "second": photo(second)},
     )
     try:
@@ -276,7 +276,7 @@ def test_a_conversation_sends_each_image_once_and_a_rebound_one_under_a_new_name
 
     runtime = compile_program(
         parse_program(FOLLOW_UP.read_text(), source_path=str(FOLLOW_UP)),
-        adapter=PydanticAdapter(FunctionModel(answer)),
+        agent=PydanticAdapter(FunctionModel(answer)),
         runtime_globals={"first": photo("cafe"), "second": photo("books")},
     )
     try:
@@ -336,7 +336,7 @@ def test_the_pdf_program_sends_a_pdf_as_a_pdf_and_a_rendered_page_as_an_image(
 
     runtime = compile_program(
         parse_program(PDF_RECEIPT.read_text(), source_path=str(PDF_RECEIPT)),
-        adapter=PydanticAdapter(FunctionModel(answer)),
+        agent=PydanticAdapter(FunctionModel(answer)),
         runtime_globals={"source": source()},
     )
     try:

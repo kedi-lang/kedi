@@ -1158,6 +1158,7 @@ def test_cli_idle_launches_without_source(monkeypatch: Any) -> None:
         *,
         adapter: str,
         model: str,
+        mode: str,
         record: bool,
         load_path: Path | None,
         highlight: bool,
@@ -1167,6 +1168,7 @@ def test_cli_idle_launches_without_source(monkeypatch: Any) -> None:
         received.update(
             adapter=adapter,
             model=model,
+            mode=mode,
             record=record,
             load_path=load_path,
             highlight=highlight,
@@ -1183,6 +1185,7 @@ def test_cli_idle_launches_without_source(monkeypatch: Any) -> None:
     assert received == {
         "adapter": "langchain",
         "model": "openai:gpt-test",
+        "mode": "direct",
         "record": False,
         "load_path": None,
         "highlight": True,
@@ -1316,7 +1319,7 @@ def test_idle_console_shows_commentary_while_a_call_runs() -> None:
         return ModelResponse(parts=[TextPart("Done." if shown else "not shown live")])
 
     stdout = StringIO()
-    with kedi.interactive(adapter=PydanticAdapter(FunctionModel(respond))) as session:
+    with kedi.interactive(agent=PydanticAdapter(FunctionModel(respond))) as session:
         console = IdleConsole(session, stdout=stdout, stderr=stderr, highlight=False)
         console._execute(
             "@inspect() -> str:\n  = fine\n> approval: allow\n> use: inspect\n"

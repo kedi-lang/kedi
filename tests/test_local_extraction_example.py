@@ -42,7 +42,7 @@ def needle(monkeypatch: pytest.MonkeyPatch) -> Any:
 def run(needle: Any, message: str) -> Any:
     runtime = compile_program(
         parse_program(PROGRAM.read_text(), source_path=str(PROGRAM)),
-        adapter=PydanticAdapter(needle.NeedleModel()),
+        agent=PydanticAdapter(needle.NeedleModel()),
         runtime_globals={"message": message},
     )
     try:
@@ -118,7 +118,7 @@ def test_a_retry_extracts_from_kedis_prompt_not_the_retry_text(needle: Any) -> N
     ids=["untyped", "program tool"],
 )
 def test_needle_refuses_what_it_cannot_do(needle: Any, source: str, error: str) -> None:
-    runtime = compile_program(parse_program(source), adapter=PydanticAdapter(needle.NeedleModel()))
+    runtime = compile_program(parse_program(source), agent=PydanticAdapter(needle.NeedleModel()))
     try:
         with pytest.raises(Exception, match=error):
             runtime.run_main()

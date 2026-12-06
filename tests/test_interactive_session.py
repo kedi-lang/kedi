@@ -96,7 +96,7 @@ def test_interactive_session_preserves_types_across_fragments() -> None:
 
 def test_interactive_session_preserves_profile_selection_across_fragments() -> None:
     adapter = MockAdapter()
-    with kedi.interactive(adapter=adapter) as session:
+    with kedi.interactive(agent=adapter) as session:
         session.execute(
             """
 > profile: retained:
@@ -117,7 +117,7 @@ def test_interactive_session_preserves_profile_selection_across_fragments() -> N
 
 def test_interactive_session_preserves_direct_model_selection_across_fragments() -> None:
     adapter = MockAdapter()
-    with kedi.interactive(adapter=adapter) as session:
+    with kedi.interactive(agent=adapter) as session:
         session.execute("> model: retained-model")
 
         assert (
@@ -369,7 +369,7 @@ def test_interactive_session_dump_load_restores_values_types_and_procedures_with
 
 def test_interactive_session_dump_load_preserves_active_profile(tmp_path: Path) -> None:
     snapshot = tmp_path / "profile.kedi-state"
-    with kedi.interactive(adapter=MockAdapter()) as session:
+    with kedi.interactive(agent=MockAdapter()) as session:
         session.execute("> model: retained-model")
         session.dump(snapshot)
 
@@ -568,7 +568,7 @@ def test_interactive_session_value_reads_a_top_level_binding() -> None:
     def respond(messages, info):
         return ModelResponse(parts=[ToolCallPart(info.output_tools[0].name, {"total": 80})])
 
-    with kedi.interactive(adapter=PydanticAdapter(FunctionModel(respond))) as session:
+    with kedi.interactive(agent=PydanticAdapter(FunctionModel(respond))) as session:
         session.execute(">> The total is [total: int].")
         session.execute("[double: int] = `total * 2`")
         # A capture is resolved, not returned as a promise.
@@ -604,7 +604,7 @@ def _tools_given_to(fragments: list[str], *, dump: str | None, tmp_path: Path) -
     def adapter() -> PydanticAdapter:
         return PydanticAdapter(FunctionModel(respond))
 
-    with kedi.InteractiveSession(adapter=adapter()) as session:
+    with kedi.InteractiveSession(agent=adapter()) as session:
         for fragment in fragments:
             session.execute(fragment)
         if dump is None:
@@ -613,7 +613,7 @@ def _tools_given_to(fragments: list[str], *, dump: str | None, tmp_path: Path) -
         else:
             path = session.dump(tmp_path / "session.state", format=dump)
     if dump is not None:
-        with kedi.load_session(path, trusted=True, adapter=adapter()) as restored:
+        with kedi.load_session(path, trusted=True, agent=adapter()) as restored:
             restored.execute("[reply: str] = `ask('hi')`")
             assert restored.value("reply") == "ok"
     return seen[0]

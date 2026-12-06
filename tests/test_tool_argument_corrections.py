@@ -52,7 +52,7 @@ def test_rejected_procedure_arguments_return_a_correction_to_the_model() -> None
             return ModelResponse(parts=[ToolCallPart("double", {"n": 4}, tool_call_id="c2")])
         return ModelResponse(parts=[TextPart(f"result {content}")])
 
-    runtime = compile_program(parse_program(SOURCE), adapter=PydanticAdapter(FunctionModel(model)))
+    runtime = compile_program(parse_program(SOURCE), agent=PydanticAdapter(FunctionModel(model)))
     try:
         assert runtime.run_main() == "result 8"
     finally:

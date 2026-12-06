@@ -30,7 +30,7 @@ def test_interactive_declarations_reset_and_reuse_do_not_replay_or_cross_session
         return ModelResponse([TextPart("done")])
 
     adapter = InteractiveCapabilities(FunctionModel(respond))
-    with kedi.interactive(adapter=adapter) as first, kedi.interactive(adapter=adapter) as second:
+    with kedi.interactive(agent=adapter) as first, kedi.interactive(agent=adapter) as second:
         first.execute(
             "> capability: concise:\n  > instructions: Keep the reply brief.\n"
             "> instructions: Base guidance.\n> use: concise\n"
@@ -64,7 +64,7 @@ def test_interactive_procedure_keeps_capability_capture_across_later_cells():
         instructions.append(info.instructions or "")
         return ModelResponse([TextPart("done")])
 
-    with kedi.interactive(adapter=InteractiveCapabilities(FunctionModel(respond))) as session:
+    with kedi.interactive(agent=InteractiveCapabilities(FunctionModel(respond))) as session:
         session.execute(
             "> capability: concise:\n  > instructions: Keep the reply brief.\n"
             "> use: concise\n@report() -> str:\n  [reply] << Report the status.\n  = <reply>\n"

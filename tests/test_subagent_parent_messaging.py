@@ -54,14 +54,14 @@ async def test_abandoned_parent_wait_retrieves_later_failure_without_hiding_task
     runtime = compile_program(
         parse_program("""
 > profile: worker:
-    > adapter: pydantic
+    > agent: pydantic
 > profile: manager:
-    > adapter: pydantic
+    > agent: pydantic
     > subagent: worker
 > use: manager
 = ready
 """),
-        adapter=adapter,
+        agent=adapter,
     )
     coordinator = runtime._subagent_coordinator
     assert coordinator is not None
@@ -226,18 +226,18 @@ def test_child_message_wakes_mixed_backend_parent_and_parent_redirects_same_task
     child = responding_adapter(child_backend, child_response)
     source = f"""
 > profile: worker:
-    > adapter: {child_backend}
+    > agent: {child_backend}
     > instructions: Review the supplied change.
 
 > profile: manager:
-    > adapter: {parent_backend}
+    > agent: {parent_backend}
     > subagent: worker
 
 > use: manager
 [answer] << Delegate a review and answer any question from the worker.
 = <answer>
 """
-    runtime = compile_program(parse_program(source), adapter=parent)
+    runtime = compile_program(parse_program(source), agent=parent)
     coordinator = runtime._subagent_coordinator
     coordinator._deps = replace(coordinator._deps, resolve_adapter=lambda profile: child)
     assert runtime.run_main() == "Review complete."
@@ -271,9 +271,9 @@ def test_parent_input_after_response_resumes_native_history_before_publishing(
 
     source = f"""
 > profile: worker:
-    > adapter: {backend}
+    > agent: {backend}
 > profile: manager:
-    > adapter: {backend}
+    > agent: {backend}
     > subagent: worker
 > use: manager
 [answer] << Review the original scope.
@@ -281,9 +281,7 @@ def test_parent_input_after_response_resumes_native_history_before_publishing(
 """
     conversation = ConversationState() if persistent else None
     adapter = responding_adapter(backend, respond)
-    runtime = compile_program(
-        parse_program(source), adapter=adapter, conversation_state=conversation
-    )
+    runtime = compile_program(parse_program(source), agent=adapter, conversation_state=conversation)
     try:
         with observe_invocations(add_late_input):
             assert runtime.run_main() == "updated"
@@ -311,13 +309,13 @@ async def test_kedi_input_cannot_reuse_a_task_from_a_closed_foreign_invocation()
         return None, "completed"
 
     adapter = responding_adapter("pydantic", respond)
-    runtime = compile_program(parse_program(PROFILES + "= ready\n"), adapter=adapter)
+    runtime = compile_program(parse_program(PROFILES + "= ready\n"), agent=adapter)
     async with runtime.subagents(parent="manager") as agents:
         job = await agents.start("worker", task="Review.")
         await job.wait()
     foreign = compile_program(
         parse_program(PROFILES + "> send: retained:\n    >> Additional evidence.\n"),
-        adapter=adapter,
+        agent=adapter,
         runtime_globals={"retained": job},
     )
     with pytest.raises(KediExecutionError, match="task's active invocation"):
@@ -338,7 +336,7 @@ async def test_finished_task_input_rejects_after_control_pruning(handle_type: st
         return ModelResponse(parts=[TextPart("completed")])
 
     runtime = compile_program(
-        parse_program(PROFILES + "= ready\n"), adapter=PydanticAdapter(FunctionModel(respond))
+        parse_program(PROFILES + "= ready\n"), agent=PydanticAdapter(FunctionModel(respond))
     )
     async with runtime.subagents(parent="manager") as agents:
         job = await agents.start("worker", task="Review the change.")

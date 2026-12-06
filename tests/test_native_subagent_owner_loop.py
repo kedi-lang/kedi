@@ -58,7 +58,7 @@ async def test_native_tasks_borrow_host_loop_without_closing_http_client(backend
                 return str(response.json()["value"])
 
         source = (
-            PROFILES.replace("adapter: pydantic", f"adapter: {backend}")
+            PROFILES.replace("agent: pydantic", f"agent: {backend}")
             + """
 > task [job]: worker:
     >> Return the supplied value.

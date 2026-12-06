@@ -59,7 +59,7 @@ def _run(source: str, *, source_path: str | None = None) -> tuple[Any, list[Tele
     with installed_recording_backend(backend):
         runtime = compile_program(
             parse_program(source, source_path=source_path),
-            adapter=PydanticAdapter(FunctionModel(_respond)),
+            agent=PydanticAdapter(FunctionModel(_respond)),
         )
         try:
             result = runtime.run_main()
@@ -436,7 +436,7 @@ async def _requests(source: str, adapter_kind: str) -> list[bytes]:
                 )
             )
         with use_async_owner_loop():
-            runtime = compile_program(parse_program(source), adapter=adapter)
+            runtime = compile_program(parse_program(source), agent=adapter)
             try:
                 await asyncio.to_thread(runtime.run_main)
             finally:

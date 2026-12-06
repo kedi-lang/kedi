@@ -64,6 +64,7 @@ def load_session(
     path: str | Path,
     *,
     adapter: Any = None,
+    agent: Any = None,
     executor: Any = None,
     engine: Any = None,
     conversation_state: Any = None,
@@ -89,7 +90,9 @@ def load_session(
         if conversation_state is not None:
             _validate_supplied_conversation(conversation_state, metadata)
         objects, resource_cleanups = restore_resources(metadata["resources"], bundle.root)
-        session = session_type(adapter=adapter, executor=executor, engine=engine, **saved)
+        session = session_type(
+            adapter=adapter, agent=agent, executor=executor, engine=engine, **saved
+        )
         # Dispose only the empty artifact manager created for this new session.
         session._compiler.rt.artifacts.close()
         original_conversation = None

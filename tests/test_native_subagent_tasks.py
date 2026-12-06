@@ -38,9 +38,9 @@ from tests.test_subagents import RecordingPydanticAdapter
 
 PROFILES = """
 > profile: worker:
-    > adapter: pydantic
+    > agent: pydantic
 > profile: manager:
-    > adapter: pydantic
+    > agent: pydantic
     > subagent: worker
     > max_agents: 2
 > use: manager
@@ -101,8 +101,8 @@ def test_child_declared_output_type_is_materialized() -> None:
     source = (
         "~Review(value: int)\n"
         + PROFILES.replace(
-            "> profile: worker:\n    > adapter: pydantic",
-            "> profile: worker:\n    > adapter: pydantic\n    > output: Review",
+            "> profile: worker:\n    > agent: pydantic",
+            "> profile: worker:\n    > agent: pydantic\n    > output: Review",
         )
         + "> task [job]: worker:\n    >> Compute a value.\n"
         "> await [review]: job\n= `review.output.value`\n"
@@ -140,8 +140,8 @@ def test_non_child_is_rejected_before_start() -> None:
 
 def test_task_captures_do_not_override_child_output_type() -> None:
     source = PROFILES.replace(
-        "> profile: worker:\n    > adapter: pydantic",
-        "> profile: worker:\n    > adapter: pydantic\n    > output: dict[str, int]",
+        "> profile: worker:\n    > agent: pydantic",
+        "> profile: worker:\n    > agent: pydantic\n    > output: dict[str, int]",
     )
     adapter = RecordingPydanticAdapter()
     runtime = compile_program(
@@ -573,9 +573,7 @@ def test_child_definition_prefers_lexical_binding_over_registry() -> None:
     manager = runtime._evaluate_profile_definition(runtime._profile_registry["manager"])
 
     def worker_definition(instructions: str) -> Any:
-        source = (
-            f"> profile: worker:\n    > adapter: pydantic\n    > instructions: {instructions}\n"
-        )
+        source = f"> profile: worker:\n    > agent: pydantic\n    > instructions: {instructions}\n"
         return compile_program(parse_program(source), adapter=adapter)._profile_registry["worker"]
 
     bound_worker = worker_definition("Bound instructions.")
@@ -717,8 +715,8 @@ def test_explicit_child_output_preserves_valid_values(output_type: str, value: A
             return {"task_summary": "Done.", "final_result": value}
 
     profiles = PROFILES.replace(
-        "> profile: worker:\n    > adapter: pydantic",
-        f"> profile: worker:\n    > adapter: pydantic\n    > output: {output_type}",
+        "> profile: worker:\n    > agent: pydantic",
+        f"> profile: worker:\n    > agent: pydantic\n    > output: {output_type}",
     )
     runtime = compile_program(
         parse_program(
@@ -848,7 +846,7 @@ def test_langchain_native_task_materializes_capture_model() -> None:
 
     adapter = RecordingLangChainAdapter()
     source = (
-        PROFILES.replace("> adapter: pydantic", "> adapter: langchain") + "> task [job]: worker:\n"
+        PROFILES.replace("> agent: pydantic", "> agent: langchain") + "> task [job]: worker:\n"
         "    >> The recommendation for <change> is [recommendation: str].\n"
         "> await [review]: job\n"
         "= `review.output.recommendation`\n"
@@ -1020,7 +1018,7 @@ def test_native_task_completions_and_non_child_diagnostic() -> None:
 
     source = (
         PROFILES
-        + "> profile: outsider:\n    > adapter: pydantic\n"
+        + "> profile: outsider:\n    > agent: pydantic\n"
         + "> task [job]: outsider:\n    >> Review.\n> await: job\n"
     )
     assert any(diag.code == "K-TASK-NOT-CHILD" for diag in diagnostics_for(source, path))
@@ -1028,8 +1026,8 @@ def test_native_task_completions_and_non_child_diagnostic() -> None:
 
 def test_procedure_task_completion_uses_lexical_profile_and_local_handles() -> None:
     profiles = (
-        PROFILES + "> profile: outsider:\n    > adapter: pydantic\n" + "> profile: alternate:\n"
-        "    > adapter: pydantic\n"
+        PROFILES + "> profile: outsider:\n    > agent: pydantic\n" + "> profile: alternate:\n"
+        "    > agent: pydantic\n"
         "    > subagent: outsider\n"
     )
     task_source = (
