@@ -88,17 +88,23 @@ in one request:
 ```
 
 - `[answer @get_weather | @get_time]` holds the result of whichever tool the model chose.
+- `@` names any tool `> use:` gives: a Kedi procedure, a Python function bound in the
+  environment, or, in agent mode, a tool of a Python `kedi.Capability`.
 - A raw invoke can be one call: `[now @get_time] << What time is it where Ada lands?`. The
-  prompt goes as written, and the whole answer is the call.
-- The procedure must be offered with `> use:` in the scope (`K-CAPTURE-TOOL`; the editor's
-  quick fix adds it).
-- Kedi validates the whole answer, runs every call, and binds the captures only when all of
-  them succeeded; the model never sees a result.
+  prompt goes as written, and the whole answer is the call. A return can hold one too:
+  `= Time: [now @get_time]`. Initializations, claims and task prompts refuse captures.
+- The tool must be offered with `> use:` in the scope (`K-CAPTURE-TOOL`; the editor's quick
+  fix adds it).
+- Kedi validates the whole answer, approves every call, then runs them, and binds the captures
+  only when all of them succeeded; the model never sees a result. `> history:` keeps what the
+  model wrote, the calls included, without their results.
 - `weather` has the procedure's return type, here `Forecast`. Writing it into text, as in
   `= Forecast: [weather @get_weather]`, is a type error (`K-SUBSTITUTION-TYPE`).
-- In agent mode the capture holds the result of the last call to the tool in that call. A turn
-  that ends before the tool returned gets a correction naming it; after that the statement
-  fails. One call satisfies `@a | @b`.
+- In agent mode the capture holds what the tool returned in its last call issued in that call,
+  its own value even when artifacts give the model a reference to a large one. A turn that ends
+  before the tool returned gets a correction naming it; after that the statement fails with
+  the same error on every adapter. Each capture is its own requirement: one call satisfies
+  `@a | @b`, and one tool can satisfy several captures.
 
 <span id="harnesses-with-agent"></span>
 
@@ -129,9 +135,18 @@ Built-in harness shortnames are `claude`, `codex`, `acp`, `a2a`, and `rpc`.
 
 These directives belong to agent mode: `> hooks:`, `> mcp:`, `> subagent:`, `> max_agents:`,
 `> workflow:`, `> output:`, `> skills:`, `> codemode:`, `> artifacts:`, capabilities
-(`> capability:` and `> defer:`), and history compaction and processors. A model call that uses
-one in direct mode fails before its request, and the editor reports it (`K-AGENT-ONLY`,
-`K-ARTIFACTS-AGENT`). `> task`, `> await` and the other subagent statements start child agents.
+(`> capability:` and `> defer:`), and history compaction and processors. So do an adapter's
+own tools, instructions computed by functions, `codemode=` and `history_processor=`. A model
+call that uses one in direct mode fails before its request, and the editor reports the
+directives (`K-AGENT-ONLY`, `K-ARTIFACTS-AGENT`). `> task`, `> await` and the other subagent
+statements start child agents.
+
+`> agent:` wins over an `> adapter:` beside it, since it decides the mode; the editor warns
+(`K-ADAPTER-KIND`) when the two name different frameworks. A statement between them switches
+the selection for the calls after it, and one history lane mixes direct and agent turns. A
+served A2A profile and a `kedi.bind` program run agent mode unless they select `> adapter:`.
+An adapter instance keeps its own model: `kedi.configure(model=...)` and `KEDI_ADAPTER_MODEL`
+set the model of the adapters Kedi builds.
 
 The same in both modes: `> model:`, `> effort:`, `> settings:`, `> instructions:`,
 `> history: enabled`, `> approval:`, `> budget:`, `> requires:`, `> use:` of a tool, usage and

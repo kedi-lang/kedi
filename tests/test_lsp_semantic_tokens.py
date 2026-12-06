@@ -347,7 +347,7 @@ def test_tree_sitter_highlights_mark_both_template_angle_delimiters_special():
     zed = (root / "kedi-zed/languages/kedi/highlights.scm").read_text(encoding="utf-8")
 
     assert canonical == binding
-    assert '["@" "~" "<" ">"] @punctuation.special' in canonical
+    assert '["<" ">"] @punctuation.special' in canonical
     assert '  "<"\n  ">"\n  "```"\n  "`"\n] @punctuation.special' in zed
 
 
