@@ -43,6 +43,8 @@ class OutputExpr:
     key: str
     pytype: Optional[Any] = None
     binding_contract: Optional[Any] = None
+    # `[x @tool]`: the procedures whose call result fills the capture (#172).
+    tools: Tuple[str, ...] = ()
 
 
 @dataclass
@@ -79,8 +81,9 @@ def o(
     pytype: Optional[Any] = None,
     *,
     binding_contract: Optional[Any] = None,
+    tools: Tuple[str, ...] = (),
 ) -> OutputExpr:
-    return OutputExpr(key, pytype, binding_contract)
+    return OutputExpr(key, pytype, binding_contract, tools)
 
 
 def c(func_name: str, *args: Any) -> CallExpr:

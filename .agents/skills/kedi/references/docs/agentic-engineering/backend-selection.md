@@ -68,6 +68,33 @@ agent: use `> agent: pydantic`. The editor warns about such a template
 (`K-DIRECT-TOOL-RESULT`). Plain text calls (`[x] << ...`) and claims offer no tools in direct
 mode.
 
+### Tool captures
+
+When what you need is the tool's result itself, bind it with an `@` capture. The model writes
+the tool's arguments, Kedi makes the call, and the capture holds what the tool returned, still
+in one request:
+
+```kedi
+~Forecast(summary: str, rain: bool)
+
+@get_weather(city: str, day: str) -> Forecast:
+  > tool:
+      risk: read_only
+  = `Forecast(summary=f"{city} on {day}: showers", rain=True)`
+
+> use: get_weather
+>> Ada lands in Ankara on Friday. The forecast is [weather @get_weather].
+= `weather.summary`
+```
+
+- `[answer @get_weather | @get_time]` holds the result of whichever tool the model chose.
+- A raw invoke can be one call: `[now @get_time] << What time is it where Ada lands?`.
+- The procedure must be offered with `> use:` in the scope (`K-CAPTURE-TOOL`).
+- Kedi validates the whole answer, runs every call, and binds the captures only when all of
+  them succeeded; the model never sees a result.
+- In agent mode the capture holds the result of the last call to the tool in that call, and
+  the statement fails if the agent never called it.
+
 <span id="harnesses-with-agent"></span>
 
 ## Agent Mode with `> agent:`

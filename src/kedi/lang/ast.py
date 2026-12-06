@@ -161,6 +161,9 @@ class OutputSegment(Segment):
     type_annotation: Optional[str] = None
     # Structured form populated by the CST→AST walker.
     type_expr: Optional[TypeExpr] = None
+    # `[weather @get_weather]`: the capture holds the result of the tool the model calls,
+    # one of these procedures (#172). Empty for an ordinary capture.
+    tools: List[str] = field(default_factory=list)
 
 
 @dataclass
@@ -243,6 +246,8 @@ class RawInvokeStmt(Stmt):
     segments: Expr = field(default_factory=list)
     type_annotation: Optional[str] = None
     type_expr: Optional[TypeExpr] = None
+    # `[weather @get_weather] << ...`: the whole answer is a call of one of these tools.
+    tools: List[str] = field(default_factory=list)
 
 
 @dataclass

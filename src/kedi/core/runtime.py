@@ -232,8 +232,9 @@ class KediRuntime:
         pytype: Optional[Any] = None,
         *,
         binding_contract: Optional[Any] = None,
+        tools: Tuple[str, ...] = (),
     ) -> OutputExpr:
-        return o(key, pytype, binding_contract=binding_contract)
+        return o(key, pytype, binding_contract=binding_contract, tools=tools)
 
     def c(self, func_name: str, *args: Any) -> CallExpr:
         return c(func_name, *args)

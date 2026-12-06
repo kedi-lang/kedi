@@ -252,6 +252,12 @@ def _line_error(
     )
 
 
+def _tool_names(self: _Walker, node: Node) -> list[str]:
+    """The procedures of a capture's ``@tool`` sources, without the ``@``."""
+
+    return [_src_text(self.source, tool)[1:] for tool in node.children_by_field_name("tool")]
+
+
 def _delimiter_error(self: _Walker, node: Node) -> bool:
     """Record the first unpaired template delimiter on the lines of the error ``node`` (from
     the line before a missing token), pointing at the character; ``False`` if there is none."""

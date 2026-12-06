@@ -33,6 +33,7 @@ from kedi.lang.parser.cst_helpers import (
     _identifier_name,
     _named_children,
     _src_text,
+    _tool_names,
 )
 from kedi.lang.parser.diagnostics import KediDiagnostic
 from kedi.lang.parser.escapes import dedent_block, unescape_text_with_tracking
@@ -334,6 +335,7 @@ def _walk_segment(self: _Walker, node: Node) -> Segment:
             name=name,
             type_annotation=type_anno,
             type_expr=type_expr,
+            tools=_tool_names(self, node),
             loc=self._span(node),
         )
     if t == "python_expr_segment":

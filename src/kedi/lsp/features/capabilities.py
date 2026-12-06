@@ -2,7 +2,7 @@ from __future__ import annotations
 
 from collections.abc import Sequence
 from dataclasses import replace
-from typing import cast
+from typing import Any, cast
 
 from lsprotocol import types as lsp
 
@@ -397,6 +397,11 @@ def _scan_capability_scope(
         if isinstance(stmt, SettingsDirectiveStmt):
             continue
         if isinstance(stmt, UseDirectiveStmt):
+            active = replace(
+                active,
+                offered_tools=active.offered_tools
+                | {name for name in (stmt.name, *stmt.tool_names) if name},
+            )
             diagnostics.extend(
                 _use_capability_diagnostics(
                     prog,
@@ -438,14 +443,8 @@ def _scan_capability_scope(
             continue
         if isinstance(stmt, TemplateBlock):
             diagnostics.extend(
-                call_mode_diagnostics(
-                    active,
-                    stmt.loc,
-                    fields=any(
-                        isinstance(seg, OutputSegment)
-                        for line in stmt.lines
-                        for seg in line.segments
-                    ),
+                _template_call_diagnostics(
+                    active, stmt.loc, [seg for line in stmt.lines for seg in line.segments]
                 )
             )
             diagnostics.extend(_fallback_capability_diagnostics(active))
@@ -506,13 +505,7 @@ def _scan_capability_scope(
                 )
             continue
         if isinstance(stmt, TemplateLine):
-            diagnostics.extend(
-                call_mode_diagnostics(
-                    active,
-                    stmt.loc,
-                    fields=any(isinstance(seg, OutputSegment) for seg in stmt.segments),
-                )
-            )
+            diagnostics.extend(_template_call_diagnostics(active, stmt.loc, stmt.segments))
             diagnostics.extend(_template_line_capability_diagnostics(active, stmt, type_defs))
             diagnostics.extend(_media_capability_diagnostics(active, stmt.segments, media_names))
             continue
@@ -522,8 +515,10 @@ def _scan_capability_scope(
                     active,
                     stmt.loc,
                     fields=stmt.type_annotation is not None or stmt.type_expr is not None,
+                    captured=frozenset(stmt.tools),
                 )
             )
+            diagnostics.extend(capture_tool_diagnostics(active, [(stmt.tools, stmt.loc)]))
             diagnostics.extend(_fallback_capability_diagnostics(active))
             diagnostics.extend(
                 _raw_invoke_capability_diagnostics(active, stmt, type_defs, media_names)
@@ -1413,12 +1408,55 @@ def _native_approval_capability_diagnostics(
     ]
 
 
+def _template_call_diagnostics(
+    state: _AdapterDiagnosticState, loc: Span | None, segments: Sequence[Any]
+) -> list[lsp.Diagnostic]:
+    outputs = [seg for seg in segments if isinstance(seg, OutputSegment)]
+    captures = [(seg.tools, seg.loc) for seg in outputs if seg.tools]
+    return [
+        *call_mode_diagnostics(
+            state,
+            loc,
+            fields=any(not seg.tools for seg in outputs),
+            captured=frozenset(name for tools, _ in captures for name in tools),
+        ),
+        *capture_tool_diagnostics(state, captures),
+    ]
+
+
+def capture_tool_diagnostics(
+    state: _AdapterDiagnosticState, captures: Sequence[tuple[Sequence[str], Span | None]]
+) -> list[lsp.Diagnostic]:
+    """#172: ``[x @tool]`` needs ``> use: tool`` in its scope (``K-CAPTURE-TOOL``)."""
+    return [
+        lsp.Diagnostic(
+            range=_span_to_range(loc),
+            severity=lsp.DiagnosticSeverity.Error,
+            code="K-CAPTURE-TOOL",
+            source="kedi",
+            message=(
+                f"@{name} needs > use: {name} in this scope: > use: offers the tool to the "
+                "model, and @ says where its result goes"
+            ),
+        )
+        for tools, loc in captures
+        if loc is not None
+        for name in tools
+        if name not in state.offered_tools
+    ]
+
+
 def call_mode_diagnostics(
-    state: _AdapterDiagnosticState, loc: Span | None, *, fields: bool
+    state: _AdapterDiagnosticState,
+    loc: Span | None,
+    *,
+    fields: bool,
+    captured: frozenset[str] = frozenset(),
 ) -> list[lsp.Diagnostic]:
     """#172: a model call in direct mode (no ``> agent:`` in scope) cannot use agent-only
     directives (``K-AGENT-ONLY``, ``K-ARTIFACTS-AGENT``), and an answer with fields is written
-    before the scope's tools run (``K-DIRECT-TOOL-RESULT``)."""
+    before the scope's tools run (``K-DIRECT-TOOL-RESULT``); an `@` capture binds its tool's
+    result, so a ``captured`` tool does not warn."""
     if state.mode == "agent":
         return []
     diagnostics = [
@@ -1434,8 +1472,9 @@ def call_mode_diagnostics(
         )
         for name, span in state.agent_only
     ]
-    if fields and state.result_tools and loc is not None:
-        names = ", ".join(sorted({name for name, _ in state.result_tools}))
+    uncaptured = sorted({name for name, _ in state.result_tools if name not in captured})
+    if fields and uncaptured and loc is not None:
+        names = ", ".join(uncaptured)
         diagnostics.append(
             lsp.Diagnostic(
                 range=_span_to_range(loc),

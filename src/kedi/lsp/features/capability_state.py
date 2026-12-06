@@ -60,6 +60,9 @@ class _AdapterDiagnosticState:
     mode: Literal["direct", "agent"] | None = None
     agent_only: tuple[tuple[str, Span], ...] = ()
     result_tools: tuple[tuple[str, Span], ...] = ()
+    # Every name a `> use:` in scope offers, profiles' included: the tools an `@` capture can
+    # bind (``K-CAPTURE-TOOL``). A superset, since a used name may be a profile.
+    offered_tools: frozenset[str] = frozenset()
 
 
 def _profile_adapter_state(profile: ProfileDefStmt) -> _AdapterDiagnosticState:
@@ -136,6 +139,8 @@ def _profile_adapter_state(profile: ProfileDefStmt) -> _AdapterDiagnosticState:
     )
     if selections:
         state = replace(state, mode=cast(Literal["direct", "agent"], selections[-1][1]))
+    offered = {name for use in profile.use_members for name in (use.name, *use.tool_names)}
+    state = replace(state, offered_tools=frozenset(name for name in offered if name))
     if state.hooks_enabled is True or (state.hooks_enabled is None and state.hook_events):
         state = with_agent_only(state, "> hooks:", state.hooks_loc)
     if state.codemode_enabled:
@@ -257,6 +262,7 @@ def _merge_adapter_state(
         mode=inner.mode if inner.mode is not None else outer.mode,
         agent_only=_merge_unique(outer.agent_only, inner.agent_only),
         result_tools=_merge_unique(outer.result_tools, inner.result_tools),
+        offered_tools=outer.offered_tools | inner.offered_tools,
     )
 
 

@@ -11,6 +11,7 @@ from typing import (
     Generator,
     Iterable,
     List,
+    Mapping,
     Sequence,
     cast,
 )
@@ -192,6 +193,7 @@ def _lower(
     profile: Any,
     tools: Sequence[Any] = (),
     stream: Any = None,
+    captures: Mapping[str, tuple[str, ...]] | None = None,
 ) -> Any:
     """Send ``request``: one direct request (``> adapter:``), or an agent run (``> agent:``)."""
     from kedi.agent_adapter.direct import lower_direct_request_sync
@@ -203,8 +205,38 @@ def _lower(
         adapter,
         request,
         tools=tools,
-        retries=getattr(profile, "retries", None) or 0,
+        retries=profile.retries or 0,
         stream=stream,
+        captures=captures,
+    )
+
+
+def _check_capture_tools(procedures: Mapping[str, tuple[str, ...]], tools: Sequence[Any]) -> None:
+    """A capture's procedure must be offered with ``> use:`` in its scope (``K-CAPTURE-TOOL``)."""
+
+    offered = {tool.proc.name if tool.proc is not None else tool.name for tool in tools}
+    for field, names in procedures.items():
+        missing = [name for name in names if name not in offered]
+        if missing:
+            raise KediExecutionError(
+                f"[{field} {' | '.join('@' + name for name in names)}] needs "
+                f"{', '.join('> use: ' + name for name in missing)} in its scope: > use: offers "
+                "the tool to the model, and @ says where its result goes (K-CAPTURE-TOOL)"
+            )
+
+
+def _captures_section(procedures: Mapping[str, tuple[str, ...]], *, direct: bool) -> str | None:
+    if not procedures:
+        return None
+    fields = "; ".join(f"{field} ({' or '.join(names)})" for field, names in procedures.items())
+    if direct:
+        return (
+            "Fields a tool fills: write that tool's arguments in the field; the program calls the "
+            f"tool after your answer and the field holds its result: {fields}."
+        )
+    return (
+        "Fields a tool fills, not you: call the tool, and the field holds the result of its last "
+        f"call: {fields}."
     )
 
 
@@ -754,10 +786,13 @@ def _kedi_run(
             return {}
         return self._invoke_text_parts(parts, deps, env, capture_key=None)
 
-    # Build output schema mapping (default to str when unspecified)
+    # Build output schema mapping (default to str when unspecified). An `@` capture holds its
+    # tool's result, whatever its type.
     typed_fields: Dict[str, Any] = {
-        out.key: (out.pytype if out.pytype is not None else str) for out in outputs
+        out.key: Any if out.tools else (out.pytype if out.pytype is not None else str)
+        for out in outputs
     }
+    capture_procedures = {out.key: out.tools for out in outputs if out.tools}
     explicit_typed_fields = {out.key for out in outputs if out.pytype is not None}
     binding_contracts = {out.key: out.binding_contract for out in outputs}
     record_future: Future[DecisionRecord | None] = Future()
@@ -803,6 +838,13 @@ def _kedi_run(
         if direct
         else self._resolve_agent_tool_specs(block_profile, adapter)
     )
+    _check_capture_tools(capture_procedures, captured_tool_specs)
+    # In agent mode the model writes the other fields; the tools' calls fill the captures.
+    asked_fields = (
+        typed_fields
+        if direct
+        else {key: kind for key, kind in typed_fields.items() if key not in capture_procedures}
+    )
     # Validate the profile override on the main thread too, so it raises synchronously at the
     # call site in BOTH engines — symmetric with the tool guard above, instead of surfacing late
     # at drain (wrapped, differently typed) when _produce runs on a parallel worker.
@@ -829,6 +871,7 @@ def _kedi_run(
             KediTemplatePromptBuilder,
             SchemaOutput,
             SubmittedOutput,
+            TextOutput,
             compose_prompt,
         )
         from kedi.agent_adapter.tools.specs import SupportsToolRegistration
@@ -856,7 +899,10 @@ def _kedi_run(
         )
 
         def produce_and_validate(request: AgentRunRequest) -> Dict[str, Any]:
-            with collect_decision_evidence() as evidence:
+            from kedi.agent_adapter.tools.capture_results import recording_tool_results
+
+            watched = {name for names in capture_procedures.values() for name in names}
+            with collect_decision_evidence() as evidence, recording_tool_results(watched) as calls:
                 result = _lower(
                     self,
                     adapter,
@@ -864,11 +910,17 @@ def _kedi_run(
                     direct=direct,
                     profile=profile,
                     tools=captured_tool_specs,
+                    captures=capture_procedures,
                 )
             captured_evidence.extend(evidence)
             if submissions is not None:
                 # What code submitted, validated as each field was accepted.
                 return submissions.values()
+            if not direct:
+                result = {
+                    **{key: output_value(result, key, NotFound) for key in asked_fields},
+                    **{key: calls.result(key, names) for key, names in capture_procedures.items()},
+                }
             out_map: Dict[str, Any] = {}
             for key in required:
                 value = output_value(result, key, NotFound)
@@ -889,7 +941,8 @@ def _kedi_run(
             template, media = compose_prompt(resolved_parts, namer=_media_namer(conversation_state))
             prompt_builder = KediTemplatePromptBuilder(
                 template=template,
-                output_fields=tuple(required),
+                output_fields=tuple(asked_fields),
+                captures_section=_captures_section(capture_procedures, direct=direct),
                 mode=(
                     adapter.template_prompt_mode(profile)
                     if isinstance(adapter, SupportsTemplatePromptMode)
@@ -923,11 +976,14 @@ def _kedi_run(
                     instructions=instruction_parts,
                     tools=captured_tool_specs,
                     profile=profile,
-                    call_kind="produce",
+                    # An agent whose fields are all `@` captures answers in text.
+                    call_kind="produce" if asked_fields else "invoke",
                     output=(
-                        SchemaOutput(schema=typed_fields)
-                        if submissions is None
-                        else SubmittedOutput(fields=submissions)
+                        SubmittedOutput(fields=submissions)
+                        if submissions is not None
+                        else SchemaOutput(schema=asked_fields)
+                        if asked_fields
+                        else TextOutput()
                     ),
                     conversation_state=conversation_state,
                     conversation_ticket=conversation_ticket,
