@@ -143,6 +143,44 @@ def test_native_loop_corrects_tool_error_and_bounds_repeated_failures() -> None:
     assert len(model.seen) == 2
 
 
+def test_parallel_failures_of_one_turn_are_one_failure_to_correct() -> None:
+    """Parallel calls of a turn carry one mistake the model has not had a turn to correct."""
+    calls: list[int] = []
+
+    def terminal(step: int) -> str:
+        calls.append(step)
+        if step < 10:
+            raise ValueError("invalid process ID")
+        return "ok"
+
+    def batch(first: int) -> AIMessage:
+        return AIMessage(
+            content="",
+            tool_calls=[
+                {"name": "terminal", "args": {"step": step}, "id": f"call_{step}"}
+                for step in range(first, first + 4)
+            ],
+        )
+
+    model = ScriptedModel(responses=[batch(0), response(10), response(11, tool=False)])
+    adapter = LangChainAdapter(model, tool_retries=1)
+    with adapter.tool_scope([tool_spec(terminal)]):
+        assert adapter.invoke_sync(prompt="perform work") == "done"
+    assert sorted(calls) == [0, 1, 2, 3, 10]
+    errors = [m for m in model.seen[1] if isinstance(m, ToolMessage) and m.status == "error"]
+    assert len(errors) == 4
+
+    # The limit holds across turns: a second failing turn is one too many.
+    model = ScriptedModel(responses=[batch(0), batch(4)])
+    adapter = LangChainAdapter(model, tool_retries=1)
+    with (
+        adapter.tool_scope([tool_spec(terminal)]),
+        pytest.raises(UnexpectedModelBehavior, match="max retries"),
+    ):
+        adapter.invoke_sync(prompt="perform work")
+    assert len(model.seen) == 2
+
+
 def test_request_limits_override_default_and_are_not_graph_input() -> None:
     model = ScriptedModel(responses=[response(0), response(1, tool=False)])
     adapter = LangChainAdapter(model, default_usage_limits=UsageLimits(request_limit=1))

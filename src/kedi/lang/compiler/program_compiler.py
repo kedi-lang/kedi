@@ -250,8 +250,13 @@ class ProgramCompiler:
         prog: Program,
         *,
         import_source_path: Path,
+        active_profile: AgentProfile | None = None,
     ) -> _PreparedProgram:
-        """Prepare one incremental fragment without resetting existing runtime state."""
+        """Prepare one incremental fragment without resetting existing runtime state.
+
+        ``active_profile`` is what the earlier fragments' directives left: procedures the
+        fragment defines are defined under it, as they would be at that point of a file.
+        """
         from ..parser.control_flow_validation import validate_control_flow
 
         validate_control_flow(prog, interactive=True)
@@ -270,6 +275,7 @@ class ProgramCompiler:
             active_stack=active_stack,
             import_source_path=root_path,
             incremental=True,
+            active_profile=active_profile,
         )
 
     def new_top_level_state(self) -> _TopLevelExecutionState:
@@ -315,6 +321,7 @@ class ProgramCompiler:
         active_stack: tuple[Path, ...],
         import_source_path: Path | None = None,
         incremental: bool = False,
+        active_profile: AgentProfile | None = None,
     ) -> _PreparedProgram:
         self._compile_imports(
             prog,
@@ -340,7 +347,9 @@ class ProgramCompiler:
         self.rt._profile_registry.update(local_profiles)
         validate_subagent_graph(self.rt._profile_registry)
         profile_captures: dict[int, CapturedAgentProfile] = {}
-        procedure_bindings = capture_procedure_profiles(self.rt, prog, captures=profile_captures)
+        procedure_bindings = capture_procedure_profiles(
+            self.rt, prog, captures=profile_captures, active_profile=active_profile
+        )
 
         type_env = self.rt._type_env_stack[0]
         for typedef in prog.type_defs:

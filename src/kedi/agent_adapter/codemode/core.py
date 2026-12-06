@@ -91,7 +91,9 @@ _SNAPSHOT_SANDBOX = (
     "`snapshot_id` to continue that sandbox with its variables and definitions in place, in this run\n"
     "or a later one. A call without `snapshot_id` starts an empty sandbox. With `fork=True` the code\n"
     "runs in a copy of that sandbox, which gets a new id, and the original stays as it was: use it\n"
-    "to try something you may abandon. A copy holds variables only; it does not undo what tools did."
+    "to try something you may abandon. A copy holds variables only; it does not undo what tools did.\n"
+    "A result with a `snapshot_note` names a sandbox too large to save: continue it by its id in\n"
+    "this run, before any other sandbox."
 )
 EXECUTE_CODE_DESCRIPTION = (
     "Execute one bounded Monty-compatible notebook cell using only tools previously "
@@ -356,6 +358,8 @@ class CodeModeSession:
         # one by id. ``_sandbox_id`` is the snapshot the live Monty session holds.
         self.snapshots = snapshots
         self._sandbox_id: str | None = None
+        # The live sandbox's state was too large to save: it exists only as the live session.
+        self._unsaved = False
         self._secret = secrets.token_bytes(32)
         self._catalog = CodeModeCatalog((), secret=self._secret)
         self._hydrated: set[str] = set()
@@ -742,6 +746,7 @@ class CodeModeSession:
         self._session_stack = AsyncExitStack()
         self._monty_session = None
         self._sandbox_id = None
+        self._unsaved = False
 
     async def _enter_sandbox(
         self,
@@ -761,6 +766,16 @@ class CodeModeSession:
         if live and not restart and not fork:
             assert self._monty_session is not None
             return self._monty_session
+        if live and self._unsaved:
+            # No saved state to copy or to go back to: only the live session holds it.
+            if fork:
+                raise CodeModeExecutionError(
+                    f"Snapshot {snapshot_id!r} is too large to copy: it exists only as the "
+                    "sandbox of this run. Continue it without fork."
+                )
+            await self.reset()
+            self._sandbox_id = snapshot_id
+            return await self._get_monty_session()
         state = snapshots.load(snapshot_id, self._sandbox_limits)
         await self.reset()
         session = await self._get_monty_session()
@@ -790,12 +805,15 @@ class CodeModeSession:
             # Not saved: the snapshot stays at the state its last cell left.
             return {"snapshot_id": sandbox_id} if snapshots.holds(sandbox_id) else {}
         refused = snapshots.save(sandbox_id, await session.dump(), self._sandbox_limits)
+        self._unsaved = refused is not None
         if refused is None:
             return {"snapshot_id": sandbox_id}
-        self._sandbox_id = None
+        # Too large to save, but the run's sandbox goes on as it does without snapshots.
         return {
-            "snapshot_error": f"This sandbox cannot be continued: {refused}. "
-            "The next call starts an empty sandbox."
+            "snapshot_id": sandbox_id,
+            "snapshot_note": f"This sandbox is not saved: {refused}. Continue it with this "
+            "snapshot_id in this run. It cannot be forked, a later run cannot continue it, and "
+            "starting or continuing another sandbox ends it.",
         }
 
     def _restart_note(self, sandbox_id: str | None) -> str:
@@ -888,13 +906,12 @@ class CodeModeSession:
 
 def _sandbox_text(sandbox: Mapping[str, str], *, ended: bool) -> str:
     """What a failed call says about its sandbox; a restart note already names the snapshot."""
-    if "snapshot_error" in sandbox:
-        return sandbox["snapshot_error"]
     if "snapshot_id" in sandbox and not ended:
-        return (
+        kept = (
             "Variables assigned before the error are kept: continue with snapshot_id "
             f"{sandbox['snapshot_id']!r}."
         )
+        return _with_note(kept, sandbox.get("snapshot_note", ""))
     return ""
 
 

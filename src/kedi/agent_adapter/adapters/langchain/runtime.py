@@ -45,6 +45,9 @@ class LangChainRunState:
     usage: InvocationUsage = field(default_factory=InvocationUsage)
     native_usage: RunUsage = field(default_factory=RunUsage)
     corrections: Counter[str] = field(default_factory=Counter)
+    # Tools whose failure in the current model turn is already counted: the parallel calls of
+    # one turn carry one mistake, which the model has not yet had a turn to correct.
+    corrected_this_turn: set[str] = field(default_factory=set)
     pending_tools: int = 0
     revision: int = 0
     completed_tools: dict[str, ToolMessage] = field(default_factory=dict)
@@ -164,6 +167,7 @@ class LangChainRunMiddleware(AgentMiddleware):
         state = _RUN.get()
         if state is not None:
             state.limits.check_before_request(state.native_usage)
+            state.corrected_this_turn.clear()
         checkpoint_id = next(
             (
                 message.additional_kwargs["kedi_compaction_checkpoint"]
@@ -292,11 +296,13 @@ class LangChainRunMiddleware(AgentMiddleware):
             state.completed_tools[message.tool_call_id] = message
         if message is not None and message.status == "error" and not terminal_failure:
             name = call["name"]
-            if state.corrections[name] >= self.tool_retries:
-                raise UnexpectedModelBehavior(
-                    f"Tool {name!r} exceeded max retries count of {self.tool_retries}"
-                )
-            state.corrections[name] += 1
+            if name not in state.corrected_this_turn:
+                if state.corrections[name] >= self.tool_retries:
+                    raise UnexpectedModelBehavior(
+                        f"Tool {name!r} exceeded max retries count of {self.tool_retries}"
+                    )
+                state.corrections[name] += 1
+                state.corrected_this_turn.add(name)
         else:
             state.native_usage.tool_calls += 1
         return result

@@ -31,6 +31,7 @@ from .persistence import (
 
 if TYPE_CHECKING:
     from ..agent_adapter.meta import AgentAdapter
+    from ..agent_profile import AgentProfile
     from ..executors.base import Executor
     from ..interactive_session import InteractiveSession
 
@@ -39,6 +40,9 @@ if TYPE_CHECKING:
 class ExecutedFragment:
     source: str
     source_name: str
+    # The profile the fragment's procedures were defined under, when it defines any: what the
+    # earlier fragments' directives had left. A restored session defines them under it again.
+    procedure_profile: AgentProfile | None = None
 
 
 def dump_session(session: InteractiveSession, path: str | Path) -> Path:
@@ -215,9 +219,20 @@ def _build_snapshot_payload(session: InteractiveSession) -> dict[str, Any]:
             preflight_encoder.encode(value, path=f"environment[{name!r}]")
         except UnsupportedSessionValue as exc:
             issues.append(str(exc))
+    default = session._compiler.rt.default_agent_profile
+    # The default profile is stored once; a fragment stores what its procedures saw beyond it.
+    procedure_profiles = {
+        index: fragment.procedure_profile
+        for index, fragment in enumerate(session._fragments)
+        if fragment.procedure_profile is not None and fragment.procedure_profile is not default
+    }
     for label, profile in (
-        ("default_profile", session._compiler.rt.default_agent_profile),
+        ("default_profile", default),
         ("active_profile", session._top_level_state.active_profile),
+        *(
+            (f"fragments[{index}].procedure_profile", profile)
+            for index, profile in procedure_profiles.items()
+        ),
     ):
         try:
             encode_profile(
@@ -252,6 +267,15 @@ def _build_snapshot_payload(session: InteractiveSession) -> dict[str, Any]:
                 model_names=model_names,
                 path="active_profile",
             )
+        encoded_procedure_profiles = {
+            index: encode_profile(
+                profile,
+                encoder=encoder,
+                model_names=model_names,
+                path=f"fragments[{index}].procedure_profile",
+            )
+            for index, profile in procedure_profiles.items()
+        }
     except UnsupportedSessionValue as exc:
         raise SessionDumpError([str(exc)]) from exc
 
@@ -265,8 +289,9 @@ def _build_snapshot_payload(session: InteractiveSession) -> dict[str, Any]:
                 "source": fragment.source,
                 "source_name": fragment.source_name,
                 "digest": hashlib.sha256(fragment.source.encode("utf-8")).hexdigest(),
+                "procedure_profile": encoded_procedure_profiles.get(index),
             }
-            for fragment in session._fragments
+            for index, fragment in enumerate(session._fragments)
         ],
         "environment": encoded_environment,
         "binding_metadata": binding_metadata,
@@ -477,6 +502,8 @@ def _validate_payload_metadata(payload: dict[str, Any]) -> None:
         for field in ("source", "source_name", "digest"):
             if not isinstance(entry.get(field), str):
                 raise SessionLoadError(f"fragments[{index}].{field} must be a string")
+        if not isinstance(entry.get("procedure_profile"), (dict, type(None))):
+            raise SessionLoadError(f"fragments[{index}].procedure_profile must be an object")
 
 
 def _restore_payload(
@@ -497,11 +524,23 @@ def _restore_payload(
         )
         if issues:
             raise SessionLoadError("Unsafe fragment in snapshot:\n" + "\n".join(issues))
+        encoded_profile = entry.get("procedure_profile")
+        procedure_profile = (
+            None
+            if encoded_profile is None
+            else decode_profile(
+                encoded_profile,
+                decoder=SessionValueDecoder(kedi_models=_kedi_models(session._compiler)),
+                kedi_models=_kedi_models(session._compiler),
+                trusted=trusted,
+            )
+        )
         session._compiler.prepare_fragment(
             program,
             import_source_path=session._import_source_path(source_name),
+            active_profile=procedure_profile,
         )
-        fragments.append(ExecutedFragment(source, source_name))
+        fragments.append(ExecutedFragment(source, source_name, procedure_profile))
 
     models = _kedi_models(session._compiler)
     decision_records = _decode_decision_records(payload.get("decision_records", {}))

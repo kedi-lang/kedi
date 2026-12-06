@@ -175,7 +175,9 @@ def test_unknown_and_expired_ids_say_to_start_without_one() -> None:
     _run(run)
 
 
-def test_a_state_too_large_to_keep_gets_no_id() -> None:
+def test_a_state_too_large_to_keep_lasts_for_its_run() -> None:
+    """As without snapshots, the run's sandbox goes on whatever its size; it is not saved."""
+
     async def run() -> None:
         snapshots = SandboxSnapshots(max_snapshot_bytes=4_000)
         session = CodeModeSession(snapshots=snapshots)
@@ -188,16 +190,88 @@ def test_a_state_too_large_to_keep_gets_no_id() -> None:
                 snapshot_id=snapshot_id,
             )
             assert grown["result"] == 5_000
-            assert "snapshot_id" not in grown
-            assert grown["snapshot_error"].startswith(
-                "This sandbox cannot be continued: the sandbox's state is "
+            assert grown["snapshot_id"] == snapshot_id
+            assert grown["snapshot_note"].startswith(
+                "This sandbox is not saved: the sandbox's state is "
             )
-            assert grown["snapshot_error"].endswith(
-                "over the 4000 bytes a snapshot can hold. The next call starts an empty sandbox."
+            assert grown["snapshot_note"].endswith(
+                "over the 4000 bytes a snapshot can hold. Continue it with this snapshot_id in "
+                "this run. It cannot be forked, a later run cannot continue it, and starting or "
+                "continuing another sandbox ends it."
             )
             assert snapshots.latest is None
+
+            # The same run continues it, and is told each time.
+            again = await session.execute_code(
+                code="len(rows)", invoke=_no_tools, snapshot_id=snapshot_id
+            )
+            assert again["result"] == 5_000
+            assert again["snapshot_id"] == snapshot_id and "snapshot_note" in again
+
+            # There is no saved state to copy.
+            with pytest.raises(CodeModeExecutionError, match="too large to copy"):
+                await session.execute_code(
+                    code="1", invoke=_no_tools, snapshot_id=snapshot_id, fork=True
+                )
+            assert (
+                await session.execute_code(
+                    code="len(rows)", invoke=_no_tools, snapshot_id=snapshot_id
+                )
+            )["result"] == 5_000
+
+            # A later run cannot continue it.
+            later = CodeModeSession(snapshots=snapshots)
+            try:
+                with pytest.raises(CodeModeExecutionError, match="Unknown or expired"):
+                    await later.execute_code(code="1", invoke=_no_tools, snapshot_id=snapshot_id)
+            finally:
+                await later.close()
+
+            # Small again, it is saved like any other.
+            shrunk = await session.execute_code(
+                code="rows = [1]\nlen(rows)", invoke=_no_tools, snapshot_id=snapshot_id
+            )
+            assert shrunk == {"result": 1, "snapshot_id": snapshot_id}
+            assert snapshots.latest == snapshot_id
+        finally:
+            await session.close()
+
+    _run(run)
+
+
+def test_an_unsaved_sandbox_ends_with_another_sandbox_a_restart_or_a_failure() -> None:
+    grow = "rows = list(range(5_000))\nlen(rows)"
+
+    async def run() -> None:
+        snapshots = SandboxSnapshots(max_snapshot_bytes=4_000)
+        session = CodeModeSession(CodeModeLimits(max_feed_seconds=1.0), snapshots=snapshots)
+        try:
+            # Starting another sandbox ends it.
+            unsaved = (await session.execute_code(code=grow, invoke=_no_tools))["snapshot_id"]
+            other = (await session.execute_code(code="x = 1", invoke=_no_tools))["snapshot_id"]
             with pytest.raises(CodeModeExecutionError, match="Unknown or expired"):
-                await session.execute_code(code="1", invoke=_no_tools, snapshot_id=snapshot_id)
+                await session.execute_code(code="1", invoke=_no_tools, snapshot_id=unsaved)
+            assert (await session.execute_code(code="x", invoke=_no_tools, snapshot_id=other))[
+                "result"
+            ] == 1
+
+            # restart empties it and keeps its id; the empty sandbox is saved.
+            unsaved = (await session.execute_code(code=grow, invoke=_no_tools))["snapshot_id"]
+            emptied = await session.execute_code(
+                code="try:\n    rows\n    kept = True\nexcept NameError:\n    kept = False\nkept",
+                invoke=_no_tools,
+                snapshot_id=unsaved,
+                restart=True,
+            )
+            assert emptied == {"result": False, "snapshot_id": unsaved}
+
+            # A failure that ends the sandbox leaves nothing to go back to.
+            unsaved = (await session.execute_code(code=grow, invoke=_no_tools))["snapshot_id"]
+            stopped = await session.execute_code(
+                code="while True:\n    pass", invoke=_no_tools, snapshot_id=unsaved
+            )
+            assert stopped["error"].endswith(". The sandbox restarted, so its variables are gone.")
+            assert "snapshot_id" not in stopped
         finally:
             await session.close()
 
@@ -644,7 +718,9 @@ def test_a_failed_tool_call_names_the_sandbox_it_left() -> None:
             # A sandbox too large to keep says so in the failed call too.
             grown = "rows = list(range(5_000))\nawait broken()"
             with pytest.raises(
-                CodeModeExecutionError, match=r"bad input\. This sandbox cannot be continued"
+                CodeModeExecutionError,
+                match=r"bad input\. Variables assigned before the error are kept: continue "
+                r"with snapshot_id 'snap_\S+'\. This sandbox is not saved: ",
             ):
                 await session.execute_code(code=grown, invoke=failing)
         finally:

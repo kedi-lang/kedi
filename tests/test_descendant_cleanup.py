@@ -54,7 +54,11 @@ async def test_descendant_cleanup_traverses_terminal_parents_and_isolates_failur
     monkeypatch.setattr(coordinator, "cancel", cancel)
     monkeypatch.setattr(coordinator, "wait", wait)
     monkeypatch.setattr(LiveInput, "wait_quiescent", settle)
-    monkeypatch.setattr(communication, "INTERRUPT_CLEANUP_SECONDS", 0.02)
+    # Only the timeout case waits for the limit; the others must finish well inside it, also
+    # on a loaded machine (the suite runs in parallel).
+    monkeypatch.setattr(
+        communication, "INTERRUPT_CLEANUP_SECONDS", 0.02 if failure == "timeout" else 10.0
+    )
     try:
         if failure in {"cancel", "quiescence"}:
             with pytest.raises(KediExecutionError) as caught:

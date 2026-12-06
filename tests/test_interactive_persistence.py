@@ -1080,6 +1080,21 @@ def test_session_load_rejects_unsafe_fragments_bad_digests_and_environment(
     with pytest.raises(SessionLoadError, match="failed its integrity check"):
         kedi.load_session(digest_snapshot)
 
+    cell = "[value: int] = `1`"
+    bad_profile = dict(payload)
+    bad_profile["fragments"] = [
+        {
+            "source": cell,
+            "source_name": "cell.kedi",
+            "digest": persistence.hashlib.sha256(cell.encode()).hexdigest(),
+            "procedure_profile": 42,
+        }
+    ]
+    profile_snapshot = tmp_path / "bad-profile.kedi-state"
+    persistence.write_snapshot(profile_snapshot, bad_profile)
+    with pytest.raises(SessionLoadError, match="procedure_profile must be an object"):
+        kedi.load_session(profile_snapshot)
+
     inline_source = "```\nvalue = 1\n```"
     unsafe = dict(payload)
     unsafe["fragments"] = [

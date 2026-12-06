@@ -37,7 +37,9 @@ with kedi.interactive() as session:
 The second and third fragments can read declarations and values created by the
 first fragment. Values, procedures, types, imports, profiles, directives,
 conversation state, and artifacts remain available until the session closes.
-Earlier fragments are neither concatenated nor executed again.
+A procedure is defined under the directives of the fragments before it, as at
+that point of a file. Earlier fragments are neither concatenated nor executed
+again.
 
 ### Results
 
