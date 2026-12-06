@@ -3,11 +3,12 @@
 from __future__ import annotations
 
 import json
+from types import SimpleNamespace
 from typing import Any
 
 import pytest
 from pydantic import BaseModel
-from pydantic_ai.messages import ModelMessage, ModelResponse, TextPart
+from pydantic_ai.messages import ModelMessage, ModelResponse, TextPart, ToolCallPart
 from pydantic_ai.models.function import AgentInfo, FunctionModel
 
 from kedi.agent_adapter import PydanticAdapter
@@ -219,6 +220,8 @@ def _chat(replies: list[Any], *, structured_output: bool = False) -> Any:
         def _generate(self, messages: Any, stop: Any = None, run_manager: Any = None, **kw: Any):
             self.received.append(list(messages))
             reply = replies.pop(0)
+            if isinstance(reply, Exception):
+                raise reply
             message = (
                 AIMessage(content=reply)
                 if isinstance(reply, (str, list))
@@ -277,3 +280,107 @@ def test_langchain_history_keeps_the_answer_text() -> None:
     assert _run(source, _langchain(chat)) == "Typed prompts."
     replayed = chat.received[1]
     assert json.loads(replayed[-2].content) == {"name": "Kedi"}
+
+
+# --------------------------------------------------------------------- fallback and request retries
+
+
+class _Throttled(Exception):
+    """A provider's 429 that asks to retry at once."""
+
+    status_code = 429
+
+    def __init__(self) -> None:
+        super().__init__("throttled")
+        self.response = SimpleNamespace(headers={"retry-after": "0"})
+
+
+class _Refused(Exception):
+    status_code = 400
+
+
+def _typed(count: int) -> Any:
+    def respond(messages: list[ModelMessage], info: AgentInfo) -> ModelResponse:
+        return ModelResponse(parts=[ToolCallPart(info.output_tools[0].name, {"count": count})])
+
+    return respond
+
+
+def test_a_transient_failure_is_retried_then_moves_to_the_fallback_model() -> None:
+    sent: list[str] = []
+
+    def throttled(messages: list[ModelMessage], info: AgentInfo) -> ModelResponse:
+        sent.append("primary")
+        raise _Throttled
+
+    adapter = PydanticAdapter(
+        FunctionModel(throttled), fallback_models=[FunctionModel(_typed(3))], request_retries=1
+    )
+    assert _run(">> Count them: [count: int].\n= `count`\n", adapter) == 3
+    assert sent == ["primary", "primary"]
+
+
+def test_a_refused_request_is_not_sent_to_the_fallback_model() -> None:
+    fallback: list[str] = []
+
+    def refused(messages: list[ModelMessage], info: AgentInfo) -> ModelResponse:
+        raise _Refused("bad request")
+
+    def answer(messages: list[ModelMessage], info: AgentInfo) -> ModelResponse:
+        fallback.append("sent")
+        return _typed(3)(messages, info)
+
+    adapter = PydanticAdapter(FunctionModel(refused), fallback_models=[FunctionModel(answer)])
+    with pytest.raises(KediExecutionError, match="bad request"):
+        _run(">> Count them: [count: int].\n= `count`\n", adapter)
+    assert fallback == []
+
+
+def test_a_fallback_cannot_take_the_primary_providers_settings() -> None:
+    from pydantic_ai.models.test import TestModel
+
+    adapter = PydanticAdapter(
+        FunctionModel(lambda messages, info: (_ for _ in ()).throw(_Throttled())),
+        fallback_models=[TestModel()],
+        request_retries=0,
+        model_settings={"function_flag": True},
+    )
+    with pytest.raises(
+        KediExecutionError, match="cannot preserve provider settings: function_flag"
+    ):
+        _run("[answer] << Say hi.\n= <answer>\n", adapter)
+
+
+def test_send_with_fallback_tries_each_model_and_stops_once_a_stream_published() -> None:
+    import asyncio
+
+    from kedi.agent_adapter.direct import send_with_fallback
+    from kedi.streams import StreamBuffer
+
+    calls: list[str] = []
+
+    def candidate(name: str) -> Any:
+        async def send() -> str:
+            calls.append(name)
+            raise _Throttled
+
+        return send
+
+    with pytest.raises(_Throttled):
+        asyncio.run(send_with_fallback([candidate("a"), candidate("b")], retries=0, stream=None))
+    assert calls == ["a", "b"]
+
+    calls.clear()
+    stream = StreamBuffer()
+    stream.publish("Hel")
+    with pytest.raises(_Throttled):
+        asyncio.run(send_with_fallback([candidate("a"), candidate("b")], retries=2, stream=stream))
+    assert calls == ["a"]
+
+
+def test_langchain_moves_to_its_fallback_model_after_a_transient_failure() -> None:
+    from kedi.agent_adapter.adapters import LangChainAdapter
+
+    primary = _chat([_Throttled()])
+    adapter = LangChainAdapter(primary, fallback_models=[_chat([{"count": 3}])], request_retries=0)
+    assert _run(">> Count them: [count: int].\n= `count`\n", adapter) == 3

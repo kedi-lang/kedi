@@ -11,6 +11,7 @@ tool exchange.
 from __future__ import annotations
 
 from collections.abc import Mapping
+from functools import partial
 from typing import TYPE_CHECKING, Any, cast
 
 from kedi.agent_adapter.direct import (
@@ -22,8 +23,10 @@ from kedi.agent_adapter.direct import (
     read_answer,
     retry_message,
     run_tool_calls,
+    send_with_fallback,
 )
 from kedi.agent_adapter.invocation import InvocationUsage, report_invocation
+from kedi.agent_adapter.request_retry import request_retry_limit
 from kedi.run_budget import admit_run_operation
 
 if TYPE_CHECKING:
@@ -77,12 +80,25 @@ async def direct_request(
         parts=[UserPromptPart(content)], instructions=profile.call_instructions(instructions)
     )
     settings = _settings(adapter, model, lane)
-    parameters = _parameters(model, output)
+    alternatives = profile.fallback_models
+    models = [
+        model,
+        *(
+            effective_model(
+                adapter, adapter._resolve_model(item) if isinstance(item, str) else item
+            )
+            for item in (adapter.fallback_models if alternatives is None else alternatives)
+        ),
+    ]
     messages: list[ModelMessage] = [*history, request]
     attempts = 0
     while True:
         attempts += 1
-        response = await _request(model, messages, settings, parameters, output.stream)
+        response = await send_with_fallback(
+            [partial(_send, model, candidate, messages, settings, output) for candidate in models],
+            retries=request_retry_limit(profile.settings, adapter.request_retries),
+            stream=output.stream,
+        )
         try:
             value, calls = _read(output, response)
         except DirectAnswerError as exc:
@@ -115,6 +131,23 @@ async def direct_request(
     if lane is not None:
         _record(lane, history, request, value, response)
     return value
+
+
+async def _send(
+    primary: Model,
+    model: Model,
+    messages: list[ModelMessage],
+    settings: Mapping[str, Any] | None,
+    output: DirectOutput,
+) -> ModelResponse:
+    """The request on ``model``: the primary, or a fallback that gets the request moved to it."""
+
+    from .fallback import moved_request
+
+    moved = moved_request(primary, model, settings, messages)
+    if moved is not None:
+        settings, messages = moved[0] or None, moved[1]
+    return await _request(model, messages, settings, _parameters(model, output), output.stream)
 
 
 def _settings(

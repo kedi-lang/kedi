@@ -81,6 +81,8 @@ when it is created. A context does not globally reconfigure unrelated task
 contexts.
 
 
+<span id="framework-and-harness-selection"></span>
+
 ## Direct Mode and Agent Mode
 
 `adapter=` selects direct mode, the default: each model call is one request on a

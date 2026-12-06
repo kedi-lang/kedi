@@ -110,6 +110,8 @@ kedi parse program.kedi
 
 This is an alternate parse-only form. It requires one source path.
 
+<span id="select-an-adapter-or-agent"></span>
+
 ## Select Direct or Agent Mode
 
 `--adapter` runs each model call as one request (direct mode, the default);

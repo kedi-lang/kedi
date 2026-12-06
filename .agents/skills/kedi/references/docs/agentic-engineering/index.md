@@ -18,6 +18,8 @@ Start with a procedure when the sequence is known. Add a tool-using call where
 the model needs to choose an action. Use a child agent when a task needs a
 separate conversation and capability boundary, not merely a different prompt.
 
+<span id="framework-adapters-and-agent-harnesses"></span>
+
 ## Direct Mode and Agent Mode
 
 A model call runs in one of two modes ([Direct and Agent Mode](backend-selection.md)):

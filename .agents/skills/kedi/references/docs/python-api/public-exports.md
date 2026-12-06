@@ -16,7 +16,7 @@ while runtime and artifact handles are advanced integration surfaces.
 | `query`, `bind` | Decorators preserving sync/async call shape; execute docstring/file Kedi, not the Python stub. [Query](query.md), [Bind](bind.md) |
 | `explain`, `ExplainReport`, `ExplainedCall` | Read-only per-call-site adapter, model, tool and capability inspection; no user program execution. [Run and Parse](../tooling/run-and-parse.md) |
 | `configure`, `context`, `reset_config`, `parallel`, `interactive` | Configuration replacement, scoped overlay, reset, concurrent override and incremental construction. [Parameters](public-parameters.md) |
-| `AdapterLike`, `AgentName`, `FrameworkAdapterName` | Selection aliases; framework and harness selectors are not interchangeable. [Selection](configuration-and-context.md#framework-and-harness-selection) |
+| `AdapterLike`, `AgentName`, `FrameworkAdapterName` | Selection aliases: `FrameworkAdapterName` for `adapter=` (direct mode), `AgentName` for `agent=` (agent mode, a framework or a harness). [Selection](configuration-and-context.md#direct-mode-and-agent-mode) |
 | `type`, `tool`, `Constraints` | Class registration, callable metadata/retries/risk, validation-only field metadata. [Types and Tools](types-and-tools.md) |
 | `Capability` | Reusable tools, guidance, and owned policies applied with `> use:`; requires supporting adapters. [Capability Definitions](capabilities.md) |
 | `approval`, `ApprovalPolicy`, `ApprovalMode`, `ApprovalHandler`, `ApprovalRequest`, `ApprovalDecision`, `ApprovalCancelled` | Policy registration, static/dynamic policy types, immutable request and allow/deny/edit results; cancellation is not denial. [Approvals](approvals-mcp-and-skills.md) |

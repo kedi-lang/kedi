@@ -1,5 +1,7 @@
 # Direct Mode and Agent Mode
 
+<span id="backend-selection"></span>
+
 Every model call in Kedi runs in one of two modes.
 
 | | Direct mode | Agent mode |
@@ -10,6 +12,8 @@ Every model call in Kedi runs in one of two modes.
 
 Framework or harness is the agent's kind; it does not decide the mode. `> agent: pydantic`
 runs a Pydantic AI agent, `> adapter: pydantic` sends one Pydantic AI model request.
+
+<span id="frameworks-with-adapter"></span>
 
 ## Direct Mode with `> adapter:`
 
@@ -27,7 +31,10 @@ claim is one request:
   mode the framework uses for that model (an output tool, native JSON schema output, or
   instructions in the prompt). Kedi validates the answer.
 - **No hidden retries.** An answer that does not validate fails the statement, with the model's
-  answer and the validation error. Nothing is sent again.
+  answer and the validation error. Nothing is sent again. A request the provider could not
+  serve (408, 429, a 5xx or a lost connection) is a different matter: as in agent mode, it is
+  retried `request_retries` times (default 2) and then sent to each `> fallback:` model in
+  order, unless its stream has already published text.
 - **Instructions.** The request carries the program's own instructions (`> instructions:`) and
   the template's contract; no tool or artifact instructions.
 - **History.** With `> history: enabled`, each call adds its prompt and the answer's text to the
@@ -58,6 +65,8 @@ depend on what a tool returns, the answer has to be written after the tool runs,
 agent: use `> agent: pydantic`. The editor warns about such a template
 (`K-DIRECT-TOOL-RESULT`). Plain text calls (`[x] << ...`) and claims offer no tools in direct
 mode.
+
+<span id="harnesses-with-agent"></span>
 
 ## Agent Mode with `> agent:`
 

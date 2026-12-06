@@ -69,7 +69,7 @@ Replace the inline declaration with a block for ordered alternatives:
 Entries are model IDs, not profiles or adapters. Whole backtick expressions may
 return a nonempty model ID or a list/tuple of nonempty IDs, including within a
 block. Values are validated before model I/O, not coerced from arbitrary objects.
-The same forms work with `> adapter: langchain`; harness adapters reject them.
+The same forms work with LangChain, in direct and agent mode; harnesses reject them.
 Fallback is caller-owned model selection, so it is not a capability member.
 
 ### Scope and Inheritance

@@ -17,8 +17,8 @@ sketches, not executable programs.
 - `ApprovalHandler` is a sync or async callable from `ApprovalRequest` to
   `ApprovalDecision`.
 
-These aliases make extension signatures precise. Pass framework names through
-`adapter=` and harness names through `agent=`.
+These aliases make extension signatures precise. `adapter=` selects direct mode on a framework
+(`pydantic`, `langchain`); `agent=` selects agent mode on a framework or a harness.
 
 ## Query and Bind
 
@@ -191,7 +191,7 @@ the session is also a context manager.
 pickle-free snapshot by default. `format="python"` requires `kedi[snapshots]`
 and stores supported user Python graphs alongside session-owned Kedi state.
 Unsupported state raises `SessionDumpError` without changing the destination.
-`load_session(path, *, session_type=InteractiveSession, adapter=None,
+`load_session(path, *, session_type=InteractiveSession, adapter=None, agent=None,
 executor=None, engine=None, conversation_state=None,
 close_conversation_state=None, trusted=False)` restores saved logical state
 without replaying previous executable fragments. Python snapshots require explicit

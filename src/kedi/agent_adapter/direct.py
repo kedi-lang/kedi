@@ -18,9 +18,9 @@ from __future__ import annotations
 
 import inspect
 import json
-from collections.abc import Mapping, Sequence
+from collections.abc import Awaitable, Callable, Mapping, Sequence
 from dataclasses import dataclass, replace
-from typing import TYPE_CHECKING, Any, Protocol, runtime_checkable
+from typing import TYPE_CHECKING, Any, Protocol, TypeVar, runtime_checkable
 
 from pydantic import BaseModel, TypeAdapter, ValidationError
 
@@ -36,6 +36,8 @@ TOOL_CALLS_KEY = "kedi_tool_calls"
 # Where a non-object value sits in the output object.
 WRAPPED_KEY = "response"
 OUTPUT_NAME = "final_result"
+
+T = TypeVar("T")
 
 
 class DirectAnswerError(ValueError):
@@ -244,6 +246,36 @@ async def run_tool_calls(
             ),
             adapter_shortname=adapter_shortname,
         )
+
+
+async def send_with_fallback(
+    candidates: Sequence[Callable[[], Awaitable[T]]],
+    *,
+    retries: int,
+    stream: StreamBuffer | None,
+) -> T:
+    """The response of the first candidate request that succeeds: the primary model's, then each
+    ``> fallback:`` model's, in order, as in agent mode.
+
+    A transient provider error retries the same candidate up to ``retries`` times, then moves to
+    the next one; any other error is raised. Once ``stream`` has published, nothing is sent again.
+    """
+
+    from kedi.agent_adapter.request_retry import transient_provider_error, wait_for_request_retry
+
+    index = attempt = 0
+    while True:
+        attempt += 1
+        try:
+            return await candidates[index]()
+        except Exception as exc:
+            if stream is not None and stream.started:
+                raise
+            if await wait_for_request_retry(exc, attempt=attempt, retries=retries):
+                continue
+            if index + 1 == len(candidates) or not transient_provider_error(exc):
+                raise
+            index, attempt = index + 1, 0
 
 
 def answer_text(value: Any) -> str:

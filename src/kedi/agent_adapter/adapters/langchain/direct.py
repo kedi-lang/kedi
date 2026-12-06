@@ -9,6 +9,7 @@ again. History keeps the prompt and the answer's text as one plain exchange.
 from __future__ import annotations
 
 import json
+from functools import partial
 from typing import TYPE_CHECKING, Any
 
 from kedi.agent_adapter.direct import (
@@ -20,8 +21,10 @@ from kedi.agent_adapter.direct import (
     read_answer,
     retry_message,
     run_tool_calls,
+    send_with_fallback,
 )
 from kedi.agent_adapter.invocation import InvocationUsage, report_invocation
+from kedi.agent_adapter.request_retry import request_retry_limit
 from kedi.run_budget import admit_run_operation
 
 if TYPE_CHECKING:
@@ -57,12 +60,33 @@ async def direct_request(
     if isinstance(system, str):
         system = SystemMessage(content=system)
     sent = [system, *messages] if system is not None else list(messages)
-    runnable = chat if output.text else _structured(chat, output)
+    profile = adapter.active_profile
+    alternatives = profile.fallback_models
+    # The primary model, then each ``> fallback:`` model, each given the same messages.
+    runnables = [
+        candidate if output.text else _structured(candidate, output)
+        for candidate in (
+            chat,
+            *(
+                _chat_model_instance(
+                    adapter._chat_model_for_run(
+                        adapter._resolve_model(item) if isinstance(item, str) else item
+                    )
+                )
+                for item in (adapter.fallback_models if alternatives is None else alternatives)
+            ),
+        )
+    ]
     attempts = 0
     while True:
         attempts += 1
-        raw, parsed = await _request(
-            runnable, sent, structured=not output.text, stream=output.stream
+        raw, parsed = await send_with_fallback(
+            [
+                partial(_request, runnable, sent, structured=not output.text, stream=output.stream)
+                for runnable in runnables
+            ],
+            retries=request_retry_limit(profile.settings, adapter.request_retries),
+            stream=output.stream,
         )
         try:
             value, calls = _read(output, raw, parsed)
@@ -82,7 +106,7 @@ async def direct_request(
     if calls:
         await run_tool_calls(
             calls,
-            profile=adapter.active_profile,
+            profile=profile,
             adapter_shortname=adapter.shortname,
             ceilings=adapter._approval_ceiling_var.get(),
         )

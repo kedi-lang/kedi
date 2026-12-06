@@ -158,9 +158,11 @@ shortname, like the built-in ones. `adapters:` lists them:
 
 Each entry has a `kind` and exactly one way to build it:
 
-- `kind: agent` is selected with `> agent:` and must be an agent harness;
-  `kind: adapter` is selected with `> adapter:` and must be an agent framework.
-  Kedi checks the built adapter's kind and refuses one that differs.
+- `kind: agent` declares an agent harness and `kind: adapter` an agent framework.
+  Kedi checks the built adapter's kind and refuses one that differs. `> agent:`
+  (agent mode) selects either kind. `> adapter:` (direct mode) refuses a harness
+  and needs a framework that makes direct requests; a JSON-RPC bridge does not,
+  so a bridge is selected with `> agent:`.
 - `command:` launches a [JSON-RPC bridge](../adapter-development/json-rpc-bridges.md).
   An argument naming a regular file of the package's `source` tree becomes that
   file's absolute path, so `node bridge.mjs` runs the installed file. A program
