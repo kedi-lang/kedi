@@ -84,7 +84,7 @@ def _system_line_from_expr(self: _Walker, expr_node: Node) -> TemplateLine:
                     code="K-SYSTEM-SEGMENT",
                 )
             continue
-        if child.type == "text_segment":
+        if child.type in ("text_segment", "plain_mark"):
             segments.append(self._walk_segment(child))
             continue
         self._error(

@@ -41,3 +41,19 @@ def test_a_template_prompt_and_a_raw_invoke_keep_them() -> None:
 
 def test_a_line_start_still_starts_a_statement() -> None:
     assert _run("@f() -> str:\n  = done\n~T(x: int)\n= `(f(), T(x=1).x)`\n") == ("done", 1)
+
+
+def _text(line: object) -> str:
+    return "".join(
+        getattr(seg, "text", None) or f"<{getattr(seg, 'name', '')}>"
+        for seg in getattr(line, "segments")
+    )
+
+
+def test_call_arguments_and_instructions_keep_them() -> None:
+    source = "@f(x: str) -> str:\n  = got <x>\n[a] = A\n= <f(<a> = b ~5 @x)>\n"
+    assert _run(source) == "got A = b ~5 @x"
+    program = parse_program("> instructions: <a> = b ~ c @d\n> instructions:\n  = b\n  ~ c\n= ok\n")
+    inline, block = program.toplevel_body
+    assert [_text(line) for line in inline.template_lines] == ["<a> = b ~ c @d"]
+    assert [_text(line) for line in block.template_lines] == ["= b", "~ c"]
