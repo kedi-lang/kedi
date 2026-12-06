@@ -1,7 +1,8 @@
 """The results an agent-mode model call's `@` captures bind (#172).
 
 In agent mode the agent calls its tools as usual and their results return to the model; an
-``[x @tool]`` capture then holds the result of the last call to that tool in the model call.
+``[x @tool]`` capture then holds the result of the last call to that tool in the model call:
+the last one issued, so of two calls in one turn the later one, whichever finishes first.
 The call offers its captured tools through :func:`recorded_tools`, whose functions note each
 result, so every way an agent runs a tool (a framework's tool loop, CodeMode, a bridge) records
 it. A captured tool is required before the answer: a turn that ends without it gets a
@@ -28,12 +29,19 @@ def procedure_name(tool: ToolSpec) -> str:
 
 @dataclass
 class ToolResults:
-    # Procedure name -> (call order, result) of its last finished call.
+    # Procedure name -> (issue order, result) of its last call issued that returned: with two
+    # calls in one turn, the later call is the capture's, whichever finishes first.
     last: dict[str, tuple[int, Any]] = field(default_factory=dict)
     _order: count[int] = field(default_factory=count)
 
-    def note(self, procedure: str, result: Any) -> None:
-        self.last[procedure] = (next(self._order), result)
+    def issue(self) -> int:
+        """The order of a call starting now."""
+        return next(self._order)
+
+    def note(self, procedure: str, order: int, result: Any) -> None:
+        current = self.last.get(procedure)
+        if current is None or current[0] < order:
+            self.last[procedure] = (order, result)
 
     def result(self, procedures: Sequence[str]) -> Any:
         """The result of the last call to any of ``procedures``. The call validated its
@@ -70,20 +78,21 @@ def recorded_tools(
             return tool
         fn = tool.fn
 
-        async def noting_awaited(result: Any) -> Any:
+        async def noting_awaited(order: int, result: Any) -> Any:
             # A sync function that returned an awaitable: its value is what the awaitable gives.
             with collect_own_result() as own:
                 resolved = await result
-            results.note(name, own[-1] if own else resolved)
+            results.note(name, order, own[-1] if own else resolved)
             return resolved
 
         if inspect.iscoroutinefunction(fn):
 
             @wraps(fn)
             async def noting_async(**arguments: Any) -> Any:
+                order = results.issue()
                 with collect_own_result() as own:
                     result = await fn(**arguments)
-                results.note(name, own[-1] if own else result)
+                results.note(name, order, own[-1] if own else result)
                 return result
 
             noting: Callable[..., Any] = noting_async
@@ -91,11 +100,12 @@ def recorded_tools(
 
             @wraps(fn)
             def noting_sync(**arguments: Any) -> Any:
+                order = results.issue()
                 with collect_own_result() as own:
                     result = fn(**arguments)
                 if inspect.isawaitable(result):
-                    return noting_awaited(result)
-                results.note(name, own[-1] if own else result)
+                    return noting_awaited(order, result)
+                results.note(name, order, own[-1] if own else result)
                 return result
 
             noting = noting_sync

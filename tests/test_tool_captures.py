@@ -1180,3 +1180,28 @@ def test_history_keeps_the_calls_next_to_a_typed_value() -> None:
         if type(part).__name__ == "TextPart"
     ]
     assert answer == {"response": 3, "kedi_tool_calls": [call]}
+
+
+def test_the_capture_holds_the_last_call_issued_not_the_last_to_finish() -> None:
+    # Two calls in one turn: the later call is the capture's, however long it takes (Q10).
+    from kedi.agent_adapter.tools.capture_results import ToolResults, recorded_tools
+    from kedi.agent_adapter.tools.specs import ToolSpec
+
+    async def fetch(city: str, delay: float) -> str:
+        await asyncio.sleep(delay)
+        return city
+
+    results = ToolResults()
+    (tool,) = recorded_tools(
+        (ToolSpec(fn=fetch, name="fetch", description="", json_schema={}),),
+        {"x": ["fetch"]},
+        results,
+    )
+
+    async def turn() -> None:
+        first = asyncio.ensure_future(tool.fn(city="Van", delay=0.05))
+        await asyncio.sleep(0)
+        await asyncio.gather(first, tool.fn(city="Kars", delay=0))
+
+    asyncio.run(turn())
+    assert results.result(["fetch"]) == "Kars"
