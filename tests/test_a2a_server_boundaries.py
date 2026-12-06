@@ -487,3 +487,21 @@ def test_a_harness_instance_can_be_served(tmp_path, monkeypatch: pytest.MonkeyPa
         assert served.adapter.shortname == "claude"
     finally:
         asyncio.run(served.runtime.aclose())
+
+
+@pytest.mark.parametrize("injected", [False, True])
+def test_a_served_programs_calls_run_agent_mode(tmp_path, injected: bool) -> None:
+    # `kedi serve` builds the adapter itself (adapter=None); either way the program's calls
+    # without > adapter: or > agent: run agent mode (#172 decisions, #359).
+    from pydantic_ai.models.test import TestModel
+
+    from kedi.agent_adapter import PydanticAdapter
+
+    source = tmp_path / "worker.kedi"
+    source.write_text("> profile: worker:\n  > instructions: Answer.\n> export:\n  worker\n")
+    adapter = PydanticAdapter(TestModel()) if injected else None
+    served = runtime.prepare_a2a_program(source, entry="worker", adapter=adapter, model="test")
+    try:
+        assert served.runtime.call_mode(AgentProfile(), served.adapter) == "agent"
+    finally:
+        asyncio.run(served.runtime.aclose())

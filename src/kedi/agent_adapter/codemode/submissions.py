@@ -13,7 +13,7 @@ import threading
 import types
 import typing
 from collections import abc
-from collections.abc import Callable, Mapping
+from collections.abc import Callable, Mapping, Sequence
 from datetime import date, datetime, time
 from typing import TYPE_CHECKING, Annotated, Any, Literal, Union
 
@@ -25,6 +25,7 @@ from .telemetry import codemode_span
 
 if TYPE_CHECKING:
     from ..tools.scope import RequiredToolCalls
+    from ..tools.specs import ToolSpec
 
 SUBMIT_FUNCTION_NAMES = frozenset({"submit_output_field", "finalize"})
 
@@ -348,15 +349,14 @@ class MissingOutputCorrections:
 
 
 def turn_corrections(
-    submissions: SubmittedFields | None, *, retries: int
+    submissions: SubmittedFields | None, *, retries: int, tools: Sequence[ToolSpec]
 ) -> MissingOutputCorrections | None:
     """The corrections a run's turn needs: for submitted fields, and for the tools the current
-    call requires (a subagent child runs in a scope of its own), or ``None`` when it has
-    neither."""
+    call requires when the run registered them (``tools``), or ``None`` when it has neither."""
 
-    from ..tools.scope import current_required_tool_calls
+    from ..tools.scope import required_tool_calls_for
 
-    required = current_required_tool_calls()
+    required = required_tool_calls_for(tools)
     if submissions is None and required is None:
         return None
     return MissingOutputCorrections(submissions, retries=retries, required=required)

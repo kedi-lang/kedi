@@ -372,7 +372,9 @@ class CodexAdapter(HookRegistrationMixin):
                 approval_context = copy_context()
                 submissions = run.submissions
                 # Missing submitted fields, then tools the call requires (`@` captures).
-                corrections = turn_corrections(submissions, retries=self._output_retries)
+                corrections = turn_corrections(
+                    submissions, retries=self._output_retries, tools=self.scoped_tools
+                )
                 follow_up = None if corrections is None else corrections.next
                 # The turn ends after a cell whose finalize() returned True, and after one that
                 # raised a fatal host error.
@@ -476,7 +478,9 @@ class CodexAdapter(HookRegistrationMixin):
             tool_context = copy_context()
             approval_context = copy_context()
             # Tools the call requires (`@` captures) get a follow-up turn when they are missing.
-            corrections = turn_corrections(run.submissions, retries=self._output_retries)
+            corrections = turn_corrections(
+                run.submissions, retries=self._output_retries, tools=self.scoped_tools
+            )
             follow_up = None if corrections is None else corrections.next
             if conversation is None:
                 result = self._client.run_stateless_turn_sync(

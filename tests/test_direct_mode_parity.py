@@ -218,8 +218,13 @@ def test_a_langchain_adapters_codemode_is_refused_in_direct_mode() -> None:
 
 @pytest.mark.parametrize(
     "selection",
-    ["> agent: pydantic\n> adapter: pydantic\n", "> adapter: pydantic\n> agent: pydantic\n"],
-    ids=["agent-first", "adapter-first"],
+    [
+        "> agent: pydantic\n> adapter: pydantic\n",
+        "> adapter: pydantic\n> agent: pydantic\n",
+        # A definition between them makes no call: both still select for the same calls.
+        "> agent: pydantic\n~Note(text: str)\n> adapter: pydantic\n",
+    ],
+    ids=["agent-first", "adapter-first", "definition-between"],
 )
 @pytest.mark.parametrize("scope", ["top", "procedure"])
 def test_agent_wins_over_adapter_in_one_scope(selection: str, scope: str) -> None:
@@ -376,3 +381,29 @@ def test_a_reason_that_is_not_text_is_an_answer_that_does_not_validate() -> None
     call = {"tool": "write_note", "args": {"content": "x", "reason": 5}}
     with pytest.raises(DirectAnswerError, match="Tool reason must be a string"):
         read_answer(output, {"response": 1, "kedi_tool_calls": [call]}, answer="")
+
+
+@pytest.mark.parametrize("second", ["direct", "agent"])
+def test_the_adapters_system_prompt_stays_in_a_history_lane(second: str) -> None:
+    prompts: list[list[str]] = []
+
+    def respond(messages: list[ModelMessage], info: AgentInfo) -> ModelResponse:
+        prompts.append(
+            [
+                str(part.content)
+                for message in messages
+                if isinstance(message, ModelRequest)
+                for part in message.parts
+                if isinstance(part, SystemPromptPart)
+            ]
+        )
+        return _answer(info, {"a": "one"} if len(prompts) == 1 else {"b": "two"})
+
+    selection = "> agent: pydantic\n  " if second == "agent" else ""
+    source = (
+        f"> history: enabled\n@later() -> str:\n  {selection}>> Then [b].\n  = `b`\n\n"
+        ">> First [a].\n= `later()`\n"
+    )
+    adapter = PydanticAdapter(FunctionModel(respond), system_prompt="CTOR-SYSTEM")
+    assert _run(source, adapter) == "two"
+    assert prompts == [["CTOR-SYSTEM"], ["CTOR-SYSTEM"]]

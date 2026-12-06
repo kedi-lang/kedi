@@ -119,10 +119,6 @@ class SupportsDirectRequest(Protocol):
         retries: int = 0,
     ) -> Any: ...
 
-    def agent_only_features(self) -> list[str]:
-        """What the adapter was built with that only an agent run can use (``K-AGENT-ONLY``)."""
-        ...
-
 
 def lower_direct_request_sync(
     adapter: SupportsDirectRequest,

@@ -22,9 +22,6 @@ class AnswersDirectlyLikeItsAgent:
     """A test double's direct request (#172) answers as its agent path does: text, a template's
     fields, or a typed value."""
 
-    def agent_only_features(self) -> list[str]:
-        return []
-
     def direct_sync(
         self,
         *,

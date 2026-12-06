@@ -467,6 +467,8 @@ def prepare_a2a_program(
             )
         runtime_adapter = adapter or build_adapter(selected_shortname, selected_model)
         runtime.adapter = runtime_adapter
+        # The program's own calls run agent mode too, whichever way the adapter came.
+        runtime.default_mode = "agent"
         prototype = runtime.bind_agent(profile=profile)
         try:
             concrete_adapter = prototype.agent

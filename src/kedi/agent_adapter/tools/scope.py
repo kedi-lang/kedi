@@ -173,6 +173,17 @@ def current_required_tool_calls() -> RequiredToolCalls | None:
     return _required_tool_calls.get()
 
 
+def required_tool_calls_for(tools: Sequence[ToolSpec]) -> RequiredToolCalls | None:
+    """The required-tool state a run with ``tools`` registered is bound by: the current call's,
+    when the run offers its required tools as its own. A run started inside one of the call's
+    tools, or a child with tools of its own, is not bound by the call."""
+
+    state = _required_tool_calls.get()
+    if state is None or not set(state.groups) <= set(required_groups(tools)):
+        return None
+    return state
+
+
 @contextmanager
 def required_tool_call_scope(
     tools: Sequence[ToolSpec],

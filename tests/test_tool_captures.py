@@ -1205,3 +1205,53 @@ def test_the_capture_holds_the_last_call_issued_not_the_last_to_finish() -> None
 
     asyncio.run(turn())
     assert results.result(["fetch"]) == "Kars"
+
+
+def test_a_run_started_inside_a_captured_tool_is_not_bound_by_the_capture() -> None:
+    # The captured tool's body runs another agent: that run did not register the tool, so
+    # the capture's requirement is not its own (#359).
+    from langchain_core.language_models.fake_chat_models import GenericFakeChatModel
+    from langchain_core.messages import AIMessage, HumanMessage, ToolMessage
+    from langchain_core.outputs import ChatGeneration, ChatResult
+
+    import kedi
+    from kedi.agent_adapter import LangChainAdapter
+
+    inner_turns: list[list[str]] = []
+
+    class Inner(GenericFakeChatModel):
+        def bind_tools(self, tools: Any, **kwargs: Any) -> Any:
+            return self
+
+        def _generate(self, messages: Any, *args: Any, **kwargs: Any) -> ChatResult:
+            inner_turns.append([str(m.content) for m in messages if isinstance(m, HumanMessage)])
+            return ChatResult(generations=[ChatGeneration(message=AIMessage(content="hi"))])
+
+    class Outer(GenericFakeChatModel):
+        def bind_tools(self, tools: Any, **kwargs: Any) -> Any:
+            return self
+
+        def _generate(self, messages: Any, *args: Any, **kwargs: Any) -> ChatResult:
+            if any(isinstance(m, ToolMessage) for m in messages):
+                return ChatResult(generations=[ChatGeneration(message=AIMessage(content="done"))])
+            call = {"name": "ask_inner", "args": {"q": "hi"}, "id": "c1"}
+            reply = AIMessage(content="", tool_calls=[call])
+            return ChatResult(generations=[ChatGeneration(message=reply)])
+
+    inner = LangChainAdapter(Inner(messages=iter([])))
+
+    def ask_inner(q: str) -> str:
+        """Ask the inner agent."""
+        return inner.invoke_sync(prompt=q)
+
+    def ask() -> str:
+        """kedi
+        > approval: allow
+        > use: ask_inner
+        [r @ask_inner] << Ask the inner agent.
+        = `r`
+        """
+
+    outer = LangChainAdapter(Outer(messages=iter([])))
+    assert kedi.query(agent=outer, env={"ask_inner": ask_inner})(ask)() == "hi"
+    assert len(inner_turns) == 1

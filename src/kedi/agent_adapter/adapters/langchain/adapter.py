@@ -1236,11 +1236,12 @@ class LangChainAdapter(HookRegistrationMixin):
         )
         # The correction middleware is outermost, so the run middleware admits each correction.
         from kedi.agent_adapter.codemode.submissions import turn_corrections
-        from kedi.agent_adapter.tools.scope import current_required_tool_calls
+        from kedi.agent_adapter.tools.scope import required_tool_calls_for
 
         # Missing submitted fields, then tools the call requires (`@` captures).
-        text_corrections = turn_corrections(submissions, retries=output_retries)
-        required = current_required_tool_calls()
+        registered = self.scoped_tool_specs
+        text_corrections = turn_corrections(submissions, retries=output_retries, tools=registered)
+        required = required_tool_calls_for(registered)
         correction = (
             [
                 LangChainOutputCorrectionMiddleware(

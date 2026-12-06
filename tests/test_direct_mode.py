@@ -402,6 +402,13 @@ def test_a_nested_direct_call_never_writes_into_the_callers_stream() -> None:
             [],
         ),
         ("> agent: pydantic\n> adapter: langchain\n>> Fill [x].\n", ["K-ADAPTER-KIND"]),
+        (
+            "> agent: pydantic\n~Note(text: str)\n> adapter: pydantic\n> hooks:\n"
+            "    pre_tool_use: `print`\n>> [x].\n",
+            [],
+        ),
+        # A call between them: the later selection is for the later calls.
+        ("> agent: pydantic\n>> Fill [y].\n> adapter: langchain\n>> Fill [x].\n", []),
         # What the runtime refuses in direct mode, the editor reports (#359).
         ("> history:\n    enabled: true\n    processor: `keep`\n>> Fill [x].\n", ["K-AGENT-ONLY"]),
         (

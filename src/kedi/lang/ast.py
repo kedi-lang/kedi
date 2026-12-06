@@ -991,6 +991,8 @@ def adapters_agent_wins_over(statements: Sequence[object]) -> frozenset[int]:
     lost: set[int] = set()
     run: list[object] = []
     for stmt in (*statements, None):
+        if isinstance(stmt, (TypeDef, ProcedureDef, ProfileDefStmt, ProcDefStmt, TypeDefStmt)):
+            continue  # a definition makes no call
         # Every directive statement class is named ``*DirectiveStmt``.
         if stmt is not None and type(stmt).__name__.endswith("DirectiveStmt"):
             run.append(stmt)

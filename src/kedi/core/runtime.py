@@ -749,7 +749,10 @@ class KediRuntime:
                 f"{name!r} cannot make a direct request: it runs in agent mode. "
                 f"Write > agent: {name}"
             )
-        found = [*agent_only_settings(profile), *adapter.agent_only_features()]
+        # An adapter may say what it was built with that only an agent run uses.
+        features = getattr(adapter, "agent_only_features", None)
+        own = cast("list[str]", features()) if callable(features) else []
+        found = [*agent_only_settings(profile), *own]
         if found:
             raise KediExecutionError(
                 f"{', '.join(found)} {'is an' if len(found) == 1 else 'are'} agent-mode "
