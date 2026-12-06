@@ -1051,6 +1051,15 @@ def test_codemode_bounds_code_arguments_and_nested_result_bytes() -> None:
                 invoke=large,
                 restart=True,
             )
+
+        async def huge(_name: str, _arguments: dict[str, Any]) -> Any:
+            return "abcdefghij"
+
+        with pytest.raises(
+            CodeModeExecutionError,
+            match="raise `max_tool_result_bytes`, and `max_total_tool_result_bytes` \\(9 bytes",
+        ):
+            await session.execute_code(code="await lookup(value=1)", invoke=huge, restart=True)
         with pytest.raises(
             CodeModeExecutionError,
             match="budget of 9 bytes per execution; raise `max_total_tool_result_bytes`",

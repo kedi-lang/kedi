@@ -42,8 +42,9 @@ def dump_session(session: Any, path: str | Path) -> Path:
         graph, modules = dumps_session(session, resources.identities)
         try:
             result = write_python_bundle(path, graph, metadata, resources.files, modules)
-        except ValueError:
-            # Over a size limit: sandbox snapshots are left out before the dump fails for them.
+        except SessionDumpError:
+            # Over a size limit: sandbox snapshots are left out before the dump fails for them,
+            # as in the portable format.
             dropped = [
                 drop_sandbox_snapshots(saved["checkpoint"])
                 for saved in resources.metadata["conversations"]

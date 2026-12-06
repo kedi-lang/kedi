@@ -329,9 +329,18 @@ def test_a_snapshot_is_bound_to_the_limits_it_was_saved_under() -> None:
                 await other_limits.execute_code(
                     code="kept", invoke=_no_tools, snapshot_id=snapshot_id
                 )
-            assert not snapshots.holds(snapshot_id)
+            # Refused, not deleted: a run under the limits it was saved with continues it.
+            assert snapshots.holds(snapshot_id)
         finally:
             await other_limits.close()
+        same_limits = CodeModeSession(snapshots=snapshots)
+        try:
+            kept = await same_limits.execute_code(
+                code="kept", invoke=_no_tools, snapshot_id=snapshot_id
+            )
+            assert kept["result"] == 1
+        finally:
+            await same_limits.close()
 
     _run(run)
 
@@ -1129,8 +1138,10 @@ def test_a_portable_session_snapshot_carries_sandboxes_for_a_trusted_load(
 def test_a_python_session_snapshot_carries_sandboxes(
     tmp_path: Any, monkeypatch: pytest.MonkeyPatch
 ) -> None:
+    import zipfile
+
     import kedi
-    from kedi._interactive import python_state
+    from kedi._interactive import bundle
     from kedi._interactive.persistence import SessionDumpError
     from kedi.agent_adapter.conversation import ConversationState
 
@@ -1138,23 +1149,20 @@ def test_a_python_session_snapshot_carries_sandboxes(
     snapshot_id = _sandbox_in(conversation)
     snapshot = tmp_path / "session.state"
     smaller = tmp_path / "smaller.state"
-    write = python_state.write_python_bundle
 
-    def no_room_for_sandboxes(path: Any, graph: Any, metadata: Any, *rest: Any) -> Any:
-        if any(
-            "sandbox_snapshots" in c["checkpoint"] for c in metadata["resources"]["conversations"]
-        ):
-            raise ValueError("snapshot metadata and graph exceed 64 MiB")
-        return write(path, graph, metadata, *rest)
-
-    def no_room() -> Any:
-        raise ValueError("snapshot metadata and graph exceed 64 MiB")
+    def measured(path: Any) -> int:
+        # What the writer's size limit counts: the manifest and the graph.
+        with zipfile.ZipFile(path) as archive:
+            return sum(archive.getinfo(name).file_size for name in ("manifest.json", "graph.pkl"))
 
     with kedi.InteractiveSession(conversation_state=conversation) as session:
         session.dump(snapshot, format="python")
-        monkeypatch.setattr(python_state, "write_python_bundle", no_room_for_sandboxes)
+        # No room for the sandboxes: the real writer refuses, the dump leaves them out.
+        monkeypatch.setattr(bundle, "MAX_SNAPSHOT_BYTES", measured(snapshot) - 1)
         session.dump(smaller, format="python")
-        monkeypatch.setattr(python_state, "write_python_bundle", lambda *_: no_room())
+        assert measured(smaller) < measured(snapshot)
+        # No room for the session either: the dump fails, as before.
+        monkeypatch.setattr(bundle, "MAX_SNAPSHOT_BYTES", 10)
         with pytest.raises(SessionDumpError, match="exceed 64 MiB"):
             session.dump(tmp_path / "none.state", format="python")
     with kedi.InteractiveSession() as without_sandboxes:
@@ -1359,3 +1367,13 @@ def test_a_served_agent_continues_its_sandbox_after_a_restart(tmp_path: Any) -> 
         assert "'result': 42" in second, second
 
     asyncio.run(scenario())
+
+
+def test_closing_a_conversation_frees_its_sandbox_snapshots() -> None:
+    from kedi.agent_adapter.conversation import ConversationState
+
+    conversation = ConversationState(session_id="closing")
+    snapshot_id = _sandbox_in(conversation)
+    assert conversation.sandbox_snapshots.holds(snapshot_id)
+    conversation.close()
+    assert not conversation.sandbox_snapshots.holds(snapshot_id)

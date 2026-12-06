@@ -515,6 +515,7 @@ class ConversationState:
             cleanups = tuple(self._adapter_cleanups.values())
             self._adapter_cleanups.clear()
             self._turns.clear()
+            self.sandbox_snapshots.clear()
             self._turn_condition.notify_all()
         _run_cleanups(cleanups)
         if self._owns_artifacts:

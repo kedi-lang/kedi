@@ -87,7 +87,8 @@ passing prior results directly: `user = await find_user(name="Ada")`, then
 use `await asyncio.gather(...)`. No third-party packages, host filesystem, environment, network,
 generators, or unrestricted OS access are available. Prefer direct expressions over dynamic code.
 Return only the value needed by the agent.
-Treat `execute_code` calls as persistent notebook cells: assign reusable outputs to variables and
+Treat `execute_code` calls as persistent notebook cells: await each tool call in the cell that
+makes it (a call left unawaited cannot be awaited by a later cell), assign reusable outputs to variables and
 continue from those variables in later calls. Never repeat a successful application tool call merely
 to inspect, reformat, or recompute its result; printing or returning a variable does not consume it.
 On failure, `execute_code` returns separate `output` and `error` fields. Variables assigned before
@@ -555,10 +556,18 @@ class CodeModeSession:
                 jsonable, size = _json_boundary_value(sandbox_value(result, tool_name=tool.name))
                 # Fatal for the call (see CodeModeResultError), so the message names the setting.
                 if size > self.limits.max_tool_result_bytes:
+                    total = self.limits.max_total_tool_result_bytes
+                    also = (
+                        f", and `max_total_tool_result_bytes` ({total} bytes for all results of "
+                        "one cell)"
+                        if size > total
+                        else ""
+                    )
                     raise CodeModeBoundaryError(
                         f"Tool {tool.name!r} returned {size} bytes, over CodeMode's limit of "
                         f"{self.limits.max_tool_result_bytes} bytes per nested result; raise "
-                        "`max_tool_result_bytes` in `> codemode:` or have the tool return less"
+                        f"`max_tool_result_bytes`{also} in `> codemode:` or have the tool "
+                        "return less"
                     )
                 total_result_bytes += size
                 if total_result_bytes > self.limits.max_total_tool_result_bytes:

@@ -69,11 +69,12 @@ class SandboxSnapshots:
                 )
             state, saved_limits = saved
             if saved_limits != limits:
-                # A restored sandbox keeps the limits it was saved under.
-                del self._states[snapshot_id]
+                # A restored sandbox keeps the limits it was saved under; the snapshot stays for
+                # a run under those limits.
                 raise CodeModeExecutionError(
-                    f"Snapshot {snapshot_id!r} was saved under other sandbox limits and has "
-                    "expired. Call execute_code without snapshot_id to start an empty sandbox."
+                    f"Snapshot {snapshot_id!r} was saved under other sandbox limits "
+                    "(max_memory_bytes, max_feed_seconds), so this run cannot continue it. "
+                    "Call execute_code without snapshot_id to start an empty sandbox."
                 )
             self._touch(snapshot_id, saved)
             return state
@@ -95,6 +96,11 @@ class SandboxSnapshots:
     def discard(self, snapshot_id: str) -> None:
         with self._lock:
             self._states.pop(snapshot_id, None)
+
+    def clear(self) -> None:
+        """Free every saved state: its conversation closed."""
+        with self._lock:
+            self._states.clear()
 
     def export(self, max_bytes: int = MAX_CHECKPOINT_SANDBOX_BYTES) -> list[dict[str, Any]]:
         """The snapshots a checkpoint holds, as JSON: the most recently used whose states fit
