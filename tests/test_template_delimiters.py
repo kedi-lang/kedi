@@ -87,3 +87,17 @@ def test_the_scan_reads_template_text_only(line: str, found: tuple[str, int, boo
 def test_another_syntax_error_keeps_its_own_message() -> None:
     diagnostic = _error("> if: `ready` holds\n  = `1`\n= `2`\n")
     assert "must be wrapped as <`...`>" in diagnostic.message
+
+
+@pytest.mark.parametrize(
+    "source",
+    [
+        "```\nif a > b:\n    x = [1\n",
+        ">> Hi [x].\n```\nif a > b:\n",
+        "@f(a: str -> str:\n  >> Compare a -> b [x].\n",
+    ],
+    ids=["unterminated-fence", "fence-after-template", "broken-header"],
+)
+def test_lines_after_the_error_do_not_take_its_message(source: str) -> None:
+    # The error starts on a line without template text; later lines keep their own reading.
+    assert "at column" not in _error(source).message
