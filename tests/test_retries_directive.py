@@ -61,7 +61,9 @@ def test_direct_mode_asks_again_up_to_n_times(source: str) -> None:
 
 def test_a_nested_scope_restores_the_outer_retries() -> None:
     model, calls = _valid_after(2)
-    source = "@inner() -> int:\n  > retries: 1\n  " + COUNT.replace("\n= ", "\n  = ") + "= `inner()`\n"
+    source = (
+        "@inner() -> int:\n  > retries: 1\n  " + COUNT.replace("\n= ", "\n  = ") + "= `inner()`\n"
+    )
     assert _run(source, model) == 3
     model, calls = _valid_after(2)
     with pytest.raises(KediExecutionError, match="did not validate after 1 attempt"):
