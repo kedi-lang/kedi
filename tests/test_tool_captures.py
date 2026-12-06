@@ -360,3 +360,31 @@ def test_recorded_tools_note_sync_and_async_results() -> None:
     assert asyncio.run(fetch_tool.fn(city="Tokat")) == "fetched Tokat"
     assert results.result("x", ["read", "fetch"]) == "fetched Tokat"
     assert results.result("y", ["read"]) == "read Mus"
+
+
+RENAMED = """@clock(city: str) -> str:
+  > tool:
+      name: lookup_time
+      risk: read_only
+  = `f"09:00 in {city}"`
+
+"""
+
+
+def test_a_renamed_tool_is_captured_by_its_procedure_name() -> None:
+    seen: list[Any] = []
+    model = _model({"now": {"city": "Sinop"}}, seen)
+    source = RENAMED + "> use: clock\n[now @clock] << What time is it?\n= `now`\n"
+    assert _run(source, model) == "09:00 in Sinop"
+    assert "lookup_time" in json.dumps(seen[0][1])
+
+    model = _model({"answer": {"tool": "lookup_time", "args": {"city": "Mus"}}}, [])
+    source = (
+        RENAMED + "> use: clock\n> use: get_weather\n"
+        ">> Answer: [answer @clock | @get_weather].\n= `answer`\n"
+    )
+    assert _run(source, model) == "09:00 in Mus"
+
+    model = _agent_model([("lookup_time", {"city": "Bolu"})], "done")
+    source = RENAMED + "> agent: pydantic\n> use: clock\n[now @clock] << Time?\n= `now`\n"
+    assert _run_agent(source, model) == "09:00 in Bolu"
