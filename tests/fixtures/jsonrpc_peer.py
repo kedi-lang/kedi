@@ -660,6 +660,15 @@ def run(request_id: int, params: dict[str, Any]) -> None:
         call_kedi("tool/call", {"runId": params["runId"], "name": "lookup", "arguments": {}})
         send({"id": request_id, "result": {"text": params["continuation"]["message"]}})
         return
+    if SCENARIO == "capture":
+        # An `@` capture's tool: skipped in the first turn, called after Kedi's correction.
+        if params["continuation"] is None:
+            send({"id": request_id, "result": {"text": "no tool yet"}})
+            return
+        args = {"runId": params["runId"], "name": "get_time", "arguments": {"city": "Van"}}
+        call_kedi("tool/call", args)
+        send({"id": request_id, "result": {"text": params["continuation"]["message"]}})
+        return
     if SCENARIO == "callbacks":
         run_id = params["runId"]
         replies = {

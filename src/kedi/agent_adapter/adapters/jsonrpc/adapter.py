@@ -79,7 +79,7 @@ from ...request.media import (
     tools_may_return_media,
 )
 from ...request.models import RenderedRequest
-from ...request.prompts import output_correction, protocol_correction, required_tools_correction
+from ...request.prompts import output_correction, protocol_correction
 from ...subagents import SubagentExecutionRequest, SubagentUsageLimits, accept_subagent_output
 from ...subagents.context import current_subagent_execution
 from ...subagents.control import AgentInput, LiveInput, controlled_attempt, current_live_input
@@ -89,6 +89,7 @@ from ...tools.execution import (
     current_artifact_admission,
     validate_tool_arguments,
 )
+from ...tools.scope import required_correction, required_groups
 from ...tools.specs import ToolSpec
 from .connection import Connection
 from .history import TranscriptHistoryCodec
@@ -617,7 +618,7 @@ class JsonRpcAdapter(HookRegistrationMixin):
                 media=media,
                 model=self.active_profile.model or self._model,
             )
-            required = {tool.name for tool in rendered.tools if tool.required_before_output}
+            required = required_groups(tools)
             params: JsonObject = {
                 "runId": run_id,
                 "callKind": rendered.call_kind,
@@ -726,7 +727,7 @@ class JsonRpcAdapter(HookRegistrationMixin):
         run: _Run,
         params: JsonObject,
         validator: TypeAdapter[Any] | None,
-        required: set[str],
+        required: tuple[frozenset[str], ...],
         accept: Callable[[Any], Any] | None,
         commit: Callable[[Any], None] | None,
     ) -> Any:
@@ -1745,7 +1746,7 @@ def _user_content(
 def _check_answer(
     result: JsonObject,
     validator: TypeAdapter[Any] | None,
-    required: set[str],
+    required: tuple[frozenset[str], ...],
     run: _Run,
     accept: Callable[[Any], Any] | None = None,
 ) -> tuple[Any, str | None]:
@@ -1754,9 +1755,9 @@ def _check_answer(
     if "invalid" in result:
         # The model's answer was not one protocol action; the bridge quotes its parse error.
         return None, protocol_correction(str(result.get("error") or "") or None)
-    missing = required - run.called
-    if missing:
-        return None, required_tools_correction(missing, attempted=bool(missing & run.attempted))
+    correction = required_correction(required, returned=run.called, attempted=run.attempted)
+    if correction is not None:
+        return None, correction
     if run.media is not None and "content" in result:
         return _produced(result["content"], run.media), None
     if validator is None and accept is None:

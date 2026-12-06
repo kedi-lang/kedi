@@ -27,9 +27,9 @@ from kedi.agent_adapter.approvals.policy import (
 )
 from kedi.agent_adapter.codemode import CodeModeLimits
 from kedi.agent_adapter.codemode.submissions import (
-    MissingOutputCorrections,
     SubmittedFields,
     request_submissions,
+    turn_corrections,
 )
 from kedi.agent_adapter.codemode.tool_specs import (
     CodeModeToolSpecBridge,
@@ -371,11 +371,11 @@ class CodexAdapter(HookRegistrationMixin):
                 tool_context = copy_context()
                 approval_context = copy_context()
                 submissions = run.submissions
-                follow_up = (
-                    None
-                    if submissions is None
-                    else MissingOutputCorrections(submissions, retries=self._output_retries).next
+                # Missing submitted fields, then tools the call requires (`@` captures).
+                corrections = turn_corrections(
+                    submissions, retries=self._output_retries, offered=run.tools
                 )
+                follow_up = None if corrections is None else corrections.next
                 # The turn ends after a cell whose finalize() returned True, and after one that
                 # raised a fatal host error.
                 finish_when = (
@@ -477,6 +477,11 @@ class CodexAdapter(HookRegistrationMixin):
             conversation = self._conversation_var.get()
             tool_context = copy_context()
             approval_context = copy_context()
+            # Tools the call requires (`@` captures) get a follow-up turn when they are missing.
+            corrections = turn_corrections(
+                run.submissions, retries=self._output_retries, offered=run.tools
+            )
+            follow_up = None if corrections is None else corrections.next
             if conversation is None:
                 result = self._client.run_stateless_turn_sync(
                     thread_params=run.thread_params,
@@ -487,6 +492,7 @@ class CodexAdapter(HookRegistrationMixin):
                     approval_handler=run.native_approval_handler,
                     approval_context=approval_context,
                     event_resolver=resolver,
+                    follow_up=follow_up,
                 )
             else:
                 thread_id = self._conversation_thread_id(conversation, run)
@@ -500,6 +506,7 @@ class CodexAdapter(HookRegistrationMixin):
                     approval_handler=run.native_approval_handler,
                     approval_context=approval_context,
                     event_resolver=resolver,
+                    follow_up=follow_up,
                 )
                 self._commit_conversation_turn(conversation, run, result, thread_id)
             if invocation_observer() is not None:

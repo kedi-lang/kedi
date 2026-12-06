@@ -3,6 +3,8 @@ capture holds the result. The model never sees the result."""
 
 from __future__ import annotations
 
+import asyncio
+import inspect
 import json
 from pathlib import Path
 from typing import Any
@@ -131,7 +133,7 @@ def test_an_at_capture_is_refused_in_initializations_and_claims() -> None:
             parse_program(TOOLS + source)
 
 
-def test_langchain_binds_a_capture_the_same_way() -> None:
+def _langchain_direct(answer: dict[str, Any]) -> Any:
     from langchain_core.language_models import BaseChatModel
     from langchain_core.messages import AIMessage
     from langchain_core.outputs import ChatGeneration, ChatResult
@@ -147,22 +149,44 @@ def test_langchain_binds_a_capture_the_same_way() -> None:
             return self
 
         def _generate(self, messages: Any, stop: Any = None, run_manager: Any = None, **kw: Any):
-            call = {"name": "final_result", "args": {"now": {"city": "Ankara"}}, "id": "c1"}
+            call = {"name": "final_result", "args": answer, "id": "c1"}
             message = AIMessage(content="", tool_calls=[call])
             return ChatResult(generations=[ChatGeneration(message=message)])
 
+    return LangChainAdapter(Scripted())
+
+
+def test_langchain_binds_a_capture_the_same_way() -> None:
     source = "> use: get_time\n>> The time is [now @get_time].\n= `now`\n"
-    runtime = compile_program(parse_program(TOOLS + source), adapter=LangChainAdapter(Scripted()))
-    assert runtime.run_main() == "09:00 in Ankara"
+    adapter = _langchain_direct({"now": {"city": "Ankara"}})
+    assert compile_program(parse_program(TOOLS + source), adapter=adapter).run_main() == (
+        "09:00 in Ankara"
+    )
+    source = "> use: get_time\n[now @get_time] << What time is it?\n= `now`\n"
+    adapter = _langchain_direct({"city": "Bolu"})
+    assert compile_program(parse_program(TOOLS + source), adapter=adapter).run_main() == (
+        "09:00 in Bolu"
+    )
 
 
 def test_a_raw_invoke_answers_with_the_tools_call() -> None:
-    model = _model({"now": {"tool": "get_time", "args": {"city": "Izmir"}}})
+    # The whole answer is the call: the arguments, or one {tool, args} choice.
+    seen: list[Any] = []
+    model = _model({"city": "Ordu"}, seen)
+    source = "> use: get_time\n[now @get_time] << What time is it where Ada lands?\n= `now`\n"
+    assert _run(source, model) == "09:00 in Ordu"
+    messages, schema = seen[0]
+    assert schema["required"] == ["city"] and "get_time" in schema["description"]
+    assert str(messages[0].parts[-1].content) == "What time is it where Ada lands?"
+
+    seen.clear()
+    model = _model({"response": {"tool": "get_time", "args": {"city": "Izmir"}}}, seen)
     source = (
         "> use: get_weather\n> use: get_time\n"
         "[now @get_weather | @get_time] << What time is it where Ada lands?\n= `now`\n"
     )
     assert _run(source, model) == "09:00 in Izmir"
+    assert len(seen[0][1]["properties"]["response"]["anyOf"]) == 2
 
 
 def test_the_editor_requires_use_and_does_not_warn_for_a_captured_tool() -> None:
@@ -213,7 +237,7 @@ def _agent_model(calls: list[tuple[str, dict[str, Any]]], final: dict[str, Any])
 
 
 def test_a_tool_offered_through_nested_profiles_can_be_captured() -> None:
-    model = _model({"now": {"city": "Ordu"}}, [])
+    model = _model({"city": "Ordu"}, [])
     source = (
         "> profile: inner:\n    > use: get_time\n> profile: outer:\n    > use: inner\n"
         "> use: outer\n[now @get_time] << What time is it?\n= `now`\n"
@@ -235,11 +259,47 @@ def test_agent_mode_binds_the_last_call_of_the_captured_tool() -> None:
     assert _run_agent(source, model) == ("09:00 in Izmir", "Go")
 
 
-def test_agent_mode_fails_when_the_captured_tool_was_not_called() -> None:
-    model = _agent_model([], {"plan": "Go"})
+def test_agent_mode_corrects_then_fails_when_the_captured_tool_was_not_called() -> None:
+    seen: list[list[ModelMessage]] = []
+    inner = _agent_model([], {"plan": "Go"})
+
+    async def respond(messages: list[ModelMessage], info: AgentInfo) -> ModelResponse:
+        seen.append(messages)
+        return (
+            await inner.function(messages, info)
+            if inspect.iscoroutinefunction(inner.function)
+            else inner.function(messages, info)
+        )
+
     source = "> agent: pydantic\n> use: get_time\n>> Plan: [now @get_time], [plan]\n= `plan`\n"
     with pytest.raises(KediExecutionError, match="the agent did not call get_time"):
-        _run_agent(source, model)
+        _run_agent(source, FunctionModel(respond))
+    assert len(seen) == 2
+    assert "Call required tool get_time" in str(seen[-1][-1])
+
+
+def test_agent_mode_correction_gets_the_tool_called() -> None:
+    def respond(messages: list[ModelMessage], info: AgentInfo) -> ModelResponse:
+        text = str(messages[-1])
+        if "Call required tool get_time" in text:
+            return ModelResponse(parts=[ToolCallPart("get_time", {"city": "Kars"})])
+        if "09:00 in Kars" in text:
+            return ModelResponse(parts=[ToolCallPart(info.output_tools[0].name, {"plan": "Go"})])
+        return ModelResponse(parts=[ToolCallPart(info.output_tools[0].name, {"plan": "Wait"})])
+
+    source = (
+        "> agent: pydantic\n> use: get_time\n>> Plan: [now @get_time], [plan]\n= `(now, plan)`\n"
+    )
+    assert _run_agent(source, FunctionModel(respond)) == ("09:00 in Kars", "Go")
+
+
+def test_a_choice_capture_needs_only_one_of_its_tools() -> None:
+    model = _agent_model([("get_time", {"city": "Rize"})], "done")
+    source = (
+        "> agent: pydantic\n> use: get_time\n> use: get_weather\n"
+        "[answer @get_weather | @get_time] << Weather or time?\n= `answer`\n"
+    )
+    assert _run_agent(source, model) == "09:00 in Rize"
 
 
 def test_agent_mode_raw_invoke_binds_the_tools_result() -> None:
@@ -319,7 +379,9 @@ def test_langchain_agent_binds_the_last_call() -> None:
 def test_the_editor_reads_a_profile_from_an_imported_file(tmp_path: Path) -> None:
     from kedi.lsp.features.diagnostics import compute_diagnostics
 
-    (tmp_path / "shared.kedi").write_text(TOOLS + "> profile: clock:\n    > use: get_time\n")
+    (tmp_path / "shared.kedi").write_text(
+        TOOLS + "> profile: clock:\n    > use: get_time\n> export:\n  get_time\n  clock\n"
+    )
     ask = "[now @get_time] << What time is it?\n= `now`\n"
 
     def codes(source: str) -> list[str]:
@@ -354,8 +416,12 @@ def test_recorded_tools_note_sync_and_async_results() -> None:
         other,
     )
     results = ToolResults()
-    fetch_tool, read_tool, other_tool = recorded_tools(tools, {"fetch", "read"}, results)
+    fetch_tool, read_tool, other_tool = recorded_tools(
+        tools, {"x": ["read", "fetch"], "y": ["read"]}, results
+    )
     assert other_tool is other
+    assert fetch_tool.metadata["required_group"] == "capture:x"
+    assert read_tool.metadata["required_before_output"] is True
     assert read_tool.fn(city="Mus") == "read Mus"
     assert asyncio.run(fetch_tool.fn(city="Tokat")) == "fetched Tokat"
     assert results.result("x", ["read", "fetch"]) == "fetched Tokat"
@@ -373,7 +439,7 @@ RENAMED = """@clock(city: str) -> str:
 
 def test_a_renamed_tool_is_captured_by_its_procedure_name() -> None:
     seen: list[Any] = []
-    model = _model({"now": {"city": "Sinop"}}, seen)
+    model = _model({"city": "Sinop"}, seen)
     source = RENAMED + "> use: clock\n[now @clock] << What time is it?\n= `now`\n"
     assert _run(source, model) == "09:00 in Sinop"
     assert "lookup_time" in json.dumps(seen[0][1])
@@ -388,3 +454,270 @@ def test_a_renamed_tool_is_captured_by_its_procedure_name() -> None:
     model = _agent_model([("lookup_time", {"city": "Bolu"})], "done")
     source = RENAMED + "> agent: pydantic\n> use: clock\n[now @clock] << Time?\n= `now`\n"
     assert _run_agent(source, model) == "09:00 in Bolu"
+
+
+def test_langchain_agent_corrects_a_turn_without_the_captured_tool() -> None:
+    from langchain_core.messages import AIMessage
+
+    call = AIMessage(
+        content="", tool_calls=[{"name": "get_time", "args": {"city": "Mus"}, "id": "call_1"}]
+    )
+    # A text answer first: the correction asks for the tool, which the model then calls.
+    adapter = _langchain_agent(AIMessage(content="It is morning."), call, AIMessage(content="ok"))
+    source = "> agent: langchain\n> use: get_time\n[now @get_time] << What time is it?\n= `now`\n"
+    program = compile_program(parse_program(TOOLS + source), agent=adapter)
+    assert program.run_main() == "09:00 in Mus"
+
+    adapter = _langchain_agent(AIMessage(content="no"), AIMessage(content="still no"))
+    program = compile_program(parse_program(TOOLS + source), agent=adapter)
+    with pytest.raises(KediExecutionError, match="did not call get_time|was not called"):
+        program.run_main()
+
+
+HARNESS_ASK = "> use: get_time\n[now @get_time] << What time is it?\n= `now`\n"
+
+
+def test_codex_follows_up_until_the_captured_tool_returned() -> None:
+    from typing import cast
+
+    from kedi.agent_adapter.adapters import CodexAdapter
+    from kedi.agent_adapter.adapters.codex.app_server import CodexAppServerClient, CodexTurnResult
+
+    class Client:
+        corrections: list[str] = []
+
+        def run_stateless_turn_sync(self, **kwargs: Any) -> CodexTurnResult:
+            self.corrections.append(kwargs["follow_up"]())
+            result = kwargs["tools"]["get_time"](city="Van")
+            if inspect.isawaitable(result):
+                asyncio.run(result)
+            assert kwargs["follow_up"]() is None
+            return CodexTurnResult(text="done", turn={})
+
+        def close(self) -> None:
+            pass
+
+        async def aclose(self) -> None:
+            pass
+
+    client = Client()
+    adapter = CodexAdapter(model="gpt-test", client=cast(CodexAppServerClient, client))
+    program = compile_program(parse_program(TOOLS + HARNESS_ASK), agent=adapter)
+    assert program.run_main() == "09:00 in Van"
+    assert client.corrections == [
+        "Call required tool get_time and use its result before returning the parent response."
+    ]
+
+
+def test_claude_stop_hook_asks_for_the_captured_tool(monkeypatch: pytest.MonkeyPatch) -> None:
+    import sys
+
+    from kedi.agent_adapter.adapters import ClaudeAdapter
+    from tests.test_agent_adapters import _install_fake_claude_sdk
+
+    _install_fake_claude_sdk(monkeypatch)
+    sdk = sys.modules["claude_agent_sdk"]
+    reasons: list[str] = []
+
+    async def stop(hooks: Any) -> list[dict[str, Any]]:
+        return [
+            await hook({"hook_event_name": "Stop"}, None, None)
+            for matcher in hooks.get("Stop", [])
+            for hook in matcher.hooks
+        ]
+
+    async def query(*, prompt: Any, options: Any) -> Any:
+        tools = {tool.name: tool for tool in options.kwargs["mcp_servers"]["kedi"]["tools"]}
+        hooks = options.kwargs["hooks"]
+        reasons.extend(d["reason"] for d in await stop(hooks) if d.get("decision") == "block")
+        await tools["get_time"]({"city": "Van"})
+        assert not any(d.get("decision") == "block" for d in await stop(hooks))
+        yield sdk.ResultMessage(result="done")
+
+    monkeypatch.setattr(sdk, "query", query)
+    program = compile_program(parse_program(TOOLS + HARNESS_ASK), agent=ClaudeAdapter())
+    assert program.run_main() == "09:00 in Van"
+    assert reasons == [
+        "Call required tool get_time and use its result before returning the parent response."
+    ]
+
+
+@pytest.mark.parametrize("capture", ["[now @get_time]", "[now @get_weather | @get_time]"])
+def test_a_jsonrpc_bridge_gets_the_correction_and_binds_the_call(capture: str) -> None:
+    from tests.test_jsonrpc_adapter import peer
+
+    # The bridge skips the tool in its first turn; a choice is satisfied by one of its tools.
+    adapter = peer("capture")
+    try:
+        source = f"> use: get_time\n> use: get_weather\n{capture} << What time is it?\n= `now`\n"
+        program = compile_program(parse_program(TOOLS + source), agent=adapter)
+        assert program.run_main() == "09:00 in Van"
+    finally:
+        adapter.close()
+
+
+def test_rendering_a_non_text_result_into_text_is_a_type_error() -> None:
+    # #171: a capture rendered back into text follows the text rule.
+    model = _model({"weather": {"city": "Van", "day": "Friday"}})
+    with pytest.raises(Exception, match="renders text, but the value is of type Forecast"):
+        _run("> use: get_weather\n= Forecast: [weather @get_weather]\n", model)
+    model = _model({"now": {"city": "Van"}})
+    assert _run("> use: get_time\n= Time: [now @get_time]\n", model) == "Time: 09:00 in Van"
+
+
+def _editor(source: str, codes: tuple[str, ...]) -> list[Any]:
+    from kedi.lsp.features.diagnostics import compute_diagnostics
+
+    return [d for d in compute_diagnostics(TOOLS + source, None) if d.code in codes]
+
+
+def _fixed(source: str, diagnostics: list[Any]) -> str:
+    from kedi.lsp.features import compute_code_actions
+
+    [action] = compute_code_actions(TOOLS + source, "file:///a.kedi", diagnostics)
+    [edit] = action.edit.changes["file:///a.kedi"]
+    lines = (TOOLS + source).split("\n")
+    line = lines[edit.range.start.line]
+    start, end = edit.range.start.character, edit.range.end.character
+    lines[edit.range.start.line] = line[:start] + edit.new_text + line[end:]
+    return "\n".join(lines)[len(TOOLS) :]
+
+
+def test_the_editor_offers_quick_fixes_for_use_and_a_spaced_at() -> None:
+    source = "@p() -> str:\n  >> Forecast: [w @get_weather].\n  = ok\n"
+    fixed = _fixed(source, _editor(source, ("K-CAPTURE-TOOL",)))
+    assert fixed == "@p() -> str:\n  > use: get_weather\n  >> Forecast: [w @get_weather].\n  = ok\n"
+    assert _editor(fixed, ("K-CAPTURE-TOOL",)) == []
+
+    source = "> use: get_weather\n>> Forecast: [w @ get_weather].\n"
+    [spaced] = _editor(source, ("K-CAPTURE-SPACE",))
+    assert "no space: @get_weather" in spaced.message
+    assert _fixed(source, [spaced]) == "> use: get_weather\n>> Forecast: [w @get_weather].\n"
+
+
+def test_the_editor_names_an_unknown_procedure_and_the_reserved_key() -> None:
+    [unknown] = _editor(">> F [w @nope].\n", ("K-CAPTURE-UNKNOWN", "K-CAPTURE-TOOL"))
+    assert unknown.code == "K-CAPTURE-UNKNOWN"
+    reserved = _editor(">> F [kedi_tool_calls].\n", ("K-RESERVED-FIELD",))
+    assert [d.code for d in reserved] == ["K-RESERVED-FIELD"]
+    with pytest.raises(Exception, match="kedi_tool_calls is reserved"):
+        _run(">> F [kedi_tool_calls].\n", _model({"kedi_tool_calls": "x"}))
+
+
+def test_the_editor_types_a_capture_as_its_procedures_result() -> None:
+    from lsprotocol import types as lsp
+
+    from kedi.lsp.features.hover import compute_hover
+    from kedi.lsp.features.signatures import compute_inlay_hints
+    from kedi.lsp.python_virtual.document import compute_python_virtual_document
+
+    source = (
+        "> use: get_weather\n> use: get_time\n>> F [weather @get_weather].\n"
+        "[t @get_weather | @get_time] << Which?\n= `weather.summary`\n"
+    )
+    text = compute_python_virtual_document(TOOLS + source)["text"]
+    assert "weather: Forecast = cast(Forecast" in text and "t: Forecast | str" in text
+    line = TOOLS.count("\n") + 2
+    hover = compute_hover(TOOLS + source, None, lsp.Position(line=line, character=7))
+    assert hover is not None and "`weather: Forecast`" in hover.contents.value
+    assert "the result is not shown to the model" in hover.contents.value
+    whole = lsp.Range(
+        start=lsp.Position(line=0, character=0), end=lsp.Position(line=99, character=0)
+    )
+    hints = compute_inlay_hints(TOOLS + source, None, whole)
+    assert not any(h.position.line == line for h in hints)
+
+
+def test_the_editor_flags_a_result_without_text_rendered_as_text() -> None:
+    codes = ("K-SUBSTITUTION-TYPE",)
+    assert len(_editor("> use: get_weather\n= Forecast: [weather @get_weather]\n", codes)) == 1
+    assert _editor("> use: get_time\n= Time: [now @get_time]\n", codes) == []
+    source = "> use: get_weather\n>> F [weather @get_weather].\n= Summary <weather>\n"
+    assert len(_editor(source, codes)) == 1
+
+
+def test_the_server_answers_code_actions_with_the_quick_fixes() -> None:
+    from typing import cast
+
+    from lsprotocol import types as lsp
+
+    from kedi.lsp import server as server_module
+
+    uri = "file:///tmp/a.kedi"
+    source = TOOLS + ">> Forecast: [w @get_weather].\n"
+
+    class Document:
+        def __init__(self, text: str) -> None:
+            self.source = text
+
+    class Workspace:
+        def get_text_document(self, requested_uri: str) -> Document:
+            return Document(source)
+
+    server = server_module.make_server()
+    cast(Any, server.protocol)._workspace = Workspace()
+    handler = server.protocol.fm.features[lsp.TEXT_DOCUMENT_CODE_ACTION]
+    diagnostics = _editor(">> Forecast: [w @get_weather].\n", ("K-CAPTURE-TOOL",))
+    params = lsp.CodeActionParams(
+        text_document=lsp.TextDocumentIdentifier(uri=uri),
+        range=diagnostics[0].range,
+        context=lsp.CodeActionContext(diagnostics=diagnostics),
+    )
+    [action] = handler(params)
+    assert action.title == "Add > use: get_weather"
+    params.text_document = lsp.TextDocumentIdentifier(uri="file:///tmp/a.py")
+    assert handler(params) == []
+
+
+def test_langchain_accepts_a_structured_answer_once_the_required_tool_returned() -> None:
+    from kedi.agent_adapter.adapters.langchain.runtime import LangChainOutputCorrectionMiddleware
+    from kedi.agent_adapter.output_schema import OutputCorrection
+    from kedi.agent_adapter.tools.scope import RequiredToolCalls
+
+    required = RequiredToolCalls((frozenset({"get_time"}),))
+    middleware = LangChainOutputCorrectionMiddleware(retries=1, required=required)
+    with pytest.raises(OutputCorrection, match="Call required tool get_time"):
+        middleware._accept({"plan": "Go"})
+    required.returned.add("get_time")
+    assert middleware._accept({"plan": "Go"}) == {"plan": "Go"}
+    middleware.accept = lambda value: {**value, "seen": True}
+    assert middleware._accept({"plan": "Go"}) == {"plan": "Go", "seen": True}
+
+
+def test_a_raw_invoke_of_a_tool_with_nested_types_keeps_their_definitions() -> None:
+    seen: list[Any] = []
+    model = _model({"place": {"city": "Ankara", "nights": 2}}, seen)
+    source = (
+        "~Stay(city: str, nights: int)\n"
+        "@book(place: Stay) -> str:\n  > tool:\n      risk: read_only\n"
+        "  = `f'{place.city} x{place.nights}'`\n"
+        "> use: book\n[booking @book] << Book Ada's stay.\n= `booking`\n"
+    )
+    assert _run(source, model) == "Ankara x2"
+    assert seen[0][1]["$defs"]
+
+
+def test_quick_fixes_skip_diagnostics_they_cannot_fix() -> None:
+    from lsprotocol import types as lsp
+
+    from kedi.lsp.features import compute_code_actions
+
+    here = lsp.Range(start=lsp.Position(line=0, character=0), end=lsp.Position(line=0, character=1))
+    other = lsp.Diagnostic(range=here, message="x", code="K-OTHER")
+    stale = lsp.Diagnostic(
+        range=here, message="x", code="K-CAPTURE-TOOL", data={"use": "get_time", "line": 99}
+    )
+    assert compute_code_actions("= ok\n", "file:///a.kedi", [other, stale]) == []
+
+
+def test_hover_explains_a_raw_invoke_capture_and_its_tool_reference() -> None:
+    from lsprotocol import types as lsp
+
+    from kedi.lsp.features.hover import compute_hover
+
+    source = TOOLS + "> use: get_time\n[now @get_time] << What time is it?\n>> T [t @get_time].\n"
+    lines = source.split("\n")
+    raw, template = len(lines) - 3, len(lines) - 2
+    for line, column in ((raw, 1), (template, lines[template].index("@get_time") + 2)):
+        hover = compute_hover(source, None, lsp.Position(line=line, character=column))
+        assert hover is not None and "Holds the result of `get_time`" in hover.contents.value

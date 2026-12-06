@@ -1,6 +1,6 @@
 from __future__ import annotations
 
-from collections.abc import Sequence
+from collections.abc import Iterable, Sequence
 from dataclasses import replace
 from typing import Any, cast
 
@@ -526,8 +526,11 @@ def _scan_capability_scope(
                 )
             )
             diagnostics.extend(
-                capture_tool_diagnostics(active, [(stmt.tools, stmt.loc)], profile_defs, proc_names)
+                capture_tool_diagnostics(
+                    active, [(stmt.tools, stmt.loc)], profile_defs, proc_names, statement=stmt.loc
+                )
             )
+            diagnostics.extend(reserved_field_diagnostics([(stmt.name, stmt.loc)]))
             diagnostics.extend(_fallback_capability_diagnostics(active))
             diagnostics.extend(
                 _raw_invoke_capability_diagnostics(active, stmt, type_defs, media_names)
@@ -1433,7 +1436,30 @@ def _template_call_diagnostics(
             fields=any(not seg.tools for seg in outputs),
             captured=frozenset(name for tools, _ in captures for name in tools),
         ),
-        *capture_tool_diagnostics(state, captures, profile_defs, proc_names),
+        *capture_tool_diagnostics(state, captures, profile_defs, proc_names, statement=loc),
+        *reserved_field_diagnostics((seg.name, seg.loc) for seg in outputs),
+    ]
+
+
+def reserved_field_diagnostics(
+    captures: Iterable[tuple[str, Span | None]],
+) -> list[lsp.Diagnostic]:
+    """#172: a capture cannot be named like the key a direct answer's tool calls use."""
+    from kedi.agent_adapter.direct import TOOL_CALLS_KEY
+
+    return [
+        lsp.Diagnostic(
+            range=_span_to_range(loc),
+            severity=lsp.DiagnosticSeverity.Error,
+            code="K-RESERVED-FIELD",
+            source="kedi",
+            message=(
+                f"{TOOL_CALLS_KEY} is reserved for the tool calls of a direct answer; rename "
+                "this capture"
+            ),
+        )
+        for name, loc in captures
+        if name == TOOL_CALLS_KEY and loc is not None
     ]
 
 
@@ -1469,27 +1495,47 @@ def capture_tool_diagnostics(
     captures: Sequence[tuple[Sequence[str], Span | None]],
     profile_defs: dict[str, ProfileDefStmt],
     proc_names: set[str],
+    *,
+    statement: Span | None,
 ) -> list[lsp.Diagnostic]:
-    """#172: ``[x @tool]`` needs ``> use: tool`` in its scope (``K-CAPTURE-TOOL``)."""
+    """#172: ``[x @tool]`` names a procedure (``K-CAPTURE-UNKNOWN``) that ``> use:`` offers in
+    its scope (``K-CAPTURE-TOOL``, whose quick fix adds the ``> use:`` above ``statement``)."""
     offered = _offered_procedures(state.used_names, profile_defs, proc_names)
     if offered is None:
         return []
-    return [
-        lsp.Diagnostic(
-            range=_span_to_range(loc),
-            severity=lsp.DiagnosticSeverity.Error,
-            code="K-CAPTURE-TOOL",
-            source="kedi",
-            message=(
-                f"@{name} needs > use: {name} in this scope: > use: offers the tool to the "
-                "model, and @ says where its result goes"
-            ),
-        )
-        for tools, loc in captures
-        if loc is not None
-        for name in tools
-        if name not in offered
-    ]
+    diagnostics: list[lsp.Diagnostic] = []
+    for tools, loc in captures:
+        for name in tools:
+            if loc is None or name in offered:
+                continue
+            if name not in proc_names:
+                diagnostics.append(
+                    lsp.Diagnostic(
+                        range=_span_to_range(loc),
+                        severity=lsp.DiagnosticSeverity.Error,
+                        code="K-CAPTURE-UNKNOWN",
+                        source="kedi",
+                        message=f"@{name} names no procedure: @ names a procedure given with > use:",
+                    )
+                )
+                continue
+            diagnostics.append(
+                lsp.Diagnostic(
+                    range=_span_to_range(loc),
+                    severity=lsp.DiagnosticSeverity.Error,
+                    code="K-CAPTURE-TOOL",
+                    source="kedi",
+                    message=(
+                        f"@{name} needs > use: {name} in this scope: > use: offers the tool to "
+                        "the model, and @ says where its result goes"
+                    ),
+                    data={
+                        "use": name,
+                        "line": (statement or loc).start_line - 1,
+                    },
+                )
+            )
+    return diagnostics
 
 
 def call_mode_diagnostics(

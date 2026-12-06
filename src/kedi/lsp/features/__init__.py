@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+from .code_actions import compute_code_actions
 from .completion import compute_completion
 from .diagnostics import compute_diagnostics
 from .document import compute_document_symbols, compute_formatting
@@ -25,6 +26,7 @@ __all__ = [
     "compute_completion",
     "compute_diagnostics",
     "compute_document_symbols",
+    "compute_code_actions",
     "compute_formatting",
     "compute_header_python_ranges",
     "compute_python_ranges",

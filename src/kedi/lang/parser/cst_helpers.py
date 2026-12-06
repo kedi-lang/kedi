@@ -279,6 +279,30 @@ def _delimiter_error(self: _Walker, node: Node) -> bool:
     return False
 
 
+# `[x @ proc]`: an `@` capture's procedure written apart from its `@` (#172).
+_SPACED_CAPTURE = re.compile(r"\[\s*[A-Za-z_]\w*\s+(?:@[A-Za-z_]\w*\s*\|\s*)*(@)\s+([A-Za-z_]\w*)")
+
+
+def _spaced_capture_error(self: _Walker, node: Node) -> bool:
+    """Record ``[x @ proc]`` on the line where the error ``node`` starts, pointing at the space
+    after ``@``; ``False`` if that line has none."""
+
+    lines = self.source.decode("utf-8", "replace").split("\n")
+    row = node.start_point[0] - (1 if node.is_missing else 0)
+    match = _SPACED_CAPTURE.search(lines[row]) if 0 <= row < len(lines) else None
+    if match is None:
+        return False
+    _line_error(
+        self,
+        row,
+        f"Write the procedure right after @, with no space: @{match.group(2)}",
+        code="K-CAPTURE-SPACE",
+        # Columns count from 1: `@` and the space after it.
+        columns=(match.start(1) + 1, match.start(2) + 1),
+    )
+    return True
+
+
 def _record_tree_error(self: _Walker, node: Node) -> None:
     """Convert one ERROR / MISSING node into a parser diagnostic."""
     raw = _src_text(self.source, node).strip()
@@ -291,7 +315,7 @@ def _record_tree_error(self: _Walker, node: Node) -> None:
             code="K-OPT-EMPTY",
         )
         return
-    if _delimiter_error(self, node):
+    if _spaced_capture_error(self, node) or _delimiter_error(self, node):
         return
     if node.is_missing:
         msg = f"missing {node.type!r}"

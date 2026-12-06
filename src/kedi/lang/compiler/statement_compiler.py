@@ -202,8 +202,8 @@ class StatementCompiler:
                 expr, _ = prepare_segments(self.rt, stmt.segments, kwargs)
                 if stmt.tools:
                     # `[x @tool] << ...`: the answer is the tool's call, and the capture holds
-                    # its result, as a template's `@` capture does.
-                    return self.rt.m([*expr, self.rt.o(stmt.name, tools=tuple(stmt.tools))])
+                    # its result.
+                    return self.rt.invoke(expr, capture=stmt.name, tools=tuple(stmt.tools))
                 kedi_type = KediType.from_node(stmt.type_expr, stmt.type_annotation)
                 output_type = kedi_type.resolve_required(self.rt, kwargs)
                 if output_type is None:

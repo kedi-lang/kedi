@@ -22,6 +22,7 @@ from kedi.lang.ast import (
     OutputSegment,
     ProcedureDef,
     RawInvokeStmt,
+    ReturnStmt,
     SystemDirectiveStmt,
     VariableInitStmt,
 )
@@ -69,7 +70,11 @@ def substitution_type_diagnostics(prog: AnyProgram) -> list[lsp.Diagnostic]:
     calls = _calls_without_text(prog, no_text, media)
     out: list[lsp.Diagnostic] = []
     for statements, proc in _scopes(prog):
-        bindings = _bindings_without_text(statements, proc, no_text)
+        returned = getattr(prog, "toplevel_return", None)
+        if proc is None and returned is not None:
+            # The program's own return sits outside its top-level body.
+            statements = [*statements, returned]
+        bindings = _bindings_without_text(statements, proc, no_text, calls)
         for stmt in _iter_control_statements(statements):
             segments = list(_segments_of(stmt))
             if isinstance(stmt, SystemDirectiveStmt):
@@ -78,7 +83,38 @@ def substitution_type_diagnostics(prog: AnyProgram) -> list[lsp.Diagnostic]:
                 diagnostic = _text_use(segment, bindings, calls, media=media)
                 if diagnostic is not None:
                     out.append(diagnostic)
+            if isinstance(stmt, ReturnStmt):
+                # A returned template renders its `@` captures' results as text (#172, #171).
+                out.extend(
+                    diagnostic
+                    for segment in segments
+                    if isinstance(segment, OutputSegment) and segment.tools
+                    for diagnostic in [_captured_text(segment, calls, media=media)]
+                    if diagnostic is not None
+                )
     return out
+
+
+def _capture_annotation(tools: Sequence[str], calls: dict[str, str]) -> str | None:
+    """The type an `@` capture holds when every procedure it names returns no text."""
+    if not tools or any(name not in calls for name in tools):
+        return None
+    return " | ".join(dict.fromkeys(calls[name].strip() for name in tools))
+
+
+def _captured_text(
+    segment: OutputSegment, calls: dict[str, str], *, media: bool
+) -> lsp.Diagnostic | None:
+    annotation = _capture_annotation(segment.tools, calls)
+    if annotation is None:
+        return None
+    return _diagnostic(
+        segment,
+        f"[{segment.name}]",
+        annotation,
+        f"{segment.name} holds {annotation}, which",
+        media=media,
+    )
 
 
 def annotation_has_no_text(annotation: str, no_text: frozenset[str]) -> bool:
@@ -150,7 +186,10 @@ def _calls_without_text(prog: AnyProgram, no_text: frozenset[str], media: bool) 
 
 
 def _bindings_without_text(
-    statements: Sequence[object], proc: ProcedureDef | None, no_text: frozenset[str]
+    statements: Sequence[object],
+    proc: ProcedureDef | None,
+    no_text: frozenset[str],
+    calls: dict[str, str],
 ) -> dict[str, str]:
     """Names whose every declaration in the scope is annotated with a type without text.
 
@@ -174,13 +213,23 @@ def _bindings_without_text(
             undecided.add(name)
         else:
             declared.setdefault(name, []).append(annotation)
-    # A template output or a raw invoke rebinds the name to what the model writes.
+    # A template output or a raw invoke rebinds the name to what the model writes, or for an
+    # `@` capture to what its procedure returns.
+    captures: list[tuple[str, Sequence[str]]] = []
     for stmt in _iter_control_statements(statements):
         if isinstance(stmt, RawInvokeStmt):
-            undecided.add(stmt.name)
-        undecided.update(
-            segment.name for segment in _segments_of(stmt) if isinstance(segment, OutputSegment)
+            captures.append((stmt.name, stmt.tools))
+        captures.extend(
+            (segment.name, segment.tools)
+            for segment in _segments_of(stmt)
+            if isinstance(segment, OutputSegment)
         )
+    for name, tools in captures:
+        annotation = _capture_annotation(tools, calls)
+        if annotation is None:
+            undecided.add(name)
+        else:
+            declared.setdefault(name, []).append(annotation)
     return {name: found[-1] for name, found in declared.items() if name not in undecided}
 
 
@@ -204,24 +253,45 @@ def _text_use(
         subject, annotation, verb = segment.name, bindings[segment.name], "is declared"
     else:
         return None
-    assert segment.loc is not None  # parsed segments always carry a span
+    return _diagnostic(
+        segment,
+        f"<{subject}>",
+        annotation,
+        f"{subject} {verb} {annotation.strip()}, which",
+        media=media,
+        subject=subject,
+    )
+
+
+def _diagnostic(
+    segment: object,
+    shown: str,
+    annotation: str,
+    lead: str,
+    *,
+    media: bool,
+    subject: str | None = None,
+) -> lsp.Diagnostic:
+    loc = getattr(segment, "loc", None)
+    assert loc is not None  # parsed segments always carry a span
+    name = subject or shown.strip("[]<>")
     severity = lsp.DiagnosticSeverity.Error
     if media and _MEDIA_TYPE.fullmatch(annotation) and not annotation.strip().startswith("list"):
-        problem = f"{subject} is media"
+        problem = f"{name} is media"
     elif _only_empty_renders(annotation):
         # Only an empty container renders, so the program may still run: a warning.
         severity = lsp.DiagnosticSeverity.Warning
-        problem = f"{subject} {verb} {annotation.strip()}, which has a text form only when empty"
+        problem = f"{lead} has a text form only when empty"
     else:
-        problem = f"{subject} {verb} {annotation.strip()}, which has no text form"
+        problem = f"{lead} has no text form"
     return lsp.Diagnostic(
-        range=span_to_range(segment.loc),
+        range=span_to_range(loc),
         severity=severity,
         code="K-SUBSTITUTION-TYPE",
         source="kedi",
         message=(
-            f"<{subject}> renders text, but {problem}. In a model prompt pass it by reference "
-            f"with <<{subject}>>; to keep the value use single-backtick Python."
+            f"{shown} renders text, but {problem}. In a model prompt pass it by reference "
+            f"with <<{name}>>; to keep the value use single-backtick Python."
         ),
     )
 

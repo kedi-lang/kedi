@@ -4,13 +4,14 @@ In agent mode the agent calls its tools as usual and their results return to the
 ``[x @tool]`` capture then holds the result of the last call to that tool in the model call.
 The call offers its captured tools through :func:`recorded_tools`, whose functions note each
 result, so every way an agent runs a tool (a framework's tool loop, CodeMode, a bridge) records
-it.
+it. A captured tool is required before the answer: a turn that ends without it gets a
+correction, as for missing ``submit_outputs`` fields, and then the call fails.
 """
 
 from __future__ import annotations
 
 import inspect
-from collections.abc import Sequence
+from collections.abc import Callable, Mapping, Sequence
 from dataclasses import dataclass, field, replace
 from functools import wraps
 from itertools import count
@@ -46,9 +47,19 @@ class ToolResults:
 
 
 def recorded_tools(
-    tools: Sequence[ToolSpec], watched: set[str], results: ToolResults
+    tools: Sequence[ToolSpec], captures: Mapping[str, Sequence[str]], results: ToolResults
 ) -> tuple[ToolSpec, ...]:
-    """``tools`` with each watched procedure's function noting its results in ``results``."""
+    """``tools`` with each captured procedure noting its results in ``results``, and required
+    before the answer: a turn that ends before the tool returned gets a correction, and then
+    the call fails. The tools of an `@a | @b` capture form one group, which one call satisfies.
+    """
+
+    from kedi.agent_adapter.tools.execution import with_required_before_output
+
+    group_of = {
+        name: capture for capture, names in captures.items() if len(names) > 1 for name in names
+    }
+    watched = {name for names in captures.values() for name in names}
 
     def recorded(tool: ToolSpec) -> ToolSpec:
         name = procedure_name(tool)
@@ -63,14 +74,20 @@ def recorded_tools(
                 results.note(name, result)
                 return result
 
-            return replace(tool, fn=noting_async)
+            noting: Callable[..., Any] = noting_async
+        else:
 
-        @wraps(fn)
-        def noting(**arguments: Any) -> Any:
-            result = fn(**arguments)
-            results.note(name, result)
-            return result
+            @wraps(fn)
+            def noting_sync(**arguments: Any) -> Any:
+                result = fn(**arguments)
+                results.note(name, result)
+                return result
 
-        return replace(tool, fn=noting)
+            noting = noting_sync
+        metadata = {**(tool.metadata or {}), "required_before_output": True}
+        if name in group_of:
+            metadata["required_group"] = f"capture:{group_of[name]}"
+        # Wrapped here, before any adapter registers it, so every adapter tracks the call.
+        return with_required_before_output(replace(tool, fn=noting, metadata=metadata))
 
     return tuple(recorded(tool) for tool in tools)
