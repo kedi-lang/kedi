@@ -84,7 +84,7 @@ def _system_line_from_expr(self: _Walker, expr_node: Node) -> TemplateLine:
                     code="K-SYSTEM-SEGMENT",
                 )
             continue
-        if child.type == "text_segment":
+        if child.type in ("text_segment", "plain_mark"):
             segments.append(self._walk_segment(child))
             continue
         self._error(
@@ -294,6 +294,9 @@ def _strip_leading_template_indent(self: _Walker, segs: List[Segment]) -> None:
 
 def _walk_segment(self: _Walker, node: Node) -> Segment:
     t = node.type
+    if t == "plain_mark":
+        # `=`, `~` or `@` where the scanner stopped for a statement start that is not one (#340).
+        return TextSegment(text=_src_text(self.source, node), loc=self._span(node))
     if t in ("text_segment", "condition_text_segment"):
         raw = _src_text(self.source, node)
         # NOTE: do NOT strip leading/trailing whitespace here. The

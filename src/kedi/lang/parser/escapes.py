@@ -67,27 +67,6 @@ def unescape_text_with_tracking(text: str) -> Tuple[str, set[int]]:
     n = len(text)
     while i < n:
         ch = text[i]
-        if ch == "=":
-            # Legacy ``segment_parser`` rejects a bare `=` inside a
-            # template body; users must escape it as `\=` for a
-            # literal. The grammar already routes line-start `=` to
-            # ``return_stmt`` and bracketed `=` to ``variable_init_stmt``, so
-            # anything reaching here is a mid-text raw `=`.
-            raise ValueError("Literal '=' must be escaped as '\\='")
-
-        if ch == "~":
-            # Legacy ``_strip_inline_comment`` treats `~~` as a
-            # backward-compat escape for a literal `~`, and rejects
-            # bare `~` mid-text (a type-definition character must be
-            # escaped via `\~` or `~~`). The tree-sitter grammar
-            # already routes line-start `~Name(...)` to ``type_def``,
-            # so anything we see here is mid-text by construction.
-            if i + 1 < n and text[i + 1] == "~":
-                out.append("~")
-                i += 2
-                continue
-            raise ValueError("Literal '~' must be escaped as '\\~' or '~~'")
-
         if ch == "\\" and i + 1 < n:
             nxt = text[i + 1]
             if nxt == "\n":

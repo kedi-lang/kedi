@@ -187,15 +187,10 @@ def test_type_definition_with_inline_comment():
     assert out == "5"
 
 
-def test_tilde_escape_in_text():
-    src = "= literal ~~Person string\n"
-    out = _run(src)
-    assert out == "literal ~Person string"
-
-
-def test_unescaped_tilde_in_text_errors():
-    with pytest.raises(Exception):
-        parse_program("= bad ~ text\n")
+def test_tilde_is_plain_text_and_its_escape_still_works():
+    # #340: `~` means nothing inside text, so `~~` is two characters; `\~` stays valid.
+    assert _run("= literal ~~Person string\n") == "literal ~~Person string"
+    assert _run("= fine ~ text and \\~\n") == "fine ~ text and ~"
 
 
 def test_duplicate_field_raises():
