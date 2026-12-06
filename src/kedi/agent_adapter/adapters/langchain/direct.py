@@ -24,6 +24,7 @@ from kedi.agent_adapter.direct import (
     retry_message,
     run_tool_calls,
     send_with_fallback,
+    written_answer,
 )
 from kedi.agent_adapter.invocation import InvocationUsage, report_invocation
 from kedi.agent_adapter.request_retry import request_retry_limit
@@ -114,8 +115,8 @@ async def direct_request(
     )
     conversation = adapter._conversation_var.get()
     if isinstance(conversation, AdapterConversationContext):
-        # The model's own answer: an `@` capture's result never reached it.
-        _record(conversation, history, current, value, raw)
+        # What the model wrote, its `@` calls included; their results never reached it.
+        _record(conversation, history, current, written_answer(value, calls), raw)
     return bound
 
 
