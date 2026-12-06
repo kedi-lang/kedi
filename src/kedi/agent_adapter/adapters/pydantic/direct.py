@@ -30,6 +30,8 @@ if TYPE_CHECKING:
     from pydantic_ai.messages import ModelMessage, ModelResponse
     from pydantic_ai.models import Model, ModelRequestParameters
 
+    from kedi.streams import StreamBuffer
+
     from .adapter import PydanticAdapter
 
 
@@ -80,7 +82,7 @@ async def direct_request(
     attempts = 0
     while True:
         attempts += 1
-        response = await _request(model, messages, settings, parameters)
+        response = await _request(model, messages, settings, parameters, output.stream)
         try:
             value, calls = _read(output, response)
         except DirectAnswerError as exc:
@@ -104,7 +106,12 @@ async def direct_request(
         break
     _capture_typesafe_decision_evidence(_Answered(response))
     if calls:
-        await run_tool_calls(calls, profile=profile, adapter_shortname=adapter.shortname)
+        await run_tool_calls(
+            calls,
+            profile=profile,
+            adapter_shortname=adapter.shortname,
+            ceilings=adapter._approval_ceiling_for_current_adapter().get(),
+        )
     if lane is not None:
         _record(lane, history, request, value, response)
     return value
@@ -173,16 +180,14 @@ async def _request(
     messages: list[ModelMessage],
     settings: Mapping[str, Any] | None,
     parameters: ModelRequestParameters,
+    stream: StreamBuffer | None,
 ) -> ModelResponse:
-    from kedi.streams import direct_text_sink
-
     admit_run_operation("request")
-    sink = direct_text_sink() if parameters.output_mode == "text" else None
     try:
-        if sink is None:
+        if stream is None:
             response = await model.request(messages, cast("Any", settings), parameters)
         else:
-            response = await _streamed_request(model, messages, settings, parameters, sink)
+            response = await _streamed_request(model, messages, settings, parameters, stream)
     except BaseException:
         # A failed request still counts, with nothing measured.
         report_invocation(
@@ -198,6 +203,7 @@ async def _request(
             cache_write_tokens=usage.cache_write_tokens,
             output_tokens=usage.output_tokens,
             total_tokens=usage.total_tokens,
+            cost_usd=usage.cost,
         )
     )
     return response
@@ -208,7 +214,7 @@ async def _streamed_request(
     messages: list[ModelMessage],
     settings: Mapping[str, Any] | None,
     parameters: ModelRequestParameters,
-    sink: Any,
+    stream: StreamBuffer,
 ) -> ModelResponse:
     """A ``Stream[str]`` call's request: its text deltas go to the stream as they arrive."""
     from pydantic_ai.messages import PartDeltaEvent, PartStartEvent, TextPart, TextPartDelta
@@ -216,9 +222,13 @@ async def _streamed_request(
     async with model.request_stream(messages, cast("Any", settings), parameters) as streamed:
         async for event in streamed:
             if isinstance(event, PartStartEvent) and isinstance(event.part, TextPart):
-                sink.publish_direct(event.part.content)
+                text = event.part.content
             elif isinstance(event, PartDeltaEvent) and isinstance(event.delta, TextPartDelta):
-                sink.publish_direct(event.delta.content_delta)
+                text = event.delta.content_delta
+            else:
+                continue
+            if text:
+                stream.publish(text)
         return streamed.get()
 
 

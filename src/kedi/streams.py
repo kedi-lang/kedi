@@ -137,11 +137,6 @@ class TextDeltaSink:
         if text and run_id in self._own:
             self._buffer.publish(text)
 
-    def publish_direct(self, text: str) -> None:
-        """Publish the text of the call's own direct request."""
-        if text:
-            self._buffer.publish(text)
-
     @property
     def started(self) -> bool:
         return self._buffer.started
@@ -159,13 +154,6 @@ def text_stream_started() -> bool:
     identity = current_agent_run_identity()
     sink = text_delta_sink(None if identity is None else identity.run_id)
     return sink is not None and sink.started
-
-
-def direct_text_sink() -> TextDeltaSink | None:
-    """The sink of the ``Stream[str]`` call that makes a direct request (#172): the request is
-    the call's own, with no run or child of its own."""
-
-    return _TEXT_SINK.get()
 
 
 def text_delta_sink(run_id: str | None) -> TextDeltaSink | None:

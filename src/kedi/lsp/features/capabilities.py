@@ -7,11 +7,13 @@ from typing import cast
 from lsprotocol import types as lsp
 
 from kedi.agent_adapter.history_processing import HISTORY_PROCESSOR_CACHE_WARNING
-from kedi.agent_adapter.meta import AdapterCapability, AgentAdapterKind
+from kedi.agent_adapter.meta import AdapterCapability
 from kedi.agent_adapter.registry import (
+    SelectionDirective,
     adapter_capabilities,
     adapter_factory,
     known_adapter_shortnames,
+    selection_error,
 )
 from kedi.lang.ast import (
     AdapterDirectiveStmt,
@@ -108,7 +110,7 @@ def _profile_capability_diagnostics(
             _adapter_selection_diagnostics(
                 prog,
                 shortname=member.plain_value,
-                expected_kind="agent-harness",
+                directive="agent",
                 loc=member.loc,
             )
         )
@@ -117,7 +119,7 @@ def _profile_capability_diagnostics(
             _adapter_selection_diagnostics(
                 prog,
                 shortname=member.plain_value,
-                expected_kind="agent-framework",
+                directive="adapter",
                 loc=member.loc,
             )
         )
@@ -234,11 +236,11 @@ def _scan_capability_scope(
                 _adapter_selection_diagnostics(
                     prog,
                     shortname=stmt.plain_value,
-                    expected_kind="agent-harness",
+                    directive="agent",
                     loc=stmt.loc,
                 )
             )
-            selected = _adapter_state_from_plain_value(stmt.plain_value, "agent-harness")
+            selected = _adapter_state_from_plain_value(stmt.plain_value, "agent")
             if selected is not None:
                 active = _merge_adapter_state(active, selected)
                 if model_stmt is not None:
@@ -265,11 +267,11 @@ def _scan_capability_scope(
                 _adapter_selection_diagnostics(
                     prog,
                     shortname=stmt.plain_value,
-                    expected_kind="agent-framework",
+                    directive="adapter",
                     loc=stmt.loc,
                 )
             )
-            selected = _adapter_state_from_plain_value(stmt.plain_value, "agent-framework")
+            selected = _adapter_state_from_plain_value(stmt.plain_value, "adapter")
             if selected is not None:
                 active = _merge_adapter_state(active, selected)
                 if model_stmt is not None:
@@ -810,10 +812,11 @@ def _adapter_selection_diagnostics(
     prog: Program | ProgramWithValidation,
     *,
     shortname: str | None,
-    expected_kind: AgentAdapterKind,
+    directive: SelectionDirective,
     loc: Span | None,
 ) -> list[lsp.Diagnostic]:
-    """Report invalid literal ``> agent:`` / ``> adapter:`` selections.
+    """Report invalid literal ``> agent:`` / ``> adapter:`` selections: an unknown name, or a
+    harness selected for direct mode (#172).
 
     Backtick values are resolved by the runtime, so only literal shortnames can
     be diagnosed statically here.
@@ -821,61 +824,48 @@ def _adapter_selection_diagnostics(
     if shortname is None or loc is None:
         return []
 
-    directive = "agent" if expected_kind == "agent-harness" else "adapter"
-    kind_label = "agent harness" if expected_kind == "agent-harness" else "agent framework"
     span = _directive_name_span(prog, loc, shortname) or loc
     imported = _imported_adapters(prog)
     package_adapter = imported.get(shortname)
     if package_adapter is not None:
-        if package_adapter.adapter_kind == expected_kind:
-            return []
-        return [
-            lsp.Diagnostic(
-                range=_span_to_range(span),
-                severity=lsp.DiagnosticSeverity.Error,
-                code="K-ADAPTER-KIND",
-                source="kedi",
-                message=(
-                    f"> {directive}: cannot select {shortname!r}; package "
-                    f"{package_adapter.package!r} declares it as an {package_adapter.kind}, "
-                    f"selected with > {package_adapter.directive}:."
-                ),
+        kind = package_adapter.adapter_kind
+    else:
+        try:
+            kind = adapter_factory(shortname).kind
+        except Exception:
+            known = ", ".join(
+                [
+                    name
+                    for name in known_adapter_shortnames()
+                    if not selection_error(name, adapter_factory(name).kind, directive)
+                ]
+                + [
+                    f"{name} (imported)"
+                    for name in (
+                        *imported.names("agent-framework"),
+                        *(imported.names("agent-harness") if directive == "agent" else ()),
+                    )
+                ]
             )
-        ]
-    try:
-        factory = adapter_factory(shortname)
-    except Exception:
-        known = ", ".join(
-            [
-                name
-                for name in known_adapter_shortnames()
-                if adapter_factory(name).kind == expected_kind
+            return [
+                lsp.Diagnostic(
+                    range=_span_to_range(span),
+                    severity=lsp.DiagnosticSeverity.Error,
+                    code="K-ADAPTER-NOT-FOUND",
+                    source="kedi",
+                    message=f"> {directive}: unknown adapter {shortname!r}. Known: {known}",
+                )
             ]
-            + [f"{name} (imported)" for name in imported.names(expected_kind)]
-        )
-        return [
-            lsp.Diagnostic(
-                range=_span_to_range(span),
-                severity=lsp.DiagnosticSeverity.Error,
-                code="K-ADAPTER-NOT-FOUND",
-                source="kedi",
-                message=(
-                    f"Unknown {kind_label} adapter {shortname!r}. "
-                    f"Known {kind_label} adapters: {known}"
-                ),
-            )
-        ]
-    if factory.kind == expected_kind:
+    refused = selection_error(shortname, kind, directive)
+    if not refused:
         return []
-
-    actual = "agent harness" if factory.kind == "agent-harness" else "agent framework"
     return [
         lsp.Diagnostic(
             range=_span_to_range(span),
             severity=lsp.DiagnosticSeverity.Error,
             code="K-ADAPTER-KIND",
             source="kedi",
-            message=(f"> {directive}: cannot select {shortname!r}; it is an {actual} adapter."),
+            message=refused,
         )
     ]
 

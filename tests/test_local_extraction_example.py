@@ -15,6 +15,7 @@ from typing import Any
 import pytest
 
 from kedi.agent_adapter import PydanticAdapter
+from kedi.agent_profile import AgentProfile
 from kedi.lang import compile_program, parse_program
 
 EXAMPLE = Path(__file__).resolve().parents[1] / "examples" / "local_extraction"
@@ -39,11 +40,12 @@ def needle(monkeypatch: pytest.MonkeyPatch) -> Any:
     return needle_model
 
 
-def run(needle: Any, message: str) -> Any:
+def run(needle: Any, message: str, *, retries: int | None = None) -> Any:
     runtime = compile_program(
         parse_program(PROGRAM.read_text(), source_path=str(PROGRAM)),
-        agent=PydanticAdapter(needle.NeedleModel()),
+        adapter=PydanticAdapter(needle.NeedleModel()),
         runtime_globals={"message": message},
+        default_agent_profile=AgentProfile(retries=retries),
     )
     try:
         return runtime.run_main()
@@ -100,7 +102,8 @@ def test_a_retry_extracts_from_kedis_prompt_not_the_retry_text(needle: Any) -> N
         None,
         {"customer": "Tom Becker", "order_id": "B-1002", "amount": 89.0, "reason": "late"},
     ]
-    assert run(needle, "Order B-1002 came late, refund 89 euros. Tom Becker")["route"] == "review"
+    message = "Order B-1002 came late, refund 89 euros. Tom Becker"
+    assert run(needle, message, retries=1)["route"] == "review"
     first, second = needle.calls
     assert first["prompt"] == second["prompt"]
 
@@ -110,6 +113,8 @@ def test_a_retry_extracts_from_kedis_prompt_not_the_retry_text(needle: Any) -> N
     [
         ("[reply] << Say hello.\n= <reply>\n", "answers only with structured output"),
         (
+            # Agent mode: Needle refuses the tool when the agent registers it.
+            "> agent: pydantic\n"
             "@shout(text: str) -> str:\n  > tool:\n      risk: read_only\n  = `text.upper()`\n"
             "> use: shout\n[n: int] << Count.\n= `n`\n",
             r"calls no tools; remove \['shout'\]",
@@ -118,7 +123,7 @@ def test_a_retry_extracts_from_kedis_prompt_not_the_retry_text(needle: Any) -> N
     ids=["untyped", "program tool"],
 )
 def test_needle_refuses_what_it_cannot_do(needle: Any, source: str, error: str) -> None:
-    runtime = compile_program(parse_program(source), agent=PydanticAdapter(needle.NeedleModel()))
+    runtime = compile_program(parse_program(source), adapter=PydanticAdapter(needle.NeedleModel()))
     try:
         with pytest.raises(Exception, match=error):
             runtime.run_main()

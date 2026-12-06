@@ -61,7 +61,9 @@ async def direct_request(
     attempts = 0
     while True:
         attempts += 1
-        raw, parsed, error = await _request(runnable, sent, structured=not output.text)
+        raw, parsed, error = await _request(
+            runnable, sent, structured=not output.text, stream=output.stream
+        )
         try:
             value, calls = _read(output, raw, parsed, error)
         except DirectAnswerError as exc:
@@ -79,7 +81,10 @@ async def direct_request(
     _capture_langchain_typesafe_decision_evidence({"messages": [raw]})
     if calls:
         await run_tool_calls(
-            calls, profile=adapter.active_profile, adapter_shortname=adapter.shortname
+            calls,
+            profile=adapter.active_profile,
+            adapter_shortname=adapter.shortname,
+            ceilings=adapter._approval_ceiling_var.get(),
         )
     conversation = adapter._conversation_var.get()
     if isinstance(conversation, AdapterConversationContext):
@@ -98,19 +103,20 @@ def _structured(chat: Any, output: DirectOutput) -> Any:
     return chat.with_structured_output(schema, include_raw=True)
 
 
-async def _request(runnable: Any, messages: list[Any], *, structured: bool) -> tuple[Any, Any, Any]:
-    from kedi.streams import direct_text_sink
-
+async def _request(
+    runnable: Any, messages: list[Any], *, structured: bool, stream: Any
+) -> tuple[Any, Any, Any]:
     admit_run_operation("request")
-    sink = None if structured else direct_text_sink()
     try:
-        if sink is None:
+        if stream is None:
             result = await runnable.ainvoke(messages)
         else:
             # A ``Stream[str]`` call's text goes to the stream as it arrives.
             result = None
             async for chunk in runnable.astream(messages):
-                sink.publish_direct(_text(chunk))
+                text = _text(chunk)
+                if text:
+                    stream.publish(text)
                 result = chunk if result is None else result + chunk
     except BaseException:
         report_invocation(

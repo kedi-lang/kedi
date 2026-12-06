@@ -10,7 +10,12 @@ from kedi.agent_adapter.meta import (
     AgentAdapterKind,
     HookCapabilityEvent,
 )
-from kedi.agent_adapter.registry import adapter_capabilities, adapter_factory
+from kedi.agent_adapter.registry import (
+    SelectionDirective,
+    adapter_capabilities,
+    adapter_factory,
+    selection_error,
+)
 from kedi.lang.ast import (
     HistoryDirectiveStmt,
     HooksDirectiveStmt,
@@ -61,16 +66,16 @@ def _profile_adapter_state(profile: ProfileDefStmt) -> _AdapterDiagnosticState:
     ] = []
     for member in profile.agent_members:
         if member.loc is not None:
-            members.append((member.loc.start_byte, "agent-harness", member.plain_value, None))
+            members.append((member.loc.start_byte, "agent", member.plain_value, None))
     for member in profile.adapter_members:
         if member.loc is not None:
-            members.append((member.loc.start_byte, "agent-framework", member.plain_value, None))
+            members.append((member.loc.start_byte, "adapter", member.plain_value, None))
     for member in () if profile.kind == "capability" else profile.approval_members:
         if member.loc is not None:
             members.append((member.loc.start_byte, None, member.plain_value, member.loc))
 
     state = _AdapterDiagnosticState()
-    for _, expected_kind, plain_value, approval_loc in sorted(members):
+    for _, directive, plain_value, approval_loc in sorted(members):
         if approval_loc is not None:
             state = replace(
                 state,
@@ -78,9 +83,9 @@ def _profile_adapter_state(profile: ProfileDefStmt) -> _AdapterDiagnosticState:
                 approval_plain_value=plain_value,
             )
             continue
-        assert expected_kind is not None
+        assert directive is not None
         shortname = plain_value
-        selected = _adapter_state_from_plain_value(shortname, expected_kind)
+        selected = _adapter_state_from_plain_value(shortname, directive)
         if selected is not None:
             state = _merge_adapter_state(state, selected)
     hooks_members = sorted(
@@ -153,7 +158,7 @@ def _profile_adapter_state(profile: ProfileDefStmt) -> _AdapterDiagnosticState:
 
 def _adapter_state_from_plain_value(
     shortname: str | None,
-    expected_kind: AgentAdapterKind,
+    directive: SelectionDirective,
 ) -> _AdapterDiagnosticState | None:
     if shortname is None:
         return None
@@ -161,7 +166,7 @@ def _adapter_state_from_plain_value(
         factory = adapter_factory(shortname)
     except Exception:  # pragma: no cover - parser/compiler surfaces unknown adapters elsewhere
         return None
-    if factory.kind != expected_kind:
+    if selection_error(shortname, factory.kind, directive):
         return None
     return _AdapterDiagnosticState(shortname=shortname, kind=factory.kind)
 

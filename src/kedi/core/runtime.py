@@ -720,10 +720,16 @@ class KediRuntime:
                 f"compaction={profile.compaction!r}, codemode={profile.codemode!r})"
             )
 
-    def call_mode(self, profile: Any) -> Literal["direct", "agent"]:
-        """How a call under ``profile`` runs: its ``> adapter:`` (direct) or ``> agent:`` (agent),
-        else the runtime's default."""
-        return getattr(profile, "mode", None) or self.default_mode
+    def call_mode(self, profile: Any, adapter: Any) -> Literal["direct", "agent"]:
+        """How a call under ``profile`` runs on ``adapter``: its ``> adapter:`` (direct) or
+        ``> agent:`` (agent), else the runtime's default. A harness only runs agents, whatever
+        selected it (a profile built in code, or a session saved before modes existed)."""
+        mode = getattr(profile, "mode", None)
+        if mode is not None:
+            return mode
+        if getattr(adapter, "kind", None) == "agent-harness":
+            return "agent"
+        return self.default_mode
 
     def _check_direct(self, profile: Any, adapter: Any) -> None:
         """Reject a direct-mode call that needs an agent: an adapter without direct requests,

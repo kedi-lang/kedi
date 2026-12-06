@@ -40,10 +40,6 @@ class PackageAdapter:
     def adapter_kind(self) -> AgentAdapterKind:
         return "agent-harness" if self.kind == "agent" else "agent-framework"
 
-    @property
-    def directive(self) -> str:
-        return "agent" if self.kind == "agent" else "adapter"
-
 
 @dataclass(frozen=True)
 class PackageModel:

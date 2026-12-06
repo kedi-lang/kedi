@@ -19,6 +19,7 @@ from pydantic_ai.models.function import AgentInfo, FunctionModel
 
 import kedi.cli as cli_module
 from kedi.agent_adapter import PydanticAdapter
+from kedi.agent_adapter.approvals.policy import ApprovalPolicy
 from kedi.agent_adapter.direct import OUTPUT_NAME, TOOL_CALLS_KEY
 from kedi.agent_profile import AgentProfile
 from kedi.core.runtime import KediRuntime
@@ -265,3 +266,91 @@ def test_the_cli_selects_direct_or_agent_mode(monkeypatch: pytest.MonkeyPatch) -
         cli_module.main, ["--adapter", "langchain", "--agent", "pydantic", "-c", ">> Hi [x]."]
     )
     assert both.exit_code != 0 and "mutually exclusive" in both.output
+
+
+def test_tool_calls_fire_adapter_hooks_and_count_against_the_budget() -> None:
+    recorded: list[str] = []
+    hooked: list[tuple[str, dict[str, Any]]] = []
+    model = Model({"summary": "x", TOOL_CALLS_KEY: [{"tool": "record", "args": {"note": "n"}}]})
+    adapter = model.adapter()
+    adapter.on("pre_tool_use")(
+        lambda event: hooked.append((event.tool_name, dict(event.arguments)))
+    )
+    source = "> approval: allow\n> use: record\n>> Summarize: [summary].\n= <summary>\n"
+    runtime = compile_program(
+        parse_program(source), adapter=adapter, runtime_globals={"record": recorder(recorded)}
+    )
+    assert runtime.run_main() == "x"
+    assert hooked == [("record", {"note": "n"})] and recorded == ["n"]
+
+    limited = "> budget:\n    tool_attempt_limit: 0\n" + source
+    with pytest.raises(KediExecutionError, match="tool_attempt"):
+        run(limited, model, runtime_globals={"record": recorder(recorded)})
+    assert recorded == ["n"]
+
+
+def test_an_approval_ceiling_applies_to_direct_tool_calls() -> None:
+    recorded: list[str] = []
+    model = Model({"summary": "x", TOOL_CALLS_KEY: [{"tool": "record", "args": {"note": "n"}}]})
+    adapter = model.adapter()
+    source = "> approval: allow\n> use: record\n>> Summarize: [summary].\n= <summary>\n"
+    runtime = compile_program(
+        parse_program(source), adapter=adapter, runtime_globals={"record": recorder(recorded)}
+    )
+    ceiling = adapter._approval_ceiling_for_current_adapter()
+    token = ceiling.set((ApprovalPolicy.deny(),))
+    try:
+        with pytest.raises(KediExecutionError):
+            runtime.run_main()
+    finally:
+        ceiling.reset(token)
+    assert recorded == []
+
+
+def test_a_request_reports_its_provider_cost() -> None:
+    from decimal import Decimal
+
+    from pydantic_ai.usage import RequestUsage
+
+    from kedi.agent_adapter.invocation import InvocationUsage, observe_invocations
+
+    def priced(messages: list[ModelMessage], info: AgentInfo) -> ModelResponse:
+        return ModelResponse(parts=[TextPart("hi")], usage=RequestUsage(cost=Decimal("0.25")))
+
+    seen: list[InvocationUsage] = []
+    with observe_invocations(seen.append):
+        assert run("[greeting] << Say hi.\n= <greeting>\n", Model(priced)) == "hi"
+    assert [usage.cost_usd for usage in seen] == [Decimal("0.25")]
+
+
+def test_a_nested_direct_call_never_writes_into_the_callers_stream() -> None:
+    from pydantic_ai.models.function import DeltaToolCall
+
+    async def stream(messages: list[ModelMessage], info: AgentInfo):
+        if not any(isinstance(part, ToolReturnPart) for m in messages for part in m.parts):
+            yield "Asking. "
+            yield {0: DeltaToolCall(name="helper", json_args="{}")}
+        else:
+            yield "Done."
+
+    def respond(messages: list[ModelMessage], info: AgentInfo) -> ModelResponse:
+        # The helper's own direct request: an ordinary request, never the caller's stream.
+        return ModelResponse(parts=[TextPart("inner text")])
+
+    source = (
+        "@helper() -> str:\n"
+        "  [inner] << Say something.\n"
+        "  = <inner>\n"
+        "> agent: pydantic\n> approval: allow\n> use: helper\n"
+        "[answer: Stream[str]] << Use the helper.\n"
+        "> loop [piece]: `answer`:\n    `pieces.append(piece)`\n"
+        "= <answer>\n"
+    )
+    pieces: list[str] = []
+    result = compile_program(
+        parse_program(source),
+        adapter=PydanticAdapter(FunctionModel(respond, stream_function=stream)),
+        runtime_globals={"pieces": pieces},
+    ).run_main()
+    assert result == "Done."
+    assert pieces == ["Asking. ", "Done."]

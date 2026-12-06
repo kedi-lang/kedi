@@ -133,10 +133,20 @@ def option_completions(
     if context.scope == "directive" and context.name in {"adapter", "agent"}:
         from kedi.agent_adapter.registry import adapter_factory, known_adapter_shortnames
 
-        kind = "agent-framework" if context.name == "adapter" else "agent-harness"
+        # ``> adapter:`` (direct mode) takes a framework; ``> agent:`` a framework or a harness.
+        kinds = (
+            ("agent-framework",)
+            if context.name == "adapter"
+            else (
+                "agent-framework",
+                "agent-harness",
+            )
+        )
         options = tuple(
-            name for name in known_adapter_shortnames() if adapter_factory(name).kind == kind
-        ) + _imported_adapter_names(source, source_path, kind)
+            name for name in known_adapter_shortnames() if adapter_factory(name).kind in kinds
+        ) + tuple(
+            name for kind in kinds for name in _imported_adapter_names(source, source_path, kind)
+        )
         rule = ValueRule("Registered agent integration", options)
     if context.scope == "directive" and context.name == "requires":
         from kedi.agent_adapter.meta import adapter_capability_names

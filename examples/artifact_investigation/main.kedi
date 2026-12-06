@@ -4,6 +4,7 @@ from pathlib import Path
 
 ~Finding(cause: str, mitigation: str, evidence: list[str])
 
+> agent: pydantic
 > artifacts:
   threshold: 2kb
   preview_chars: 300

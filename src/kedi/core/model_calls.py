@@ -191,6 +191,7 @@ def _lower(
     direct: bool,
     profile: Any,
     tools: Sequence[Any] = (),
+    stream: Any = None,
 ) -> Any:
     """Send ``request``: one direct request (``> adapter:``), or an agent run (``> agent:``)."""
     from kedi.agent_adapter.direct import lower_direct_request_sync
@@ -199,7 +200,11 @@ def _lower(
     if not direct:
         return lower_request_sync(adapter, request)
     return lower_direct_request_sync(
-        adapter, request, tools=tools, retries=getattr(profile, "retries", None) or 0
+        adapter,
+        request,
+        tools=tools,
+        retries=getattr(profile, "retries", None) or 0,
+        stream=stream,
     )
 
 
@@ -335,7 +340,7 @@ def _invoke_text_parts(
 
     block_profile = current_block_agent_profile().frozen_copy()
     adapter = self._concrete_adapter(self._resolve_adapter(block_profile))
-    direct = self.call_mode(block_profile) == "direct"
+    direct = self.call_mode(block_profile, adapter) == "direct"
     if direct:
         self._check_direct(block_profile, adapter)
     captured_tool_specs = (
@@ -461,6 +466,7 @@ def _invoke_text_parts(
                     direct=lowered_directly,
                     profile=profile,
                     tools=captured_tool_specs,
+                    stream=stream if stream_kind == "text" else None,
                 )
 
             def invoke_request(request: AgentRunRequest) -> str:
@@ -604,7 +610,7 @@ def _evaluate_claim(self: KediRuntime, claim: str | Sequence[Any]) -> bool:
 
     profile = current_block_agent_profile().frozen_copy()
     adapter = self._concrete_adapter(self._resolve_adapter(profile))
-    direct = self.call_mode(profile) == "direct"
+    direct = self.call_mode(profile, adapter) == "direct"
     if direct:
         self._check_direct(profile, adapter)
     # A claim offers no tools in direct mode: its answer is a bool.
@@ -789,7 +795,7 @@ def _kedi_run(
 
     block_profile = current_block_agent_profile().frozen_copy()
     adapter = self._concrete_adapter(self._resolve_adapter(block_profile))
-    direct = self.call_mode(block_profile) == "direct"
+    direct = self.call_mode(block_profile, adapter) == "direct"
     if direct:
         self._check_direct(block_profile, adapter)
     captured_tool_specs = (

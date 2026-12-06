@@ -25,9 +25,11 @@ from typing import TYPE_CHECKING, Any, Protocol, runtime_checkable
 from pydantic import BaseModel, TypeAdapter, ValidationError
 
 if TYPE_CHECKING:
+    from kedi.agent_adapter.approvals.policy import ApprovalPolicy
     from kedi.agent_adapter.request import AgentRunRequest
     from kedi.agent_adapter.tools.specs import ToolSpec
     from kedi.agent_profile import AgentProfile
+    from kedi.streams import StreamBuffer
 
 # The output object's key for the calls of uncaptured tools.
 TOOL_CALLS_KEY = "kedi_tool_calls"
@@ -71,6 +73,9 @@ class DirectOutput:
     tools: tuple[ToolSpec, ...]
     # A template's fields, by name, when the output is a template's object.
     fields: Mapping[str, Any] | None = None
+    # The buffer a ``Stream[str]`` call publishes this text request's deltas to: passed by the
+    # capturing call, so a nested call never writes into another call's stream.
+    stream: StreamBuffer | None = None
 
     @property
     def text(self) -> bool:
@@ -97,8 +102,10 @@ def lower_direct_request_sync(
     *,
     tools: Sequence[ToolSpec] = (),
     retries: int = 0,
+    stream: StreamBuffer | None = None,
 ) -> Any:
-    """Make ``request`` one direct request (plus ``retries`` corrections)."""
+    """Make ``request`` one direct request (plus ``retries`` corrections). A text request of a
+    ``Stream[str]`` call publishes its deltas to ``stream``."""
 
     from kedi.agent_adapter.request import (
         SchemaOutput,
@@ -112,7 +119,7 @@ def lower_direct_request_sync(
     if isinstance(contract, SubmittedOutput):
         raise TypeError("submit_outputs is a CodeMode feature, which runs in agent mode")
     if isinstance(contract, TextOutput):
-        output = direct_output(None)
+        output = replace(direct_output(None), stream=stream)
     elif isinstance(contract, SchemaOutput):
         from kedi.agent_adapter.output_schema import build_output_model
 
@@ -218,27 +225,28 @@ async def run_tool_calls(
     *,
     profile: AgentProfile,
     adapter_shortname: str,
+    ceilings: Sequence[ApprovalPolicy | None] = (),
 ) -> None:
-    """Run the calls a direct answer asked for, in order, each after its approval.
+    """Run the calls a direct answer asked for, in order, each as any Kedi tool call: its
+    record, ``pre_tool_use`` hooks, the approval ceilings and its own policy, then its body.
 
     The results go nowhere: in direct mode the model never sees them. A denied or failing call
     fails the statement.
     """
 
     from kedi.agent_adapter.codemode.tool_specs import approval_policies
-    from kedi.agent_adapter.execution import run_in_worker
-    from kedi.agent_adapter.tools.execution import with_approval_policies
+    from kedi.agent_adapter.tools.invoke import invoke_tool_call
     from kedi.agent_adapter.tools.specs import tool_approval_policy
 
     for tool, arguments in calls:
-        policies = approval_policies(tool_approval_policy(tool, profile.approval, arguments), ())
-        approved = with_approval_policies(tool, policies, adapter_shortname=adapter_shortname)
-        if inspect.iscoroutinefunction(approved.fn):
-            result = await approved.fn(**arguments)
-        else:
-            result = await run_in_worker(approved.fn, **arguments)
-        if inspect.isawaitable(result):
-            await result
+        await invoke_tool_call(
+            tool,
+            arguments,
+            policies=approval_policies(
+                tool_approval_policy(tool, profile.approval, arguments), ceilings
+            ),
+            adapter_shortname=adapter_shortname,
+        )
 
 
 def answer_text(value: Any) -> str:

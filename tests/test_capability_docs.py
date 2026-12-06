@@ -26,9 +26,9 @@ def examples():
 def test_documented_conditional_contribution_runs_unchanged(examples):
     from tests.test_capabilities_language import instruction_calls
 
-    calls = instruction_calls(
-        examples[6] + "\n>> The conclusion is [conclusion].\n= <conclusion>\n"
-    )
+    # The recording adapter already runs agent mode; the example selects Pydantic AI.
+    example = examples[6].replace("> agent: pydantic\n", "")
+    calls = instruction_calls(example + "\n>> The conclusion is [conclusion].\n= <conclusion>\n")
     assert "Support factual conclusions with supplied sources." in calls[0]
     assert "Clearly distinguish suggestions" not in calls[0]
 
@@ -55,7 +55,9 @@ def test_documented_composition_and_reset_templates_run_unchanged(examples, rese
     if reset:
         definitions = source.split("\n> use: release_reviewer", 1)[0]
         source = definitions + "\n" + examples[1]
-    runtime = compile_program(parse_program(source), agent=PydanticAdapter(FunctionModel(respond)))
+    runtime = compile_program(
+        parse_program(source), adapter=PydanticAdapter(FunctionModel(respond))
+    )
     try:
         result = runtime.run_main()
         if not reset:
@@ -93,7 +95,7 @@ def test_documented_harness_component_reads_a_real_file(examples, tmp_path):
         )
 
     runtime = compile_program(
-        parse_program(examples[2]), agent=PydanticAdapter(FunctionModel(respond))
+        parse_program(examples[2]), adapter=PydanticAdapter(FunctionModel(respond))
     )
     try:
         runtime.run_main()
@@ -122,7 +124,9 @@ def test_documented_deferred_bundle_loads_through_native_loader(examples):
 
     definitions = examples[2].split("\n> instructions: Review code", 1)[0]
     source = definitions + "\n" + examples[3] + "\n[reply] << Load the source reader.\n= <reply>\n"
-    runtime = compile_program(parse_program(source), agent=PydanticAdapter(FunctionModel(respond)))
+    runtime = compile_program(
+        parse_program(source), adapter=PydanticAdapter(FunctionModel(respond))
+    )
     try:
         assert runtime.run_main() == "loaded"
     finally:
@@ -144,7 +148,7 @@ def test_documented_nested_and_subagent_bundles_run_without_eager_activation(exa
         parse_program(
             definitions + "\n" + examples[index] + "\n[reply] << Inspect capabilities.\n= <reply>\n"
         ),
-        agent=PydanticAdapter(FunctionModel(respond)),
+        adapter=PydanticAdapter(FunctionModel(respond)),
     )
     try:
         assert runtime.run_main() == "available"

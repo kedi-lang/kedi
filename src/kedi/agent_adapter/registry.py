@@ -220,7 +220,7 @@ def package_runtime_environment(package: str) -> dict[str, str]:
 def build_package_adapter(adapter: PackageAdapter, model: str | None) -> AgentAdapter[Any]:
     """The adapter a package declares: its Python class, or its JSON-RPC bridge launched."""
 
-    label = f"{adapter.name!r} from package {adapter.package!r}"
+    label = f"Adapter {adapter.name!r} from package {adapter.package!r}"
     if adapter.command is not None:
         from .adapters.jsonrpc import JsonRpcAdapter
 
@@ -230,15 +230,14 @@ def build_package_adapter(adapter: PackageAdapter, model: str | None) -> AgentAd
 
             if not environment_ready(installed_package_root(adapter.package)):
                 raise KediExecutionError(
-                    f"> {adapter.directive}: {label} runs in the package's environment, whose "
+                    f"{label} runs in the package's environment, whose "
                     "installation did not finish. Install the package again: "
                     f"kedi add {adapter.package}, or kedi install for a local package."
                 )
         program = adapter.command[0]
         if shutil.which(program) is None:
             raise KediExecutionError(
-                f"> {adapter.directive}: {label} runs {program!r}, which is not installed "
-                "or not on PATH"
+                f"{label} runs {program!r}, which is not installed or not on PATH"
             )
         built: AgentAdapter[Any] = JsonRpcAdapter(
             list(adapter.command), model=model, env=package_runtime_environment(adapter.package)
@@ -250,8 +249,7 @@ def build_package_adapter(adapter: PackageAdapter, model: str | None) -> AgentAd
             cls = getattr(importlib.import_module(module_name), attribute)
         except (ImportError, AttributeError) as exc:
             raise KediExecutionError(
-                f"> {adapter.directive}: {label} names class {adapter.class_path!r}, which "
-                f"cannot be imported: {exc}"
+                f"{label} names class {adapter.class_path!r}, which cannot be imported: {exc}"
             ) from exc
         built = cls(model=model)
     if getattr(built, "kind", None) != adapter.adapter_kind:
@@ -260,7 +258,7 @@ def build_package_adapter(adapter: PackageAdapter, model: str | None) -> AgentAd
             close()
         actual = "agent" if getattr(built, "kind", None) == "agent-harness" else "adapter"
         raise KediExecutionError(
-            f"> {adapter.directive}: {label} is declared an {adapter.kind}, but it is an "
+            f"{label} is declared an {adapter.kind}, but it is an "
             f"{actual} (kind {getattr(built, 'kind', None)!r})"
         )
     return built
