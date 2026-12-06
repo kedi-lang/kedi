@@ -27,6 +27,7 @@ from kedi.lang.ast import (
 from kedi.lang.compiler.environment import CLI_ARGS_IDENTIFIER
 from kedi.lang.compiler.type_system import UNSUPPORTED_KEDI_TYPE_NAMES
 from kedi.lang.parser import KediDiagnostic, KediParseError
+from kedi.lang.parser.text_initialization import text_initialization_errors
 from kedi.lsp.ast_helpers import binding_name_span
 from kedi.lsp.coordinates import span_to_range as _span_to_range
 from kedi.lsp.coordinates import with_source_coordinates
@@ -78,6 +79,7 @@ def compute_diagnostics(
         out.extend(_stream_type_diagnostics(prog))
         out.extend(_assignment_diagnostics(prog))
         out.extend(substitution_type_diagnostics(prog))
+        out.extend(_diag_to_lsp(error) for error in text_initialization_errors(prog))
         out.extend(
             _codemode_preload_diagnostics(
                 prog,

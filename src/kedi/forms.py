@@ -261,6 +261,7 @@ def _parse(key: str, group: GroupStmt, form: Form) -> tuple[list[Stmt], str]:
     from kedi.lang.parser import parse_program
     from kedi.lang.parser.control_flow_validation import validate_control_flow
     from kedi.lang.parser.diagnostics import KediParseError
+    from kedi.lang.parser.text_initialization import reject_text_initializations
 
     text = textwrap.dedent(form.text).strip("\n")
     if not text.strip():
@@ -270,6 +271,7 @@ def _parse(key: str, group: GroupStmt, form: Form) -> tuple[list[Stmt], str]:
     try:
         parsed = parse_program(source, source_path=form.origin)
         validate_control_flow(parsed)
+        reject_text_initializations(parsed)
     except KediParseError as exc:
         diagnostic = exc.diagnostics[0]
         line = "" if diagnostic.span is None else f"line {diagnostic.span.start_line - 1}: "

@@ -339,11 +339,12 @@ def walk_program(self: _Walker) -> Union[Program, ProgramWithValidation]:
             prog.toplevel_body.append(stmt)
             prog.ordered_toplevel.append(stmt)
         elif t == "ERROR" or child.is_error:
-            self._error(
-                child,
-                self._parse_error_message(child, "unexpected source at top level"),
-                code="K-PARSE",
-            )
+            if not self._delimiter_error(child):
+                self._error(
+                    child,
+                    self._parse_error_message(child, "unexpected source at top level"),
+                    code="K-PARSE",
+                )
         else:
             self._error(child, f"unexpected top-level node {t!r}")
 
@@ -692,7 +693,7 @@ def _walk_stmt(self: _Walker, node: Node, proc: Optional[ProcedureDef]) -> Optio
                 f"Optimize span {name!r} must have an indented block after it",
                 code="K-OPT-EMPTY",
             )
-        else:
+        elif not self._delimiter_error(node):
             self._error(
                 node,
                 self._parse_error_message(node, f"unexpected statement node {t!r}"),

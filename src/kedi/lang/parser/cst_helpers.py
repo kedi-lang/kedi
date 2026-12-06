@@ -6,6 +6,7 @@ from typing import TYPE_CHECKING, List, Optional
 from tree_sitter import Node
 
 from kedi.lang.ast import Span
+from kedi.lang.parser.delimiters import delimiter_message, unpaired_delimiter
 from kedi.lang.parser.diagnostics import KediDiagnostic
 from kedi.lang.parser.escapes import dedent_block
 from kedi.source_loading import CompositeSourceMap
@@ -215,34 +216,61 @@ def _validate_block_comments(self: _Walker) -> None:
 
 
 def _line_error(
-    self: _Walker, line_index: int, message: str, *, code: Optional[str] = None
+    self: _Walker,
+    line_index: int,
+    message: str,
+    *,
+    code: Optional[str] = None,
+    columns: tuple[int, int] | None = None,
 ) -> None:
-    """Record a diagnostic at a specific (0-based) line, full-line span."""
+    """Record a diagnostic at a specific (0-based) line: the whole line, or its 1-based
+    ``columns`` (end exclusive)."""
     try:
         text = self.source.decode("utf-8")
     except UnicodeDecodeError:
         return
     lines = text.split("\n")
     line = lines[line_index] if 0 <= line_index < len(lines) else ""
+    start_col, end_col = columns or (1, max(1, len(line) + 1))
     # Compute byte range for this line.
-    start = 0
+    line_start = 0
     for j in range(line_index):
-        start += len(lines[j].encode("utf-8")) + 1  # +1 for '\n'
-    end_byte = start + len(line.encode("utf-8"))
+        line_start += len(lines[j].encode("utf-8")) + 1  # +1 for '\n'
     resolved = self.source_map.resolve_line(line_index + 1) if self.source_map else None
     span = Span(
-        start_byte=start,
-        end_byte=end_byte,
+        start_byte=line_start + len(line[: start_col - 1].encode("utf-8")),
+        end_byte=line_start + len(line[: end_col - 1].encode("utf-8")),
         start_line=resolved.source_line if resolved else line_index + 1,
-        start_col=1,
+        start_col=start_col,
         end_line=resolved.source_line if resolved else line_index + 1,
-        end_col=max(1, len(line) + 1),
+        end_col=end_col,
         source_path=resolved.source_path if resolved else self.source_path,
         source_id=resolved.source_id if resolved else self.source_path,
     )
     self.diagnostics.append(
         KediDiagnostic(severity="error", message=message, span=span, code=code, snippet=line)
     )
+
+
+def _delimiter_error(self: _Walker, node: Node) -> bool:
+    """Record the first unpaired template delimiter on the lines of the error ``node`` (from
+    the line before a missing token), pointing at the character; ``False`` if there is none."""
+
+    lines = self.source.decode("utf-8", "replace").split("\n")
+    first = node.start_point[0] - (1 if node.is_missing else 0)
+    for row in range(max(0, first), min(node.end_point[0], len(lines) - 1) + 1):
+        found = unpaired_delimiter(lines[row])
+        if found is not None:
+            char, column, opened = found
+            _line_error(
+                self,
+                row,
+                delimiter_message(char, column, opened),
+                code="K-PARSE",
+                columns=(column, column + 1),
+            )
+            return True
+    return False
 
 
 def _record_tree_error(self: _Walker, node: Node) -> None:
@@ -256,6 +284,8 @@ def _record_tree_error(self: _Walker, node: Node) -> None:
             f"Optimize span {name!r} must have an indented block after it",
             code="K-OPT-EMPTY",
         )
+        return
+    if _delimiter_error(self, node):
         return
     if node.is_missing:
         msg = f"missing {node.type!r}"

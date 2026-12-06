@@ -9,6 +9,8 @@ from typing import Any, Callable
 
 from pydantic import ValidationError
 
+from kedi.lang.parser.text_initialization import text_initialization_message
+
 from ...agent_profile import AgentProfile, block_agent_profile_scope
 from ...agent_profile.directives import (
     eval_adapter_directive,
@@ -438,13 +440,7 @@ class StatementCompiler:
             return kedi_type.validate(self.rt, closure_env, rendered)
         except ValidationError as exc:
             # Text is never parsed into another type: `<x>` renders text, a value keeps backticks.
-            raise TypeError(
-                mismatch_message(
-                    f"The right-hand side is text, which does not match the annotation {kedi_type}; "
-                    "keep a value with single-backtick Python, for example [x: int] = `count`",
-                    exc,
-                )
-            ) from exc
+            raise TypeError(mismatch_message(text_initialization_message(kedi_type), exc)) from exc
 
     def execute_python_block(self, stmt: PythonBlock, closure_env: dict[str, Any]) -> None:
         """Execute a Python block for side effects."""
