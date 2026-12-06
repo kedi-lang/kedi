@@ -176,6 +176,10 @@ def walk_program(self: _Walker) -> Union[Program, ProgramWithValidation]:
             stmt = self._walk_effort_directive(child)
             prog.toplevel_body.append(stmt)
             prog.ordered_toplevel.append(stmt)
+        elif t == "retries_directive":
+            stmt = self._walk_retries_directive(child)
+            prog.toplevel_body.append(stmt)
+            prog.ordered_toplevel.append(stmt)
         elif t == "approval_directive":
             stmt = self._walk_approval_directive(child)
             prog.toplevel_body.append(stmt)
@@ -614,6 +618,8 @@ def _walk_stmt(self: _Walker, node: Node, proc: Optional[ProcedureDef]) -> Optio
         return self._walk_adapter_directive(node)
     if t == "effort_directive":
         return self._walk_effort_directive(node)
+    if t == "retries_directive":
+        return self._walk_retries_directive(node)
     if t == "approval_directive":
         return self._walk_approval_directive(node)
     if t == "hooks_directive":

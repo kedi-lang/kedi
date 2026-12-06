@@ -83,6 +83,9 @@ def _run_kwargs(
                 "the upstream TypeSafeModel uses a fixed decision policy"
             )
     self._apply_default_usage_limits(run_kwargs)
+    if self.active_profile.retries is not None:
+        # `> retries:` replaces the agent's output-validation retries; tool retries keep theirs.
+        run_kwargs["retries"] = {"output": self.active_profile.retries}
     instructions = self.active_profile.call_instructions(
         cast("str | None", run_kwargs.get("instructions"))
     )

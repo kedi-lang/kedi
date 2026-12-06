@@ -223,3 +223,12 @@ async def test_truncated_output_is_reported_as_incomplete_not_corrected() -> Non
 def test_output_retries_must_be_a_non_negative_integer(output_retries: Any) -> None:
     with pytest.raises(ValueError, match="output_retries must be a non-negative integer"):
         LangChainAdapter(output_retries=output_retries)
+
+
+@pytest.mark.asyncio
+async def test_a_retries_directive_replaces_the_adapters_corrections() -> None:
+    requests: list[dict[str, Any]] = []
+    bad = {"wrong": "x"}
+    outputs = [bad, bad, {"code": "X7"}]
+    assert await _run("> retries: 2\n" + TEMPLATE, outputs, requests, []) == "X7"
+    assert len(requests) == 3

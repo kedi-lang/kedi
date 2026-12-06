@@ -29,6 +29,7 @@ from kedi.lang.ast import (
     ProfileModelEntry,
     ProfileOutputEntry,
     ProfileRequiresEntry,
+    ProfileRetriesEntry,
     ProfileSettingsEntry,
     ProfileSkillsEntry,
     ProfileSubagentEntry,
@@ -170,6 +171,7 @@ def _walk_profile_body(
     output_members: list[ProfileOutputEntry] = []
     subagent_members: list[ProfileSubagentEntry] = []
     max_agents_members: list[ProfileMaxAgentsEntry] = []
+    retries_members: list[ProfileRetriesEntry] = []
     workflow_members: list[ProfileWorkflowEntry] = []
     use_targets: list[str] = []
     tool_names: list[str] = []
@@ -455,6 +457,14 @@ def _walk_profile_body(
                         loc=self._span(subagent_node),
                     )
                 )
+            elif child.type == "retries_directive":
+                value_node = _field(child, "value")
+                assert value_node is not None
+                retries_members.append(
+                    ProfileRetriesEntry(
+                        value=int(_src_text(self.source, value_node)), loc=self._span(child)
+                    )
+                )
             elif child.type == "max_agents_directive":
                 value_node = _field(child, "value")
                 assert value_node is not None
@@ -530,13 +540,14 @@ def _walk_profile_body(
         and not output_members
         and not subagent_members
         and not max_agents_members
+        and not retries_members
         and not workflow_members
         and not use_targets
         and not tool_names
     ):
         self._error(
             node,
-            f"Profile {name!r} must contain at least one '> agent:', '> adapter:', '> model:', '> effort:', '> approval:', '> hooks:', '> history:', '> skills:', '> codemode:', '> requires:', '> instructions:', '> mcp:', '> settings:', '> artifacts:', '> output:', '> subagent:', '> max_agents:', '> workflow:', or '> use:' member",
+            f"Profile {name!r} must contain at least one '> agent:', '> adapter:', '> model:', '> effort:', '> retries:', '> approval:', '> hooks:', '> history:', '> skills:', '> codemode:', '> requires:', '> instructions:', '> mcp:', '> settings:', '> artifacts:', '> output:', '> subagent:', '> max_agents:', '> workflow:', or '> use:' member",
             code="K-PROFILE-EMPTY",
         )
     return ProfileDefStmt(
@@ -563,6 +574,7 @@ def _walk_profile_body(
         output_members=output_members,
         subagent_members=subagent_members,
         max_agents_members=max_agents_members,
+        retries_members=retries_members,
         workflow_members=workflow_members,
         use_targets=use_targets,
         tool_names=tool_names,

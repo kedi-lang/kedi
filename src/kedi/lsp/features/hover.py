@@ -53,6 +53,7 @@ from kedi.lang.ast import (
     ProfileModelEntry,
     ProfileOutputEntry,
     ProfileRequiresEntry,
+    ProfileRetriesEntry,
     ProfileSettingsEntry,
     ProfileSkillsEntry,
     ProfileSystemEntry,
@@ -63,6 +64,7 @@ from kedi.lang.ast import (
     PythonExprSegment,
     RawInvokeStmt,
     RequiresDirectiveStmt,
+    RetriesDirectiveStmt,
     ReturnBlockStmt,
     ReturnStmt,
     SettingsDirectiveStmt,
@@ -121,12 +123,14 @@ from kedi.lsp.features.directive_help import (
     _profile_hooks_entry_markdown,
     _profile_mcp_entry_markdown,
     _profile_model_entry_markdown,
+    _profile_retries_entry_markdown,
     _profile_settings_entry_markdown,
     _profile_signature_markdown,
     _profile_skills_entry_markdown,
     _profile_system_entry_markdown,
     _python_module_scope_type_markdown,
     _requires_directive_markdown,
+    _retries_directive_markdown,
     _settings_directive_markdown,
     _settings_field_markdown,
     _skills_directive_markdown,
@@ -486,6 +490,8 @@ def _smallest_enclosing(prog, pos: lsp.Position):
                 visit(member)
             for member in node.max_agents_members:
                 visit(member)
+            for member in node.retries_members:
+                visit(member)
             for member in node.workflow_members:
                 visit(member)
             return
@@ -802,6 +808,8 @@ def _describe_ast_node(node) -> Optional[str]:
         return _adapter_directive_markdown(node)
     if isinstance(node, EffortDirectiveStmt):
         return _effort_directive_markdown(node)
+    if isinstance(node, RetriesDirectiveStmt):
+        return _retries_directive_markdown(node)
     if isinstance(node, ApprovalDirectiveStmt):
         return _approval_directive_markdown(node)
     if isinstance(node, HooksDirectiveStmt):
@@ -838,6 +846,8 @@ def _describe_ast_node(node) -> Optional[str]:
         return _profile_model_entry_markdown(node)
     if isinstance(node, ProfileEffortEntry):
         return _profile_effort_entry_markdown(node)
+    if isinstance(node, ProfileRetriesEntry):
+        return _profile_retries_entry_markdown(node)
     if isinstance(node, ProfileApprovalEntry):
         return _profile_approval_entry_markdown(node)
     if isinstance(node, ProfileHooksEntry):

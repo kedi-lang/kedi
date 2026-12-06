@@ -20,6 +20,7 @@ from kedi.agent_profile.directives import (
     eval_mcp_directive,
     eval_model_directive,
     eval_requires_directive,
+    eval_retries_directive,
     eval_settings_directive,
     eval_skills_directive,
     eval_system_directive,
@@ -50,6 +51,7 @@ from kedi.lang.ast import (
     ProcedureDef,
     ProfileDefStmt,
     RequiresDirectiveStmt,
+    RetriesDirectiveStmt,
     ReturnBlockStmt,
     ReturnStmt,
     SendStmt,
@@ -265,6 +267,11 @@ def _execute_top_level_sequence(
         if isinstance(item, EffortDirectiveStmt):
             state.active_profile = state.active_profile.merge(
                 eval_effort_directive(self.rt, item, env)
+            )
+            continue
+        if isinstance(item, RetriesDirectiveStmt):
+            state.active_profile = state.active_profile.merge(
+                eval_retries_directive(self.rt, item, env)
             )
             continue
         if isinstance(item, ApprovalDirectiveStmt):

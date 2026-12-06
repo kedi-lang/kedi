@@ -1222,18 +1222,18 @@ class LangChainAdapter(HookRegistrationMixin):
         )
         from kedi.agent_adapter.request_retry import request_retry_limit
 
+        # `> retries:` replaces the adapter's output corrections for this call.
+        output_retries = (
+            self._output_retries
+            if self.active_profile.retries is None
+            else self.active_profile.retries
+        )
         # The correction middleware is outermost, so the run middleware admits each correction.
         correction = (
-            [
-                LangChainOutputCorrectionMiddleware(
-                    retries=self._output_retries, accept=accept_output
-                )
-            ]
+            [LangChainOutputCorrectionMiddleware(retries=output_retries, accept=accept_output)]
             if structured
             else [
-                LangChainSubmittedOutputMiddleware(
-                    retries=self._output_retries, submissions=submissions
-                )
+                LangChainSubmittedOutputMiddleware(retries=output_retries, submissions=submissions)
             ]
             if submissions is not None
             else []

@@ -18,6 +18,7 @@
 | `> capability: name:` | Define an additive instruction/tool bundle |
 | `> defer:` | Inside a capability, opt into native on-demand activation |
 | `> effort: level` | Set `minimal`, `low`, `medium`, `high`, `xhigh`, or `max` |
+| `> retries: n` | Send an answer that does not validate back with its error, up to `n` times; replaces the framework's output retries in agent mode |
 | `> instructions: text` | Replace active instructions; block form joins lines |
 | `> settings:` | Merge adapter settings by key |
 | `> history: enabled\|disabled` | Enable or disable scoped conversation continuity |

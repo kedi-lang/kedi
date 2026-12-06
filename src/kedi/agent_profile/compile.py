@@ -24,6 +24,7 @@ from .definitions import (
     ProfileModelMember,
     ProfileOutputMember,
     ProfileRequiresMember,
+    ProfileRetriesMember,
     ProfileSettingsMember,
     ProfileSkillsMember,
     ProfileSubagentMember,
@@ -138,6 +139,8 @@ def _compile_profile_members(
         members.append(ProfileSubagentMember(name=entry.name, loc=entry.loc))
     for entry in stmt.max_agents_members:
         members.append(ProfileMaxAgentsMember(value=entry.value, loc=entry.loc))
+    for entry in stmt.retries_members:
+        members.append(ProfileRetriesMember(value=entry.value, loc=entry.loc))
     if stmt.use_members:
         for use in stmt.use_members:
             if use.tool_names:
@@ -375,6 +378,7 @@ def capture_procedure_profiles(
         ModelDirectiveStmt,
         ProcedureDef,
         RequiresDirectiveStmt,
+        RetriesDirectiveStmt,
         SettingsDirectiveStmt,
         SkillsDirectiveStmt,
         SystemDirectiveStmt,
@@ -396,6 +400,7 @@ def capture_procedure_profiles(
         eval_mcp_directive,
         eval_model_directive,
         eval_requires_directive,
+        eval_retries_directive,
         eval_settings_directive,
         eval_skills_directive,
         eval_system_directive,
@@ -436,6 +441,7 @@ def capture_procedure_profiles(
         ModelDirectiveStmt: eval_model_directive,
         FallbackDirectiveStmt: eval_fallback_directive,
         EffortDirectiveStmt: eval_effort_directive,
+        RetriesDirectiveStmt: eval_retries_directive,
         ApprovalDirectiveStmt: eval_approval_directive,
         HooksDirectiveStmt: lambda rt, stmt, env: eval_hooks_directive(
             rt, stmt, env

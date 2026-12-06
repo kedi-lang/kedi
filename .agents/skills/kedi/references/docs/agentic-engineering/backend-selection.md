@@ -31,7 +31,9 @@ claim is one request:
   mode the framework uses for that model (an output tool, native JSON schema output, or
   instructions in the prompt). Kedi validates the answer.
 - **No hidden retries.** An answer that does not validate fails the statement, with the model's
-  answer and the validation error. Nothing is sent again. A request the provider could not
+  answer and the validation error. Nothing is sent again, unless `> retries: n` (at the top, in
+  a scope or in a profile) sends the answer back with its error and asks again, up to `n` times.
+  In agent mode `> retries:` replaces the framework's own output retries. A request the provider could not
   serve (408, 429, a 5xx or a lost connection) is a different matter: as in agent mode, it is
   retried `request_retries` times (default 2) and then sent to each `> fallback:` model in
   order, unless its stream has already published text.
