@@ -98,7 +98,13 @@ def conversation_lane_identity(
         "effort": getattr(profile, "effort", None),
         "settings": dict(getattr(profile, "settings", {})),
         "mcp": [_mcp_definition_payload(server) for server in getattr(profile, "mcp_servers", ())],
-        "tools": [_tool_definition_payload(tool_definition(tool)) for tool in tools],
+        # Agent mode's artifact tools are not the program's: a lane mixes direct and agent
+        # turns (#172).
+        "tools": [
+            _tool_definition_payload(tool_definition(tool))
+            for tool in tools
+            if (tool.metadata or {}).get("kedi_tool_kind") != "artifact_management"
+        ],
     }
     material = json.dumps(
         payload,

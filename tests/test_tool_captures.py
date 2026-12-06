@@ -163,6 +163,29 @@ def test_history_keeps_a_written_choice_next_to_the_fields() -> None:
     assert answer == {"note": "early", "answer": {"tool": "get_time", "args": {"city": "Van"}}}
 
 
+def test_history_keeps_an_uncaptured_call_as_the_model_chose_it() -> None:
+    seen: list[Any] = []
+    call = {"tool": "get_time", "args": {"city": "Van"}}
+    replies = iter([{"summary": "Sky.", "kedi_tool_calls": [call]}, {"plan": "Go"}])
+
+    def respond(messages: list[ModelMessage], info: AgentInfo) -> ModelResponse:
+        seen.append(messages)
+        return ModelResponse(parts=[ToolCallPart(info.output_tools[0].name, next(replies))])
+
+    source = (
+        "> history: enabled\n> use: get_time\n"
+        ">> Describe the sky in a [summary].\n>> Plan the day: [plan].\n= `plan`\n"
+    )
+    assert _run(source, FunctionModel(respond)) == "Go"
+    [answer] = [
+        json.loads(part.content)
+        for message in seen[1]
+        for part in getattr(message, "parts", [])
+        if type(part).__name__ == "TextPart"
+    ]
+    assert answer == {"summary": "Sky.", "kedi_tool_calls": [call]}
+
+
 def test_an_at_capture_is_refused_in_initializations_and_claims() -> None:
     for source in ("[x @get_time] = text\n", "> if: [x @get_time] holds\n  = `1`\n= `2`\n"):
         with pytest.raises(KediParseError):
@@ -1134,3 +1157,26 @@ def test_a_required_tool_that_fails_later_is_named_with_its_error() -> None:
             match=r"lookup did not complete successfully \(lookup: ValueError: no tide today\)",
         ):
             validate_required_tool_calls()
+
+
+def test_history_keeps_the_calls_next_to_a_typed_value() -> None:
+    seen: list[Any] = []
+    call = {"tool": "get_time", "args": {"city": "Van"}}
+    replies = iter([{"response": 3, "kedi_tool_calls": [call]}, {"plan": "Go"}])
+
+    def respond(messages: list[ModelMessage], info: AgentInfo) -> ModelResponse:
+        seen.append(messages)
+        return ModelResponse(parts=[ToolCallPart(info.output_tools[0].name, next(replies))])
+
+    source = (
+        "> history: enabled\n> use: get_time\n"
+        "[n: int] << How many?\n>> Plan the day: [plan].\n= `plan`\n"
+    )
+    assert _run(source, FunctionModel(respond)) == "Go"
+    [answer] = [
+        json.loads(part.content)
+        for message in seen[1]
+        for part in getattr(message, "parts", [])
+        if type(part).__name__ == "TextPart"
+    ]
+    assert answer == {"response": 3, "kedi_tool_calls": [call]}

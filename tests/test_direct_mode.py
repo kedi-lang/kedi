@@ -392,6 +392,31 @@ def test_a_nested_direct_call_never_writes_into_the_callers_stream() -> None:
             ">> The answer is [x].\n",
             [],
         ),
+        # `> agent:` wins over `> adapter:` in one scope, whichever comes first.
+        (
+            "> adapter: pydantic\n> agent: pydantic\n> hooks:\n    pre_tool_use: `print`\n>> [x].\n",
+            [],
+        ),
+        (
+            "> agent: pydantic\n> adapter: pydantic\n> hooks:\n    pre_tool_use: `print`\n>> [x].\n",
+            [],
+        ),
+        ("> agent: pydantic\n> adapter: langchain\n>> Fill [x].\n", ["K-ADAPTER-KIND"]),
+        # What the runtime refuses in direct mode, the editor reports (#359).
+        ("> history:\n    enabled: true\n    processor: `keep`\n>> Fill [x].\n", ["K-AGENT-ONLY"]),
+        (
+            "> history:\n    enabled: true\n    compaction_mode: native\n>> Fill [x].\n",
+            ["K-AGENT-ONLY"],
+        ),
+        (
+            "> history:\n    enabled: true\n    compaction_threshold: 9000\n>> Fill [x].\n",
+            ["K-AGENT-ONLY"],
+        ),
+        ("> history:\n    enabled: true\n    compaction_mode: disabled\n>> Fill [x].\n", []),
+        (
+            "> agent: pydantic\n> history:\n    enabled: true\n    processor: `keep`\n>> Fill [x].\n",
+            [],
+        ),
     ],
 )
 def test_the_editor_reports_what_direct_mode_cannot_do(source: str, codes: list[str]) -> None:
@@ -400,7 +425,8 @@ def test_the_editor_reports_what_direct_mode_cannot_do(source: str, codes: list[
     found = [
         diagnostic.code
         for diagnostic in compute_diagnostics(source, None)
-        if diagnostic.code in ("K-AGENT-ONLY", "K-ARTIFACTS-AGENT", "K-DIRECT-TOOL-RESULT")
+        if diagnostic.code
+        in ("K-AGENT-ONLY", "K-ARTIFACTS-AGENT", "K-DIRECT-TOOL-RESULT", "K-ADAPTER-KIND")
     ]
     assert found == codes
 

@@ -214,3 +214,165 @@ def test_a_langchain_adapters_codemode_is_refused_in_direct_mode() -> None:
         compile_program(
             parse_program(COUNT), adapter=LangChainAdapter(chat, codemode=True)
         ).run_main()
+
+
+@pytest.mark.parametrize(
+    "selection",
+    ["> agent: pydantic\n> adapter: pydantic\n", "> adapter: pydantic\n> agent: pydantic\n"],
+    ids=["agent-first", "adapter-first"],
+)
+@pytest.mark.parametrize("scope", ["top", "procedure"])
+def test_agent_wins_over_adapter_in_one_scope(selection: str, scope: str) -> None:
+    # "Both in one scope: > agent: wins, because it decides the mode" (#172).
+    names: list[str] = []
+
+    def respond(messages: list[ModelMessage], info: AgentInfo) -> ModelResponse:
+        names.extend(tool.name for tool in info.function_tools)
+        return _answer(info, {"count": 3})
+
+    if scope == "top":
+        source = selection + COUNT
+    else:
+        body = "".join(f"  {line}\n" for line in (selection + COUNT).splitlines())
+        source = f"@tally() -> int:\n{body}\n= `tally()`\n"
+    adapter = PydanticAdapter(FunctionModel(respond))
+    assert compile_program(parse_program(source), adapter=adapter).run_main() == 3
+    assert "read_artifact" in names  # an agent run
+
+
+def test_an_output_type_from_a_profile_is_refused_in_direct_mode() -> None:
+    # The editor reports > output: as K-AGENT-ONLY; the runtime refuses it too (#359).
+    source = "> profile: p:\n    > output: int\n> use: p\n" + COUNT
+    adapter = PydanticAdapter(FunctionModel(lambda messages, info: _answer(info, {"count": 3})))
+    with pytest.raises(KediExecutionError, match="> output: is an agent-mode feature"):
+        _run(source, adapter)
+
+
+@pytest.mark.parametrize("first", ["direct", "agent"])
+def test_one_history_lane_mixes_direct_and_agent_turns(first: str) -> None:
+    # "A lane can mix direct and agent turns" (#172): agent mode's artifact tools do not start
+    # another conversation (#359).
+    seen: list[int] = []
+
+    def respond(messages: list[ModelMessage], info: AgentInfo) -> ModelResponse:
+        seen.append(len(messages))
+        fields = {"a": "one"} if len(seen) == 1 else {"b": "two"}
+        return _answer(info, fields)
+
+    # The first turn runs at top level, the second in a procedure of the other mode.
+    second = "agent" if first == "direct" else "adapter"
+    top = "" if first == "direct" else "> agent: pydantic\n"
+    source = (
+        f"> history: enabled\n@second() -> str:\n  > {second}: pydantic\n  >> Then [b].\n"
+        f"  = `b`\n\n{top}>> First [a].\n= `second()`\n"
+    )
+    assert _run(source, PydanticAdapter(FunctionModel(respond))) == "two"
+    assert seen[0] == 1 and seen[1] > 1  # the second request carries the first exchange
+
+
+def _write_note(content: str) -> str:
+    """Write a note."""
+    return f"noted {content}"
+
+
+def test_tool_reason_reaches_approval_in_direct_mode() -> None:
+    import kedi
+    from kedi.agent_adapter.approvals.policy import ApprovalDecision
+
+    seen: list[tuple[bool, str | None]] = []
+    schemas: list[dict[str, Any]] = []
+
+    def approve(request: Any) -> ApprovalDecision:
+        seen.append((request.tool_reason_enabled, request.reason))
+        return ApprovalDecision.allow()
+
+    def respond(messages: list[ModelMessage], info: AgentInfo) -> ModelResponse:
+        schemas.append(info.output_tools[0].parameters_json_schema)
+        call = {"tool": "write_note", "args": {"content": "x", "reason": "the user asked"}}
+        return _answer(info, {"result": "ok", "kedi_tool_calls": [call]})
+
+    def ask() -> str:
+        """kedi
+        > settings:
+            tool_reason: enabled
+        > approval: `approve`
+        > use: write_note
+        >> Write a note and report the [result].
+        = <result>
+        """
+
+    query = kedi.query(
+        adapter=PydanticAdapter(FunctionModel(respond)),
+        env={"approve": approve, "write_note": _write_note},
+    )(ask)
+    assert query() == "ok"
+    assert seen == [(True, "the user asked")]
+    assert "reason" in json.dumps(schemas[0]["properties"]["kedi_tool_calls"])
+
+
+def test_direct_mode_approves_every_call_before_running_any() -> None:
+    # Part 2 of #172: every call is approved before any runs, so a denied call leaves the
+    # others unrun (Q2).
+    import kedi
+    from kedi.agent_adapter.approvals.policy import ApprovalDecision
+
+    ran: list[str] = []
+
+    def logit(content: str) -> str:
+        ran.append("logit")
+        return content
+
+    def danger(content: str) -> str:
+        ran.append("danger")
+        return content
+
+    def approve(request: Any) -> ApprovalDecision:
+        if request.tool_name == "danger":
+            return ApprovalDecision.deny(reason="not today")
+        return ApprovalDecision.allow()
+
+    def respond(messages: list[ModelMessage], info: AgentInfo) -> ModelResponse:
+        return _answer(info, {"a": {"content": "log"}, "b": {"content": "wipe"}})
+
+    def ask() -> str:
+        """kedi
+        > approval: `approve`
+        > use: logit
+        > use: danger
+        >> Do [a @logit] then [b @danger].
+        = `a`
+        """
+
+    query = kedi.query(
+        adapter=PydanticAdapter(FunctionModel(respond)),
+        env={"approve": approve, "logit": logit, "danger": danger},
+    )(ask)
+    with pytest.raises(KediExecutionError, match="not today"):
+        query()
+    assert ran == []
+
+
+def test_media_output_in_direct_mode_retries_only_what_retries_asks_for() -> None:
+    # One request, as for any direct call: no hidden output retry (Q5).
+    requests: list[int] = []
+
+    def respond(messages: list[ModelMessage], info: AgentInfo) -> ModelResponse:
+        requests.append(1)
+        return ModelResponse(parts=[TextPart("I cannot draw today.")])
+
+    profile = ModelProfile(supports_image_output=True)
+    adapter = PydanticAdapter(FunctionModel(respond, profile=profile))
+    with pytest.raises(KediExecutionError):
+        _run("> import: media\n[img: Image] << Draw a cat.\n= `img`\n", adapter)
+    assert requests == [1]
+
+
+def test_a_reason_that_is_not_text_is_an_answer_that_does_not_validate() -> None:
+    from kedi.agent_adapter.direct import DirectAnswerError, direct_output, read_answer
+    from kedi.agent_adapter.tools.specs import ToolSpec
+
+    tool = ToolSpec(fn=_write_note, name="write_note", risk="mutating")
+    output = direct_output(int, (tool,), tool_reason=True)
+    call = {"tool": "write_note", "args": {"content": "x", "reason": 5}}
+    with pytest.raises(DirectAnswerError, match="Tool reason must be a string"):
+        read_answer(output, {"response": 1, "kedi_tool_calls": [call]}, answer="")

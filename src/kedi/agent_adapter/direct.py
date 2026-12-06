@@ -83,6 +83,9 @@ class DirectOutput:
     captures: tuple[tuple[str, tuple[ToolSpec, ...]], ...] = ()
     # A raw invoke's `@` capture (`[x @tool] << ...`): the whole answer is that capture's call.
     call: str | None = None
+    # ``tool_reason``: a call of a tool that may need approval carries an optional ``reason``,
+    # which goes to the approval, not to the tool.
+    tool_reason: bool = False
 
     @property
     def text(self) -> bool:
@@ -97,8 +100,10 @@ class DirectCall:
     tool: ToolSpec
     arguments: dict[str, Any]
     capture: str | None = None
-    # What the model wrote for its capture: the arguments, or the ``{"tool", "args"}`` choice.
+    # What the model wrote: a capture's arguments, or the ``{"tool", "args"}`` call it chose.
     written: Any = None
+    # The ``reason`` the model gave for a call that may need approval (``tool_reason``).
+    reason: str | None = None
 
 
 @runtime_checkable
@@ -132,6 +137,7 @@ def lower_direct_request_sync(
     ``Stream[str]`` call publishes its deltas to ``stream``; ``captures`` names the tools of a
     template's `@` captures."""
 
+    from kedi.agent_adapter.approvals.reason import TOOL_REASON_INSTRUCTIONS, accepts_tool_reason
     from kedi.agent_adapter.request import (
         SchemaOutput,
         TextOutput,
@@ -139,7 +145,12 @@ def lower_direct_request_sync(
         agent_run_request_scope,
     )
     from kedi.agent_adapter.tools.capture_results import procedure_name
+    from kedi.agent_profile.settings import tool_reason_enabled
 
+    profile = getattr(adapter, "active_profile", None)
+    reason = profile is not None and tool_reason_enabled(
+        profile.settings, default=getattr(adapter, "tool_reason", False)
+    )
     contract = request.output
     # A capture names its procedure; ``> tool:`` metadata may give the tool another name.
     by_name = {procedure_name(tool): tool for tool in tools}
@@ -149,7 +160,7 @@ def lower_direct_request_sync(
     if isinstance(contract, TextOutput) and captured:
         # `[x @tool] << ...`: the answer is the call.
         [(capture, alternatives)] = captured
-        output = call_output(capture, alternatives)
+        output = call_output(capture, alternatives, tool_reason=reason)
     elif isinstance(contract, TextOutput):
         output = replace(direct_output(None), stream=stream)
     elif isinstance(contract, SchemaOutput):
@@ -164,16 +175,25 @@ def lower_direct_request_sync(
         plain = {key: value for key, value in fields.items() if key not in (captures or {})}
         # A template whose fields are all `@` captures asks for their calls only.
         model = build_output_model(plain) if plain else create_model("KediCaptures")
-        output = replace(direct_output(model, tools, captured), fields=fields)
+        output = replace(direct_output(model, tools, captured, tool_reason=reason), fields=fields)
     else:
         # CodeMode's submitted outputs belong to agent mode, refused before any request.
         assert isinstance(contract, TypedOutput)
-        output = direct_output(contract.output_type, tools)
+        output = direct_output(contract.output_type, tools, tool_reason=reason)
+    instructions = request.instruction_text
+    offered = [
+        *output.tools,
+        *(tool for _, alternatives in output.captures for tool in alternatives),
+    ]
+    if output.tool_reason and any(accepts_tool_reason(tool) for tool in offered):
+        instructions = "\n\n".join(
+            part for part in (instructions, TOOL_REASON_INSTRUCTIONS) if part
+        )
     with agent_run_request_scope(request):
         return adapter.direct_sync(
             prompt=request.prompt.content,
             output=output,
-            instructions=request.instruction_text,
+            instructions=instructions,
             retries=retries,
         )
 
@@ -182,6 +202,8 @@ def direct_output(
     output_type: Any | None,
     tools: Sequence[ToolSpec] = (),
     captures: tuple[tuple[str, tuple[ToolSpec, ...]], ...] = (),
+    *,
+    tool_reason: bool = False,
 ) -> DirectOutput:
     """The output of a direct request for ``output_type`` (``None``: text), offering ``tools``:
     a captured tool's call is its capture's field, the others go under ``TOOL_CALLS_KEY``."""
@@ -199,21 +221,24 @@ def direct_output(
             **({"$defs": defs} if defs else {}),
         }
     if captures:
-        schema = _with_captures(schema, captures)
+        schema = _with_captures(schema, captures, reason=tool_reason)
     captured = {tool.name for _, alternatives in captures for tool in alternatives}
     offered = tuple(tool for tool in tools if tool.name not in captured)
     if offered:
-        schema = _with_tool_calls(schema, offered)
+        schema = _with_tool_calls(schema, offered, reason=tool_reason)
     return DirectOutput(
         output_type=output_type,
         json_schema=schema,
         wrapped=wrapped,
         tools=offered,
         captures=captures,
+        tool_reason=tool_reason,
     )
 
 
-def call_output(capture: str, alternatives: tuple[ToolSpec, ...]) -> DirectOutput:
+def call_output(
+    capture: str, alternatives: tuple[ToolSpec, ...], *, tool_reason: bool = False
+) -> DirectOutput:
     """The output of a raw invoke's `@` capture: the whole answer is the tool's arguments, or
     for ``@a | @b`` one ``{"tool", "args"}`` choice (under ``WRAPPED_KEY``, since it is not an
     object)."""
@@ -222,9 +247,12 @@ def call_output(capture: str, alternatives: tuple[ToolSpec, ...]) -> DirectOutpu
     description = _capture_description(capture, alternatives)
     wrapped = len(alternatives) != 1
     if len(alternatives) == 1:
-        schema: dict[str, Any] = {**_parameters(alternatives[0], defs), "description": description}
+        schema: dict[str, Any] = {
+            **_parameters(alternatives[0], defs, reason=tool_reason),
+            "description": description,
+        }
     else:
-        choice = {"anyOf": [_call_variant(tool, defs) for tool in alternatives]}
+        choice = {"anyOf": [_call_variant(tool, defs, reason=tool_reason) for tool in alternatives]}
         schema = {
             "type": "object",
             "properties": {WRAPPED_KEY: {**choice, "description": description}},
@@ -239,6 +267,7 @@ def call_output(capture: str, alternatives: tuple[ToolSpec, ...]) -> DirectOutpu
         tools=(),
         captures=((capture, alternatives),),
         call=capture,
+        tool_reason=tool_reason,
     )
 
 
@@ -259,11 +288,15 @@ def read_answer(output: DirectOutput, data: Any, *, answer: str) -> tuple[Any, l
     if output.call is not None:
         [(name, alternatives)] = output.captures
         raw = data.get(WRAPPED_KEY) if output.wrapped else data
-        return data, [_captured_call(name, alternatives, raw, answer=answer)]
+        return data, [
+            _captured_call(name, alternatives, raw, answer=answer, reason=output.tool_reason)
+        ]
     fields = dict(data)
     raw_calls = fields.pop(TOOL_CALLS_KEY, None) if output.tools else None
     captured = [
-        _captured_call(name, alternatives, fields.pop(name, None), answer=answer)
+        _captured_call(
+            name, alternatives, fields.pop(name, None), answer=answer, reason=output.tool_reason
+        )
         for name, alternatives in output.captures
     ]
     try:
@@ -275,11 +308,14 @@ def read_answer(output: DirectOutput, data: Any, *, answer: str) -> tuple[Any, l
         raise DirectAnswerError(f"The answer has no {WRAPPED_KEY!r} field", answer=answer) from exc
     except ValidationError as exc:
         raise DirectAnswerError(str(exc), answer=answer) from exc
-    return value, [*captured, *_calls(output.tools, raw_calls, answer=answer)]
+    return value, [
+        *captured,
+        *_calls(output.tools, raw_calls, answer=answer, reason=output.tool_reason),
+    ]
 
 
 def _captured_call(
-    capture: str, alternatives: tuple[ToolSpec, ...], raw: Any, *, answer: str
+    capture: str, alternatives: tuple[ToolSpec, ...], raw: Any, *, answer: str, reason: bool
 ) -> DirectCall:
     """The call of an `@` capture: the tool's arguments, or one ``{"tool", "args"}`` choice."""
 
@@ -289,13 +325,19 @@ def _captured_call(
             raise DirectAnswerError(
                 f"{capture!r} must hold the arguments of {tool.name!r}", answer=answer
             )
-        return DirectCall(tool, _arguments(tool, raw, answer=answer), capture, raw)
-    [call] = _calls(alternatives, [raw], answer=answer, field=capture)
+        arguments, given = _arguments(tool, raw, answer=answer, reason=reason)
+        return DirectCall(tool, arguments, capture, raw, given)
+    [call] = _calls(alternatives, [raw], answer=answer, field=capture, reason=reason)
     return replace(call, capture=capture, written=raw)
 
 
 def _calls(
-    tools: Sequence[ToolSpec], raw: Any, *, answer: str, field: str = TOOL_CALLS_KEY
+    tools: Sequence[ToolSpec],
+    raw: Any,
+    *,
+    answer: str,
+    reason: bool,
+    field: str = TOOL_CALLS_KEY,
 ) -> list[DirectCall]:
     if raw is None:
         return []
@@ -315,15 +357,28 @@ def _calls(
         arguments = item.get("args")
         if not isinstance(arguments, dict):
             raise DirectAnswerError(f"The call of {name!r} has no 'args' object", answer=answer)
-        calls.append(DirectCall(tool, _arguments(tool, arguments, answer=answer)))
+        values, given = _arguments(tool, arguments, answer=answer, reason=reason)
+        calls.append(DirectCall(tool, values, written=item, reason=given))
     return calls
 
 
-def _arguments(tool: ToolSpec, arguments: dict[str, Any], *, answer: str) -> dict[str, Any]:
+def _arguments(
+    tool: ToolSpec, arguments: dict[str, Any], *, answer: str, reason: bool
+) -> tuple[dict[str, Any], str | None]:
+    """The tool's validated arguments, and the ``reason`` given for its approval."""
+
+    from kedi.agent_adapter.approvals.reason import accepts_tool_reason, split_tool_reason
+
+    given = None
+    if reason and accepts_tool_reason(tool):
+        try:
+            arguments, given = split_tool_reason(arguments)
+        except ValueError as exc:
+            raise DirectAnswerError(f"{tool.name!r}: {exc}", answer=answer) from exc
     if tool.argument_validator is None:
-        return arguments
+        return arguments, given
     try:
-        return dict(tool.argument_validator(arguments))
+        return dict(tool.argument_validator(arguments)), given
     except Exception as exc:  # the validator's own error type, with its message
         raise DirectAnswerError(
             f"Invalid arguments for {tool.name!r}: {exc}", answer=answer
@@ -337,29 +392,38 @@ async def run_tool_calls(
     profile: AgentProfile,
     adapter_shortname: str,
     ceilings: Sequence[ApprovalPolicy | None] = (),
+    tool_reason: bool = False,
 ) -> Any:
-    """Run the calls a direct answer asked for, in order, each as any Kedi tool call (its
-    record, ``pre_tool_use`` hooks, the approval ceilings and its own policy, then its body),
-    and return the answer's value with each `@` capture holding its call's result.
+    """Run the calls a direct answer asked for as any Kedi tool call, and return the answer's
+    value with each `@` capture holding its call's result. Every call first goes through its
+    record, ``pre_tool_use`` hooks, the approval ceilings and its own policy; then the bodies run,
+    in order.
 
-    The model never sees a result. A denied or failing call fails the statement, and then no
-    capture is bound; the results of uncaptured calls are dropped.
+    The model never sees a result. A denied call fails the statement before any call ran, and a
+    failing call fails it then; either way no capture is bound. The results of uncaptured calls
+    are dropped.
     """
 
     from kedi.agent_adapter.codemode.tool_specs import approval_policies
-    from kedi.agent_adapter.tools.invoke import invoke_tool_call
+    from kedi.agent_adapter.tools.invoke import prepare_tool_call
     from kedi.agent_adapter.tools.specs import tool_approval_policy
 
-    captured: dict[str, Any] = {}
-    for call in calls:
-        result = await invoke_tool_call(
+    prepared = [
+        await prepare_tool_call(
             call.tool,
             call.arguments,
             policies=approval_policies(
                 tool_approval_policy(call.tool, profile.approval, call.arguments), ceilings
             ),
             adapter_shortname=adapter_shortname,
+            reason=call.reason,
+            tool_reason_enabled=tool_reason,
         )
+        for call in calls
+    ]
+    captured: dict[str, Any] = {}
+    for call, ready in zip(calls, prepared, strict=True):
+        result = await ready.run()
         if call.capture is not None:
             captured[call.capture] = result
     if not captured:
@@ -405,13 +469,20 @@ async def send_with_fallback(
 
 def written_answer(value: Any, calls: Sequence[DirectCall]) -> Any:
     """The model's own answer, as history keeps it: its fields, with each `@` capture holding
-    the call it wrote. The calls' results never reached the model, so they stay out."""
+    the call it wrote and the other calls under ``TOOL_CALLS_KEY`` as it chose them. The calls'
+    results never reached the model, so they stay out."""
 
     written = {call.capture: call.written for call in calls if call.capture is not None}
-    if not written or not isinstance(value, BaseModel):
+    chosen = [call.written for call in calls if call.capture is None]
+    if chosen:
+        written[TOOL_CALLS_KEY] = chosen
+    elif not written or not isinstance(value, BaseModel):
         # Text, a typed value, or a raw invoke's call answer: already what the model wrote.
         return value
-    return {**value.model_dump(mode="json", by_alias=True), **written}
+    if isinstance(value, BaseModel):
+        return {**value.model_dump(mode="json", by_alias=True), **written}
+    # A typed value under its wrapper, next to the calls it asked for.
+    return {WRAPPED_KEY: TypeAdapter(type(value)).dump_python(value, mode="json"), **written}
 
 
 def answer_text(value: Any) -> str:
@@ -476,6 +547,8 @@ def agent_only_settings(profile: AgentProfile) -> list[str]:
         found.append("> history: compaction")
     if profile.history_processing is not None and profile.history_processing.processor is not None:
         found.append("> history: processor")
+    if profile.output_type is not None:
+        found.append("> output:")
     return found
 
 
@@ -483,17 +556,24 @@ def _is_object_model(output_type: Any) -> bool:
     return inspect.isclass(output_type) and issubclass(output_type, BaseModel)
 
 
-def _parameters(tool: ToolSpec, defs: dict[str, Any]) -> dict[str, Any]:
+def _parameters(tool: ToolSpec, defs: dict[str, Any], *, reason: bool) -> dict[str, Any]:
+    from kedi.agent_adapter.approvals.reason import accepts_tool_reason, reason_schema
     from kedi.agent_adapter.tools.specs import tool_parameters_schema
 
-    return _hoist(dict(tool_parameters_schema(tool)), defs, prefix=f"{tool.name}__")
+    schema = dict(tool_parameters_schema(tool))
+    if reason and accepts_tool_reason(tool):
+        schema = reason_schema(schema, name=tool.name)
+    return _hoist(schema, defs, prefix=f"{tool.name}__")
 
 
-def _call_variant(tool: ToolSpec, defs: dict[str, Any]) -> dict[str, Any]:
+def _call_variant(tool: ToolSpec, defs: dict[str, Any], *, reason: bool) -> dict[str, Any]:
     return {
         "type": "object",
         "title": f"{tool.name} call",
-        "properties": {"tool": {"const": tool.name}, "args": _parameters(tool, defs)},
+        "properties": {
+            "tool": {"const": tool.name},
+            "args": _parameters(tool, defs, reason=reason),
+        },
         "required": ["tool", "args"],
         "additionalProperties": False,
     }
@@ -515,7 +595,7 @@ def _capture_description(name: str, alternatives: tuple[ToolSpec, ...]) -> str:
 
 
 def _with_captures(
-    schema: dict[str, Any], captures: tuple[tuple[str, tuple[ToolSpec, ...]], ...]
+    schema: dict[str, Any], captures: tuple[tuple[str, tuple[ToolSpec, ...]], ...], *, reason: bool
 ) -> dict[str, Any]:
     """Each `@` capture becomes a required field: the arguments of its one tool, or one
     ``{"tool", "args"}`` choice among its tools."""
@@ -525,9 +605,9 @@ def _with_captures(
     properties = dict(schema.get("properties") or {})
     for name, alternatives in captures:
         if len(alternatives) == 1:
-            field = _parameters(alternatives[0], defs)
+            field = _parameters(alternatives[0], defs, reason=reason)
         else:
-            field = {"anyOf": [_call_variant(tool, defs) for tool in alternatives]}
+            field = {"anyOf": [_call_variant(tool, defs, reason=reason) for tool in alternatives]}
         properties[name] = {**field, "description": _capture_description(name, alternatives)}
     schema["properties"] = properties
     schema["required"] = [*schema.get("required", ()), *(name for name, _ in captures)]
@@ -536,10 +616,12 @@ def _with_captures(
     return schema
 
 
-def _with_tool_calls(schema: dict[str, Any], tools: Sequence[ToolSpec]) -> dict[str, Any]:
+def _with_tool_calls(
+    schema: dict[str, Any], tools: Sequence[ToolSpec], *, reason: bool
+) -> dict[str, Any]:
     schema = dict(schema)
     defs = dict(schema.pop("$defs", None) or {})
-    variants = [_call_variant(tool, defs) for tool in tools]
+    variants = [_call_variant(tool, defs, reason=reason) for tool in tools]
     described = [_described(tool) for tool in tools]
     item = variants[0] if len(variants) == 1 else {"anyOf": variants}
     properties = dict(schema.get("properties") or {})

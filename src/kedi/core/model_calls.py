@@ -2,7 +2,7 @@ from __future__ import annotations
 
 from concurrent.futures import CancelledError, Future, InvalidStateError
 from contextlib import contextmanager, nullcontext
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from typing import (
     TYPE_CHECKING,
     Annotated,
@@ -474,6 +474,10 @@ def _invoke_text_parts(
             prompt = f"{prompt}\n\n{submissions.prompt_section()}"
 
         profile = block_profile
+        if direct and output_media is not None and profile.retries is None:
+            # Speech and drawn images take the adapter's path, and in direct mode it retries
+            # only what `> retries:` asks for, as any direct call does: none by default.
+            profile = replace(profile, retries=0)
         override_ctx = nullcontext()
         if isinstance(adapter, SupportsProfileOverride):
             override_ctx = adapter.profile_override(profile)

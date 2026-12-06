@@ -122,6 +122,7 @@ async def direct_request(
         profile=profile,
         adapter_shortname=adapter.shortname,
         ceilings=adapter._approval_ceiling_var.get(),
+        tool_reason=output.tool_reason,
     )
     conversation = adapter._conversation_var.get()
     if isinstance(conversation, AdapterConversationContext):

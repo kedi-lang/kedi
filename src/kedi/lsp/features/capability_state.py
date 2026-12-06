@@ -308,6 +308,22 @@ def _with_history_state(
             history_condition_loc=None,
             history_condition_enabled=False,
         )
+        if state.history_processor_enabled:
+            state = with_agent_only(state, "> history: processor", processor.loc)
+    # Native compaction is the provider's, inside an agent's session, as at run time.
+    compaction = next(
+        (
+            field
+            for field in directive.fields
+            if field.name in ("compaction_mode", "compaction_threshold")
+        ),
+        None,
+    )
+    mode = next((field for field in directive.fields if field.name == "compaction_mode"), None)
+    if compaction is not None and (
+        mode is None or (mode.backtick_code is None and mode.plain_value != "disabled")
+    ):
+        state = with_agent_only(state, "> history: compaction", compaction.loc)
     condition = next(
         (field for field in directive.fields if field.name == "processor_condition"), None
     )

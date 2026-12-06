@@ -64,6 +64,7 @@ from kedi.lang.ast import (
     TypeDef,
     TypeDefStmt,
     UseDirectiveStmt,
+    adapters_agent_wins_over,
 )
 from kedi.lang.compiler.control_flow import (
     active_scope,
@@ -103,6 +104,8 @@ def _execute_top_level_sequence(
     prog = prepared.program
     profile_registry = self.rt._profile_registry
     last_result: Any = _NO_TOP_LEVEL_RESULT
+    # `> agent:` wins over an `> adapter:` beside it: it decides the mode and selects the client.
+    agent_wins_over = adapters_agent_wins_over(sequence)
 
     for item in sequence:
         checkpoint(self.rt, "statement", env=env, span=item.loc)
@@ -250,9 +253,10 @@ def _execute_top_level_sequence(
             )
             continue
         if isinstance(item, AdapterDirectiveStmt):
-            state.active_profile = state.active_profile.merge(
-                eval_adapter_directive(self.rt, item, env)
-            )
+            if id(item) not in agent_wins_over:
+                state.active_profile = state.active_profile.merge(
+                    eval_adapter_directive(self.rt, item, env)
+                )
             continue
         if isinstance(item, ModelDirectiveStmt):
             state.active_profile = state.active_profile.merge(

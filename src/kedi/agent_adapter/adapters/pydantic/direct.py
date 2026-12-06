@@ -143,6 +143,7 @@ async def direct_request(
         profile=profile,
         adapter_shortname=adapter.shortname,
         ceilings=adapter._approval_ceiling_for_current_adapter().get(),
+        tool_reason=output.tool_reason,
     )
     if lane is not None:
         # What the model wrote, its `@` calls included; their results never reached it.

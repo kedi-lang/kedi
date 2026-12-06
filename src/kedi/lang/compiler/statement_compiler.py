@@ -82,6 +82,7 @@ from ..ast import (
     UseDirectiveStmt,
     VariableInitBlockStmt,
     VariableInitStmt,
+    adapters_agent_wins_over,
 )
 from .control_flow import (
     active_scope,
@@ -601,11 +602,15 @@ class StatementExecutor:
     ) -> tuple[Any, AgentProfile]:
         """Execute one ordered block while keeping directive state block-local."""
         last_return: Any = _NO_RETURN
+        # `> agent:` wins over an `> adapter:` beside it: it decides the mode and selects the client.
+        agent_wins_over = adapters_agent_wins_over(statements)
         for stmt in statements:
             from kedi.agent_adapter.subagents.groups import check_process_cancelled
 
             check_process_cancelled()
             checkpoint(self.rt, "statement", env=closure_env, span=stmt.loc)
+            if id(stmt) in agent_wins_over:
+                continue
             updated = self._apply_profile_directive(
                 stmt,
                 active,

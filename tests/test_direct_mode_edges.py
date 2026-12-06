@@ -116,14 +116,16 @@ def test_tool_arguments_are_validated_with_the_tools_own_validator() -> None:
         json.dumps({"response": 1, TOOL_CALLS_KEY: [{"tool": "note", "args": {"text": "x"}}]}),
         answer="",
     )
-    assert value == 1 and calls == [DirectCall(accepting, {"text": "ok"})]
+    # The validator's arguments run the call; history keeps the call as the model wrote it.
+    written = {"tool": "note", "args": {"text": "x"}}
+    assert value == 1 and calls == [DirectCall(accepting, {"text": "ok"}, written=written)]
     plain = ToolSpec(fn=note, name="note")
     _, calls = read_answer(
         _output(int, (plain,)),
         {"response": 1, TOOL_CALLS_KEY: [{"tool": "note", "args": {"text": "x"}}]},
         answer="",
     )
-    assert calls == [DirectCall(plain, {"text": "x"})]
+    assert calls == [DirectCall(plain, {"text": "x"}, written=written)]
 
 
 def test_several_tools_are_a_union_with_their_nested_types() -> None:
