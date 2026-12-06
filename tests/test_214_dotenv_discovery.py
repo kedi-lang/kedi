@@ -15,6 +15,7 @@ import subprocess
 import sys
 from pathlib import Path
 
+import dotenv
 import pytest
 
 from kedi.utils import load_project_dotenv
@@ -136,3 +137,9 @@ def test_importing_kedi_settings_loads_project_dotenv(tmp_path: Path) -> None:
     )
     assert proc.returncode == 0, proc.stderr
     assert proc.stdout.strip() == "from-project-dotenv"
+
+
+def test_tests_never_find_the_developers_dotenv(monkeypatch: pytest.MonkeyPatch) -> None:
+    # Above the repository sits the developer's `.env`, with real keys; conftest hides it.
+    monkeypatch.chdir(Path(__file__).resolve().parents[1])
+    assert dotenv.find_dotenv(usecwd=True) == ""

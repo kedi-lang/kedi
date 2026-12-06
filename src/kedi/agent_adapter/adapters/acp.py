@@ -307,14 +307,16 @@ class ACPClient:
             with suppress(subprocess.TimeoutExpired, TimeoutError):
                 process.wait(timeout=3)
             if os.name == "posix":
-                with suppress(ProcessLookupError):
+                # macOS refuses (EPERM) a group whose leader has exited.
+                with suppress(ProcessLookupError, PermissionError):
                     os.killpg(process.pid, signal.SIGTERM)
             elif process.poll() is None:
                 process.terminate()
             with suppress(subprocess.TimeoutExpired, TimeoutError):
                 process.wait(timeout=1)
             if os.name == "posix":
-                with suppress(ProcessLookupError):
+                # macOS refuses (EPERM) a group whose leader has exited.
+                with suppress(ProcessLookupError, PermissionError):
                     os.killpg(process.pid, signal.SIGKILL)
             elif process.poll() is None:
                 process.kill()

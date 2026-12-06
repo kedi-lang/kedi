@@ -8,6 +8,7 @@ import contextlib
 import contextvars
 import io
 import json
+import os
 import re
 import subprocess
 import sys
@@ -1738,6 +1739,34 @@ def test_a_bridge_failure_quotes_the_harness_error_and_stderr(adapters: list) ->
     assert "bridge stderr:\n  [harness] retrying the provider\n  [harness] giving up" in text
     # What Kedi sends a bridge stays the bare message.
     assert error.to_json() == {"code": -32002, "message": "the harness failed"}
+
+
+@pytest.mark.skipif(os.name != "posix", reason="Windows drains stderr on its thread only")
+def test_a_failure_quotes_stderr_its_thread_has_not_read_yet(
+    adapters: list, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    # The bridge writes stderr before its error; on a busy machine the thread draining it may
+    # not have run yet, and the error still quotes every line.
+    monkeypatch.setattr(Connection, "_drain_stderr", lambda self, stderr: None)
+    adapter = peer("harness-errors")
+    adapters.append(adapter)
+    error = failure("[r] << Fail.\n= <r>\n", adapter)
+    assert "bridge stderr:\n  [harness] retrying the provider\n  [harness] giving up" in str(error)
+
+
+def test_stderr_keeps_an_endless_line_in_pieces_and_a_last_line_without_newline() -> None:
+    script = "import sys\nsys.stderr.write('x' * 70000 + '\\ntail')\n"
+    connection = Connection([sys.executable, "-c", script], handler=lambda *_: None)
+    try:
+        deadline = time.monotonic() + 10
+        while connection.disconnected is None:
+            assert time.monotonic() < deadline
+            time.sleep(0.02)
+        *pieces, last = connection.stderr_tail
+        assert last == "tail"
+        assert "".join(pieces) == "x" * 70000 and len(pieces) >= 2
+    finally:
+        connection.close(timeout=0.5)
 
 
 def test_kedis_own_error_keeps_what_the_bridge_reported(adapters: list) -> None:
