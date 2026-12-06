@@ -2,6 +2,7 @@ from __future__ import annotations
 
 import os
 from collections.abc import Mapping, Sequence
+from dataclasses import replace
 from typing import (
     Any,
     Callable,
@@ -291,6 +292,11 @@ def _build_config(
         artifacts=normalize_artifact_policy(artifacts),
     )
     profile = base_profile.merge(profile_patch)
+    if selected_instance is not None and model is _UNSET:
+        # A configured model, or KEDI_ADAPTER_MODEL, is for the adapters Kedi builds: an adapter
+        # instance keeps its own model unless this call names one. It stays configured for
+        # the adapters Kedi builds later.
+        profile = replace(profile, model=None, package_model=None)
     return _APIConfig(
         adapter=adapter_obj,
         adapter_kind=kind,

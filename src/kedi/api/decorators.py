@@ -6,6 +6,7 @@ import inspect
 import os
 import textwrap
 from collections.abc import Mapping, Sequence
+from dataclasses import replace
 from pathlib import Path
 from typing import (
     Any,
@@ -135,6 +136,10 @@ def _decorate_kedi_program(
         if reload_program is not None:
             active_program, active_source_hash = reload_program()
         profile = config.profile.merge(profile_override)
+        if adapter_override is not None and profile_override.model is None:
+            # The configured model is for the adapters Kedi builds: an adapter instance keeps
+            # its own unless this query or binding names one.
+            profile = replace(profile, model=None, package_model=None)
         active_adapter = adapter_override or _build_adapter(config)
         current_span().set_attribute("kedi.adapter.name", active_adapter.shortname)
         conversation = (

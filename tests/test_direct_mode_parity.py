@@ -407,3 +407,29 @@ def test_the_adapters_system_prompt_stays_in_a_history_lane(second: str) -> None
     adapter = PydanticAdapter(FunctionModel(respond), system_prompt="CTOR-SYSTEM")
     assert _run(source, adapter) == "two"
     assert prompts == [["CTOR-SYSTEM"], ["CTOR-SYSTEM"]]
+
+
+@pytest.mark.parametrize("configured", ["env", "configure"])
+def test_a_configured_model_leaves_an_adapter_instance_its_own_model(
+    configured: str, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    # KEDI_ADAPTER_MODEL and kedi.configure(model=) are for the adapters Kedi builds; an
+    # adapter instance keeps its model unless the same call names one (Q1).
+    import kedi
+
+    def ask() -> int:
+        """kedi
+        [n: int] << Count them.
+        = `n`
+        """
+
+    instance = PydanticAdapter(FunctionModel(lambda messages, info: _answer(info, {"response": 3})))
+    if configured == "env":
+        monkeypatch.setenv("KEDI_ADAPTER_MODEL", "test")
+        kedi.configure(adapter=instance)
+        assert kedi.query(ask)() == 3
+    else:
+        kedi.configure(model="test")
+        assert kedi.query(adapter=instance)(ask)() == 3
+    # Named in the same call, the model applies to the instance too.
+    assert kedi.query(adapter=instance, model="test")(ask)() == 0
