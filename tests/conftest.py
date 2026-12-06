@@ -3,6 +3,7 @@ from __future__ import annotations
 import os
 import sys
 import tempfile
+from collections.abc import Iterator
 from pathlib import Path
 from typing import Any
 
@@ -52,6 +53,16 @@ _OUTER_GIT_ENVIRONMENT = (
 def _isolate_from_outer_git_repository(monkeypatch: pytest.MonkeyPatch) -> None:
     for name in _OUTER_GIT_ENVIRONMENT:
         monkeypatch.delenv(name, raising=False)
+
+
+@pytest.fixture(autouse=True)
+def _reset_kedi_configuration() -> Iterator[None]:
+    """``kedi.configure`` is process-wide, and its model becomes every later call's default:
+    a test that configures must not configure the next."""
+    yield
+    from kedi.api import reset_config
+
+    reset_config()
 
 
 @pytest.fixture(autouse=True)
