@@ -533,7 +533,10 @@ class CodeModeSession:
             handoffs.append(handoff)
             with defer_tool_handoff(handoff):
                 async with dispatch_slots, dispatch_gate.enter(sequential=tool.sequential):
-                    if dispatch_cancelled:
+                    # Reached only when Monty cancels a running call before the queued ones, an
+                    # order its driver thread decides (test_codemode_cancellation_does_not_start_
+                    # queued_tools reaches it on most runs, not all).
+                    if dispatch_cancelled:  # pragma: no cover - timing of Monty's cancellation
                         raise asyncio.CancelledError
                     result = await invoke(tool.name, kwargs)
             completed.append(tool.callable_name)
