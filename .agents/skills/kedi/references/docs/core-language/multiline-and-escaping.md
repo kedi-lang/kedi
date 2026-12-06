@@ -108,6 +108,16 @@ The same delimiter escapes work inside substitutions, output expressions, and
 call-argument text where applicable. A backslash before an unsupported
 character is an error rather than an implicit literal.
 
+A delimiter without its partner is an error in every statement that takes
+template text: an opened `<`, `[` or backtick that is never closed, or a `>` or
+`]` that closes nothing. Such text is almost always a typo for `<field>` or
+`[output]`, so it is never sent to the model as written. The error names the
+character and its column and gives the escape:
+
+```text
+'<' at column 14 is never closed; write '\<' for a literal '<'
+```
+
 ## Comments and Literal Hashes
 
 An unescaped `#` begins a line or inline comment outside Python:
