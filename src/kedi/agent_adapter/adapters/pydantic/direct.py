@@ -25,6 +25,7 @@ from kedi.agent_adapter.direct import (
     retry_message,
     run_tool_calls,
     send_with_fallback,
+    written_answer,
 )
 from kedi.agent_adapter.invocation import InvocationUsage, report_invocation
 from kedi.agent_adapter.request_retry import request_retry_limit
@@ -130,8 +131,8 @@ async def direct_request(
         ceilings=adapter._approval_ceiling_for_current_adapter().get(),
     )
     if lane is not None:
-        # The model's own answer: an `@` capture's result never reached it.
-        _record(lane, history, request, value, response)
+        # What the model wrote, its `@` calls included; their results never reached it.
+        _record(lane, history, request, written_answer(value, calls), response)
     return bound
 
 

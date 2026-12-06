@@ -97,6 +97,8 @@ class DirectCall:
     tool: ToolSpec
     arguments: dict[str, Any]
     capture: str | None = None
+    # What the model wrote for its capture: the arguments, or the ``{"tool", "args"}`` choice.
+    written: Any = None
 
 
 @runtime_checkable
@@ -283,9 +285,9 @@ def _captured_call(
             raise DirectAnswerError(
                 f"{capture!r} must hold the arguments of {tool.name!r}", answer=answer
             )
-        return DirectCall(tool, _arguments(tool, raw, answer=answer), capture)
+        return DirectCall(tool, _arguments(tool, raw, answer=answer), capture, raw)
     [call] = _calls(alternatives, [raw], answer=answer, field=capture)
-    return replace(call, capture=capture)
+    return replace(call, capture=capture, written=raw)
 
 
 def _calls(
@@ -395,6 +397,17 @@ async def send_with_fallback(
             if index + 1 == len(candidates) or not transient_provider_error(exc):
                 raise
             index, attempt = index + 1, 0
+
+
+def written_answer(value: Any, calls: Sequence[DirectCall]) -> Any:
+    """The model's own answer, as history keeps it: its fields, with each `@` capture holding
+    the call it wrote. The calls' results never reached the model, so they stay out."""
+
+    written = {call.capture: call.written for call in calls if call.capture is not None}
+    if not written or not isinstance(value, BaseModel):
+        # Text, a typed value, or a raw invoke's call answer: already what the model wrote.
+        return value
+    return {**value.model_dump(mode="json", by_alias=True), **written}
 
 
 def answer_text(value: Any) -> str:
@@ -562,6 +575,7 @@ __all__ = [
     "DirectRetriesExhausted",
     "agent_only_settings",
     "answer_text",
+    "written_answer",
     "direct_output",
     "read_answer",
     "retry_message",

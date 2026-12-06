@@ -1515,7 +1515,7 @@ def capture_tool_diagnostics(
                         severity=lsp.DiagnosticSeverity.Error,
                         code="K-CAPTURE-UNKNOWN",
                         source="kedi",
-                        message=f"@{name} names no procedure: @ names a procedure given with > use:",
+                        message=f"@{name} names no tool: @ names a tool given with > use:",
                     )
                 )
                 continue

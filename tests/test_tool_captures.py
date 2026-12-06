@@ -125,6 +125,42 @@ def test_history_keeps_the_models_answer_not_the_result() -> None:
     assert _run(source, FunctionModel(respond)) == "Umbrella"
     replayed = json.dumps([str(message) for message in seen[1]])
     assert "showers" not in replayed
+    # What the model wrote stays: the call's arguments, not an empty answer.
+    answers = [
+        part.content
+        for message in seen[1]
+        for part in getattr(message, "parts", [])
+        if type(part).__name__ == "TextPart"
+    ]
+    assert answers == ['{"weather": {"city": "Ankara", "day": "Friday"}}']
+
+
+def test_history_keeps_a_written_choice_next_to_the_fields() -> None:
+    seen: list[Any] = []
+    replies = iter(
+        [
+            {"answer": {"tool": "get_time", "args": {"city": "Van"}}, "note": "early"},
+            {"plan": "Go"},
+        ]
+    )
+
+    def respond(messages: list[ModelMessage], info: AgentInfo) -> ModelResponse:
+        seen.append(messages)
+        return ModelResponse(parts=[ToolCallPart(info.output_tools[0].name, next(replies))])
+
+    source = (
+        "> history: enabled\n> use: get_weather\n> use: get_time\n"
+        ">> Answer [answer @get_weather | @get_time] with a [note].\n"
+        ">> Plan the day: [plan].\n= `plan`\n"
+    )
+    assert _run(source, FunctionModel(respond)) == "Go"
+    [answer] = [
+        json.loads(part.content)
+        for message in seen[1]
+        for part in getattr(message, "parts", [])
+        if type(part).__name__ == "TextPart"
+    ]
+    assert answer == {"note": "early", "answer": {"tool": "get_time", "args": {"city": "Van"}}}
 
 
 def test_an_at_capture_is_refused_in_initializations_and_claims() -> None:
@@ -806,3 +842,52 @@ def test_langchain_agent_fills_a_field_next_to_a_capture() -> None:
     adapter = _langchain_agent(output("Wait", 1), time, output("Go", 2))
     program = compile_program(parse_program(TOOLS + source), agent=adapter)
     assert program.run_main() == ("09:00 in Van", "Go")
+
+
+def moon_phase(city: str) -> str:
+    """Moon phase over a city."""
+    return f"full over {city}"
+
+
+def test_a_python_function_given_with_use_is_captured_in_direct_mode() -> None:
+    import kedi
+
+    model = FunctionModel(
+        lambda messages, info: ModelResponse(
+            parts=[ToolCallPart(info.output_tools[0].name, {"city": "Rize"})]
+        )
+    )
+
+    def ask() -> str:
+        """kedi
+        > use: moon_phase
+        [m @moon_phase] << What is the moon like?
+        = `m`
+        """
+
+    ask = kedi.query(
+        adapter=PydanticAdapter(model), env={"moon_phase": moon_phase}, approval="allow"
+    )(ask)
+    assert ask() == "full over Rize"
+
+
+def test_a_capability_tool_is_captured_in_agent_mode() -> None:
+    from dataclasses import replace
+
+    import kedi
+
+    class CapabilityAdapter(PydanticAdapter):
+        capabilities = replace(PydanticAdapter.capabilities, supports_capabilities=True)
+
+    astro = kedi.Capability(name="astro", tools=[moon_phase])
+    model = _agent_model([("moon_phase", {"city": "Rize"})], "done")
+
+    def ask() -> str:
+        """kedi
+        > use: astro
+        [m @moon_phase] << What is the moon like?
+        = `m`
+        """
+
+    ask = kedi.query(agent=CapabilityAdapter(model), env={"astro": astro}, approval="allow")(ask)
+    assert ask() == "full over Rize"
