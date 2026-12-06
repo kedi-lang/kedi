@@ -1113,7 +1113,8 @@ class CodexAppServerClient:
                 process.stdin.close()
         process.poll()
         if os.name == "posix":
-            with suppress(ProcessLookupError):
+            # macOS refuses (EPERM) a group whose leader has exited.
+            with suppress(ProcessLookupError, PermissionError):
                 os.killpg(process.pid, signal.SIGTERM)
         elif process.poll() is None:
             with suppress(ProcessLookupError):
@@ -1125,7 +1126,8 @@ class CodexAppServerClient:
                 pass
         # Descendants may keep the pipes open even after the root exits.
         if os.name == "posix":
-            with suppress(ProcessLookupError):
+            # macOS refuses (EPERM) a group whose leader has exited.
+            with suppress(ProcessLookupError, PermissionError):
                 os.killpg(process.pid, signal.SIGKILL)
         elif process.poll() is None:
             with suppress(ProcessLookupError):

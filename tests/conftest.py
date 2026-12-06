@@ -2,8 +2,11 @@ from __future__ import annotations
 
 import os
 import sys
+import tempfile
 from pathlib import Path
+from typing import Any
 
+import dotenv
 import pytest
 
 
@@ -16,6 +19,20 @@ def _ensure_src_on_path() -> None:
 
 
 _ensure_src_on_path()
+
+_find_dotenv = dotenv.find_dotenv
+_TEMP_ROOT = Path(tempfile.gettempdir()).resolve()
+
+
+def _find_test_dotenv(*args: Any, **kwargs: Any) -> str:
+    """Kedi loads the ``.env`` above the working directory; in tests that is the developer's,
+    whose real API keys and ``KEDI_ADAPTER_MODEL`` turn mocked calls into paid ones. Only a
+    ``.env`` a test wrote under the temporary directory is found."""
+    path = _find_dotenv(*args, **kwargs)
+    return path if path and Path(path).resolve().is_relative_to(_TEMP_ROOT) else ""
+
+
+dotenv.find_dotenv = _find_test_dotenv
 
 
 # A git hook exports these for the outer repository. Test repositories created below it

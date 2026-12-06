@@ -12,6 +12,7 @@ from __future__ import annotations
 import asyncio
 import json
 import os
+import select
 import signal
 import subprocess
 from collections import deque
@@ -39,6 +40,7 @@ NotificationHandler = Callable[[str, JsonObject], None]
 """Handles one notification from the bridge, on the reader thread, in stream order."""
 
 _STDERR_LINES = 50
+_STDERR_READ = 64 * 1024
 
 
 class Connection:
@@ -65,6 +67,8 @@ class Connection:
         self._slots = BoundedSemaphore(max_inbound_requests)
         self._next_id = 1
         self._stderr: deque[str] = deque(maxlen=_STDERR_LINES)
+        self._stderr_partial = b""
+        self._stderr_fd: int | None = None
         self._disconnected: JsonRpcDisconnected | None = None
         try:
             self._process = subprocess.Popen(
@@ -79,6 +83,10 @@ class Connection:
         except FileNotFoundError as exc:
             raise FileNotFoundError(f"JSON-RPC bridge executable not found: {command[0]}") from exc
         assert self._process.stdout is not None and self._process.stderr is not None
+        if os.name == "posix":  # pragma: no branch - Windows keeps the blocking thread
+            # Read without blocking, so a failure takes every line the bridge wrote before it.
+            self._stderr_fd = self._process.stderr.fileno()
+            os.set_blocking(self._stderr_fd, False)
         self._reader = Thread(
             target=self._read, args=(self._process.stdout,), name="kedi-jsonrpc", daemon=True
         )
@@ -99,9 +107,10 @@ class Connection:
 
     @property
     def stderr_tail(self) -> tuple[str, ...]:
-        """The bridge's last stderr lines, for diagnostics."""
+        """The bridge's last stderr lines, for diagnostics, up to what it wrote before this call."""
 
         with self._state_lock:
+            self._take_stderr()
             return tuple(self._stderr)
 
     def start_request(self, method: str, params: JsonObject) -> tuple[int, Future[JsonObject]]:
@@ -199,7 +208,8 @@ class Connection:
 
     def _signal(self, number: int) -> None:
         if os.name == "posix":
-            with suppress(ProcessLookupError):  # it exited meanwhile
+            # macOS refuses (EPERM) a group whose leader has exited.
+            with suppress(ProcessLookupError, PermissionError):
                 os.killpg(self._process.pid, number)
         else:  # pragma: no cover - Windows has no process groups
             self._process.kill()
@@ -311,13 +321,49 @@ class Connection:
 
     def _drain_stderr(self, stderr: IO[bytes]) -> None:
         # Drained to the end, so diagnostics cannot fill the pipe and stall the bridge.
-        while line := stderr.readline(64 * 1024):
-            with self._state_lock:
-                self._stderr.append(line.decode(errors="replace").rstrip())
+        fd = self._stderr_fd
+        if fd is None:  # pragma: no cover - Windows cannot wait on a pipe without reading it
+            while line := stderr.readline(_STDERR_READ):
+                with self._state_lock:
+                    self._stderr.append(line.decode(errors="replace").rstrip())
+            return
+        poller = select.poll()  # unlike select(), any descriptor number
+        poller.register(fd, select.POLLIN)
+        with suppress(OSError):  # closed under us
+            while True:
+                poller.poll()
+                with self._state_lock:
+                    if not self._take_stderr():
+                        return
+
+    def _take_stderr(self) -> bool:
+        """Record the stderr lines the bridge has written so far, under the state lock;
+        ``False`` once the stream has ended (or is read by the Windows thread)."""
+
+        fd = self._stderr_fd
+        if fd is None:
+            return False
+        while True:
+            try:
+                chunk = os.read(fd, _STDERR_READ)
+            except BlockingIOError:
+                return True
+            if not chunk:
+                break
+            *lines, self._stderr_partial = (self._stderr_partial + chunk).split(b"\n")
+            if len(self._stderr_partial) >= _STDERR_READ:  # a line without end
+                lines.append(self._stderr_partial)
+                self._stderr_partial = b""
+            self._stderr.extend(line.decode(errors="replace").rstrip() for line in lines)
+        if self._stderr_partial:
+            self._stderr.append(self._stderr_partial.decode(errors="replace").rstrip())
+        self._stderr_fd, self._stderr_partial = None, b""
+        return False
 
     def _disconnect(self, reason: str) -> JsonRpcDisconnected:
         with self._state_lock:
             if self._disconnected is None:
+                self._take_stderr()
                 tail = "\n".join(self._stderr)
                 self._disconnected = JsonRpcDisconnected(
                     f"{reason}\nBridge stderr:\n{tail}" if tail else reason
