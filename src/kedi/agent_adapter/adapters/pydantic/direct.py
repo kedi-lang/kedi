@@ -1,11 +1,12 @@
 """Direct mode on Pydantic AI (#172): one ``Model.request``, no agent run.
 
 The request carries the conversation's history, the profile's instructions and settings, and the
-prompt with its media. A typed call asks for its object in the model's best structured output
-mode: native JSON schema output, else one output tool, else instructions in the prompt. The
-answer is validated here; ``> retries:`` sends the validation error back and asks again, and
-nothing else is ever sent again. History keeps the prompt and the answer's text, never an output
-tool exchange.
+prompt with its media. A typed call asks for its object in the structured output mode Pydantic AI
+picks for the model. The answer is validated here; ``> retries:`` sends the validation error back
+and asks again. A request the provider could not serve is retried and then moves to the
+``> fallback:`` models, as in agent mode. The calls the answer asks for run after it, and `@`
+captures hold their results. History keeps the prompt and the answer's text, never an output tool
+exchange.
 """
 
 from __future__ import annotations
@@ -24,6 +25,7 @@ from kedi.agent_adapter.direct import (
     retry_message,
     run_tool_calls,
     send_with_fallback,
+    written_answer,
 )
 from kedi.agent_adapter.invocation import InvocationUsage, report_invocation
 from kedi.agent_adapter.request_retry import request_retry_limit
@@ -121,16 +123,17 @@ async def direct_request(
             continue
         break
     _capture_typesafe_decision_evidence(_Answered(response))
-    if calls:
-        await run_tool_calls(
-            calls,
-            profile=profile,
-            adapter_shortname=adapter.shortname,
-            ceilings=adapter._approval_ceiling_for_current_adapter().get(),
-        )
+    bound = await run_tool_calls(
+        value,
+        calls,
+        profile=profile,
+        adapter_shortname=adapter.shortname,
+        ceilings=adapter._approval_ceiling_for_current_adapter().get(),
+    )
     if lane is not None:
-        _record(lane, history, request, value, response)
-    return value
+        # What the model wrote, its `@` calls included; their results never reached it.
+        _record(lane, history, request, written_answer(value, calls), response)
+    return bound
 
 
 async def _send(

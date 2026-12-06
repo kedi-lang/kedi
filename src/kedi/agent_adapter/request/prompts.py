@@ -137,6 +137,8 @@ class KediTemplatePromptBuilder:
     # With ``submit_outputs``: the fields, their types and how to submit them, after the
     # template, which stays as written.
     fields_section: str | None = None
+    # `@` captures (#172): how the fields a tool fills are filled.
+    captures_section: str | None = None
 
     def build(self) -> PromptDraft:
         fields = ", ".join(self.output_fields)
@@ -152,8 +154,9 @@ class KediTemplatePromptBuilder:
             )
         else:
             raise ValueError("Template prompt mode must be 'completion' or 'decision'")
-        if self.fields_section is not None:
-            content = f"{content}\n\n{self.fields_section}"
+        for section in (self.fields_section, self.captures_section):
+            if section is not None:
+                content = f"{content}\n\n{section}"
         return PromptDraft(content=content, kind="template")
 
     def instruction_parts(self) -> tuple[InstructionPart, ...]:

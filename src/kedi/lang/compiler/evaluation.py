@@ -216,7 +216,7 @@ def prepare_segments(
                     f"Template field {seg.name!r} cannot stream yet: only a raw capture streams, "
                     "as in [answer: Stream[Commentary]] << ..."
                 )
-            expr.append(rt.o(seg.name, pytype, binding_contract=kedi_type))
+            expr.append(rt.o(seg.name, pytype, binding_contract=kedi_type, tools=tuple(seg.tools)))
         elif isinstance(seg, (PythonExprSegment, PythonExprNativeSegment)):
             value = force(_evaluate_python_segment(rt, seg, kwargs, cache=call_cache, span=seg.loc))
             _append_computed(expr, parts, substitution_text(value, f"`{seg.code}`"), context)

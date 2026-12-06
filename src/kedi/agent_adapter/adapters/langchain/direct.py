@@ -3,7 +3,9 @@
 A text call is one ``ainvoke``. A typed call binds the output object with
 ``with_structured_output``: the provider's JSON schema output where its model profile has
 structured output, else one function call. ``> retries:`` sends the validation error back and asks
-again. History keeps the prompt and the answer's text as one plain exchange.
+again; a request the provider could not serve is retried and then moves to the ``> fallback:``
+models. The calls the answer asks for run after it, and `@` captures hold their results. History
+keeps the prompt and the answer's text as one plain exchange.
 """
 
 from __future__ import annotations
@@ -22,6 +24,7 @@ from kedi.agent_adapter.direct import (
     retry_message,
     run_tool_calls,
     send_with_fallback,
+    written_answer,
 )
 from kedi.agent_adapter.invocation import InvocationUsage, report_invocation
 from kedi.agent_adapter.request_retry import request_retry_limit
@@ -103,17 +106,18 @@ async def direct_request(
             continue
         break
     _capture_langchain_typesafe_decision_evidence({"messages": [raw]})
-    if calls:
-        await run_tool_calls(
-            calls,
-            profile=profile,
-            adapter_shortname=adapter.shortname,
-            ceilings=adapter._approval_ceiling_var.get(),
-        )
+    bound = await run_tool_calls(
+        value,
+        calls,
+        profile=profile,
+        adapter_shortname=adapter.shortname,
+        ceilings=adapter._approval_ceiling_var.get(),
+    )
     conversation = adapter._conversation_var.get()
     if isinstance(conversation, AdapterConversationContext):
-        _record(conversation, history, current, value, raw)
-    return value
+        # What the model wrote, its `@` calls included; their results never reached it.
+        _record(conversation, history, current, written_answer(value, calls), raw)
+    return bound
 
 
 def _structured(chat: Any, output: DirectOutput) -> Any:

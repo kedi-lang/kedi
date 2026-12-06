@@ -31,7 +31,11 @@ from kedi.agent_adapter.adapters.claude.tools import (
 )
 from kedi.agent_adapter.approvals.policy import ApprovalPolicy
 from kedi.agent_adapter.codemode import CodeModeLimits, materialize_mcp_tool_specs
-from kedi.agent_adapter.codemode.submissions import SubmittedFields, request_submissions
+from kedi.agent_adapter.codemode.submissions import (
+    SubmittedFields,
+    request_submissions,
+    turn_corrections,
+)
 from kedi.agent_adapter.codemode.tool_specs import (
     CONTROL_TOOL_NAMES,
     CodeModeProjection,
@@ -547,12 +551,17 @@ class ClaudeAdapter(HookRegistrationMixin):
                 else frozenset()
             ),
         )
-        if submissions is not None:
+        # Missing submitted fields, then tools the call requires (`@` captures).
+        corrections = turn_corrections(
+            submissions,
+            retries=self._output_retries,
+            offered=[getattr(tool, "name", "") for tool in run_tools],
+        )
+        if corrections is not None:
             options_kwargs["hooks"] = _with_submitted_output_hook(
                 sdk,
                 options_kwargs["hooks"],
-                submissions,
-                retries=self._output_retries,
+                corrections,
                 cell_tool=f"{_CLAUDE_KEDI_MCP_TOOL_PREFIX}execute_code",
             )
         options_cls = getattr(sdk, "ClaudeAgentOptions")

@@ -55,7 +55,11 @@ from kedi.agent_adapter.tools.execution import (
     approval_request_for_tool,
 )
 from kedi.agent_adapter.tools.media import codemode_media, tool_media
-from kedi.agent_adapter.tools.scope import current_artifact_admission, results_go_to_code
+from kedi.agent_adapter.tools.scope import (
+    current_artifact_admission,
+    results_go_to_code,
+    validate_required_tool_calls,
+)
 from kedi.agent_adapter.tools.specs import tool_has_artifact_boundary
 from kedi.artifacts.policy import warn_unmatched_tool_exclusions
 
@@ -268,7 +272,8 @@ def _is_empty_list_result(part: Any) -> bool:
 
 
 class _KediRequiredToolCapability(AbstractCapability[Any]):
-    """Reject output until every required Kedi tool has completed."""
+    """Reject output until every required Kedi tool has completed: a correction within the
+    run's output retries, then Kedi's error naming the missing tool."""
 
     async def after_output_process(
         self,
@@ -277,8 +282,11 @@ class _KediRequiredToolCapability(AbstractCapability[Any]):
         output_context: Any,
         output: Any,
     ) -> Any:
-        del ctx, output_context
-        return _validate_required_tool_calls(output)
+        del output_context
+        if ctx.retry < ctx.max_retries:
+            return _validate_required_tool_calls(output)
+        validate_required_tool_calls()
+        return output
 
 
 class _KediAgentEventCapability(AbstractCapability[Any]):

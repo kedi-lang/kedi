@@ -751,7 +751,9 @@ def test_lsp_features_cover_kedi_nodes_and_python_interop_relations():
         "  review_code\n"
         "  global_note\n"
         "\n"
-        "= <review_code(`args.language`, `args.code`)>\n"
+        # A Review has no text form, so the program passes it to the model by reference.
+        ">> Summarize <<review_code(`args.language`, `args.code`)>>: [summary]\n"
+        "= <summary>\n"
     )
     source_path = "/tmp/all_nodes.kedi"
     uri = "file:///tmp/all_nodes.kedi"

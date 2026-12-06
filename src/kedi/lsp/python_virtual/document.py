@@ -131,7 +131,11 @@ def compute_python_virtual_document(
     if program.type_defs:
         builder.add("")
 
-    top_level_scope = _collect_toplevel_scope(remaining_toplevel)
+    builder.procedures = {
+        **imported_surface.procedures,
+        **{proc.name: proc for proc in _all_procedures(program.procedures)},
+    }
+    top_level_scope = _collect_toplevel_scope(remaining_toplevel, builder.procedures)
     _emit_toplevel_scope_stubs(builder, top_level_scope)
 
     for proc in program.procedures:

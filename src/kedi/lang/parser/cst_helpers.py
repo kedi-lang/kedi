@@ -252,6 +252,12 @@ def _line_error(
     )
 
 
+def _tool_names(self: _Walker, node: Node) -> list[str]:
+    """The procedures of a capture's ``@tool`` sources, without the ``@``."""
+
+    return [_src_text(self.source, tool)[1:] for tool in node.children_by_field_name("tool")]
+
+
 def _delimiter_error(self: _Walker, node: Node) -> bool:
     """Record an unpaired template delimiter on the line where the error ``node`` starts,
     pointing at the character; ``False`` if there is none.
@@ -279,6 +285,34 @@ def _delimiter_error(self: _Walker, node: Node) -> bool:
     return True
 
 
+# `[x @ proc]`: an `@` capture's procedure written apart from its `@` (#172).
+# The capture closes after its procedures, so `[a @ b for a in c]` in Python never matches.
+_SPACED_CAPTURE = re.compile(
+    r"\[\s*[A-Za-z_]\w*\s+(?:@\s*[A-Za-z_]\w*\s*\|\s*)*(@)\s+([A-Za-z_]\w*)"
+    r"\s*(?:\|\s*@\s*[A-Za-z_]\w*\s*)*\]"
+)
+
+
+def _spaced_capture_error(self: _Walker, node: Node) -> bool:
+    """Record ``[x @ proc]`` on the line where the error ``node`` starts, pointing at the space
+    after ``@``; ``False`` if that line has none."""
+
+    lines = self.source.decode("utf-8", "replace").split("\n")
+    row = node.start_point[0] - (1 if node.is_missing else 0)
+    match = _SPACED_CAPTURE.search(lines[row]) if 0 <= row < len(lines) else None
+    if match is None:
+        return False
+    _line_error(
+        self,
+        row,
+        f"Write the procedure right after @, with no space: @{match.group(2)}",
+        code="K-CAPTURE-SPACE",
+        # Columns count from 1: `@` and the space after it.
+        columns=(match.start(1) + 1, match.start(2) + 1),
+    )
+    return True
+
+
 def _record_tree_error(self: _Walker, node: Node) -> None:
     """Convert one ERROR / MISSING node into a parser diagnostic."""
     raw = _src_text(self.source, node).strip()
@@ -291,7 +325,7 @@ def _record_tree_error(self: _Walker, node: Node) -> None:
             code="K-OPT-EMPTY",
         )
         return
-    if _delimiter_error(self, node):
+    if _spaced_capture_error(self, node) or _delimiter_error(self, node):
         return
     if node.is_missing:
         msg = f"missing {node.type!r}"

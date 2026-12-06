@@ -267,6 +267,11 @@ class CodeModeToolSpecBridge:
     async def close(self) -> None:
         await self._session.close()
 
+    @property
+    def tool_names(self) -> tuple[str, ...]:
+        """The tools code can call through this bridge."""
+        return tuple(self._tools)
+
     async def _invoke(self, tool_name: str, arguments: dict[str, Any]) -> Any:
         tool = self._tools[tool_name]
         final_arguments = arguments

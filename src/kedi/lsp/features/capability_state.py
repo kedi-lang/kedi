@@ -60,6 +60,9 @@ class _AdapterDiagnosticState:
     mode: Literal["direct", "agent"] | None = None
     agent_only: tuple[tuple[str, Span], ...] = ()
     result_tools: tuple[tuple[str, Span], ...] = ()
+    # Every name a `> use:` in scope names, a procedure or a profile: what an `@` capture can
+    # bind (``K-CAPTURE-TOOL``).
+    used_names: frozenset[str] = frozenset()
 
 
 def _profile_adapter_state(profile: ProfileDefStmt) -> _AdapterDiagnosticState:
@@ -257,6 +260,7 @@ def _merge_adapter_state(
         mode=inner.mode if inner.mode is not None else outer.mode,
         agent_only=_merge_unique(outer.agent_only, inner.agent_only),
         result_tools=_merge_unique(outer.result_tools, inner.result_tools),
+        used_names=outer.used_names | inner.used_names,
     )
 
 

@@ -230,6 +230,20 @@ def make_server() -> LanguageServer:
             return []
         return features.compute_formatting(doc.source)
 
+    # ----- Quick fixes -----
+
+    @server.feature(
+        lsp.TEXT_DOCUMENT_CODE_ACTION,
+        lsp.CodeActionOptions(code_action_kinds=[lsp.CodeActionKind.QuickFix]),
+    )
+    def _code_actions(params: lsp.CodeActionParams) -> List[lsp.CodeAction]:
+        doc = server.workspace.get_text_document(params.text_document.uri)
+        if _is_python_uri(params.text_document.uri):
+            return []
+        return features.compute_code_actions(
+            doc.source, params.text_document.uri, params.context.diagnostics
+        )
+
     # ----- Signature help -----
 
     @server.feature(
