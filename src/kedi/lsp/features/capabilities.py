@@ -399,8 +399,7 @@ def _scan_capability_scope(
         if isinstance(stmt, UseDirectiveStmt):
             active = replace(
                 active,
-                offered_tools=active.offered_tools
-                | {name for name in (stmt.name, *stmt.tool_names) if name},
+                used_names=active.used_names | {n for n in (stmt.name, *stmt.tool_names) if n},
             )
             diagnostics.extend(
                 _use_capability_diagnostics(
@@ -444,7 +443,11 @@ def _scan_capability_scope(
         if isinstance(stmt, TemplateBlock):
             diagnostics.extend(
                 _template_call_diagnostics(
-                    active, stmt.loc, [seg for line in stmt.lines for seg in line.segments]
+                    active,
+                    stmt.loc,
+                    [seg for line in stmt.lines for seg in line.segments],
+                    profile_defs,
+                    proc_names,
                 )
             )
             diagnostics.extend(_fallback_capability_diagnostics(active))
@@ -505,7 +508,11 @@ def _scan_capability_scope(
                 )
             continue
         if isinstance(stmt, TemplateLine):
-            diagnostics.extend(_template_call_diagnostics(active, stmt.loc, stmt.segments))
+            diagnostics.extend(
+                _template_call_diagnostics(
+                    active, stmt.loc, stmt.segments, profile_defs, proc_names
+                )
+            )
             diagnostics.extend(_template_line_capability_diagnostics(active, stmt, type_defs))
             diagnostics.extend(_media_capability_diagnostics(active, stmt.segments, media_names))
             continue
@@ -518,7 +525,9 @@ def _scan_capability_scope(
                     captured=frozenset(stmt.tools),
                 )
             )
-            diagnostics.extend(capture_tool_diagnostics(active, [(stmt.tools, stmt.loc)]))
+            diagnostics.extend(
+                capture_tool_diagnostics(active, [(stmt.tools, stmt.loc)], profile_defs, proc_names)
+            )
             diagnostics.extend(_fallback_capability_diagnostics(active))
             diagnostics.extend(
                 _raw_invoke_capability_diagnostics(active, stmt, type_defs, media_names)
@@ -1409,7 +1418,11 @@ def _native_approval_capability_diagnostics(
 
 
 def _template_call_diagnostics(
-    state: _AdapterDiagnosticState, loc: Span | None, segments: Sequence[Any]
+    state: _AdapterDiagnosticState,
+    loc: Span | None,
+    segments: Sequence[Any],
+    profile_defs: dict[str, ProfileDefStmt],
+    proc_names: set[str],
 ) -> list[lsp.Diagnostic]:
     outputs = [seg for seg in segments if isinstance(seg, OutputSegment)]
     captures = [(seg.tools, seg.loc) for seg in outputs if seg.tools]
@@ -1420,14 +1433,47 @@ def _template_call_diagnostics(
             fields=any(not seg.tools for seg in outputs),
             captured=frozenset(name for tools, _ in captures for name in tools),
         ),
-        *capture_tool_diagnostics(state, captures),
+        *capture_tool_diagnostics(state, captures, profile_defs, proc_names),
     ]
 
 
+def _offered_procedures(
+    used: frozenset[str], profile_defs: dict[str, ProfileDefStmt], proc_names: set[str]
+) -> set[str] | None:
+    """The procedures the used names offer, through the profiles they merge; ``None`` when a
+    used name is neither a procedure nor a profile the editor can read (a Python value)."""
+
+    offered: set[str] = set()
+    pending, seen = list(used), set()
+    while pending:
+        name = pending.pop()
+        if name in seen:
+            continue
+        seen.add(name)
+        if name in proc_names:
+            offered.add(name)
+        elif name in profile_defs:
+            pending.extend(
+                entry
+                for use in profile_defs[name].use_members
+                for entry in (use.name, *use.tool_names)
+                if entry
+            )
+        elif name != "skills":
+            return None
+    return offered
+
+
 def capture_tool_diagnostics(
-    state: _AdapterDiagnosticState, captures: Sequence[tuple[Sequence[str], Span | None]]
+    state: _AdapterDiagnosticState,
+    captures: Sequence[tuple[Sequence[str], Span | None]],
+    profile_defs: dict[str, ProfileDefStmt],
+    proc_names: set[str],
 ) -> list[lsp.Diagnostic]:
     """#172: ``[x @tool]`` needs ``> use: tool`` in its scope (``K-CAPTURE-TOOL``)."""
+    offered = _offered_procedures(state.used_names, profile_defs, proc_names)
+    if offered is None:
+        return []
     return [
         lsp.Diagnostic(
             range=_span_to_range(loc),
@@ -1442,7 +1488,7 @@ def capture_tool_diagnostics(
         for tools, loc in captures
         if loc is not None
         for name in tools
-        if name not in state.offered_tools
+        if name not in offered
     ]
 
 

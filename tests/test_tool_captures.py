@@ -4,6 +4,7 @@ capture holds the result. The model never sees the result."""
 from __future__ import annotations
 
 import json
+from pathlib import Path
 from typing import Any
 
 import pytest
@@ -183,6 +184,17 @@ def test_the_editor_requires_use_and_does_not_warn_for_a_captured_tool() -> None
     source = "> profile: p:\n    > use: get_time\n> use: p\n[now @get_time] << What time is it?\n"
     assert codes(source) == set()
     assert codes("[now @get_time] << What time is it?\n") == {("K-CAPTURE-TOOL", first)}
+    # A profile merged through another profile offers its tools too.
+    nested = "> profile: inner:\n    > use: get_time\n> profile: outer:\n    > use: inner\n"
+    assert codes(nested + "> use: outer\n[now @get_time] << What time is it?\n") == set()
+    # A name the editor cannot resolve (a profile from Python) may offer anything.
+    assert codes("> use: from_python\n[now @get_time] << What time is it?\n") == set()
+    # A procedure reached twice, and `skills`, which offers no procedure.
+    twice = nested.replace("> use: inner\n", "> use: inner\n    > use: get_time\n")
+    assert codes(twice + "> use: outer\n[now @get_time] << What time is it?\n") == set()
+    assert codes("> use: skills\n[now @get_time] << What time is it?\n") == {
+        ("K-CAPTURE-TOOL", first + 1)
+    }
 
 
 def _agent_model(calls: list[tuple[str, dict[str, Any]]], final: dict[str, Any]) -> FunctionModel:
@@ -198,6 +210,15 @@ def _agent_model(calls: list[tuple[str, dict[str, Any]]], final: dict[str, Any])
         return ModelResponse(parts=[TextPart(str(final))])
 
     return FunctionModel(respond)
+
+
+def test_a_tool_offered_through_nested_profiles_can_be_captured() -> None:
+    model = _model({"now": {"city": "Ordu"}}, [])
+    source = (
+        "> profile: inner:\n    > use: get_time\n> profile: outer:\n    > use: inner\n"
+        "> use: outer\n[now @get_time] << What time is it?\n= `now`\n"
+    )
+    assert _run(source, model) == "09:00 in Ordu"
 
 
 def test_agent_mode_binds_the_last_call_of_the_captured_tool() -> None:
@@ -243,3 +264,99 @@ def test_a_tool_with_nested_parameter_types_keeps_their_definitions() -> None:
     assert _run(source, model) == "Ankara x2"
     schema = seen[0][1]
     assert schema["$defs"] and "$ref" in json.dumps(schema["properties"]["booking"])
+
+
+def test_submitted_outputs_leave_the_capture_to_the_call() -> None:
+    from tests.test_codemode_submit_outputs import SUBMIT, _prompt, _scripted
+
+    seen: list[Any] = []
+    model = _scripted(
+        "t = await get_time(city='Izmir')\nawait submit_output_field('plan', 'Go')\n"
+        "await finalize()",
+        seen=seen,
+    )
+    source = (
+        "> agent: pydantic\n" + SUBMIT + "    preload_tools: get_time\n> use: get_time\n"
+        ">> When should Ada leave? [now @get_time], [plan: str]\n= `(now, plan)`\n"
+    )
+    assert _run_agent(source, model) == ("09:00 in Izmir", "Go")
+    prompt = _prompt(seen[0][0])
+    assert "- plan: str (required)" in prompt and "- now" not in prompt
+
+
+def _langchain_agent(*messages: Any) -> Any:
+    from langchain_core.language_models.fake_chat_models import GenericFakeChatModel
+
+    class ToolLoopModel(GenericFakeChatModel):
+        def bind_tools(self, tools: Any, **kwargs: Any) -> Any:
+            return self
+
+    from kedi.agent_adapter import LangChainAdapter
+
+    return LangChainAdapter(ToolLoopModel(messages=iter(messages)))
+
+
+def test_langchain_agent_binds_the_last_call() -> None:
+    from langchain_core.messages import AIMessage
+
+    def call(city: str, index: int) -> AIMessage:
+        return AIMessage(
+            content="",
+            tool_calls=[{"name": "get_time", "args": {"city": city}, "id": f"call_{index}"}],
+        )
+
+    source = "> agent: langchain\n> use: get_time\n[now @get_time] << What time is it?\n= `now`\n"
+    adapter = _langchain_agent(call("Bursa", 1), call("Van", 2), AIMessage(content="done"))
+    program = compile_program(parse_program(TOOLS + source), agent=adapter)
+    assert program.run_main() == "09:00 in Van"
+
+    source = "> agent: langchain\n> use: get_time\n>> Time there: [now @get_time].\n= `now`\n"
+    adapter = _langchain_agent(call("Kars", 1), AIMessage(content="done"))
+    program = compile_program(parse_program(TOOLS + source), agent=adapter)
+    assert program.run_main() == "09:00 in Kars"
+
+
+def test_the_editor_reads_a_profile_from_an_imported_file(tmp_path: Path) -> None:
+    from kedi.lsp.features.diagnostics import compute_diagnostics
+
+    (tmp_path / "shared.kedi").write_text(TOOLS + "> profile: clock:\n    > use: get_time\n")
+    ask = "[now @get_time] << What time is it?\n= `now`\n"
+
+    def codes(source: str) -> list[str]:
+        path = tmp_path / "main.kedi"
+        path.write_text(source)
+        return [
+            str(d.code)
+            for d in compute_diagnostics(source, str(path))
+            if d.code == "K-CAPTURE-TOOL"
+        ]
+
+    assert codes("> import: shared\n> use: clock\n" + ask) == []
+    assert codes("> import: shared\n" + ask) == ["K-CAPTURE-TOOL"]
+
+
+def test_recorded_tools_note_sync_and_async_results() -> None:
+    import asyncio
+
+    from kedi.agent_adapter.tools.capture_results import ToolResults, recorded_tools
+    from kedi.agent_adapter.tools.specs import ToolSpec
+
+    async def fetch(city: str) -> str:
+        return f"fetched {city}"
+
+    def read(city: str) -> str:
+        return f"read {city}"
+
+    other = ToolSpec(fn=read, name="other", description="", json_schema={})
+    tools = (
+        ToolSpec(fn=fetch, name="fetch", description="", json_schema={}),
+        ToolSpec(fn=read, name="read", description="", json_schema={}),
+        other,
+    )
+    results = ToolResults()
+    fetch_tool, read_tool, other_tool = recorded_tools(tools, {"fetch", "read"}, results)
+    assert other_tool is other
+    assert read_tool.fn(city="Mus") == "read Mus"
+    assert asyncio.run(fetch_tool.fn(city="Tokat")) == "fetched Tokat"
+    assert results.result("x", ["read", "fetch"]) == "fetched Tokat"
+    assert results.result("y", ["read"]) == "read Mus"

@@ -295,13 +295,8 @@ def _make_tool_function(
 
     @wraps(proc_fn)
     def _tool_function(**kwargs: Any) -> Any:
-        from kedi.agent_adapter.tools.capture_results import note_tool_result
-
         call_kwargs = _validated_procedure_kwargs(rt, proc, proc_fn, kwargs)
-        result = retried_body(**call_kwargs)
-        # An agent-mode `@` capture of this procedure binds its last result (#172).
-        note_tool_result(proc.name, result)
-        return result
+        return retried_body(**call_kwargs)
 
     _tool_function.__name__ = proc.name
     _tool_function.__doc__ = getattr(proc_fn, "__doc__", None)
