@@ -38,7 +38,7 @@ A profile body contains directives, not an executable procedure body:
 
 | Concern | Members | Meaning |
 | --- | --- | --- |
-| Backend | `adapter`, `agent`, `model`, `fallback`, `effort` | Select direct mode (`adapter`) or agent mode (`agent`), primary model, ordered alternatives, and reasoning behavior. |
+| Backend | `adapter`, `agent`, `model`, `fallback`, `effort`, `retries` | Select direct mode (`adapter`) or agent mode (`agent`), primary model, ordered alternatives, reasoning behavior, and corrections of an invalid answer. |
 | Instructions | `instructions`, `settings` | Supply instructions and supported runtime/model settings. |
 | Tools | `use`, `mcp`, `skills` | Expose procedures, external tools, and skill discovery. |
 | Permissions and lifecycle | `approval`, `hooks` | Mediate sensitive calls and lifecycle boundaries. |
@@ -122,7 +122,7 @@ It is not a reset to an empty configuration:
 
 | Member | Composition rule |
 | --- | --- |
-| Backend, model, effort, instructions, approval, output type, maximum starts, workflow mode | A specified value replaces the earlier value. Instructions are replaced, not concatenated. |
+| Backend, model, effort, retries, instructions, approval, output type, maximum starts, workflow mode | A specified value replaces the earlier value. Instructions are replaced, not concatenated. |
 | Fallback models | Replace the entire ordered list; omission inherits, and ``> fallback: `[]` `` clears it. A model override alone does not clear it. |
 | Settings | Merge by key; later values replace the same key. Nested dictionaries are not recursively merged. |
 | Tools and children | Merge by name. Later bindings win, and reintroduced names move to the end of the ordered list. |

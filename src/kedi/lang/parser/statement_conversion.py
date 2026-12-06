@@ -53,6 +53,7 @@ from kedi.lang.parser.cst_helpers import (
     _identifier_name,
     _named_children,
     _src_text,
+    _tool_names,
 )
 from kedi.lang.parser.diagnostics import KediDiagnostic, KediParseError
 from kedi.lang.parser.group_conversion import (
@@ -174,6 +175,10 @@ def walk_program(self: _Walker) -> Union[Program, ProgramWithValidation]:
             prog.ordered_toplevel.append(stmt)
         elif t == "effort_directive":
             stmt = self._walk_effort_directive(child)
+            prog.toplevel_body.append(stmt)
+            prog.ordered_toplevel.append(stmt)
+        elif t == "retries_directive":
+            stmt = self._walk_retries_directive(child)
             prog.toplevel_body.append(stmt)
             prog.ordered_toplevel.append(stmt)
         elif t == "approval_directive":
@@ -614,6 +619,8 @@ def _walk_stmt(self: _Walker, node: Node, proc: Optional[ProcedureDef]) -> Optio
         return self._walk_adapter_directive(node)
     if t == "effort_directive":
         return self._walk_effort_directive(node)
+    if t == "retries_directive":
+        return self._walk_retries_directive(node)
     if t == "approval_directive":
         return self._walk_approval_directive(node)
     if t == "hooks_directive":
@@ -874,9 +881,20 @@ def _condition_outputs(segments: List[Segment]) -> List[OutputSegment]:
     return outputs
 
 
+def _reject_tool_sources(self: _Walker, target: Node) -> None:
+    if _tool_names(self, target):
+        self._error(
+            target,
+            "An @ capture holds the result of a tool the model calls; write it in a template "
+            "or a raw invoke ([x @tool] << ...), not in an initialization",
+            code="K-PARSE",
+        )
+
+
 def _walk_variable_init_stmt(self: _Walker, node: Node) -> VariableInitStmt:
     target = _named_children(node)[0]
     assert target.type == "binding_target"
+    _reject_tool_sources(self, target)
     name_node = _field(target, "name")
     assert name_node is not None
     name = _identifier_name(self.source, name_node)
@@ -914,6 +932,7 @@ def _walk_variable_init_stmt(self: _Walker, node: Node) -> VariableInitStmt:
 
 def _walk_variable_init_block_stmt(self: _Walker, node: Node) -> VariableInitBlockStmt:
     target = _named_children(node)[0]
+    _reject_tool_sources(self, target)
     name_node = _field(target, "name")
     assert name_node is not None
     name = _identifier_name(self.source, name_node)
@@ -992,6 +1011,7 @@ def _walk_raw_invoke_stmt(self: _Walker, node: Node) -> RawInvokeStmt:
         segments=segments,
         type_annotation=type_anno,
         type_expr=type_expr,
+        tools=_tool_names(self, target),
         loc=self._span(node),
     )
 

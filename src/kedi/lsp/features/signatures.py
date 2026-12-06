@@ -195,7 +195,13 @@ def compute_inlay_hints(
                 for inner in iter_call_arg_nested(arg):
                     visit_segment(inner, enclosing_proc)
         elif isinstance(seg, OutputSegment):
-            if seg.type_expr is None and seg.type_annotation is None and seg.loc is not None:
+            # An `@` capture holds its procedure's result, not text: no `: str` hint.
+            if (
+                seg.type_expr is None
+                and seg.type_annotation is None
+                and not seg.tools
+                and seg.loc is not None
+            ):
                 if not _in_range(seg.loc, rng):
                     return
                 # Position the hint AT the closing `]` so it reads as

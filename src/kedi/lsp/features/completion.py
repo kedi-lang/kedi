@@ -43,8 +43,8 @@ from kedi.lsp.module_surface import imported_surface_for_program
 from kedi.lsp.parsing import parse_program
 
 _DIRECTIVE_COMPLETIONS = {
-    "adapter": "Select the model integration for this scope",
-    "agent": "Select an agent harness or remote agent",
+    "adapter": "Direct mode: one request per model call on a framework",
+    "agent": "Agent mode: an agent run per model call, on a framework or a harness",
     "await": "Wait for a subagent task and bind its result",
     "send": "Send context to a running subagent task",
     "interrupt": "Redirect a running subagent task with updated input",
@@ -68,6 +68,7 @@ _DIRECTIVE_COMPLETIONS = {
     "loop": "Repeat a block over values or a condition",
     "map": "Process each result of the preceding iterable loop",
     "max_agents": "Limit concurrent subagent execution",
+    "retries": "Send an invalid answer back with its error, up to n times",
     "mcp": "Connect tools from an MCP server",
     "metric": "Define how evaluation results are scored",
     "model": "Select the model for this lexical scope",
@@ -476,6 +477,7 @@ _PROFILE_DIRECTIVES = {
     "output",
     "subagent",
     "max_agents",
+    "retries",
     "workflow",
     "use",
     "defer",

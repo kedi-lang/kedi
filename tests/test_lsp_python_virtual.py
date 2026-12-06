@@ -1406,7 +1406,7 @@ def test_python_virtual_helper_edges(monkeypatch):
     )
 
     raw_scope = virtual_scope_module._collect_toplevel_scope(
-        [RawInvokeStmt(name="response", segments=[TextSegment(text="hello")])]
+        [RawInvokeStmt(name="response", segments=[TextSegment(text="hello")])], {}
     )
     assert raw_scope["response"].typ == "str"
     assert (

@@ -15,6 +15,7 @@ from kedi.agent_adapter import PydanticAdapter
 from kedi.agent_adapter.direct import (
     TOOL_CALLS_KEY,
     DirectAnswerError,
+    DirectCall,
     agent_only_settings,
     answer_text,
     direct_output,
@@ -115,14 +116,14 @@ def test_tool_arguments_are_validated_with_the_tools_own_validator() -> None:
         json.dumps({"response": 1, TOOL_CALLS_KEY: [{"tool": "note", "args": {"text": "x"}}]}),
         answer="",
     )
-    assert value == 1 and calls == [(accepting, {"text": "ok"})]
+    assert value == 1 and calls == [DirectCall(accepting, {"text": "ok"})]
     plain = ToolSpec(fn=note, name="note")
     _, calls = read_answer(
         _output(int, (plain,)),
         {"response": 1, TOOL_CALLS_KEY: [{"tool": "note", "args": {"text": "x"}}]},
         answer="",
     )
-    assert calls == [(plain, {"text": "x"})]
+    assert calls == [DirectCall(plain, {"text": "x"})]
 
 
 def test_several_tools_are_a_union_with_their_nested_types() -> None:

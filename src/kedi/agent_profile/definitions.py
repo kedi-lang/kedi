@@ -179,6 +179,12 @@ class ProfileMaxAgentsMember(ProfileMember):
 
 
 @dataclass(frozen=True, kw_only=True)
+class ProfileRetriesMember(ProfileMember):
+    kind: Literal["retries"] = "retries"
+    value: int
+
+
+@dataclass(frozen=True, kw_only=True)
 class ProfileWorkflowMember(ProfileMember):
     kind: Literal["workflow"] = "workflow"
     mode: WorkflowMode
@@ -216,6 +222,7 @@ ProfileMemberValue: TypeAlias = (
     | ProfileOutputMember
     | ProfileSubagentMember
     | ProfileMaxAgentsMember
+    | ProfileRetriesMember
     | ProfileWorkflowMember
     | ProfileDeferMember
     | ProfileConditionalMember

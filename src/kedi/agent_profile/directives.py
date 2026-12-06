@@ -31,6 +31,7 @@ from .definitions import (
     ProfileModelMember,
     ProfileOutputMember,
     ProfileRequiresMember,
+    ProfileRetriesMember,
     ProfileSettingsMember,
     ProfileSkillsMember,
     ProfileSubagentMember,
@@ -61,6 +62,7 @@ if TYPE_CHECKING:
         ModelDirectiveStmt,
         ProfileModelEntry,
         RequiresDirectiveStmt,
+        RetriesDirectiveStmt,
         SettingsDirectiveStmt,
         SettingsField,
         SkillsDirectiveStmt,
@@ -486,6 +488,14 @@ def eval_effort_directive(
     return AgentProfile(effort=effort)
 
 
+def eval_retries_directive(
+    rt: KediRuntime,
+    stmt: RetriesDirectiveStmt,
+    env: dict[str, Any],
+) -> AgentProfile:
+    return AgentProfile(retries=stmt.value)
+
+
 def eval_approval_directive(
     rt: KediRuntime,
     stmt: ApprovalDirectiveStmt,
@@ -783,6 +793,7 @@ def _member_to_patch(
         | ProfileOutputMember
         | ProfileSubagentMember
         | ProfileMaxAgentsMember
+        | ProfileRetriesMember
         | ProfileWorkflowMember
     ),
     env: dict[str, Any],
@@ -910,6 +921,8 @@ def _member_to_patch(
         return AgentProfile(subagents=(member.name,))
     if member.kind == "max_agents":
         return AgentProfile(max_agents=member.value)
+    if member.kind == "retries":
+        return AgentProfile(retries=member.value)
     if member.kind == "workflow":
         return AgentProfile(workflow_mode=member.mode, workflow_tools=member.tools)
     raise KediExecutionError(f"Unknown profile member kind: {member.kind!r}")

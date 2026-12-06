@@ -26,6 +26,7 @@ from ...agent_profile.directives import (
     eval_mcp_directive,
     eval_model_directive,
     eval_requires_directive,
+    eval_retries_directive,
     eval_settings_directive,
     eval_skills_directive,
     eval_system_directive,
@@ -65,6 +66,7 @@ from ..ast import (
     PythonBlock,
     RawInvokeStmt,
     RequiresDirectiveStmt,
+    RetriesDirectiveStmt,
     ReturnBlockStmt,
     ReturnStmt,
     SendStmt,
@@ -198,6 +200,10 @@ class StatementCompiler:
                 group_member(stmt),
             ):
                 expr, _ = prepare_segments(self.rt, stmt.segments, kwargs)
+                if stmt.tools:
+                    # `[x @tool] << ...`: the answer is the tool's call, and the capture holds
+                    # its result.
+                    return self.rt.invoke(expr, capture=stmt.name, tools=tuple(stmt.tools))
                 kedi_type = KediType.from_node(stmt.type_expr, stmt.type_annotation)
                 output_type = kedi_type.resolve_required(self.rt, kwargs)
                 if output_type is None:
@@ -643,6 +649,8 @@ class StatementExecutor:
             return active.merge(eval_fallback_directive(self.rt, stmt, closure_env))
         if isinstance(stmt, EffortDirectiveStmt):
             return active.merge(eval_effort_directive(self.rt, stmt, closure_env))
+        if isinstance(stmt, RetriesDirectiveStmt):
+            return active.merge(eval_retries_directive(self.rt, stmt, closure_env))
         if isinstance(stmt, ApprovalDirectiveStmt):
             return active.merge(eval_approval_directive(self.rt, stmt, closure_env))
         if isinstance(stmt, HooksDirectiveStmt):

@@ -57,8 +57,9 @@ def test_nul_in_python_source_fails_without_hanging(
         ),
         encoding="utf-8",
     )
+    # A hang never returns; the generous timeout only absorbs a parallel `make prod`'s load.
     completed = subprocess.run(
-        [sys.executable, str(script)], capture_output=True, text=True, timeout=5, check=False
+        [sys.executable, str(script)], capture_output=True, text=True, timeout=30, check=False
     )
     assert completed.returncode == 0, completed.stderr
 

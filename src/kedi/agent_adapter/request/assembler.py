@@ -120,7 +120,9 @@ def tool_definition(tool: ToolSpec) -> ToolDefinition:
         input_schema=tool.json_schema,
         output_schema=tool.return_schema,
         risk=tool.risk,
-        required_before_output=metadata.get("required_before_output") is True,
+        # A tool of an `@a | @b` group is not required on its own; Kedi enforces the group.
+        required_before_output=metadata.get("required_before_output") is True
+        and metadata.get("required_group") is None,
         artifact_result=tool.artifact_result,
         sequential=tool.sequential,
         capability_owners=() if tool.capability_policy is None else tool.capability_policy.owners,

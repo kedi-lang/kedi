@@ -1222,20 +1222,35 @@ class LangChainAdapter(HookRegistrationMixin):
         )
         from kedi.agent_adapter.request_retry import request_retry_limit
 
+        # `> retries:` replaces the adapter's output corrections for this call.
+        output_retries = (
+            self._output_retries
+            if self.active_profile.retries is None
+            else self.active_profile.retries
+        )
         # The correction middleware is outermost, so the run middleware admits each correction.
+        from kedi.agent_adapter.codemode.submissions import turn_corrections
+        from kedi.agent_adapter.tools.scope import current_required_tool_calls
+
+        # Missing submitted fields, then tools the call requires (`@` captures) when this run
+        # offers them: a child run with its own tools is not bound by its parent's.
+        offered = [getattr(tool, "name", "") for tool in tools]
+        if codemode_enabled:
+            # Code calls the Kedi tools through `execute_code`.
+            offered += [spec.name for spec in self.scoped_tool_specs]
+        text_corrections = turn_corrections(submissions, retries=output_retries, offered=offered)
+        required = current_required_tool_calls()
         correction = (
             [
                 LangChainOutputCorrectionMiddleware(
-                    retries=self._output_retries, accept=accept_output
+                    retries=output_retries,
+                    accept=accept_output,
+                    required=required if required and required.names <= set(offered) else None,
                 )
             ]
             if structured
-            else [
-                LangChainSubmittedOutputMiddleware(
-                    retries=self._output_retries, submissions=submissions
-                )
-            ]
-            if submissions is not None
+            else [LangChainSubmittedOutputMiddleware(corrections=text_corrections)]
+            if text_corrections is not None
             else []
         )
         selected = self.active_profile.fallback_models

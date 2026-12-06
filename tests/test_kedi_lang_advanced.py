@@ -160,8 +160,6 @@ INVALID_PARSE_SOURCES = [
     "[]",  # empty name
     "[call(<x>)]",  # invalid output name containing '('
     "@p():\n  ```\n  no end fence",
-    "= 1+1 = 2",  # unescaped '=' inside expression
-    # Note: '==' is a literal '=' and is allowed; do not include here
 ]
 
 
@@ -520,9 +518,9 @@ def test_call_with_missing_closing_paren_in_angle(monkeypatch: Any) -> None:
         parse_program("= <foo(bar>\n")
 
 
-def test_literal_equals_must_be_escaped(monkeypatch: Any) -> None:
-    with pytest.raises(Exception):
-        parse_program("= a=b\n")
+def test_literal_equals_is_plain_text(monkeypatch: Any) -> None:
+    # #340: `=` means nothing inside text.
+    assert _run(monkeypatch, "= 1+1 = 2, a=b\n") == "1+1 = 2, a=b"
 
 
 def test_python_block_indent_normalization(monkeypatch: Any) -> None:

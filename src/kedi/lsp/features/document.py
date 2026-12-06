@@ -17,6 +17,7 @@ from kedi.lang.ast import (
     ProcedureDef,
     ProfileDefStmt,
     ProgramWithValidation,
+    RetriesDirectiveStmt,
     SystemDirectiveStmt,
     TestSuite,
     TypeDef,
@@ -156,6 +157,17 @@ def _proc_symbol(proc: ProcedureDef) -> lsp.DocumentSymbol:
                 lsp.DocumentSymbol(
                     name=f"> effort: {value}",
                     detail="agent reasoning effort",
+                    kind=lsp.SymbolKind.Event,
+                    range=_span_to_range(stmt.loc),
+                    selection_range=_span_to_range(stmt.loc),
+                    children=[],
+                )
+            )
+        elif isinstance(stmt, RetriesDirectiveStmt) and stmt.loc is not None:
+            children.append(
+                lsp.DocumentSymbol(
+                    name=f"> retries: {stmt.value}",
+                    detail="corrections of an invalid answer",
                     kind=lsp.SymbolKind.Event,
                     range=_span_to_range(stmt.loc),
                     selection_range=_span_to_range(stmt.loc),

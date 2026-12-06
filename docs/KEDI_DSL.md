@@ -1821,18 +1821,22 @@ values.
 ### Escaping Special Characters
 
 Use a backslash to escape special characters anywhere they would otherwise be interpreted by the DSL.
+In template text only `<`, `>`, `[`, `]` and the backtick are syntax, `\` escapes and `#` starts a
+comment; every other character is plain text. `=`, `~` and `@` are plain inside text; at the start
+of a line they start a return, a type or a procedure. `\=`, `\~` and `\@` stay accepted but are no
+longer needed, and `~~` is two tildes.
 
 Escapable characters:
 - `\<` → `<`
 - `\>` → `>`
 - `\[` → `[`
 - `\]` → `]`
-- `\=` → `=`
+- `\=` → `=` (accepted, not needed)
 - `\@` → `@`
 - `\,` → `,`
 - `\\` → `\`
 - `\#` → `#`
-- `\~` → `~`
+- `\~` → `~` (accepted, not needed)
 - `` \` `` → `` ` ``
 - `\(` → `(`
 - `\)` → `)`
@@ -1984,7 +1988,8 @@ Every model call runs in one of two modes:
   nothing runs as `> adapter: pydantic`): the call is exactly one model request. A template or
   typed invoke asks for one object in the structured output mode the framework uses for the
   model, and Kedi validates it. There are no hidden retries: an answer that does not validate
-  fails the statement with the answer and the validation error. A request the provider could
+  fails the statement with the answer and the validation error, unless `> retries: n` sends it
+  back with the error up to `n` times. A request the provider could
   not serve (408, 429, a 5xx, a lost connection) is retried and then moves to the `> fallback:`
   models, as in agent mode, unless its stream has published. With `> history: enabled`, the
   call adds its prompt and the answer's text to the conversation. `[x: Stream[str]] <<`
@@ -2002,6 +2007,61 @@ back to the model. A plain text call and a claim offer no tools. A field therefo
 depend on a tool's result in direct mode: use agent mode for that. The editor warns
 (`K-DIRECT-TOOL-RESULT`) on a template with captures in direct mode whose scope offers a tool
 that returns a value; a tool declared `-> None` only acts and never warns.
+
+**Tool captures (`[x @tool]`).** A capture can hold a tool's result instead of text the model
+writes:
+
+```kedi
+~Forecast(summary: str, rain: bool)
+
+@get_weather(city: str, day: str) -> Forecast:
+  > tool:
+      risk: read_only
+  = `weather_api(city, day)`
+
+> use: get_weather
+>> Ada lands in <city> on Friday. The forecast is [weather @get_weather].
+> if: `weather.rain`:
+  >> Plan an indoor day in <city>: [plan].
+```
+
+- `weather` holds exactly what `get_weather(...)` returns, here a `Forecast`; the capture takes
+  no annotation. `[answer @get_weather | @get_time]` holds the result of whichever tool is
+  called (`Forecast | str`).
+- The `@` is attached to the procedure name: `[weather @ get_weather]` is a parse error
+  (`K-CAPTURE-SPACE`), and the editor's quick fix attaches it.
+- It is valid in templates, next to ordinary captures, and in raw invokes
+  (`[now @get_time] << What time is it where Ada lands?`), where the prompt is sent as written
+  and the whole answer is the call. Initializations and claims refuse it.
+- The procedure must be offered with `> use:` in the scope: `> use:` gives the tool to the
+  model, and `@` says where its result goes. Without it the editor reports `K-CAPTURE-TOOL`,
+  whose quick fix adds the `> use:`, and the call fails. A name that is no procedure is
+  `K-CAPTURE-UNKNOWN`. The editor resolves `> use:` through profiles, imported ones included,
+  and stays silent when a used name is a Python value it cannot read.
+- The editor types the capture as the procedure's return type (hover, completion in
+  backticks). Rendering a result without a text form as text, as in
+  `= Forecast: [weather @get_weather]` or `<weather>`, is a type error (`K-SUBSTITUTION-TYPE`).
+- No capture may be named `kedi_tool_calls`, the key a direct answer's tool calls use
+  (`K-RESERVED-FIELD`).
+- **Direct mode:** the model writes the tool's arguments in the field (one
+  `{"tool", "args"}` choice for `@a | @b`), still in one request. In a raw invoke the answer is
+  those arguments, or the choice, as a whole. Kedi validates the whole
+  answer, runs every call (approval, hooks, the tool's own `> tool:` retries), and only then
+  binds the captures. An invalid argument is an answer that does not validate
+  (`> retries:` applies); a denied or failing call fails the statement and binds nothing. The
+  model never sees the result, and `> history:` keeps what the model wrote, the call's arguments
+  included, without the result. A
+  captured tool is not offered again under `kedi_tool_calls`, and `K-DIRECT-TOOL-RESULT` does
+  not warn about it.
+- **Agent mode:** the agent calls its tools as usual, and the capture holds the result of the
+  last call to the tool in that call. A turn that ends before the tool returned gets a
+  correction naming it, as for missing `submit_outputs` fields, within the output retries;
+  after that the statement fails. One call satisfies `@a | @b`. This holds on Pydantic AI,
+  LangChain, Claude, Codex and JSON-RPC bridges, and for calls CodeMode makes. The model writes
+  only the other fields: with `> codemode:` `submit_outputs`, code submits those, and a call to
+  the tool from code counts.
+- `@` names any tool `> use:` gives: a Kedi procedure, a Python function bound in the
+  environment, or, in agent mode, a tool of a Python `kedi.Capability`.
 
 **Agent-only directives.** `> hooks:`, `> mcp:`, `> subagent:`, `> max_agents:`,
 `> workflow:`, `> output:`, `> skills:`, `> codemode:`, `> artifacts:` (when enabled),
@@ -2394,6 +2454,11 @@ This language rename does not change the Python `system=` configuration API.
   settings, including OpenAI defaults on the model, agent, or run. Leaving
   the scope restores the enclosing configuration; native defaults remain
   unchanged when no Kedi effort is selected.
+- `> retries: n` — how many times an answer that does not validate is sent back with its
+  validation error and asked again, for subsequent model calls in the current scope; `n` is a
+  non-negative integer. In direct mode nothing is sent again unless it is set. In agent mode it
+  replaces the framework's output retries (Pydantic AI's one, LangChain's `output_retries`);
+  a harness keeps its own. Profiles take it as a member.
 - `> approval: allow` / `> approval: deny` — configure tool-call approval for
   subsequent agent calls in the current scope. `allow` permits registered
   mutating or sensitive tools; `deny` refuses them. In the Python API, omitting
@@ -4621,7 +4686,8 @@ Structured output gets a bounded correction on both adapters. When native output
 fails parsing or validation, including Kedi's JSON Schema check of a subagent
 result, the failed response and the validation feedback go back to the model for
 another turn: Pydantic AI through its output retries (one by default,
-`retries={"output": n}`), LangChain through `output_retries` (default `1`). Each
+`retries={"output": n}`), LangChain through `output_retries` (default `1`). A program's
+`> retries: n` replaces either for the calls in its scope. Each
 correction is an actual model request, counted by `request_limit` and usage limits.
 A truncated response is reported as incomplete, not corrected; when corrections run
 out, the original validation error ends the run. When the rejected response also

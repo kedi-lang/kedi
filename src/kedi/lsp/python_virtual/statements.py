@@ -62,6 +62,7 @@ from kedi.lsp.python_virtual.scope import (
     _scope_params,
     _stmt_segments,
     _type_to_python,
+    output_type,
 )
 from kedi.lsp.python_virtual.stubs import _docstring_lines, _emit_type_stub
 
@@ -540,7 +541,7 @@ def _emit_raw_invoke_stmt(
     scope: dict[str, ScopeName],
     indent: str,
 ) -> None:
-    name = _raw_capture_scope_name(stmt)
+    name = _raw_capture_scope_name(stmt, builder.procedures)
     line = builder.add(f"{indent}{stmt.name}: {name.typ} = cast({name.typ}, _kedi_placeholder())")
     builder.add_symbol(
         kind="local",
@@ -590,7 +591,7 @@ def _emit_segments(
         if isinstance(segment, OutputSegment):
             if not emit_outputs:
                 continue
-            typ = _type_to_python(segment.type_expr, segment.type_annotation)
+            typ = output_type(segment, builder.procedures)
             line = builder.add(f"{indent}{segment.name}: {typ} = cast({typ}, _kedi_placeholder())")
             source_range = _output_name_range(segment)
             builder.add_symbol(

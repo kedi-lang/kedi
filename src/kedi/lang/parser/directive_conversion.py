@@ -36,6 +36,7 @@ from kedi.lang.ast import (
     PackageModelDecl,
     ProfileModelEntry,
     RequiresDirectiveStmt,
+    RetriesDirectiveStmt,
     SettingsDirectiveStmt,
     SettingsField,
     SkillsDirectiveStmt,
@@ -609,6 +610,12 @@ def _walk_simple_directive_value(self: _Walker, node: Node) -> tuple[str | None,
         assert code_node is not None
         return None, _src_text(self.source, code_node)
     return _src_text(self.source, value_node).strip(), None
+
+
+def _walk_retries_directive(self: _Walker, node: Node) -> RetriesDirectiveStmt:
+    value_node = _field(node, "value")
+    assert value_node is not None
+    return RetriesDirectiveStmt(value=int(_src_text(self.source, value_node)), loc=self._span(node))
 
 
 def _walk_effort_directive(self: _Walker, node: Node) -> EffortDirectiveStmt:

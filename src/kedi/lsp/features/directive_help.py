@@ -38,10 +38,12 @@ from kedi.lang.ast import (
     ProfileMcpEntry,
     ProfileModelEntry,
     ProfileRequiresEntry,
+    ProfileRetriesEntry,
     ProfileSettingsEntry,
     ProfileSkillsEntry,
     ProfileSystemEntry,
     RequiresDirectiveStmt,
+    RetriesDirectiveStmt,
     SettingsDirectiveStmt,
     SettingsField,
     SkillsDirectiveStmt,
@@ -151,7 +153,8 @@ def _agent_directive_markdown(stmt: AgentDirectiveStmt) -> str:
         )
     return (
         f"`> agent:` {value}\n\n"
-        "Routes subsequent agent calls in the current scope through this agent harness."
+        "Agent mode: subsequent model calls in the current scope run as an agent, on this "
+        "framework's agent loop or this harness."
     )
 
 
@@ -159,7 +162,17 @@ def _adapter_directive_markdown(stmt: AdapterDirectiveStmt) -> str:
     value = _adapter_value_preview(stmt)
     return (
         f"`> adapter:` {value}\n\n"
-        "Uses this model framework for subsequent model calls in the current scope."
+        "Direct mode: subsequent model calls in the current scope are one request each on this "
+        "framework (`pydantic` is the default)."
+    )
+
+
+def _retries_directive_markdown(stmt: RetriesDirectiveStmt) -> str:
+    return (
+        f"`> retries:` {stmt.value}\n\n"
+        f"An answer that does not validate is sent back with its error and asked again, up to "
+        f"{stmt.value} time{'' if stmt.value == 1 else 's'}, for subsequent model calls in the "
+        "current scope. In agent mode it replaces the framework's output retries."
     )
 
 
@@ -486,6 +499,13 @@ def _profile_system_entry_markdown(entry: ProfileSystemEntry) -> str:
     return (
         f"**`> instructions:`** {value}\n\n"
         "System instructions stored in this profile. Applied when the profile is used."
+    )
+
+
+def _profile_retries_entry_markdown(entry: ProfileRetriesEntry) -> str:
+    return (
+        f"`> retries:` {entry.value}\n\n"
+        "Corrections of an invalid answer stored in this profile. Applied when the profile is used."
     )
 
 

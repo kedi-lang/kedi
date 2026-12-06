@@ -574,10 +574,8 @@ def test_escape_helpers_cover_error_whitespace_and_dedent_edges() -> None:
     assert unescaped == "a\t\n ~"
     assert positions == {1, 2, 3}
 
-    with pytest.raises(ValueError, match="Literal '='"):
-        unescape_text_with_tracking("a=b")
-    with pytest.raises(ValueError, match="Literal '~'"):
-        unescape_text_with_tracking("a~b")
+    # #340: `=` and `~` are plain text, and `~~` is two tildes.
+    assert unescape_text_with_tracking("a=b a~b ~~")[0] == "a=b a~b ~~"
     with pytest.raises(ValueError, match="Invalid escape sequence"):
         unescape_text_with_tracking(r"a\q")
 

@@ -276,6 +276,7 @@ class _Analyzer:
             "SystemDirectiveStmt",
             "SettingsDirectiveStmt",
             "EffortDirectiveStmt",
+            "RetriesDirectiveStmt",
             "ApprovalDirectiveStmt",
             "HistoryDirectiveStmt",
             "HooksDirectiveStmt",

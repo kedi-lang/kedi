@@ -75,6 +75,7 @@ from kedi.lang.ast import (
     PythonBlock,
     RawInvokeStmt,
     RequiresDirectiveStmt,
+    RetriesDirectiveStmt,
     ReturnBlockStmt,
     ReturnStmt,
     Segment,
@@ -527,6 +528,9 @@ class _Walker:
 
     def _walk_effort_directive(self, node: Node) -> EffortDirectiveStmt:
         return _directive_conversion._walk_effort_directive(self, node)
+
+    def _walk_retries_directive(self, node: Node) -> RetriesDirectiveStmt:
+        return _directive_conversion._walk_retries_directive(self, node)
 
     def _walk_approval_directive(self, node: Node) -> ApprovalDirectiveStmt:
         return _directive_conversion._walk_approval_directive(self, node)

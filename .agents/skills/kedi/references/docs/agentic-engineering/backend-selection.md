@@ -31,7 +31,9 @@ claim is one request:
   mode the framework uses for that model (an output tool, native JSON schema output, or
   instructions in the prompt). Kedi validates the answer.
 - **No hidden retries.** An answer that does not validate fails the statement, with the model's
-  answer and the validation error. Nothing is sent again. A request the provider could not
+  answer and the validation error. Nothing is sent again, unless `> retries: n` (at the top, in
+  a scope or in a profile) sends the answer back with its error and asks again, up to `n` times.
+  In agent mode `> retries:` replaces the framework's own output retries. A request the provider could not
   serve (408, 429, a 5xx or a lost connection) is a different matter: as in agent mode, it is
   retried `request_retries` times (default 2) and then sent to each `> fallback:` model in
   order, unless its stream has already published text.
@@ -65,6 +67,38 @@ depend on what a tool returns, the answer has to be written after the tool runs,
 agent: use `> agent: pydantic`. The editor warns about such a template
 (`K-DIRECT-TOOL-RESULT`). Plain text calls (`[x] << ...`) and claims offer no tools in direct
 mode.
+
+### Tool captures
+
+When what you need is the tool's result itself, bind it with an `@` capture. The model writes
+the tool's arguments, Kedi makes the call, and the capture holds what the tool returned, still
+in one request:
+
+```kedi
+~Forecast(summary: str, rain: bool)
+
+@get_weather(city: str, day: str) -> Forecast:
+  > tool:
+      risk: read_only
+  = `Forecast(summary=f"{city} on {day}: showers", rain=True)`
+
+> use: get_weather
+>> Ada lands in Ankara on Friday. The forecast is [weather @get_weather].
+= `weather.summary`
+```
+
+- `[answer @get_weather | @get_time]` holds the result of whichever tool the model chose.
+- A raw invoke can be one call: `[now @get_time] << What time is it where Ada lands?`. The
+  prompt goes as written, and the whole answer is the call.
+- The procedure must be offered with `> use:` in the scope (`K-CAPTURE-TOOL`; the editor's
+  quick fix adds it).
+- Kedi validates the whole answer, runs every call, and binds the captures only when all of
+  them succeeded; the model never sees a result.
+- `weather` has the procedure's return type, here `Forecast`. Writing it into text, as in
+  `= Forecast: [weather @get_weather]`, is a type error (`K-SUBSTITUTION-TYPE`).
+- In agent mode the capture holds the result of the last call to the tool in that call. A turn
+  that ends before the tool returned gets a correction naming it; after that the statement
+  fails. One call satisfies `@a | @b`.
 
 <span id="harnesses-with-agent"></span>
 

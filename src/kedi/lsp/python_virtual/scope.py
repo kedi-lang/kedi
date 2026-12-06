@@ -1,7 +1,7 @@
 from __future__ import annotations
 
 import ast as py_ast
-from typing import Any, Iterable, Optional
+from typing import Any, Iterable, Mapping, Optional, Sequence
 
 from kedi.lang.ast import (
     AssignmentBlockStmt,
@@ -170,7 +170,25 @@ def _scope_params(scope: dict[str, ScopeName]) -> str:
     return ", ".join(f"{name}: {info.typ}" for name, info in scope.items())
 
 
-def _collect_toplevel_scope(statements: Iterable[Stmt]) -> dict[str, ScopeName]:
+def capture_type(tools: Sequence[str], procedures: Mapping[str, ProcedureDef]) -> str:
+    """The Python type of an `@` capture: the return type of its procedure, a union for
+    ``@a | @b``; ``Any`` where a procedure or its return type is unknown."""
+
+    types = []
+    for name in tools:
+        proc = procedures.get(name)
+        types.append(
+            "Any"
+            if proc is None
+            else _type_to_python(proc.return_type_expr, proc.return_type_annotation, default="Any")
+        )
+    unique = list(dict.fromkeys(types))
+    return "Any" if "Any" in unique else " | ".join(unique)
+
+
+def _collect_toplevel_scope(
+    statements: Iterable[Stmt], procedures: Mapping[str, ProcedureDef]
+) -> dict[str, ScopeName]:
     scope: dict[str, ScopeName] = {}
     for stmt in statements:
         if isinstance(stmt, (VariableInitStmt, VariableInitBlockStmt)):
@@ -179,7 +197,7 @@ def _collect_toplevel_scope(statements: Iterable[Stmt]) -> dict[str, ScopeName]:
                 source_range=_binding_name_range(stmt),
             )
         elif isinstance(stmt, RawInvokeStmt):
-            scope[stmt.name] = _raw_capture_scope_name(stmt)
+            scope[stmt.name] = _raw_capture_scope_name(stmt, procedures)
         elif isinstance(stmt, TaskStmt):
             scope[stmt.binder] = ScopeName(
                 typ="SubagentTask",
@@ -193,8 +211,7 @@ def _collect_toplevel_scope(statements: Iterable[Stmt]) -> dict[str, ScopeName]:
         for segment in _stmt_segments(stmt):
             if isinstance(segment, OutputSegment) and not isinstance(stmt, TaskStmt):
                 scope[segment.name] = ScopeName(
-                    typ=_type_to_python(segment.type_expr, segment.type_annotation),
-                    source_range=_output_name_range(segment),
+                    typ=output_type(segment, procedures), source_range=_output_name_range(segment)
                 )
     return scope
 
@@ -255,10 +272,21 @@ def _binding_name_range(
     return _line_range(line, start, stmt.name)
 
 
-def _raw_capture_scope_name(stmt: RawInvokeStmt) -> ScopeName:
+def output_type(segment: OutputSegment, procedures: Mapping[str, ProcedureDef]) -> str:
+    """A template capture's Python type: its annotation, or its procedure's return type."""
+    if segment.tools:
+        return capture_type(segment.tools, procedures)
+    return _type_to_python(segment.type_expr, segment.type_annotation)
+
+
+def _raw_capture_scope_name(
+    stmt: RawInvokeStmt, procedures: Mapping[str, ProcedureDef]
+) -> ScopeName:
     """A raw capture as Python reads it. Python reads a stream's value, the final answer; a
-    ``> loop`` over the stream reads its chunks."""
+    ``> loop`` over the stream reads its chunks. An `@` capture holds its procedure's result."""
     source_range = _raw_invoke_name_range(stmt)
+    if stmt.tools:
+        return ScopeName(typ=capture_type(stmt.tools, procedures), source_range=source_range)
     if isinstance(stmt.type_expr, TypeApply) and stmt.type_expr.name == "Stream":
         raw_text = [getattr(arg, "name", None) for arg in stmt.type_expr.args] == ["str"]
         chunks = "str" if raw_text else "__kedi_Commentary"

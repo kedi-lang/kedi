@@ -161,6 +161,9 @@ class OutputSegment(Segment):
     type_annotation: Optional[str] = None
     # Structured form populated by the CST→AST walker.
     type_expr: Optional[TypeExpr] = None
+    # `[weather @get_weather]`: the capture holds the result of the tool the model calls,
+    # one of these procedures (#172). Empty for an ordinary capture.
+    tools: List[str] = field(default_factory=list)
 
 
 @dataclass
@@ -243,6 +246,8 @@ class RawInvokeStmt(Stmt):
     segments: Expr = field(default_factory=list)
     type_annotation: Optional[str] = None
     type_expr: Optional[TypeExpr] = None
+    # `[weather @get_weather] << ...`: the whole answer is a call of one of these tools.
+    tools: List[str] = field(default_factory=list)
 
 
 @dataclass
@@ -443,6 +448,13 @@ class EffortDirectiveStmt(Stmt):
 
 
 @dataclass
+class RetriesDirectiveStmt(Stmt):
+    """``> retries: n``: how many times an invalid answer is sent back with its error (#172)."""
+
+    value: int = 0
+
+
+@dataclass
 class ApprovalDirectiveStmt(Stmt):
     plain_value: Optional[str] = None
     backtick_code: Optional[str] = None
@@ -573,6 +585,7 @@ class ProfileDefStmt(Stmt):
     output_members: List["ProfileOutputEntry"] = field(default_factory=list)
     subagent_members: List["ProfileSubagentEntry"] = field(default_factory=list)
     max_agents_members: List["ProfileMaxAgentsEntry"] = field(default_factory=list)
+    retries_members: List["ProfileRetriesEntry"] = field(default_factory=list)
     workflow_members: List["ProfileWorkflowEntry"] = field(default_factory=list)
     use_targets: List[str] = field(default_factory=list)
     tool_names: List[str] = field(default_factory=list)
@@ -733,6 +746,12 @@ class ProfileSubagentEntry:
 
 @dataclass
 class ProfileMaxAgentsEntry:
+    value: int
+    loc: Optional[Span] = field(default=None, repr=False, compare=False)
+
+
+@dataclass
+class ProfileRetriesEntry:
     value: int
     loc: Optional[Span] = field(default=None, repr=False, compare=False)
 
