@@ -65,6 +65,24 @@ def _responses_session_model(
     return selected_model if callable(getattr(selected_model, "responses_session", None)) else None
 
 
+def require_claim_threshold(selected: Callable[[], object]) -> None:
+    """A Kedi claim on Jev needs the model that enforces Kedi's decision threshold, in either
+    mode: the upstream TypeSafeModel would answer with its own fixed policy. ``selected``
+    resolves the model, only for a claim."""
+
+    request = current_agent_run_request()
+    if request is None or request.prompt.kind != "claim":
+        return
+    model = selected()
+    if getattr(model, "system", None) == "typesafe" and not getattr(
+        model, "supports_decision_threshold", False
+    ):
+        raise ValueError(
+            "Kedi Jev claims require kedi_typesafe.TypeSafeModel to enforce decision_boolean_threshold; "
+            "the upstream TypeSafeModel uses a fixed decision policy"
+        )
+
+
 def _run_kwargs(
     self: PydanticAdapter[Any, Any],
     kwargs: Mapping[str, Any],
@@ -72,16 +90,9 @@ def _run_kwargs(
     tool_specs: Sequence[ToolSpec],
 ) -> dict[str, object]:
     run_kwargs: dict[str, object] = dict(kwargs)
-    request = current_agent_run_request()
-    if request is not None and request.prompt.kind == "claim":
-        selected = effective_model(self, cast("Model | str | None", run_kwargs.get("model")))
-        if getattr(selected, "system", None) == "typesafe" and not getattr(
-            selected, "supports_decision_threshold", False
-        ):
-            raise ValueError(
-                "Kedi Jev claims require kedi_typesafe.TypeSafeModel to enforce decision_boolean_threshold; "
-                "the upstream TypeSafeModel uses a fixed decision policy"
-            )
+    require_claim_threshold(
+        lambda: effective_model(self, cast("Model | str | None", run_kwargs.get("model")))
+    )
     self._apply_default_usage_limits(run_kwargs)
     if self.active_profile.retries is not None:
         # `> retries:` replaces the agent's output-validation retries; tool retries keep theirs.

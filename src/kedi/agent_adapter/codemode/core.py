@@ -25,6 +25,8 @@ from pydantic_monty import (
     MontyRuntimeError,
 )
 
+from kedi.agent_adapter.approvals.policy import ToolApprovalDenied
+from kedi.agent_adapter.hooks.models import HookDeniedError
 from kedi.agent_adapter.tools.media import sandbox_value
 from kedi.errors import KediExecutionError
 from kedi.run_budget import RunBudgetExceeded
@@ -56,7 +58,15 @@ _NO_VALUE = object()
 
 # Raised out of ``execute_code`` whatever the script does with them: the call cannot go on.
 FATAL_HOST_ERRORS = (KediExecutionError, RunBudgetExceeded, CodeModeResultError)
+# Raised out of ``execute_code`` too, but a denial stays a failed call the model can answer: it
+# never ends the run ("approval denials remain failed tool calls").
+DENIED_HOST_ERRORS = (ToolApprovalDenied, HookDeniedError)
 _RESTARTED = "The sandbox restarted, so the variables of earlier cells are gone."
+# How Monty words the stop at a limit it enforces, with the measured value and the limit. A tool's
+# error, or code raising MemoryError or TimeoutError itself, does not read like this.
+_MONTY_LIMIT_STOP = re.compile(
+    r"memory limit exceeded: \d+ bytes > \d+(?: bytes)?|(?:feed|turn) time limit exceeded: [\d.]+m?s > [\d.]+m?s"
+)
 
 CODEMODE_INSTRUCTIONS = """\
 CodeMode is enabled. Application tools are available only through three control tools:
@@ -935,7 +945,9 @@ def _ends_sandbox(exc: Exception, session: AsyncMontySession) -> bool:
     if isinstance(exc, MontyCrashedError) or session.worker_pid is None:
         return True
     stopped = exc.exception() if isinstance(exc, MontyRuntimeError) else None
-    return isinstance(stopped, (MemoryError, TimeoutError)) and "limit exceeded" in str(stopped)
+    return isinstance(stopped, (MemoryError, TimeoutError)) and bool(
+        _MONTY_LIMIT_STOP.fullmatch(str(stopped))
+    )
 
 
 def _external_tool(

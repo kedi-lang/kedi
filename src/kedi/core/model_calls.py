@@ -19,6 +19,7 @@ from typing import (
 from pydantic import Field
 
 from kedi.agent_adapter.tools.capture_results import ToolResults, procedure_name, recorded_tools
+from kedi.agent_adapter.tools.scope import validate_required_tool_calls
 from kedi.core.expressions import (
     CallExpr,
     ComputedExpr,
@@ -521,7 +522,11 @@ def _invoke_text_parts(
             def capture_request(request: AgentRunRequest) -> Any:
                 assert capture_key is not None
                 bound = send(request)
-                return bound[capture_key] if direct else calls.result(capture_key, capture_tools)
+                if direct:
+                    return bound[capture_key]
+                # A missing tool ends the call with the same error on every adapter.
+                validate_required_tool_calls()
+                return calls.result(capture_tools)
 
             def produce_request(request: AgentRunRequest) -> Any:
                 # A capture is the program's value, never an artifact: artifacts are what an
@@ -942,10 +947,12 @@ def _kedi_run(
                     captures=capture_procedures,
                 )
             captured_evidence.extend(evidence)
+            if not direct and capture_procedures:
+                validate_required_tool_calls()
             captured = (
                 {}
                 if direct
-                else {key: calls.result(key, names) for key, names in capture_procedures.items()}
+                else {key: calls.result(names) for key, names in capture_procedures.items()}
             )
             if submissions is not None:
                 # What code submitted, validated as each field was accepted.

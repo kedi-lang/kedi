@@ -437,6 +437,7 @@ def test_recorded_tools_note_sync_and_async_results() -> None:
     import asyncio
 
     from kedi.agent_adapter.tools.capture_results import ToolResults, recorded_tools
+    from kedi.agent_adapter.tools.scope import required_groups
     from kedi.agent_adapter.tools.specs import ToolSpec
 
     async def fetch(city: str) -> str:
@@ -456,12 +457,17 @@ def test_recorded_tools_note_sync_and_async_results() -> None:
         tools, {"x": ["read", "fetch"], "y": ["read"]}, results
     )
     assert other_tool is other
-    assert fetch_tool.metadata["required_group"] == "capture:x"
+    assert fetch_tool.metadata["required_groups"] == ("capture:x",)
     assert read_tool.metadata["required_before_output"] is True
+    # `read` is required on its own (by y) and as one choice of x: two groups, not one.
+    assert set(required_groups([fetch_tool, read_tool, other_tool])) == {
+        frozenset({"read"}),
+        frozenset({"read", "fetch"}),
+    }
     assert read_tool.fn(city="Mus") == "read Mus"
     assert asyncio.run(fetch_tool.fn(city="Tokat")) == "fetched Tokat"
-    assert results.result("x", ["read", "fetch"]) == "fetched Tokat"
-    assert results.result("y", ["read"]) == "read Mus"
+    assert results.result(["read", "fetch"]) == "fetched Tokat"
+    assert results.result(["read"]) == "read Mus"
 
 
 RENAMED = """@clock(city: str) -> str:
@@ -506,7 +512,7 @@ def test_langchain_agent_corrects_a_turn_without_the_captured_tool() -> None:
 
     adapter = _langchain_agent(AIMessage(content="no"), AIMessage(content="still no"))
     program = compile_program(parse_program(TOOLS + source), agent=adapter)
-    with pytest.raises(KediExecutionError, match="did not call get_time|was not called"):
+    with pytest.raises(KediExecutionError, match="Required tool get_time was not called"):
         program.run_main()
 
 
@@ -541,7 +547,7 @@ def test_codex_follows_up_until_the_captured_tool_returned() -> None:
     program = compile_program(parse_program(TOOLS + HARNESS_ASK), agent=adapter)
     assert program.run_main() == "09:00 in Van"
     assert client.corrections == [
-        "Call required tool get_time and use its result before returning the parent response."
+        "Call required tool get_time and use its result before you answer."
     ]
 
 
@@ -573,9 +579,7 @@ def test_claude_stop_hook_asks_for_the_captured_tool(monkeypatch: pytest.MonkeyP
     monkeypatch.setattr(sdk, "query", query)
     program = compile_program(parse_program(TOOLS + HARNESS_ASK), agent=ClaudeAdapter())
     assert program.run_main() == "09:00 in Van"
-    assert reasons == [
-        "Call required tool get_time and use its result before returning the parent response."
-    ]
+    assert reasons == ["Call required tool get_time and use its result before you answer."]
 
 
 @pytest.mark.parametrize("capture", ["[now @get_time]", "[now @get_weather | @get_time]"])
@@ -891,3 +895,242 @@ def test_a_capability_tool_is_captured_in_agent_mode() -> None:
 
     ask = kedi.query(agent=CapabilityAdapter(model), env={"astro": astro}, approval="allow")(ask)
     assert ask() == "full over Rize"
+
+
+def test_a_sync_tool_returning_an_awaitable_is_captured_with_its_value() -> None:
+    from kedi.agent_adapter.tools.capture_results import ToolResults, recorded_tools
+    from kedi.agent_adapter.tools.specs import ToolSpec
+
+    async def later(city: str) -> str:
+        return f"later in {city}"
+
+    def schedule(city: str) -> Any:
+        return later(city)
+
+    results = ToolResults()
+    (tool,) = recorded_tools(
+        (ToolSpec(fn=schedule, name="schedule", description="", json_schema={}),),
+        {"x": ["schedule"]},
+        results,
+    )
+    assert asyncio.run(tool.fn(city="Van")) == "later in Van"
+    assert results.result(["schedule"]) == "later in Van"
+
+
+BIG = """@big_report(city: str) -> Forecast:
+  > tool:
+      risk: read_only
+  = `Forecast(summary=city * 60_000, rain=False)`
+
+"""
+
+
+def test_a_large_result_is_captured_as_the_tools_value_not_its_artifact_reference() -> None:
+    # Agent mode keeps a result over the artifact threshold out of the model's context; the
+    # capture still holds what the procedure returned (#359).
+    model = _agent_model([("big_report", {"city": "Van"})], "done")
+    source = (
+        BIG + "> agent: pydantic\n> use: big_report\n[r @big_report] << Report.\n= `r.summary`\n"
+    )
+    assert _run_agent(source, model) == "Van" * 60_000
+
+
+def test_a_tool_in_two_captures_satisfies_both_and_each_capture_is_its_own_group() -> None:
+    extra = """@get_tide(city: str) -> str:
+  > tool:
+      risk: read_only
+  = `f"low tide in {city}"`
+
+"""
+    # x is one of weather or time, y is time on its own: weather alone is not enough.
+    asked: list[str] = []
+
+    def respond(messages: list[ModelMessage], info: AgentInfo) -> ModelResponse:
+        text = str(messages[-1])
+        turn = sum(1 for message in messages if type(message).__name__ == "ModelResponse")
+        if turn == 0:
+            return ModelResponse(
+                parts=[ToolCallPart("get_weather", {"city": "Rize", "day": "Mon"})]
+            )
+        if "Call required tool" in text:
+            asked.append(text)
+            return ModelResponse(parts=[ToolCallPart("get_time", {"city": "Rize"})])
+        if info.output_tools:
+            return ModelResponse(parts=[ToolCallPart(info.output_tools[0].name, {})])
+        return ModelResponse(parts=[TextPart("done")])
+
+    source = (
+        "> agent: pydantic\n> use: get_time\n> use: get_weather\n"
+        ">> Plan: [x @get_weather | @get_time], [y @get_time]\n= `y`\n"
+    )
+    assert _run_agent(source, FunctionModel(respond)) == "09:00 in Rize"
+    assert len(asked) == 1 and "get_time" in asked[0]
+
+    # x is a or b, y is b or c: one call to b satisfies both, with no correction.
+    calls = [("get_time", {"city": "Bolu"})]
+    source = (
+        extra + "> agent: pydantic\n> use: get_time\n> use: get_weather\n> use: get_tide\n"
+        ">> Plan: [x @get_weather | @get_time], [y @get_time | @get_tide]\n= `(x, y)`\n"
+    )
+    assert _run_agent(source, _agent_model(calls, {})) == ("09:00 in Bolu", "09:00 in Bolu")
+
+
+def test_a_subagent_child_offering_the_captured_tool_is_not_bound_by_the_capture() -> None:
+    # The capture belongs to the parent's call: a child whose profile offers the same tool ends
+    # its own run without a correction (#359).
+    from langchain_core.language_models.fake_chat_models import GenericFakeChatModel
+    from langchain_core.messages import AIMessage, HumanMessage, ToolMessage
+    from langchain_core.outputs import ChatGeneration, ChatResult
+
+    from kedi.agent_adapter import LangChainAdapter
+
+    child_task = "say hi please"
+    child_turns: list[list[str]] = []
+
+    class Model(GenericFakeChatModel):
+        def bind_tools(self, tools: Any, **kwargs: Any) -> Any:
+            return self
+
+        def _generate(self, messages: Any, *args: Any, **kwargs: Any) -> ChatResult:
+            asked = [str(m.content) for m in messages if isinstance(m, HumanMessage)]
+            done = {m.name for m in messages if isinstance(m, ToolMessage)}
+            if any(child_task in text for text in asked):
+                child_turns.append([text for text in asked if "required tool" in text.lower()])
+                reply = AIMessage(content="child done")
+            elif "delegate_task" not in done:
+                call = {"subagent": "helper", "task": child_task}
+                reply = AIMessage(
+                    content="", tool_calls=[{"name": "delegate_task", "args": call, "id": "d1"}]
+                )
+            elif "get_time" not in done:
+                call = {"city": "Van"}
+                reply = AIMessage(
+                    content="", tool_calls=[{"name": "get_time", "args": call, "id": "c1"}]
+                )
+            else:
+                reply = AIMessage(content="done")
+            return ChatResult(generations=[ChatGeneration(message=reply)])
+
+    source = TOOLS + (
+        "> profile: helper:\n  > use: get_time\n"
+        "> profile: boss:\n  > subagent: helper\n  > use: get_time\n"
+        "> agent: langchain\n> approval: allow\n> use: boss\n"
+        "[now @get_time] << What time is it?\n= `now`\n"
+    )
+    adapter = LangChainAdapter(Model(messages=iter([])))
+    assert compile_program(parse_program(source), agent=adapter).run_main() == "09:00 in Van"
+    assert child_turns == [[]]
+
+
+def test_claude_in_codemode_asks_until_code_called_the_tool(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    import sys
+
+    from kedi.agent_adapter.adapters import ClaudeAdapter
+    from tests.test_agent_adapters import _install_fake_claude_sdk
+
+    _install_fake_claude_sdk(monkeypatch)
+    sdk = sys.modules["claude_agent_sdk"]
+    reasons: list[str] = []
+
+    async def stop(hooks: Any) -> list[dict[str, Any]]:
+        return [
+            await hook({"hook_event_name": "Stop"}, None, None)
+            for matcher in hooks.get("Stop", [])
+            for hook in matcher.hooks
+        ]
+
+    async def query(*, prompt: Any, options: Any) -> Any:
+        tools = {tool.name: tool for tool in options.kwargs["mcp_servers"]["kedi"]["tools"]}
+        hooks = options.kwargs["hooks"]
+        reasons.extend(d["reason"] for d in await stop(hooks) if d.get("decision") == "block")
+        await tools["execute_code"]({"code": CODE})
+        assert not any(d.get("decision") == "block" for d in await stop(hooks))
+        yield sdk.ResultMessage(result="done")
+
+    monkeypatch.setattr(sdk, "query", query)
+    program = compile_program(parse_program(TOOLS + CODEMODE_ASK), agent=ClaudeAdapter())
+    assert program.run_main() == "09:00 in Van"
+    assert len(reasons) == 1 and "get_time" in reasons[0]
+
+
+def test_finalize_waits_for_the_captured_tool_on_every_adapter() -> None:
+    # finalize() before the captured tool returned is refused like a missing field, so the run
+    # goes on and the model calls the tool (#359).
+    from langchain_core.messages import AIMessage, ToolMessage
+
+    from kedi.agent_adapter.adapters import LangChainAdapter
+    from tests.test_codemode_submit_outputs import SUBMIT
+    from tests.test_codemode_submit_outputs_adapters import _call, _Chat
+
+    early = "await submit_output_field('plan', 'Go')\nawait finalize()"
+    later = "t = await get_time(city='Van')\nawait finalize()"
+    chat = _Chat(responses=[_call(early, "c1"), _call(later, "c2"), AIMessage("done")])
+    source = (
+        "> agent: langchain\n" + SUBMIT + "    preload_tools: get_time\n> use: get_time\n"
+        ">> When should Ada leave? [now @get_time], [plan: str]\n= `(now, plan)`\n"
+    )
+    program = compile_program(parse_program(TOOLS + source), agent=LangChainAdapter(chat))
+    assert program.run_main() == ("09:00 in Van", "Go")
+    first_cell = next(m for m in chat.seen[1] if isinstance(m, ToolMessage))
+    assert "Required tool get_time has not returned" in str(first_cell.content)
+
+
+def test_a_captured_tool_that_failed_ends_the_call_with_its_error() -> None:
+    from langchain_core.messages import AIMessage
+
+    broken = TOOLS + (
+        "@get_tide(city: str) -> str:\n  > tool:\n      risk: read_only\n"
+        "  = `int('no tide in ' + city)`\n\n"
+    )
+    call = AIMessage(
+        content="", tool_calls=[{"name": "get_tide", "args": {"city": "Mus"}, "id": "call_1"}]
+    )
+    adapter = _langchain_agent(call, AIMessage(content="no"), AIMessage(content="still no"))
+    source = "> agent: langchain\n> use: get_tide\n[t @get_tide] << When is low tide?\n= `t`\n"
+    program = compile_program(parse_program(broken + source), agent=adapter)
+    with pytest.raises(KediExecutionError, match="get_tide did not complete successfully"):
+        program.run_main()
+
+
+def test_a_template_of_captures_only_lists_no_fields_to_fill() -> None:
+    prompts: list[str] = []
+    inner = _agent_model([("get_time", {"city": "Rize"})], "done")
+
+    def respond(messages: list[ModelMessage], info: AgentInfo) -> ModelResponse:
+        prompts.append(str(messages[0]))
+        return inner.function(messages, info)  # type: ignore[misc, return-value]
+
+    source = "> agent: pydantic\n> use: get_time\n>> Plan around [now @get_time].\n= `now`\n"
+    assert _run_agent(source, FunctionModel(respond)) == "09:00 in Rize"
+    assert "Fields to be substituted" not in prompts[0]
+    assert "The template string:" in prompts[0]
+
+
+def test_a_required_tool_that_fails_later_is_named_with_its_error() -> None:
+    from kedi.agent_adapter.tools.errors import RequiredToolCallError
+    from kedi.agent_adapter.tools.execution import with_required_before_output
+    from kedi.agent_adapter.tools.scope import (
+        required_tool_call_scope,
+        validate_required_tool_calls,
+    )
+    from kedi.agent_adapter.tools.specs import ToolSpec
+
+    async def failing() -> str:
+        raise ValueError("no tide today")
+
+    def lookup() -> Any:
+        return failing()
+
+    tool = with_required_before_output(
+        ToolSpec(fn=lookup, name="lookup", metadata={"required_before_output": True})
+    )
+    with required_tool_call_scope((tool,)):
+        with pytest.raises(ValueError, match="no tide today"):
+            asyncio.run(tool.fn())
+        with pytest.raises(
+            RequiredToolCallError,
+            match=r"lookup did not complete successfully \(lookup: ValueError: no tide today\)",
+        ):
+            validate_required_tool_calls()

@@ -676,6 +676,12 @@ class LangChainAdapter(HookRegistrationMixin):
 
         return run_sync(request_and_close())
 
+    def agent_only_features(self) -> list[str]:
+        """What the adapter was built with that only an agent run can use."""
+        from kedi.agent_adapter.direct import adapter_agent_only_features
+
+        return adapter_agent_only_features(self)
+
     def produce_sync(
         self,
         template: str,
@@ -1232,20 +1238,15 @@ class LangChainAdapter(HookRegistrationMixin):
         from kedi.agent_adapter.codemode.submissions import turn_corrections
         from kedi.agent_adapter.tools.scope import current_required_tool_calls
 
-        # Missing submitted fields, then tools the call requires (`@` captures) when this run
-        # offers them: a child run with its own tools is not bound by its parent's.
-        offered = [getattr(tool, "name", "") for tool in tools]
-        if codemode_enabled:
-            # Code calls the Kedi tools through `execute_code`.
-            offered += [spec.name for spec in self.scoped_tool_specs]
-        text_corrections = turn_corrections(submissions, retries=output_retries, offered=offered)
+        # Missing submitted fields, then tools the call requires (`@` captures).
+        text_corrections = turn_corrections(submissions, retries=output_retries)
         required = current_required_tool_calls()
         correction = (
             [
                 LangChainOutputCorrectionMiddleware(
                     retries=output_retries,
                     accept=accept_output,
-                    required=required if required and required.names <= set(offered) else None,
+                    required=required,
                 )
             ]
             if structured

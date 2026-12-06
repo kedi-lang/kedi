@@ -24,10 +24,11 @@ from kedi.agent_adapter.adapters.claude.hooks import (
 )
 from kedi.agent_adapter.adapters.claude.tools import _claude_sdk_mcp_server
 from kedi.agent_adapter.adapters.codex.app_server import CodexAppServerClient, CodexTurnResult
-from kedi.agent_adapter.approvals.policy import ApprovalPolicy
+from kedi.agent_adapter.approvals.policy import ApprovalPolicy, ToolApprovalDenied
 from kedi.agent_adapter.codemode import CodeModeExecutionError, CodeModeLimits
 from kedi.agent_adapter.codemode.errors import CodeModeResultError
 from kedi.agent_adapter.codemode.tool_specs import CodeModeToolSpecBridge
+from kedi.agent_adapter.hooks.models import HookDeniedError
 from kedi.agent_adapter.tools.specs import ToolSpec
 from kedi.agent_profile import AgentProfile, CodeModeSettings
 from kedi.errors import KediExecutionError
@@ -54,6 +55,14 @@ def _broken() -> None:
     raise ValueError("bad input")
 
 
+def _hook_denied() -> None:
+    raise HookDeniedError(event="pre_tool_use", reason="not now")
+
+
+def _mutate() -> str:
+    return "changed"
+
+
 # The cell that raises each fatal host error, and what the error says.
 FATAL = {
     "result": ("await oversized()", CodeModeResultError, "could not be delivered"),
@@ -63,31 +72,38 @@ FATAL = {
 FATAL_CASES = [pytest.param(*case, id=name) for name, case in FATAL.items()]
 TOOLS = tuple(
     ToolSpec(fn=fn, name=fn.__name__.lstrip("_"), json_schema=NO_ARGUMENTS, risk="read_only")
-    for fn in (_oversized, _over_budget, _stopped_by_kedi, _broken)
-)
+    for fn in (_oversized, _over_budget, _stopped_by_kedi, _broken, _hook_denied)
+) + (ToolSpec(fn=_mutate, name="mutate", json_schema=NO_ARGUMENTS, risk="mutating"),)
+# A denial leaves the cell as a failed call the model can answer, on every adapter.
+DENIALS = [
+    pytest.param("await mutate()", ApprovalPolicy.deny(), ToolApprovalDenied, id="approval"),
+    pytest.param("await hook_denied()", ApprovalPolicy.allow(), HookDeniedError, id="hook"),
+]
 SETTINGS = CodeModeSettings(
     preload_tools=tuple(tool.name for tool in TOOLS), max_tool_result_bytes=100
 )
 
 
-def _bridge(**options: Any) -> CodeModeToolSpecBridge:
+def _bridge(policy: ApprovalPolicy | None = None, **options: Any) -> CodeModeToolSpecBridge:
     return CodeModeToolSpecBridge(
         TOOLS,
         limits=CodeModeLimits(**SETTINGS.limit_values()),
-        policies=(ApprovalPolicy.allow(),),
+        policies=(policy or ApprovalPolicy.allow(),),
         adapter_shortname="test",
         preload_tools=SETTINGS.preload_tools,
         **options,
     )
 
 
-def _scoped(adapter: Any) -> AbstractContextManager[Any]:
+def _scoped(adapter: Any, policy: ApprovalPolicy | None = None) -> AbstractContextManager[Any]:
     """``adapter`` with CodeMode on and the tools above in scope."""
     from contextlib import ExitStack
 
     stack = ExitStack()
     stack.enter_context(
-        adapter.profile_override(AgentProfile(approval=ApprovalPolicy.allow(), codemode=SETTINGS))
+        adapter.profile_override(
+            AgentProfile(approval=policy or ApprovalPolicy.allow(), codemode=SETTINGS)
+        )
     )
     stack.enter_context(adapter.tool_scope(TOOLS))
     return stack
@@ -148,6 +164,23 @@ def test_the_bridge_does_not_report_an_error_the_model_can_correct() -> None:
             with pytest.raises(CodeModeExecutionError, match="bad input"):
                 await bridge.execute_code(code="await broken()")
             assert (await bridge.execute_code(code="1 / 0"))["error"].startswith("ZeroDivision")
+            assert reported == []
+        finally:
+            await bridge.close()
+
+    asyncio.run(run())
+
+
+@pytest.mark.parametrize(("cell", "policy", "error"), DENIALS)
+def test_the_bridge_does_not_report_a_denial(
+    cell: str, policy: ApprovalPolicy, error: type[Exception]
+) -> None:
+    async def run() -> None:
+        reported: list[Exception] = []
+        bridge = _bridge(policy, on_fatal_error=reported.append)
+        try:
+            with pytest.raises(error):
+                await bridge.execute_code(code=cell)
             assert reported == []
         finally:
             await bridge.close()
@@ -245,6 +278,18 @@ def test_the_real_claude_sdk_server_answers_the_model_and_the_hooks_stop_the_ses
             await bridge.close()
 
     asyncio.run(run())
+
+
+@pytest.mark.parametrize(("cell", "policy", "error"), DENIALS)
+def test_claude_shows_a_denied_cell_to_the_model(
+    monkeypatch: pytest.MonkeyPatch, cell: str, policy: ApprovalPolicy, error: type[Exception]
+) -> None:
+    events = _claude_cells(monkeypatch, cell, "1 + 1")
+    adapter = ClaudeAdapter()
+
+    with _scoped(adapter, policy):
+        assert adapter.invoke_sync(prompt="Use CodeMode.") == "the model went on"
+    assert [call.split(":")[0] for call in events["failed_calls"]] == [error.__name__]
 
 
 def test_a_fatal_error_outside_a_claude_session_is_left_to_its_raiser() -> None:
@@ -362,3 +407,16 @@ def test_the_codex_client_answers_the_failed_cell_and_then_ends_the_turn(tmp_pat
     # The failed call was answered before the interrupt, so the thread stays whole.
     assert len(_method(messages, "turn/start")) == 1
     assert len(_method(messages, "turn/interrupt")) == 1
+
+
+@pytest.mark.parametrize(("cell", "policy", "error"), DENIALS)
+def test_codex_shows_a_denied_cell_to_the_model(
+    cell: str, policy: ApprovalPolicy, error: type[Exception]
+) -> None:
+    client = _CodexCells(cell, "1 + 1")
+    adapter = _codex(client)
+
+    with _scoped(adapter, policy):
+        assert adapter.invoke_sync(prompt="Use CodeMode.") == "the model went on"
+    assert client.finished is False
+    assert [call.split(":")[0] for call in client.failed_calls] == [error.__name__]

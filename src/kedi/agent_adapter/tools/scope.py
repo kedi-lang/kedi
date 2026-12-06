@@ -3,7 +3,7 @@ from __future__ import annotations
 from contextlib import contextmanager
 from contextvars import ContextVar
 from dataclasses import dataclass, field
-from typing import Any, Generator, Sequence
+from typing import Any, Generator, Mapping, Sequence
 
 from .errors import RequiredToolCallError
 from .specs import ToolSpec
@@ -14,12 +14,15 @@ class RequiredToolCalls:
     """Track tools that must return before an adapter response can be accepted.
 
     Each group needs one of its tools to return: a tool marked ``required_before_output`` is a
-    group of its own, and tools sharing a ``required_group`` (an `@a | @b` capture) are one group.
+    group of its own unless it only belongs to ``required_groups`` (the `@a | @b` captures it is a
+    choice of); the tools sharing one of those keys are one group.
     """
 
     groups: tuple[frozenset[str], ...]
     attempted: set[str] = field(default_factory=set)
     returned: set[str] = field(default_factory=set)
+    # Tool name -> the error its last failed call raised.
+    errors: dict[str, str] = field(default_factory=dict)
 
     @property
     def names(self) -> frozenset[str]:
@@ -62,27 +65,40 @@ def _listing(group: frozenset[str]) -> str:
     return " or ".join(sorted(group))
 
 
+def required_alone(tool: ToolSpec) -> bool:
+    """Whether ``tool`` is a required group of its own: required, and not only a choice of
+    `@a | @b` captures."""
+    metadata = tool.metadata or {}
+    return metadata.get("required_before_output") is True and (
+        metadata.get("required_alone") is True or not metadata.get("required_groups")
+    )
+
+
 def required_groups(tools: Sequence[ToolSpec]) -> tuple[frozenset[str], ...]:
-    """The required groups of ``tools``: one per ``required_before_output`` tool, and one per
-    ``required_group`` (the tools of an `@a | @b` capture)."""
-    singles: list[frozenset[str]] = []
+    """The required groups of ``tools``: one per tool required on its own, and one per key of
+    ``required_groups`` (the tools of an `@a | @b` capture). A tool may be in several."""
+    groups: dict[frozenset[str], None] = {}
     grouped: dict[str, set[str]] = {}
     for tool in tools:
         metadata = tool.metadata or {}
         if metadata.get("required_before_output") is not True:
             continue
-        key = metadata.get("required_group")
-        if key is None:
-            singles.append(frozenset({tool.name}))
-        else:
+        if required_alone(tool):
+            groups[frozenset({tool.name})] = None
+        for key in metadata.get("required_groups") or ():
             grouped.setdefault(str(key), set()).add(tool.name)
-    return (*singles, *(frozenset(names) for names in grouped.values()))
+    groups.update((frozenset(names), None) for names in grouped.values())
+    return tuple(groups)
 
 
 _required_tool_calls: ContextVar[RequiredToolCalls | None] = ContextVar(
     "kedi_required_tool_calls",
     default=None,
 )
+
+# While a captured tool runs: what its own function returned, reported by the artifact wrapper
+# before a large result becomes a reference.
+_own_results: ContextVar[list[Any] | None] = ContextVar("kedi_tool_own_results", default=None)
 
 _defer_artifact_admission: ContextVar[bool] = ContextVar(
     "kedi_defer_artifact_admission",
@@ -93,6 +109,28 @@ _artifact_admission_context: ContextVar[tuple[Any, Any] | None] = ContextVar(
     "kedi_artifact_admission_context",
     default=None,
 )
+
+
+@contextmanager
+def collect_own_result() -> Generator[list[Any], None, None]:
+    """Collect what the tool called in this block returned itself (an `@` capture holds the
+    procedure's value, not the artifact reference the model gets). The last report is the
+    tool's own: tools it calls in turn report before it returns."""
+
+    box: list[Any] = []
+    token = _own_results.set(box)
+    try:
+        yield box
+    finally:
+        _own_results.reset(token)
+
+
+def report_own_result(result: Any) -> None:
+    """Report a tool function's own result to the capture collecting it, if any."""
+
+    box = _own_results.get()
+    if box is not None:
+        box.append(result)
 
 
 def results_go_to_code() -> bool:
@@ -156,22 +194,44 @@ def required_tool_call_scope(
         _required_tool_calls.reset(token)
 
 
+def required_tool_error(
+    groups: Sequence[frozenset[str]],
+    *,
+    returned: set[str] | frozenset[str],
+    attempted: set[str] | frozenset[str],
+    errors: Mapping[str, str] | None = None,
+) -> RequiredToolCallError | None:
+    """The error that ends a call whose required groups no call satisfied, the same on every
+    adapter, or ``None``: the tool was not called, or it failed (with its error)."""
+
+    missing = missing_groups(groups, returned)
+    if not missing:
+        return None
+    names = ", ".join(_listing(group) for group in missing)
+    failed = sorted({name for group in missing for name in group & attempted})
+    if not failed:
+        return RequiredToolCallError(
+            f"Required tool {names} was not called; the adapter response cannot be accepted"
+        )
+    reasons = [f"{name}: {errors[name]}" for name in failed if errors and name in errors]
+    detail = f" ({'; '.join(reasons)})" if reasons else ""
+    return RequiredToolCallError(
+        f"Required tool {names} did not complete successfully{detail}; the adapter response "
+        "cannot be accepted"
+    )
+
+
 def validate_required_tool_calls() -> None:
     """Reject an adapter result if a required tool did not return successfully."""
 
     state = _required_tool_calls.get()
-    if state is None or not state.missing():
+    if state is None:
         return
-    missing_groups = state.missing()
-    missing = ", ".join(_listing(group) for group in missing_groups)
-    if any(group & state.attempted for group in missing_groups):
-        raise RequiredToolCallError(
-            f"Required tool {missing} did not complete successfully; the adapter response "
-            "cannot be accepted"
-        )
-    raise RequiredToolCallError(
-        f"Required tool {missing} was not called; the adapter response cannot be accepted"
+    error = required_tool_error(
+        state.groups, returned=state.returned, attempted=state.attempted, errors=state.errors
     )
+    if error is not None:
+        raise error
 
 
 class ToolScope:

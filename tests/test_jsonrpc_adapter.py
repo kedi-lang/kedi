@@ -53,6 +53,7 @@ from kedi.agent_adapter.subagents.control import (
     RunInterrupted,
     live_input_scope,
 )
+from kedi.agent_adapter.tools.errors import RequiredToolCallError
 from kedi.agent_profile import AgentProfile
 from kedi.agent_profile.compaction import CompactionSettingsError
 from kedi.agent_profile.compile import build_capture_env
@@ -204,11 +205,17 @@ def test_required_tools_and_direct_calls_use_kedis_text(adapters: list) -> None:
     # A direct call outside a Kedi program gets the request Kedi would make from its arguments.
     with adapter.tool_scope((lookup,)):
         reply = adapter.invoke_sync(prompt="Use lookup.")
-    assert reply == (
-        "Call required tool lookup and use its result before returning the parent response."
-    )
+    assert reply == ("Call required tool lookup and use its result before you answer.")
     with pytest.raises(ValueError, match="needs output_schema or output_type"):
         adapter.produce_sync(template="Nothing to fill.")
+    # With no correction left, the call ends with the error every adapter gives.
+    uncorrected = peer("required", output_retries=0)
+    adapters.append(uncorrected)
+    with (
+        uncorrected.tool_scope((lookup,)),
+        pytest.raises(RequiredToolCallError, match="Required tool lookup was not called"),
+    ):
+        uncorrected.invoke_sync(prompt="Use lookup.")
 
 
 def test_the_bridge_calls_kedi_tools_of_its_own_run(adapters: list) -> None:

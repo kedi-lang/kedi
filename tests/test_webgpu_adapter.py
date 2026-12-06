@@ -283,7 +283,7 @@ def test_webgpu_adapter_requires_declared_tools_before_final() -> None:
     assert "requiredTools" not in bridge.payloads[0]
     # Kedi's correction, as the Pydantic AI adapter sends it.
     assert bridge.payloads[1]["messages"][-1]["content"] == (
-        "Call required tool say_hello and use its result before returning the parent response."
+        "Call required tool say_hello and use its result before you answer."
     )
     assert '"result": "Hello, Mert!"' in bridge.payloads[2]["messages"][-1]["content"]
 

@@ -435,9 +435,10 @@ def prepare_a2a_program(
     if not _is_exported(program, entry):
         raise ValueError(f"A2A entry profile {entry!r} must be explicitly exported")
 
+    # A served profile is an agent (#172 decisions): its program runs in agent mode.
     runtime = compile_program(
         program,
-        adapter=adapter,
+        agent=adapter,
         subagent_timeout_seconds=None,
     )
     owns_adapter = adapter is None

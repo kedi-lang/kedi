@@ -114,6 +114,10 @@ class SupportsDirectRequest(Protocol):
         retries: int = 0,
     ) -> Any: ...
 
+    def agent_only_features(self) -> list[str]:
+        """What the adapter was built with that only an agent run can use (``K-AGENT-ONLY``)."""
+        ...
+
 
 def lower_direct_request_sync(
     adapter: SupportsDirectRequest,
@@ -425,6 +429,19 @@ def answer_text(value: Any) -> str:
 
 def retry_message(error: DirectAnswerError) -> str:
     return f"The answer did not validate: {error}. Answer again with a corrected object."
+
+
+def adapter_agent_only_features(adapter: Any) -> list[str]:
+    """What a framework adapter was built with that only an agent run uses (``K-AGENT-ONLY``):
+    its own ``codemode=`` and ``history_processor=``."""
+
+    found = []
+    codemode = getattr(adapter, "codemode", None)
+    if codemode is not None and codemode.enabled:
+        found.append("the adapter's codemode")
+    if getattr(adapter, "_default_history_processor", None) is not None:
+        found.append("the adapter's history_processor")
+    return found
 
 
 def agent_only_settings(profile: AgentProfile) -> list[str]:

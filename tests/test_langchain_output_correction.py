@@ -77,6 +77,7 @@ async def _run(
     output_retries: int = 1,
     status: str = "completed",
     run_budget: RunBudget | None = None,
+    mode: str = "agent",
 ) -> Any:
     transport = httpx.MockTransport(_respond(outputs, requests, status=status))
     async with httpx.AsyncClient(transport=transport) as http:
@@ -90,7 +91,11 @@ async def _run(
         with use_async_owner_loop(), observe_invocations(usage.append):
             runtime = compile_program(
                 parse_program(source),
-                agent=LangChainAdapter(model, output_retries=output_retries),
+                **{
+                    "adapter" if mode == "direct" else "agent": LangChainAdapter(
+                        model, output_retries=output_retries
+                    )
+                },
                 subagent_max_depth=1,
                 subagent_max_concurrency=2,
                 run_budget=run_budget,
@@ -210,11 +215,12 @@ async def test_correction_is_a_request_the_run_budget_admits() -> None:
 
 
 @pytest.mark.asyncio
-async def test_truncated_output_is_reported_as_incomplete_not_corrected() -> None:
+@pytest.mark.parametrize("mode", ["agent", "direct"])
+async def test_truncated_output_is_reported_as_incomplete_not_corrected(mode: str) -> None:
     requests: list[dict[str, Any]] = []
 
     with pytest.raises(KediExecutionError, match=r"incomplete \(reason: max_output_tokens\)"):
-        await _run(TEMPLATE, ['{"code": "X'], requests, [], status="incomplete")
+        await _run(TEMPLATE, ['{"code": "X'], requests, [], status="incomplete", mode=mode)
 
     assert len(requests) == 1
 

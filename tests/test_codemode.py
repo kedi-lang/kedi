@@ -506,6 +506,9 @@ def test_codemode_restarts_after_a_script_stops_at_a_resource_limit(code: str, e
         ("1 / 0", "ZeroDivisionError"),
         ("raise MemoryError('mine')", "MemoryError: mine"),
         ("raise TimeoutError('mine')", "TimeoutError: mine"),
+        # Code that names a limit has not been stopped by one.
+        ("raise MemoryError('memory limit exceeded')", "MemoryError: memory limit exceeded"),
+        ("raise TimeoutError('time limit exceeded')", "TimeoutError: time limit exceeded"),
     ],
 )
 def test_codemode_keeps_the_sandbox_after_an_ordinary_error(code: str, error: str) -> None:
@@ -520,6 +523,29 @@ def test_codemode_keeps_the_sandbox_after_an_ordinary_error(code: str, error: st
             failed = await session.execute_code(code=code, invoke=invoke)
             assert failed["error"].startswith(error)
             assert "restarted" not in failed["error"]
+            assert await session.execute_code(code="kept", invoke=invoke) == 41
+        finally:
+            await session.close()
+
+    asyncio.run(run())
+
+
+def test_codemode_keeps_the_sandbox_when_a_tool_fails_naming_a_limit() -> None:
+    """A tool's own timeout is a failed call, whatever its message says (#359)."""
+
+    async def run() -> None:
+        session = CodeModeSession()
+        session.update_tools([_integer_tool("fetch")])
+        session.preload_tools(tool_names=["fetch"])
+
+        async def invoke(name: str, arguments: dict[str, Any]) -> Any:
+            raise TimeoutError("upstream API rate limit exceeded")
+
+        try:
+            assert await session.execute_code(code="kept = 41", invoke=invoke) is None
+            with pytest.raises(CodeModeExecutionError, match="rate limit exceeded") as failed:
+                await session.execute_code(code="await fetch(value=1)", invoke=invoke)
+            assert "restarted" not in str(failed.value)
             assert await session.execute_code(code="kept", invoke=invoke) == 41
         finally:
             await session.close()

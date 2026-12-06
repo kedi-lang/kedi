@@ -89,7 +89,7 @@ from ...tools.execution import (
     current_artifact_admission,
     validate_tool_arguments,
 )
-from ...tools.scope import required_correction, required_groups
+from ...tools.scope import required_correction, required_groups, required_tool_error
 from ...tools.specs import ToolSpec
 from .connection import Connection
 from .history import TranscriptHistoryCodec
@@ -775,6 +775,10 @@ class JsonRpcAdapter(HookRegistrationMixin):
                     commit(result[run.commit_key])
                 return answer
             params = {**params, "continuation": {"answer": result, "message": correction}}
+        # A required tool still missing ends the call as on every adapter.
+        missing = required_tool_error(required, returned=run.called, attempted=run.attempted)
+        if missing is not None:
+            raise missing
         raise JsonRpcError(
             INVALID_PARAMS,
             f"bridge {self.backend['name']!r} gave no valid answer after "

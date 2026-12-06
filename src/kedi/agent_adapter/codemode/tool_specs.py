@@ -14,6 +14,7 @@ from ..tools.specs import (
     tool_parameters_schema,
 )
 from .core import (
+    DENIED_HOST_ERRORS,
     EXECUTE_CODE_DESCRIPTION,
     FATAL_HOST_ERRORS,
     SNAPSHOT_EXECUTE_CODE_DESCRIPTION,
@@ -260,17 +261,12 @@ class CodeModeToolSpecBridge:
                 admit=self._result_admitter,
             )
         except FATAL_HOST_ERRORS as exc:
-            if self._on_fatal_error is not None:
+            if self._on_fatal_error is not None and not isinstance(exc, DENIED_HOST_ERRORS):
                 self._on_fatal_error(exc)
             raise
 
     async def close(self) -> None:
         await self._session.close()
-
-    @property
-    def tool_names(self) -> tuple[str, ...]:
-        """The tools code can call through this bridge."""
-        return tuple(self._tools)
 
     async def _invoke(self, tool_name: str, arguments: dict[str, Any]) -> Any:
         tool = self._tools[tool_name]

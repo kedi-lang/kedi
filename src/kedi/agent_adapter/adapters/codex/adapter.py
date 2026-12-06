@@ -107,12 +107,6 @@ class _CodexRun:
     fatal_cell_errors: list[Exception] = field(default_factory=list)
 
 
-def _offered_tools(run: _CodexRun) -> list[str]:
-    """The tools a turn can call: its own, and those its code calls in CodeMode."""
-    bridge = run.codemode_bridge
-    return [*run.tools, *(() if bridge is None else bridge.tool_names)]
-
-
 class CodexAdapter(HookRegistrationMixin):
     """Kedi adapter backed directly by Codex App Server JSON-RPC."""
 
@@ -378,9 +372,7 @@ class CodexAdapter(HookRegistrationMixin):
                 approval_context = copy_context()
                 submissions = run.submissions
                 # Missing submitted fields, then tools the call requires (`@` captures).
-                corrections = turn_corrections(
-                    submissions, retries=self._output_retries, offered=_offered_tools(run)
-                )
+                corrections = turn_corrections(submissions, retries=self._output_retries)
                 follow_up = None if corrections is None else corrections.next
                 # The turn ends after a cell whose finalize() returned True, and after one that
                 # raised a fatal host error.
@@ -484,9 +476,7 @@ class CodexAdapter(HookRegistrationMixin):
             tool_context = copy_context()
             approval_context = copy_context()
             # Tools the call requires (`@` captures) get a follow-up turn when they are missing.
-            corrections = turn_corrections(
-                run.submissions, retries=self._output_retries, offered=_offered_tools(run)
-            )
+            corrections = turn_corrections(run.submissions, retries=self._output_retries)
             follow_up = None if corrections is None else corrections.next
             if conversation is None:
                 result = self._client.run_stateless_turn_sync(

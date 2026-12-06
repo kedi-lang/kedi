@@ -7,6 +7,7 @@ from hashlib import sha256
 from typing import TYPE_CHECKING, Any, Iterable
 from uuid import uuid4
 
+from ..tools.scope import required_alone
 from ..tools.specs import ToolSpec
 
 if TYPE_CHECKING:
@@ -113,16 +114,15 @@ def conversation_lane_identity(
 def tool_definition(tool: ToolSpec) -> ToolDefinition:
     """The immutable contract Kedi renders for a tool spec."""
 
-    metadata = tool.metadata or {}
     return ToolDefinition(
         name=tool.name,
         description=tool.description,
         input_schema=tool.json_schema,
         output_schema=tool.return_schema,
         risk=tool.risk,
-        # A tool of an `@a | @b` group is not required on its own; Kedi enforces the group.
-        required_before_output=metadata.get("required_before_output") is True
-        and metadata.get("required_group") is None,
+        # A tool that is only a choice of `@a | @b` captures is not required on its own; Kedi
+        # enforces the group.
+        required_before_output=required_alone(tool),
         artifact_result=tool.artifact_result,
         sequential=tool.sequential,
         capability_owners=() if tool.capability_policy is None else tool.capability_policy.owners,

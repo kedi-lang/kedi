@@ -469,3 +469,21 @@ def test_task_store_failed_save_preserves_concurrent_changes(concurrent_action):
         )
 
     asyncio.run(scenario())
+
+
+def test_a_harness_instance_can_be_served(tmp_path, monkeypatch: pytest.MonkeyPatch) -> None:
+    # A served profile is an agent (#172 decision): its program compiles in agent mode, so an
+    # injected harness is accepted (#359).
+    from kedi.agent_adapter.adapters import ClaudeAdapter
+    from tests.test_agent_adapters import _install_fake_claude_sdk
+
+    _install_fake_claude_sdk(monkeypatch)
+    source = tmp_path / "worker.kedi"
+    source.write_text("> profile: worker:\n  > instructions: Answer.\n> export:\n  worker\n")
+    served = runtime.prepare_a2a_program(
+        source, entry="worker", adapter=ClaudeAdapter(), model="anthropic/claude-test"
+    )
+    try:
+        assert served.adapter.shortname == "claude"
+    finally:
+        asyncio.run(served.runtime.aclose())

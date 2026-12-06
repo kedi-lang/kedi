@@ -392,8 +392,10 @@ def bind(
     reload: bool = False,
 ) -> Callable[[Callable[P, R]], Callable[P, R]]:
     selection = _resolve_selection(adapter=adapter, agent=agent)
+    # A bound program is an agent (#172 decisions): its calls run the agent loop unless
+    # `adapter=` asks for direct requests.
     adapter_shortname, adapter_kind, adapter_override, mode = (
-        selection if selection is not None else (None, None, None, None)
+        selection if selection is not None else (None, None, None, "agent")
     )
     tool_map, profile_override = _agent_profile_overrides(
         model=model,

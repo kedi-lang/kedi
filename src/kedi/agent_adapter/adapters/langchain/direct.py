@@ -4,8 +4,11 @@ A text call is one ``ainvoke``. A typed call binds the output object with
 ``with_structured_output``: the provider's JSON schema output where its model profile has
 structured output, else one function call. ``> retries:`` sends the validation error back and asks
 again; a request the provider could not serve is retried and then moves to the ``> fallback:``
-models. The calls the answer asks for run after it, and `@` captures hold their results. History
-keeps the prompt and the answer's text as one plain exchange.
+models. Each request passes the guards an agent run's requests pass: hidden SDK retries under a
+request budget are refused, and a response the provider cut short (length, content filter, an
+incomplete status) fails instead of being parsed. The calls the answer asks for run after it,
+and `@` captures hold their results. History keeps the prompt and the answer's text as one plain
+exchange.
 """
 
 from __future__ import annotations
@@ -28,7 +31,7 @@ from kedi.agent_adapter.direct import (
 )
 from kedi.agent_adapter.invocation import InvocationUsage, report_invocation
 from kedi.agent_adapter.request_retry import request_retry_limit
-from kedi.run_budget import admit_run_operation
+from kedi.run_budget import admit_run_operation, assert_no_hidden_model_retries
 
 if TYPE_CHECKING:
     from .adapter import LangChainAdapter
@@ -66,8 +69,8 @@ async def direct_request(
     profile = adapter.active_profile
     alternatives = profile.fallback_models
     # The primary model, then each ``> fallback:`` model, each given the same messages.
-    runnables = [
-        candidate if output.text else _structured(candidate, output)
+    candidates = [
+        (candidate, candidate if output.text else _structured(candidate, output))
         for candidate in (
             chat,
             *(
@@ -85,8 +88,15 @@ async def direct_request(
         attempts += 1
         raw, parsed = await send_with_fallback(
             [
-                partial(_request, runnable, sent, structured=not output.text, stream=output.stream)
-                for runnable in runnables
+                partial(
+                    _request,
+                    candidate,
+                    runnable,
+                    sent,
+                    structured=not output.text,
+                    stream=output.stream,
+                )
+                for candidate, runnable in candidates
             ],
             retries=request_retry_limit(profile.settings, adapter.request_retries),
             stream=output.stream,
@@ -133,8 +143,11 @@ def _structured(chat: Any, output: DirectOutput) -> Any:
 
 
 async def _request(
-    runnable: Any, messages: list[Any], *, structured: bool, stream: Any
+    chat: Any, runnable: Any, messages: list[Any], *, structured: bool, stream: Any
 ) -> tuple[Any, Any]:
+    from .runtime import _check_model_completion
+
+    assert_no_hidden_model_retries(chat)
     admit_run_operation("request")
     try:
         if stream is None:
@@ -157,6 +170,7 @@ async def _request(
         if structured and isinstance(result, dict)
         else (result, None)
     )
+    _check_model_completion([raw])
     usage = getattr(raw, "usage_metadata", None) or {}
     details = usage.get("input_token_details") or {}
     report_invocation(
