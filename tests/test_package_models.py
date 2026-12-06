@@ -75,6 +75,15 @@ def test_the_package_class_serves_the_selected_adapter(
     assert run(head + settings + PROMPT) == f"{adapter}:fal-ai/flux/schnell:square"
 
 
+@pytest.mark.parametrize("adapter", ["pydantic", "langchain"])
+def test_a_package_model_serves_agent_mode_too(
+    registry: Path, tmp_path: Path, adapter: str
+) -> None:
+    install(tmp_path, "fal", BOTH)
+    head = f"> import: fal\n> agent: {adapter}\n> model: fal/fal-ai/flux/schnell\n"
+    assert run(head + PROMPT) == f"{adapter}:fal-ai/flux/schnell:None"
+
+
 @pytest.mark.parametrize("adapter", [PydanticAdapter, LangChainAdapter])
 def test_the_runtime_adapter_serves_a_package_model(
     registry: Path, tmp_path: Path, adapter: type

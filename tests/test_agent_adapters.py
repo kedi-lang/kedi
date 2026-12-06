@@ -484,7 +484,7 @@ def test_pydantic_adapter_isolates_nested_template_runs_inside_kedi_tools(
     adapter = PydanticAdapter(model="openai/gpt-4o-mini")
     src = "@lesser_known_city(country):\n  >> [x] is a less known city in <country>.\n  = <x>\n"
     prog = parse_program(src)
-    rt = compile_program(prog, adapter=adapter)
+    rt = compile_program(prog, agent=adapter)
     tool = kedi_procedure_tool_spec(rt, prog.procedures[0])
     adapter.register_tool(tool)
 
@@ -801,7 +801,7 @@ def test_langchain_native_alias_preload_and_selective_retry_compose(
     adapter = LangChainAdapter(model={"fake": "model"}, codemode=True)
     runtime = compile_program(
         program,
-        adapter=adapter,
+        agent=adapter,
         runtime_globals={"release_client": client},
     )
     adapter.register_tool(kedi_procedure_tool_spec(runtime, program.procedures[0]))
@@ -3737,7 +3737,7 @@ def test_pydantic_adapter_registers_kedi_and_python_tools() -> None:
 
     src = "@search(query: str) -> str:\n  = <query>\n"
     prog = parse_program(src)
-    rt = compile_program(prog, adapter=None)
+    rt = compile_program(prog, agent=None)
     adapter = object.__new__(PydanticAdapter)
     adapter._tool_scope = ToolScope()
 
@@ -3939,7 +3939,7 @@ def test_pydantic_adapter_wraps_native_toolset_overrides_and_nested_runs() -> No
 def test_runtime_leaves_pydantic_tools_unwrapped_for_native_approval() -> None:
     program = parse_program("@write_file(path: str) -> str:\n  = <path>\n")
     adapter = PydanticAdapter(TestModel())
-    runtime = compile_program(program, adapter=adapter)
+    runtime = compile_program(program, agent=adapter)
     profile = AgentProfile(tools=("write_file",), approval=ApprovalPolicy.deny())
 
     tool = runtime._resolve_tool_specs(profile, adapter)[0]

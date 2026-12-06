@@ -200,8 +200,8 @@ def validate_package_adapter(adapter: PackageAdapterDecl) -> None:
         raise ValueError(f"package adapter {name!r}: the shortname belongs to a built-in adapter")
     if adapter.kind not in PACKAGE_ADAPTER_KINDS:
         raise ValueError(
-            f"package adapter {name!r}: kind must be agent (selected with > agent:) or "
-            "adapter (selected with > adapter:)"
+            f"package adapter {name!r}: kind must be agent (an agent harness) or adapter "
+            "(an agent framework)"
         )
     if (adapter.class_path is None) == (adapter.command is None):
         raise ValueError(

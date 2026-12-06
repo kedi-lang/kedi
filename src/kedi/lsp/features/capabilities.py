@@ -7,11 +7,13 @@ from typing import cast
 from lsprotocol import types as lsp
 
 from kedi.agent_adapter.history_processing import HISTORY_PROCESSOR_CACHE_WARNING
-from kedi.agent_adapter.meta import AdapterCapability, AgentAdapterKind
+from kedi.agent_adapter.meta import AdapterCapability
 from kedi.agent_adapter.registry import (
+    SelectionDirective,
     adapter_capabilities,
     adapter_factory,
     known_adapter_shortnames,
+    selection_error,
 )
 from kedi.lang.ast import (
     AdapterDirectiveStmt,
@@ -69,6 +71,8 @@ from kedi.lsp.features.capability_state import (
     _with_history_state,
     _with_hooks_state,
     _with_requirements_state,
+    artifacts_enabled,
+    with_agent_only,
 )
 from kedi.lsp.features.media import MediaNames, media_prompt_spans
 from kedi.lsp.features.symbols import (
@@ -108,7 +112,7 @@ def _profile_capability_diagnostics(
             _adapter_selection_diagnostics(
                 prog,
                 shortname=member.plain_value,
-                expected_kind="agent-harness",
+                directive="agent",
                 loc=member.loc,
             )
         )
@@ -117,7 +121,7 @@ def _profile_capability_diagnostics(
             _adapter_selection_diagnostics(
                 prog,
                 shortname=member.plain_value,
-                expected_kind="agent-framework",
+                directive="adapter",
                 loc=member.loc,
             )
         )
@@ -229,16 +233,17 @@ def _scan_capability_scope(
             diagnostics.extend(_package_model_diagnostics(prog, stmt, active, loc=stmt.loc))
             continue
         if isinstance(stmt, AgentDirectiveStmt):
+            active = replace(active, mode="agent")
             before_selection = active
             diagnostics.extend(
                 _adapter_selection_diagnostics(
                     prog,
                     shortname=stmt.plain_value,
-                    expected_kind="agent-harness",
+                    directive="agent",
                     loc=stmt.loc,
                 )
             )
-            selected = _adapter_state_from_plain_value(stmt.plain_value, "agent-harness")
+            selected = _adapter_state_from_plain_value(stmt.plain_value, "agent")
             if selected is not None:
                 active = _merge_adapter_state(active, selected)
                 if model_stmt is not None:
@@ -260,16 +265,17 @@ def _scan_capability_scope(
                 diagnostics.extend(_hooks_capability_diagnostics(active))
             continue
         if isinstance(stmt, AdapterDirectiveStmt):
+            active = replace(active, mode="direct")
             before_selection = active
             diagnostics.extend(
                 _adapter_selection_diagnostics(
                     prog,
                     shortname=stmt.plain_value,
-                    expected_kind="agent-framework",
+                    directive="adapter",
                     loc=stmt.loc,
                 )
             )
-            selected = _adapter_state_from_plain_value(stmt.plain_value, "agent-framework")
+            selected = _adapter_state_from_plain_value(stmt.plain_value, "adapter")
             if selected is not None:
                 active = _merge_adapter_state(active, selected)
                 if model_stmt is not None:
@@ -306,6 +312,10 @@ def _scan_capability_scope(
             continue
         if isinstance(stmt, HooksDirectiveStmt):
             active = _with_hooks_state(active, stmt)
+            if active.hooks_enabled is True or (
+                active.hooks_enabled is None and active.hook_events
+            ):
+                active = with_agent_only(active, "> hooks:", stmt.loc)
             diagnostics.extend(_hooks_capability_diagnostics(active))
             continue
         if isinstance(stmt, HistoryDirectiveStmt):
@@ -316,6 +326,7 @@ def _scan_capability_scope(
             continue
         if isinstance(stmt, SkillsDirectiveStmt):
             if _activation_state(stmt.enabled, stmt.fields):
+                active = with_agent_only(active, "> skills:", stmt.loc)
                 diagnostics.extend(
                     _unsupported_capability_diagnostics(
                         active,
@@ -332,6 +343,8 @@ def _scan_capability_scope(
                 codemode_enabled=_activation_state(stmt.enabled, stmt.fields),
                 codemode_submit_outputs=_submits_outputs(stmt.fields),
             )
+            if active.codemode_enabled:
+                active = with_agent_only(active, "> codemode:", stmt.loc)
             diagnostics.extend(_codemode_capability_diagnostics(active))
             continue
         if isinstance(stmt, RequiresDirectiveStmt):
@@ -351,6 +364,7 @@ def _scan_capability_scope(
             diagnostics.extend(_budget_capability_diagnostics(active, stmt))
             continue
         if isinstance(stmt, McpDirectiveStmt):
+            active = with_agent_only(active, "> mcp:", stmt.loc)
             diagnostics.extend(
                 _unsupported_capability_diagnostics(
                     active,
@@ -361,6 +375,8 @@ def _scan_capability_scope(
             )
             continue
         if isinstance(stmt, ArtifactsDirectiveStmt):
+            if artifacts_enabled(stmt.fields):
+                active = with_agent_only(active, "> artifacts:", stmt.loc)
             diagnostics.extend(
                 _unsupported_capability_diagnostics(
                     active,
@@ -391,9 +407,22 @@ def _scan_capability_scope(
                     proc_names,
                 )
             )
+            if stmt.name and not stmt.tool_names and stmt.name not in profile_defs:
+                if stmt.loc is not None and _tool_may_return_value(prog, stmt.name):
+                    active = replace(
+                        active,
+                        result_tools=(*active.result_tools, (stmt.name, stmt.loc)),
+                    )
             if stmt.name and not stmt.tool_names and stmt.name in profile_defs:
                 if profile_defs[stmt.name].kind != "capability":
                     selected_profile = stmt.name
+                else:
+                    active = with_agent_only(active, f"capability {stmt.name!r}", stmt.loc)
+                # A capability the profile uses needs agent mode as well.
+                for member in profile_defs[stmt.name].use_members:
+                    used = profile_defs.get(member.name)
+                    if used is not None and used.kind == "capability":
+                        active = with_agent_only(active, f"capability {member.name!r}", member.loc)
                 active = _merge_adapter_state(
                     active,
                     profile_states.get(stmt.name, _AdapterDiagnosticState()),
@@ -408,6 +437,17 @@ def _scan_capability_scope(
                 diagnostics.extend(_history_capability_diagnostics(active))
             continue
         if isinstance(stmt, TemplateBlock):
+            diagnostics.extend(
+                call_mode_diagnostics(
+                    active,
+                    stmt.loc,
+                    fields=any(
+                        isinstance(seg, OutputSegment)
+                        for line in stmt.lines
+                        for seg in line.segments
+                    ),
+                )
+            )
             diagnostics.extend(_fallback_capability_diagnostics(active))
             diagnostics.extend(_template_capability_diagnostics(active, stmt, type_defs))
             diagnostics.extend(
@@ -466,10 +506,24 @@ def _scan_capability_scope(
                 )
             continue
         if isinstance(stmt, TemplateLine):
+            diagnostics.extend(
+                call_mode_diagnostics(
+                    active,
+                    stmt.loc,
+                    fields=any(isinstance(seg, OutputSegment) for seg in stmt.segments),
+                )
+            )
             diagnostics.extend(_template_line_capability_diagnostics(active, stmt, type_defs))
             diagnostics.extend(_media_capability_diagnostics(active, stmt.segments, media_names))
             continue
         if isinstance(stmt, RawInvokeStmt):
+            diagnostics.extend(
+                call_mode_diagnostics(
+                    active,
+                    stmt.loc,
+                    fields=stmt.type_annotation is not None or stmt.type_expr is not None,
+                )
+            )
             diagnostics.extend(_fallback_capability_diagnostics(active))
             diagnostics.extend(
                 _raw_invoke_capability_diagnostics(active, stmt, type_defs, media_names)
@@ -494,6 +548,8 @@ def _scan_capability_scope(
                 )
             continue
         if isinstance(stmt, IfStmt):
+            if stmt.condition_segments:
+                diagnostics.extend(call_mode_diagnostics(active, stmt.condition_loc, fields=False))
             diagnostics.extend(
                 _media_capability_diagnostics(active, stmt.condition_segments or [], media_names)
             )
@@ -810,10 +866,11 @@ def _adapter_selection_diagnostics(
     prog: Program | ProgramWithValidation,
     *,
     shortname: str | None,
-    expected_kind: AgentAdapterKind,
+    directive: SelectionDirective,
     loc: Span | None,
 ) -> list[lsp.Diagnostic]:
-    """Report invalid literal ``> agent:`` / ``> adapter:`` selections.
+    """Report invalid literal ``> agent:`` / ``> adapter:`` selections: an unknown name, or a
+    harness selected for direct mode (#172).
 
     Backtick values are resolved by the runtime, so only literal shortnames can
     be diagnosed statically here.
@@ -821,61 +878,48 @@ def _adapter_selection_diagnostics(
     if shortname is None or loc is None:
         return []
 
-    directive = "agent" if expected_kind == "agent-harness" else "adapter"
-    kind_label = "agent harness" if expected_kind == "agent-harness" else "agent framework"
     span = _directive_name_span(prog, loc, shortname) or loc
     imported = _imported_adapters(prog)
     package_adapter = imported.get(shortname)
     if package_adapter is not None:
-        if package_adapter.adapter_kind == expected_kind:
-            return []
-        return [
-            lsp.Diagnostic(
-                range=_span_to_range(span),
-                severity=lsp.DiagnosticSeverity.Error,
-                code="K-ADAPTER-KIND",
-                source="kedi",
-                message=(
-                    f"> {directive}: cannot select {shortname!r}; package "
-                    f"{package_adapter.package!r} declares it as an {package_adapter.kind}, "
-                    f"selected with > {package_adapter.directive}:."
-                ),
+        kind = package_adapter.adapter_kind
+    else:
+        try:
+            kind = adapter_factory(shortname).kind
+        except Exception:
+            known = ", ".join(
+                [
+                    name
+                    for name in known_adapter_shortnames()
+                    if not selection_error(name, adapter_factory(name).kind, directive)
+                ]
+                + [
+                    f"{name} (imported)"
+                    for name in (
+                        *imported.names("agent-framework"),
+                        *(imported.names("agent-harness") if directive == "agent" else ()),
+                    )
+                ]
             )
-        ]
-    try:
-        factory = adapter_factory(shortname)
-    except Exception:
-        known = ", ".join(
-            [
-                name
-                for name in known_adapter_shortnames()
-                if adapter_factory(name).kind == expected_kind
+            return [
+                lsp.Diagnostic(
+                    range=_span_to_range(span),
+                    severity=lsp.DiagnosticSeverity.Error,
+                    code="K-ADAPTER-NOT-FOUND",
+                    source="kedi",
+                    message=f"> {directive}: unknown adapter {shortname!r}. Known: {known}",
+                )
             ]
-            + [f"{name} (imported)" for name in imported.names(expected_kind)]
-        )
-        return [
-            lsp.Diagnostic(
-                range=_span_to_range(span),
-                severity=lsp.DiagnosticSeverity.Error,
-                code="K-ADAPTER-NOT-FOUND",
-                source="kedi",
-                message=(
-                    f"Unknown {kind_label} adapter {shortname!r}. "
-                    f"Known {kind_label} adapters: {known}"
-                ),
-            )
-        ]
-    if factory.kind == expected_kind:
+    refused = selection_error(shortname, kind, directive)
+    if not refused:
         return []
-
-    actual = "agent harness" if factory.kind == "agent-harness" else "agent framework"
     return [
         lsp.Diagnostic(
             range=_span_to_range(span),
             severity=lsp.DiagnosticSeverity.Error,
             code="K-ADAPTER-KIND",
             source="kedi",
-            message=(f"> {directive}: cannot select {shortname!r}; it is an {actual} adapter."),
+            message=refused,
         )
     ]
 
@@ -1367,3 +1411,52 @@ def _native_approval_capability_diagnostics(
             ),
         )
     ]
+
+
+def call_mode_diagnostics(
+    state: _AdapterDiagnosticState, loc: Span | None, *, fields: bool
+) -> list[lsp.Diagnostic]:
+    """#172: a model call in direct mode (no ``> agent:`` in scope) cannot use agent-only
+    directives (``K-AGENT-ONLY``, ``K-ARTIFACTS-AGENT``), and an answer with fields is written
+    before the scope's tools run (``K-DIRECT-TOOL-RESULT``)."""
+    if state.mode == "agent":
+        return []
+    diagnostics = [
+        lsp.Diagnostic(
+            range=_span_to_range(span),
+            severity=lsp.DiagnosticSeverity.Error,
+            code="K-ARTIFACTS-AGENT" if name == "> artifacts:" else "K-AGENT-ONLY",
+            source="kedi",
+            message=(
+                f"{name} belongs to agent mode, and the model calls in this scope run in "
+                "direct mode (one request each). Add > agent: pydantic"
+            ),
+        )
+        for name, span in state.agent_only
+    ]
+    if fields and state.result_tools and loc is not None:
+        names = ", ".join(sorted({name for name, _ in state.result_tools}))
+        diagnostics.append(
+            lsp.Diagnostic(
+                range=_span_to_range(loc),
+                severity=lsp.DiagnosticSeverity.Warning,
+                code="K-DIRECT-TOOL-RESULT",
+                source="kedi",
+                message=(
+                    f"In direct mode the model writes this answer before {names} runs, so no "
+                    "field can depend on its result. If one should, add > agent: pydantic; a "
+                    "tool that only acts can declare -> None"
+                ),
+            )
+        )
+    return diagnostics
+
+
+def _tool_may_return_value(prog: Program | ProgramWithValidation, name: str) -> bool:
+    """Whether the tool ``name`` may return a value: anything but a procedure declared
+    ``-> None`` (a Python callable's return is unknown)."""
+    for proc in prog.procedures:
+        if proc.name == name:
+            annotation = (proc.return_type_annotation or "").strip()
+            return annotation != "None"
+    return True

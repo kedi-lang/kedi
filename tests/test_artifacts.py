@@ -189,7 +189,7 @@ def test_artifacts_are_enabled_by_default_with_cache_stable_contract() -> None:
     adapter = LargeOutputAdapter()
     runtime = compile_program(
         parse_program(">> A large value is [payload].\n= `payload`\n"),
-        adapter=adapter,
+        agent=adapter,
     )
 
     result = runtime.run_main()
@@ -241,7 +241,7 @@ def test_default_artifact_contract_is_stable_for_mcp_only_calls() -> None:
             ">> Return [answer].\n"
             "= <answer>\n"
         ),
-        adapter=adapter,
+        agent=adapter,
     )
 
     assert runtime.run_main() == "answer-value"
@@ -255,7 +255,7 @@ def test_default_artifact_contract_does_not_change_between_model_turns() -> None
     adapter = ArtifactRecordingAdapter()
     runtime = compile_program(
         parse_program("[first] << First turn.\n[second] << Second turn.\n= <first> <second>\n"),
-        adapter=adapter,
+        agent=adapter,
     )
 
     assert runtime.run_main() == "response:First turn. response:Second turn."
@@ -279,7 +279,7 @@ def test_default_artifacts_do_not_require_contract_from_unsupported_adapter() ->
     adapter = TextOnlyAdapter()
     runtime = compile_program(
         parse_program("[answer] << A plain text turn.\n= <answer>\n"),
-        adapter=adapter,
+        agent=adapter,
     )
 
     assert runtime.run_main() == "response:A plain text turn."
@@ -336,7 +336,7 @@ def test_artifact_directives_apply_inside_procedures_and_profiles() -> None:
             "\n"
             "= `profiled(), local()`\n"
         ),
-        adapter=adapter,
+        agent=adapter,
     )
 
     assert runtime.run_main() == ("profile_value-value", "local_value-value")
@@ -513,7 +513,7 @@ def test_runtime_returns_native_output_and_substitutes_its_text() -> None:
             ">> Describe <payload> as [summary].\n"
             "= `payload`\n"
         ),
-        adapter=adapter,
+        agent=adapter,
     )
 
     result = runtime.run_main()
@@ -535,7 +535,7 @@ def test_inline_python_receives_native_artifact_value() -> None:
             ">> Give [payload].\n"
             "= `payload.upper()`\n"
         ),
-        adapter=MockAdapter(),
+        agent=MockAdapter(),
     )
 
     assert runtime.run_main() == "PAYLOAD-VALUE"
@@ -555,7 +555,7 @@ def test_adapter_output_is_validated_before_artifact_storage() -> None:
 
     runtime = compile_program(
         parse_program("> artifacts:\n  enabled: true\n  threshold: 1b\n\n>> Count [count: int].\n"),
-        adapter=InvalidAdapter(),
+        agent=InvalidAdapter(),
     )
 
     with pytest.raises(Exception):
@@ -576,7 +576,7 @@ def test_parallel_outputs_stay_native_values() -> None:
             ">> Give [second].\n"
             "= `second`\n"
         ),
-        adapter=MockAdapter(),
+        agent=MockAdapter(),
         engine=ThreadEngine(2),
     )
 
@@ -1169,7 +1169,7 @@ def test_artifact_management_tools_are_registered_and_never_artifacted() -> None
     adapter = ArtifactRecordingAdapter()
     runtime = compile_program(
         parse_program("> artifacts:\n  enabled: true\n  threshold: 1b\n\n>> Give [payload].\n"),
-        adapter=adapter,
+        agent=adapter,
     )
 
     runtime.run_main()
@@ -1255,7 +1255,7 @@ def test_pydantic_agent_reads_compact_tool_artifact_before_final_output() -> Non
 """
     runtime = compile_program(
         parse_program(source),
-        adapter=PydanticAdapter(FunctionModel(respond)),
+        agent=PydanticAdapter(FunctionModel(respond)),
     )
 
     assert runtime.run_main() == "Lale"
@@ -1289,7 +1289,7 @@ def test_artifact_tools_require_adapter_capability() -> None:
 
     runtime = compile_program(
         parse_program("> artifacts:\n  enabled: true\n\n>> Give [payload].\n"),
-        adapter=UnsupportedAdapter(),
+        agent=UnsupportedAdapter(),
     )
     with pytest.raises(KediExecutionError, match="does not support"):
         runtime.run_main()
@@ -1309,7 +1309,7 @@ def test_native_approval_adapter_receives_unwrapped_artifact_tools() -> None:
     adapter = NativeApprovalAdapter()
     runtime = compile_program(
         parse_program("> artifacts:\n  enabled: true\n\n>> Give [payload].\n"),
-        adapter=adapter,
+        agent=adapter,
     )
 
     runtime.run_main()
@@ -1344,7 +1344,7 @@ def test_runtime_artifact_scope_covers_pydantic_constructor_tools() -> None:
 """
     runtime = compile_program(
         parse_program(source),
-        adapter=PydanticAdapter(FunctionModel(respond), tools=[native_tool]),
+        agent=PydanticAdapter(FunctionModel(respond), tools=[native_tool]),
     )
 
     assert runtime.run_main() == "done"
@@ -1365,7 +1365,7 @@ def test_disabled_artifacts_do_not_register_management_tools() -> None:
     adapter = ArtifactRecordingAdapter()
     runtime = compile_program(
         parse_program("> artifacts:\n  enabled: false\n\n>> Give [payload].\n"),
-        adapter=adapter,
+        agent=adapter,
     )
 
     runtime.run_main()
@@ -1383,12 +1383,12 @@ def test_explicit_conversation_continues_state_across_runtimes() -> None:
 
     first = compile_program(
         parse_program("[answer] << First turn.\n= <answer>\n"),
-        adapter=adapter,
+        agent=adapter,
         conversation_state=state,
     )
     second = compile_program(
         parse_program("[answer] << Second turn.\n= <answer>\n"),
-        adapter=adapter,
+        agent=adapter,
         conversation_state=state,
     )
 
@@ -1410,7 +1410,7 @@ def test_failed_conversation_turn_does_not_commit_checkpoint_or_history() -> Non
     adapter = ConversationAdapter()
     runtime = compile_program(
         parse_program("[answer] << Fail.\n= <answer>\n"),
-        adapter=adapter,
+        agent=adapter,
         conversation_state=state,
     )
     adapter.fail = True
@@ -1441,7 +1441,7 @@ def test_release_preserves_checkpoint_and_append_only_conversation_history() -> 
     state.artifacts.release(ref_id)
     runtime = compile_program(
         parse_program("[answer] << Continue.\n= <answer>\n"),
-        adapter=adapter,
+        agent=adapter,
         conversation_state=state,
     )
 
@@ -1464,7 +1464,7 @@ def test_conversation_serializes_concurrent_turns() -> None:
     runtimes = [
         compile_program(
             parse_program(f"[answer] << Turn {index}.\n= <answer>\n"),
-            adapter=adapter,
+            agent=adapter,
             conversation_state=state,
         )
         for index in range(2)

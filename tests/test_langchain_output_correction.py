@@ -90,7 +90,7 @@ async def _run(
         with use_async_owner_loop(), observe_invocations(usage.append):
             runtime = compile_program(
                 parse_program(source),
-                adapter=LangChainAdapter(model, output_retries=output_retries),
+                agent=LangChainAdapter(model, output_retries=output_retries),
                 subagent_max_depth=1,
                 subagent_max_concurrency=2,
                 run_budget=run_budget,

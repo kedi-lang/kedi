@@ -94,7 +94,7 @@ Kedi checks each requirement against `capability_status(name)`:
 
 The language server and `kedi explain` resolve capabilities from the adapter
 registry, by shortname. An adapter passed as an instance
-(`compile_program(adapter=...)`) is known only at run time, so its
+(`compile_program(agent=...)`) is known only at run time, so its
 capabilities produce run-time errors, not editor diagnostics.
 
 ## Running It
@@ -116,7 +116,7 @@ class Echo:
 
 
 def run(source: str, adapter: ChatAdapter) -> object:
-    runtime = compile_program(parse_program(source), adapter=adapter)
+    runtime = compile_program(parse_program(source), agent=adapter)
     try:
         return runtime.run_main()
     finally:

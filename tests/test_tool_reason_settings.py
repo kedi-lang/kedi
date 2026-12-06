@@ -94,7 +94,7 @@ import os
 = <result>
 """
     adapter = PydanticAdapter(FunctionModel(respond))
-    assert compile_program(parse_program(source), adapter=adapter).run_main() == "done"
+    assert compile_program(parse_program(source), agent=adapter).run_main() == "done"
     assert observed == [env_value is not None]
 
 
@@ -178,7 +178,7 @@ def test_kedi_program_settings_are_lexical(backend, use_profile):
 = `" ".join((first, inner, last))`
 """
     )
-    runtime = compile_program(parse_program(source), adapter=adapter)
+    runtime = compile_program(parse_program(source), agent=adapter)
     assert runtime.run_main() == "done done done"
     assert sorted(observations) == [
         ("Inner.", False),

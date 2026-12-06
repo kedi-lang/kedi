@@ -1160,7 +1160,7 @@ def test_portable_snapshot_keeps_the_conversation(tmp_path: Path) -> None:
     from kedi.agent_adapter.adapters import PydanticAdapter
 
     snapshot = tmp_path / "talk.kedi-state"
-    with kedi.interactive(adapter=PydanticAdapter(FunctionModel(_pydantic_echo))) as session:
+    with kedi.interactive(agent=PydanticAdapter(FunctionModel(_pydantic_echo))) as session:
         session.execute(">> Remember the code [code: str].")
         session.execute(">> Repeat it [again: str].")
         conversation = session._conversation_state
@@ -1170,7 +1170,7 @@ def test_portable_snapshot_keeps_the_conversation(tmp_path: Path) -> None:
         kedi.dump_session(session, snapshot)
 
     with kedi.load_session(
-        snapshot, adapter=PydanticAdapter(FunctionModel(_pydantic_echo))
+        snapshot, agent=PydanticAdapter(FunctionModel(_pydantic_echo))
     ) as session:
         restored = session._conversation_state
         assert restored is not None
@@ -1187,7 +1187,7 @@ def test_load_fills_a_supplied_empty_conversation(tmp_path: Path) -> None:
     from kedi.agent_adapter.adapters import PydanticAdapter
 
     snapshot = tmp_path / "talk.kedi-state"
-    with kedi.interactive(adapter=PydanticAdapter(FunctionModel(_pydantic_echo))) as session:
+    with kedi.interactive(agent=PydanticAdapter(FunctionModel(_pydantic_echo))) as session:
         session.execute(">> Remember the code [code: str].")
         conversation = session._conversation_state
         assert conversation is not None
@@ -1197,7 +1197,7 @@ def test_load_fills_a_supplied_empty_conversation(tmp_path: Path) -> None:
     supplied = ConversationState(session_id=session_id)
     with kedi.load_session(
         snapshot,
-        adapter=PydanticAdapter(FunctionModel(_pydantic_echo)),
+        agent=PydanticAdapter(FunctionModel(_pydantic_echo)),
         conversation_state=supplied,
     ) as session:
         assert session._conversation_state is supplied

@@ -99,3 +99,31 @@ def test_dotenv_supports_multiline_quotes_export_and_defaults(project: Path) -> 
     _, environment = validate_launch({"program": str(project)})
     assert environment["DEBUG_TEST_API_KEY"] == "first\nsecond"
     assert environment["DEBUG_VALUE"] == "test-default"
+
+
+def test_launch_selection_comes_before_the_environment_and_refuses_both(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    from kedi_debugger.worker import _selection
+
+    for name in ("KEDI_AGENT", "KEDI_ADAPTER"):
+        monkeypatch.delenv(name, raising=False)
+    assert _selection({}) == ("pydantic", "direct")
+    monkeypatch.setenv("KEDI_AGENT", "codex")
+    assert _selection({}) == ("codex", "agent")
+    assert _selection({"adapter": "langchain"}) == ("langchain", "direct")
+    assert _selection({"agent": "pydantic"}) == ("pydantic", "agent")
+    with pytest.raises(SystemExit, match="launch fields agent and adapter"):
+        _selection({"agent": "pydantic", "adapter": "pydantic"})
+    monkeypatch.setenv("KEDI_ADAPTER", "pydantic")
+    with pytest.raises(SystemExit, match="KEDI_AGENT and KEDI_ADAPTER"):
+        _selection({})
+
+
+def test_launch_validation_refuses_both_selections(tmp_path: Path) -> None:
+    program = tmp_path / "main.kedi"
+    program.write_text("= `1`\n")
+    with pytest.raises(ValueError, match="mutually exclusive"):
+        validate_launch({"program": str(program), "adapter": "pydantic", "agent": "pydantic"})
+    with pytest.raises(ValueError, match="agent must be a nonempty string"):
+        validate_launch({"program": str(program), "agent": ""})

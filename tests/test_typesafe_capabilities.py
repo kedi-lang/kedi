@@ -105,7 +105,7 @@ def test_capability_programs_execute_on_both_adapters(
         .read_text()
         .replace("> adapter: pydantic", f"> adapter: {adapter_name}")
     )
-    runtime = compile_program(parse_program(source), adapter=adapter)
+    runtime = compile_program(parse_program(source), agent=adapter)
     assert runtime.run_main() == expected
     assert len(client.calls) == 1
     assert len(client.calls[0][1]) == count
@@ -150,7 +150,7 @@ def test_decision_lifecycle_program_executes_on_both_adapters(monkeypatch, adapt
         .replace("> adapter: pydantic", f"> adapter: {adapter_name}")
     )
 
-    runtime = compile_program(parse_program(source), adapter=adapter)
+    runtime = compile_program(parse_program(source), agent=adapter)
 
     assert runtime.run_main() == [True, True, True, True, True]
     assert len(client.calls) == 2
@@ -180,7 +180,7 @@ def test_routing_program_only_returns_the_selected_path(
         .read_text()
         .replace("> adapter: pydantic", f"> adapter: {adapter_name}")
     )
-    runtime = compile_program(parse_program(source), adapter=adapter)
+    runtime = compile_program(parse_program(source), agent=adapter)
     assert runtime.run_main() == expected
     assert len(client.calls) == 1
     assert len(client.calls[0][1]) == 2
@@ -197,7 +197,7 @@ def test_claim_profile_threshold_overrides_constructor(adapter_name, threshold, 
     )
     runtime = compile_program(
         parse_program("> if: Supported claim\n  = yes\n> else:\n  = no\n"),
-        adapter=adapter,
+        agent=adapter,
         default_agent_profile=AgentProfile(settings={"decision_boolean_threshold": threshold}),
     )
     assert runtime.run_main() == expected
@@ -220,7 +220,7 @@ def test_jev_claim_with_tools_has_an_explicit_output_purpose():
     )
     runtime = compile_program(
         parse_program("> if: A current private claim\n  = yes\n> else:\n  = no\n"),
-        adapter=PydanticAdapter(TypeSafeModel(client=client)),
+        agent=PydanticAdapter(TypeSafeModel(client=client)),
         default_agent_profile=profile,
     )
 
@@ -258,7 +258,7 @@ def test_plain_upstream_model_cannot_silently_use_its_claim_threshold(monkeypatc
     monkeypatch.setattr(AsyncTypeSafeClient, "system_one", forbidden)
     runtime = compile_program(
         parse_program("> if: A claim\n  = yes\n> else:\n  = no\n"),
-        adapter=PydanticAdapter(UpstreamModel("jev-latest")),
+        agent=PydanticAdapter(UpstreamModel("jev-latest")),
     )
     with pytest.raises(RuntimeError, match="enforce decision_boolean_threshold"):
         runtime.run_main()
@@ -290,6 +290,6 @@ def test_jev_judge_uses_existing_kedi_eval_surface(monkeypatch, adapter_name, fi
         .read_text()
         .replace("> adapter: pydantic", f"> adapter: {adapter_name}")
     )
-    results = run_evals(source, adapter=adapter)
+    results = run_evals(source, agent=adapter)
     assert results[0].metrics[0].score == expected
     assert len(client.calls) == 1

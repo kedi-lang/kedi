@@ -170,7 +170,7 @@ SOURCE = """
 """
 
 adapter = TracingAdapter(Backend(), model="m1")
-runtime = compile_program(parse_program(SOURCE), adapter=adapter)
+runtime = compile_program(parse_program(SOURCE), agent=adapter)
 try:
     assert runtime.run_main() == 2_100_000
 finally:

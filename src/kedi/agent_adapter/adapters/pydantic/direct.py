@@ -1,0 +1,339 @@
+"""Direct mode on Pydantic AI (#172): one ``Model.request``, no agent run.
+
+The request carries the conversation's history, the profile's instructions and settings, and the
+prompt with its media. A typed call asks for its object in the model's best structured output
+mode: native JSON schema output, else one output tool, else instructions in the prompt. The
+answer is validated here; ``> retries:`` sends the validation error back and asks again, and
+nothing else is ever sent again. History keeps the prompt and the answer's text, never an output
+tool exchange.
+"""
+
+from __future__ import annotations
+
+from collections.abc import Mapping
+from functools import partial
+from typing import TYPE_CHECKING, Any, cast
+
+from kedi.agent_adapter.direct import (
+    OUTPUT_NAME,
+    DirectAnswerError,
+    DirectOutput,
+    DirectRetriesExhausted,
+    answer_text,
+    read_answer,
+    retry_message,
+    run_tool_calls,
+    send_with_fallback,
+)
+from kedi.agent_adapter.invocation import InvocationUsage, report_invocation
+from kedi.agent_adapter.request_retry import request_retry_limit
+from kedi.run_budget import admit_run_operation
+
+if TYPE_CHECKING:
+    from pydantic_ai.messages import ModelMessage, ModelResponse
+    from pydantic_ai.models import Model, ModelRequestParameters
+
+    from kedi.streams import StreamBuffer
+
+    from .adapter import PydanticAdapter
+
+
+async def direct_request(
+    adapter: PydanticAdapter[Any, Any],
+    *,
+    prompt: str,
+    output: DirectOutput,
+    instructions: str | None,
+    retries: int,
+) -> Any:
+    """Send one request for ``output`` (plus ``retries`` corrections) and return its value."""
+
+    from pydantic_ai.messages import (
+        ModelMessagesTypeAdapter,
+        ModelRequest,
+        RetryFeedbackPart,
+        RetryInfo,
+        ToolCallPart,
+        ToolReturnPart,
+        UserPromptPart,
+    )
+
+    from kedi.agent_adapter.conversation import AdapterConversationContext
+
+    from .compat import effective_model
+    from .messages import _capture_typesafe_decision_evidence
+
+    profile = adapter.active_profile
+    model = effective_model(
+        adapter, cast("Model | str | None", adapter._profile_override_kwargs(profile).get("model"))
+    )
+    conversation = adapter._subagent_conversation_var.get()
+    lane = conversation if isinstance(conversation, AdapterConversationContext) else None
+    history: list[ModelMessage] = []
+    if lane is not None and "pydantic_messages" in lane.resume_state:
+        history = list(
+            ModelMessagesTypeAdapter.validate_python(lane.resume_state["pydantic_messages"])
+        )
+    run_kwargs: dict[str, object] = {"message_history": history} if history else {}
+    content = await adapter._user_prompt(adapter, prompt, run_kwargs, conversation)
+    request = ModelRequest(
+        parts=[UserPromptPart(content)], instructions=profile.call_instructions(instructions)
+    )
+    settings = _settings(adapter, model, lane)
+    alternatives = profile.fallback_models
+    models = [
+        model,
+        *(
+            effective_model(
+                adapter, adapter._resolve_model(item) if isinstance(item, str) else item
+            )
+            for item in (adapter.fallback_models if alternatives is None else alternatives)
+        ),
+    ]
+    messages: list[ModelMessage] = [*history, request]
+    attempts = 0
+    while True:
+        attempts += 1
+        response = await send_with_fallback(
+            [partial(_send, model, candidate, messages, settings, output) for candidate in models],
+            retries=request_retry_limit(profile.settings, adapter.request_retries),
+            stream=output.stream,
+        )
+        try:
+            value, calls = _read(output, response)
+        except DirectAnswerError as exc:
+            if attempts > retries:
+                raise DirectRetriesExhausted(exc, attempts=attempts) from exc
+            call = next((part for part in response.parts if isinstance(part, ToolCallPart)), None)
+            retry = (
+                ToolReturnPart(
+                    tool_name=call.tool_name,
+                    content=retry_message(exc),
+                    tool_call_id=call.tool_call_id,
+                    outcome="retried",
+                )
+                if call is not None
+                else RetryFeedbackPart(
+                    content=retry_message(exc), retry=RetryInfo(cause="validation_error")
+                )
+            )
+            messages = [*messages, response, ModelRequest(parts=[retry])]
+            continue
+        break
+    _capture_typesafe_decision_evidence(_Answered(response))
+    if calls:
+        await run_tool_calls(
+            calls,
+            profile=profile,
+            adapter_shortname=adapter.shortname,
+            ceilings=adapter._approval_ceiling_for_current_adapter().get(),
+        )
+    if lane is not None:
+        _record(lane, history, request, value, response)
+    return value
+
+
+async def _send(
+    primary: Model,
+    model: Model,
+    messages: list[ModelMessage],
+    settings: Mapping[str, Any] | None,
+    output: DirectOutput,
+) -> ModelResponse:
+    """The request on ``model``: the primary, or a fallback that gets the request moved to it."""
+
+    from .fallback import moved_request
+
+    moved = moved_request(primary, model, settings, messages)
+    if moved is not None:
+        settings, messages = moved[0] or None, moved[1]
+    return await _request(model, messages, settings, _parameters(model, output), output.stream)
+
+
+def _settings(
+    adapter: PydanticAdapter[Any, Any], model: Model, lane: Any
+) -> Mapping[str, Any] | None:
+    from kedi.agent_adapter.prefix_cache import pydantic_cache_settings
+    from kedi.agent_profile.settings import pydantic_model_settings
+    from kedi.effort import pydantic_effort_value
+
+    profile = adapter.active_profile
+    configured = adapter.model_settings
+    settings: dict[str, Any] = dict(configured) if isinstance(configured, Mapping) else {}
+    settings.update(pydantic_model_settings(profile.settings, model))
+    if profile.effort is not None:
+        settings["thinking"] = pydantic_effort_value(profile.effort)
+        settings["openai_reasoning_effort"] = None
+    settings = pydantic_cache_settings(settings, model=model, conversation=lane) or settings
+    return settings or None
+
+
+def _parameters(model: Model, output: DirectOutput) -> ModelRequestParameters:
+    from pydantic_ai.models import ModelRequestParameters
+    from pydantic_ai.output import OutputObjectDefinition
+    from pydantic_ai.tools import ToolDefinition
+
+    if output.text:
+        return ModelRequestParameters()
+    schema = cast("dict[str, Any]", dict(output.json_schema or {}))
+    profile = model.profile
+    supports = (
+        profile.get
+        if isinstance(profile, Mapping)
+        else lambda key, default: getattr(profile, key, default)
+    )
+    # The mode Pydantic AI itself picks for the model's typed output, as agent mode does.
+    mode = supports("default_structured_output_mode", None) or "tool"
+    if mode == "native" and supports("supports_json_schema_output", False):
+        return ModelRequestParameters(
+            output_mode="native",
+            output_object=OutputObjectDefinition(json_schema=schema, name=OUTPUT_NAME),
+            allow_text_output=True,
+        )
+    if mode != "prompted" and supports("supports_tools", True):
+        return ModelRequestParameters(
+            output_mode="tool",
+            output_tools=[
+                ToolDefinition(
+                    name=OUTPUT_NAME,
+                    parameters_json_schema=schema,
+                    description="The answer's fields.",
+                    kind="output",
+                )
+            ],
+            allow_text_output=False,
+        )
+    return ModelRequestParameters(
+        output_mode="prompted",
+        output_object=OutputObjectDefinition(json_schema=schema, name=OUTPUT_NAME),
+        allow_text_output=True,
+    )
+
+
+async def _request(
+    model: Model,
+    messages: list[ModelMessage],
+    settings: Mapping[str, Any] | None,
+    parameters: ModelRequestParameters,
+    stream: StreamBuffer | None,
+) -> ModelResponse:
+    admit_run_operation("request")
+    try:
+        if stream is None:
+            response = await model.request(messages, cast("Any", settings), parameters)
+        else:
+            response = await _streamed_request(model, messages, settings, parameters, stream)
+    except BaseException:
+        # A failed request still counts, with nothing measured.
+        report_invocation(
+            InvocationUsage(requests=1, input_tokens=None, output_tokens=None, total_tokens=None)
+        )
+        raise
+    usage = response.usage
+    report_invocation(
+        InvocationUsage(
+            requests=1,
+            input_tokens=usage.input_tokens,
+            cache_read_tokens=usage.cache_read_tokens,
+            cache_write_tokens=usage.cache_write_tokens,
+            output_tokens=usage.output_tokens,
+            total_tokens=usage.total_tokens,
+            cost_usd=usage.cost,
+        )
+    )
+    return response
+
+
+async def _streamed_request(
+    model: Model,
+    messages: list[ModelMessage],
+    settings: Mapping[str, Any] | None,
+    parameters: ModelRequestParameters,
+    stream: StreamBuffer,
+) -> ModelResponse:
+    """A ``Stream[str]`` call's request: its text deltas go to the stream as they arrive."""
+    from pydantic_ai.messages import PartDeltaEvent, PartStartEvent, TextPart, TextPartDelta
+
+    async with model.request_stream(messages, cast("Any", settings), parameters) as streamed:
+        async for event in streamed:
+            if isinstance(event, PartStartEvent) and isinstance(event.part, TextPart):
+                text = event.part.content
+            elif isinstance(event, PartDeltaEvent) and isinstance(event.delta, TextPartDelta):
+                text = event.delta.content_delta
+            else:
+                text = ""
+            if text:
+                stream.publish(text)
+        return streamed.get()
+
+
+def _read(output: DirectOutput, response: ModelResponse) -> tuple[Any, list[Any]]:
+    from pydantic_ai.messages import TextPart, ToolCallPart
+
+    text = "".join(part.content for part in response.parts if isinstance(part, TextPart))
+    if output.text:
+        return text, []
+    call = next(
+        (
+            part
+            for part in response.parts
+            if isinstance(part, ToolCallPart) and part.tool_name == OUTPUT_NAME
+        ),
+        None,
+    )
+    if call is not None:
+        return read_answer(output, call.args_as_dict(), answer=str(call.args))
+    return read_answer(output, _json_text(text), answer=text)
+
+
+def _json_text(text: str) -> str:
+    """The JSON object of a text answer: a prompted model may fence it."""
+
+    stripped = text.strip()
+    if stripped.startswith("```"):
+        stripped = stripped.split("\n", 1)[1] if "\n" in stripped else ""
+        stripped = stripped.rsplit("```", 1)[0]
+    return stripped.strip()
+
+
+def _record(
+    lane: Any,
+    history: list[ModelMessage],
+    request: Any,
+    value: Any,
+    response: ModelResponse,
+) -> None:
+    """Keep the prompt and the answer's text in the conversation, as one plain exchange."""
+
+    from dataclasses import replace
+
+    from pydantic_ai.messages import ModelMessagesTypeAdapter, TextPart
+
+    from kedi.agent_adapter.request_budget import capture_history_usage
+
+    answer = replace(response, parts=[TextPart(answer_text(value))])
+    messages = [*history, request, answer]
+    lane.result_state["pydantic_messages"] = ModelMessagesTypeAdapter.dump_python(
+        messages, mode="json"
+    )
+    capture_history_usage(
+        lane.result_state,
+        "pydantic_messages",
+        input_tokens=response.usage.input_tokens,
+        output_tokens=response.usage.output_tokens,
+        trailing_messages=[],
+    )
+    lane.mark_completed()
+
+
+class _Answered:
+    """The shape decision evidence reads: a run's new messages."""
+
+    def __init__(self, response: ModelResponse) -> None:
+        self._response = response
+
+    def new_messages(self) -> list[ModelResponse]:
+        return [self._response]
+
+
+__all__ = ["direct_request"]

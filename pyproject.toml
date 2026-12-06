@@ -200,7 +200,6 @@ dev = [
     "a2a-sdk[http-server,sqlite]==1.3.0",
     "anthropic==2.6.0",
     "basedpyright==1.40.2",
-    "cassetter[httpx]==0.17.0",
     "claude-agent-sdk==0.2.178",
     "codex-auth-helper[websocket]==2.14.2",
     "coverage==7.17.2",

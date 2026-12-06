@@ -31,7 +31,7 @@ INCIDENTS = {
   = `f"#{incident.id} [{incident.severity}] {incident.title} - {incident.owner}"`
 
 > profile: analyst:
-    > adapter: pydantic
+    > agent: pydantic
     > model: openai:gpt-6-luna
     > instructions: Look up the requested identifier. Infer severity from the report, not invented facts.
     > use: lookup_incident
@@ -82,7 +82,8 @@ normalized to underscores. The first repeated option wins.
   a model.
 - ``= `incident` `` returns the native custom type.
 - `format_incident` renders only at the final presentation boundary.
-- The profile captures a stable adapter, model, instructions, tool, and policy.
+- The profile captures agent mode (the answer depends on the tool's result), a model,
+  instructions, a tool, and its policy.
 - The test checks deterministic formatting without spending model tokens.
 - The eval scores semantic extraction with explicit expected data.
 

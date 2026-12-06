@@ -66,7 +66,7 @@ from .evaluation import eval_use_profile
 from .history import HistoryProcessingSettings
 from .hooks import HookInput, HookSettings, normalize_hook_settings
 from .mcp import McpServerSpec, McpTransport
-from .profile import AgentProfile, WorkflowMode
+from .profile import AgentProfile, CallMode, WorkflowMode
 from .scope import block_agent_profile_scope, current_block_agent_profile
 from .settings import (
     ACP_AGENT_SETTING_KEYS,
@@ -129,6 +129,7 @@ __all__ = [
     "ProfileToolMember",
     "ProfileUseMember",
     "ProfileWorkflowMember",
+    "CallMode",
     "WorkflowMode",
     "MODEL_SETTING_KEYS",
     "PYDANTIC_MODEL_SETTING_KEYS",

@@ -645,7 +645,7 @@ def test_no_tool_template_does_not_import_pydantic_ai_helpers(
         return real_import(name, *args, **kwargs)
 
     monkeypatch.setattr(builtins, "__import__", guarded_import)
-    rt = compile_kedi_program(parse_program(">> answer [answer]\n= <answer>\n"), adapter=Adapter())
+    rt = compile_kedi_program(parse_program(">> answer [answer]\n= <answer>\n"), agent=Adapter())
 
     assert rt.run_main() == "ok"
 

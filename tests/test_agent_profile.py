@@ -322,7 +322,7 @@ def test_codemode_directive_captures_typed_limits_and_rejects_settings_alias() -
 @inspect():
     >> inspect [answer]
 """
-    rt = compile_program(parse_program(source), adapter=_adapter())
+    rt = compile_program(parse_program(source), agent=_adapter())
     profile = _procedure_def(rt._procedures["inspect"]).captured_agent_profile
 
     assert profile.codemode is not None
@@ -333,7 +333,7 @@ def test_codemode_directive_captures_typed_limits_and_rejects_settings_alias() -
     assert profile.codemode.request_timeout == 15.5
     # codemode is no settings alias: no adapter declares it, so the call is refused.
     alias = compile_program(
-        parse_program("> settings:\n    codemode: true\n>> value [x]\n"), adapter=_adapter()
+        parse_program("> settings:\n    codemode: true\n>> value [x]\n"), agent=_adapter()
     )
     with pytest.raises(Exception, match="does not take the settings codemode"):
         alias.run_main()
@@ -354,7 +354,7 @@ def test_codemode_profile_and_lexical_procedure_execution() -> None:
 
 = `local()`
 """
-    rt = compile_program(parse_program(source), adapter=_adapter())
+    rt = compile_program(parse_program(source), agent=_adapter())
 
     assert rt.run_main() == 1
     profile = _procedure_def(rt._procedures["local"]).captured_agent_profile
@@ -378,7 +378,7 @@ def test_codemode_preload_tools_parse_single_and_block_forms() -> None:
 
 = `local()`
 """
-    rt = compile_program(parse_program(source), adapter=_adapter())
+    rt = compile_program(parse_program(source), agent=_adapter())
 
     assert rt.run_main() == 1
     release_profile = rt._evaluate_profile_definition(rt._profile_registry["release"])
@@ -517,7 +517,7 @@ from kedi.agent_profile import current_block_agent_profile
         source = prelude + "@inspect():\n" + textwrap.indent(directive + result, "    ")
         source += "= `inspect()`\n"
     runtime = compile_program(
-        parse_program(source), adapter=_adapter(), runtime_globals={"script_path": "server.py"}
+        parse_program(source), agent=_adapter(), runtime_globals={"script_path": "server.py"}
     )
 
     assert runtime.run_main() == repr(
@@ -539,7 +539,7 @@ def test_mcp_profile_capture_uses_runtime_globals() -> None:
 """
     rt = compile_program(
         parse_program(src),
-        adapter=_adapter(),
+        agent=_adapter(),
         runtime_globals={"mcp_command": "vsh"},
     )
 
@@ -562,7 +562,7 @@ def test_mcp_fields_support_plain_and_inline_python_strings() -> None:
 """
     rt = compile_program(
         parse_program(src),
-        adapter=_adapter(),
+        agent=_adapter(),
         runtime_globals={
             "transport_name": "stdio",
             "command_name": "uvx",
@@ -584,7 +584,7 @@ def test_mcp_inside_procedure_body_applies_to_following_prompt() -> None:
     >> value [x]
 """
     adapter = _adapter()
-    rt = compile_program(parse_program(src), adapter=adapter)
+    rt = compile_program(parse_program(src), agent=adapter)
     proc = _procedure_def(rt._procedures["foo"])
 
     assert proc.captured_agent_profile.mcp_servers == ()
@@ -599,7 +599,7 @@ def test_top_level_mcp_applies_to_following_prompt() -> None:
 >> value [x]
 """
     adapter = _adapter()
-    rt = compile_program(parse_program(src), adapter=adapter)
+    rt = compile_program(parse_program(src), agent=adapter)
     rt.run_main()
     assert adapter.mcp_calls == [("top-mcp",)]
 
@@ -616,7 +616,7 @@ def test_source_adapter_directive_selects_framework_adapter(
     selected_adapter = MockAdapter(default_model="selected-model")
     _patch_adapter_factory(monkeypatch, "secondary", "agent-framework", selected_adapter)
 
-    rt = compile_program(parse_program(src), adapter=default_adapter)
+    rt = compile_program(parse_program(src), agent=default_adapter)
     rt.run_main()
 
     assert default_adapter.model_calls == []
@@ -650,7 +650,7 @@ def test_source_adapter_directive_reuses_matching_runtime_adapter(
     adapter.shortname = "secondary"
     _patch_adapter_factory(monkeypatch, "secondary", "agent-framework", adapter)
 
-    rt = compile_program(parse_program(src), adapter=adapter)
+    rt = compile_program(parse_program(src), agent=adapter)
     rt.run_main()
 
     assert adapter.model_calls == ["default-model"]
@@ -679,7 +679,7 @@ def test_selected_adapter_cache_is_keyed_by_model(
 > model: second
 >> second [y]
 """
-    rt = compile_program(parse_program(src), adapter=None)
+    rt = compile_program(parse_program(src), agent=None)
     rt.run_main()
 
     assert [adapter.default_model() for adapter in built] == ["first", "second"]
@@ -708,7 +708,7 @@ def test_selected_adapter_cache_reuses_same_model(
 >> first [x]
 >> second [y]
 """
-    rt = compile_program(parse_program(src), adapter=None)
+    rt = compile_program(parse_program(src), agent=None)
     rt.run_main()
 
     assert len(built) == 1
@@ -727,7 +727,7 @@ def test_source_agent_directive_selects_harness_adapter(
     selected_adapter = MockAdapter(default_model="harness-model")
     _patch_adapter_factory(monkeypatch, "harness", "agent-harness", selected_adapter)
 
-    rt = compile_program(parse_program(src), adapter=default_adapter)
+    rt = compile_program(parse_program(src), agent=default_adapter)
     rt.run_main()
 
     assert default_adapter.model_calls == []
@@ -750,7 +750,7 @@ def test_procedure_body_adapter_can_override_captured_top_level_agent(
     _patch_adapter_factory(monkeypatch, "harness", "agent-harness", harness_adapter)
     _patch_adapter_factory(monkeypatch, "secondary", "agent-framework", secondary_adapter)
 
-    rt = compile_program(parse_program(src), adapter=default_adapter)
+    rt = compile_program(parse_program(src), agent=default_adapter)
     rt._invoke_procedure(rt._procedures["foo"], [])
 
     assert harness_adapter.model_calls == []
@@ -773,7 +773,7 @@ def test_procedure_body_agent_can_override_captured_top_level_adapter(
     _patch_adapter_factory(monkeypatch, "harness", "agent-harness", harness_adapter)
     _patch_adapter_factory(monkeypatch, "secondary", "agent-framework", secondary_adapter)
 
-    rt = compile_program(parse_program(src), adapter=default_adapter)
+    rt = compile_program(parse_program(src), agent=default_adapter)
     rt._invoke_procedure(rt._procedures["foo"], [])
 
     assert secondary_adapter.model_calls == []
@@ -795,7 +795,7 @@ def test_profile_agent_and_adapter_members_select_adapters(
 > use: harness_profile
 >> value [x]
 """),
-        adapter=None,
+        agent=None,
     )
     harness_rt.run_main()
 
@@ -806,7 +806,7 @@ def test_profile_agent_and_adapter_members_select_adapters(
 > use: secondary_profile
 >> value [x]
 """),
-        adapter=None,
+        agent=None,
     )
     secondary_rt.run_main()
 
@@ -817,8 +817,7 @@ def test_profile_agent_and_adapter_members_select_adapters(
 @pytest.mark.parametrize(
     ("src", "message"),
     [
-        ("> agent: pydantic\n>> value [x]\n", "cannot select 'pydantic'"),
-        ("> adapter: codex\n>> value [x]\n", "cannot select 'codex'"),
+        ("> adapter: codex\n>> value [x]\n", "cannot select 'codex': it is an agent harness"),
         (
             "> profile: mixed:\n    > agent: codex\n    > adapter: pydantic\n> use: mixed\n>> value [x]\n",
             "cannot contain both",
@@ -833,7 +832,7 @@ def test_adapter_directive_validation(
     _patch_adapter_factory(monkeypatch, "harness", "agent-harness", _adapter())
     _patch_adapter_factory(monkeypatch, "secondary", "agent-framework", _adapter())
     with pytest.raises(Exception, match=message):
-        rt = compile_program(parse_program(src), adapter=_adapter())
+        rt = compile_program(parse_program(src), agent=_adapter())
         if "foo" in rt._procedures:
             rt._invoke_procedure(rt._procedures["foo"], [])
         else:
@@ -843,16 +842,16 @@ def test_adapter_directive_validation(
 @pytest.mark.parametrize(
     ("src", "message"),
     [
-        ("> agent: foobarbaz\n", "unknown agent harness adapter 'foobarbaz'"),
-        ("> adapter: foobarbaz\n", "unknown agent framework adapter 'foobarbaz'"),
+        ("> agent: foobarbaz\n", "> agent: unknown adapter 'foobarbaz'"),
+        ("> adapter: foobarbaz\n", "> adapter: unknown adapter 'foobarbaz'"),
         (
             "> profile: invalid:\n    > agent: foobarbaz\n> use: invalid\n",
-            "unknown agent harness adapter 'foobarbaz'",
+            "> agent: unknown adapter 'foobarbaz'",
         ),
     ],
 )
 def test_unknown_agent_adapter_directive_fails_at_runtime(src: str, message: str) -> None:
-    rt = compile_program(parse_program(src), adapter=_adapter())
+    rt = compile_program(parse_program(src), agent=_adapter())
 
     with pytest.raises(Exception, match=message):
         rt.run_main()
@@ -906,7 +905,7 @@ def test_top_level_mcp_is_captured_by_following_procedure() -> None:
 @foo():
     >> value [x]
 """
-    rt = compile_program(parse_program(src), adapter=_adapter())
+    rt = compile_program(parse_program(src), agent=_adapter())
     proc = _procedure_def(rt._procedures["foo"])
     assert tuple(server.command for server in proc.captured_agent_profile.mcp_servers) == (
         "captured-mcp",
@@ -948,7 +947,7 @@ def test_settings_inline_python_supports_non_string_values() -> None:
 >> value [x]
 """
     adapter = _adapter()
-    rt = compile_program(parse_program(src), adapter=adapter)
+    rt = compile_program(parse_program(src), agent=adapter)
 
     rt.run_main()
 
@@ -969,7 +968,7 @@ def test_settings_support_plain_and_inline_python_strings() -> None:
 >> value [x]
 """
     adapter = _adapter()
-    rt = compile_program(parse_program(src), adapter=adapter)
+    rt = compile_program(parse_program(src), agent=adapter)
 
     rt.run_main()
 
@@ -1077,7 +1076,7 @@ def test_procedure_capture_uses_source_order_model() -> None:
 """
     prog = parse_program(src)
     adapter = _adapter()
-    rt = compile_program(prog, adapter=adapter)
+    rt = compile_program(prog, agent=adapter)
     foo = rt._procedures["foo"]
     bar = rt._procedures["bar"]
     foo_def = _procedure_def(foo)
@@ -1097,7 +1096,7 @@ def test_procedure_capture_uses_source_order_system() -> None:
 """
     prog = parse_program(src)
     adapter = _adapter()
-    rt = compile_program(prog, adapter=adapter)
+    rt = compile_program(prog, agent=adapter)
     foo_def = _procedure_def(rt._procedures["foo"])
     bar_def = _procedure_def(rt._procedures["bar"])
     assert foo_def.captured_agent_profile.system == "first-system"
@@ -1115,7 +1114,7 @@ def test_procedure_capture_uses_source_order_effort() -> None:
 """
     prog = parse_program(src)
     adapter = _adapter()
-    rt = compile_program(prog, adapter=adapter)
+    rt = compile_program(prog, agent=adapter)
     foo_def = _procedure_def(rt._procedures["foo"])
     bar_def = _procedure_def(rt._procedures["bar"])
     assert foo_def.captured_agent_profile.effort == "low"
@@ -1134,7 +1133,7 @@ def test_procedure_capture_uses_source_order_settings() -> None:
     >> value [x]
 """
     adapter = _adapter()
-    rt = compile_program(parse_program(src), adapter=adapter)
+    rt = compile_program(parse_program(src), agent=adapter)
     foo_def = _procedure_def(rt._procedures["foo"])
     bar_def = _procedure_def(rt._procedures["bar"])
     assert foo_def.captured_agent_profile.settings == {"temperature": 0.2}
@@ -1156,7 +1155,7 @@ def test_runtime_globals_are_available_during_profile_capture() -> None:
 """
     rt = compile_program(
         parse_program(src),
-        adapter=_adapter(),
+        agent=_adapter(),
         runtime_globals={"args": AttrDict({"name": "Ada"}, default=None)},
     )
     foo_def = _procedure_def(rt._procedures["foo"])
@@ -1168,7 +1167,7 @@ def test_runtime_globals_are_available_in_top_level_templates() -> None:
     adapter = _adapter()
     rt = compile_program(
         parse_program(src),
-        adapter=adapter,
+        agent=adapter,
         runtime_globals={"args": AttrDict({"name": "Ada"}, default=None)},
     )
 
@@ -1185,7 +1184,7 @@ def test_call_site_model_does_not_override_captured_procedure_profile() -> None:
 = `foo()`
 """
     adapter = _adapter()
-    rt = compile_program(parse_program(src), adapter=adapter)
+    rt = compile_program(parse_program(src), agent=adapter)
     rt.run_main()
     assert adapter.model_calls == ["proc-model"]
     assert adapter.instruction_calls == [f"{TEMPLATE_INSTRUCTIONS}\n\n{artifact_instructions()}"]
@@ -1199,7 +1198,7 @@ def test_block_state_model_within_procedure_body() -> None:
     >> second [y]
 """
     adapter = _adapter()
-    rt = compile_program(parse_program(src), adapter=adapter)
+    rt = compile_program(parse_program(src), agent=adapter)
     rt._invoke_procedure(rt._procedures["foo"], [])
     models_by_request = dict(zip(adapter.request_calls, adapter.model_calls, strict=True))
     assert next(model for request, model in models_by_request.items() if "first" in request) == (
@@ -1218,7 +1217,7 @@ def test_block_state_system_within_procedure_body() -> None:
     >> second [y]
 """
     adapter = _adapter()
-    rt = compile_program(parse_program(src), adapter=adapter)
+    rt = compile_program(parse_program(src), agent=adapter)
     rt._invoke_procedure(rt._procedures["foo"], [])
     assert len(adapter.request_calls) == 2
     instructions_by_request = dict(
@@ -1252,7 +1251,7 @@ def test_block_state_system_renders_multiline_substitutions() -> None:
     >> answer [x]
 """
     adapter = _adapter()
-    rt = compile_program(parse_program(src), adapter=adapter)
+    rt = compile_program(parse_program(src), agent=adapter)
     rt._invoke_procedure(rt._procedures["foo"], ["direct"])
     assert adapter.instruction_calls == [
         f"{TEMPLATE_INSTRUCTIONS}\n\nYou are direct.\nKeep it short.\n\n{artifact_instructions()}"
@@ -1265,7 +1264,7 @@ def test_top_level_system_applies_to_following_prompt() -> None:
 >> answer [x]
 """
     adapter = _adapter()
-    rt = compile_program(parse_program(src), adapter=adapter)
+    rt = compile_program(parse_program(src), agent=adapter)
     rt.run_main()
     assert adapter.instruction_calls == [
         f"{TEMPLATE_INSTRUCTIONS}\n\nTop-level instructions.\n\n{artifact_instructions()}"
@@ -1281,7 +1280,7 @@ def test_top_level_system_renders_multiline_substitutions() -> None:
 >> answer [x]
 """
     adapter = _adapter()
-    rt = compile_program(parse_program(src), adapter=adapter)
+    rt = compile_program(parse_program(src), agent=adapter)
     rt.run_main()
     assert adapter.instruction_calls == [
         f"{TEMPLATE_INSTRUCTIONS}\n\nYou are concise.\nNo extra text.\n\n{artifact_instructions()}"
@@ -1299,7 +1298,7 @@ person = SimpleNamespace(name="Mert")
 >> answer [x]
 """
     adapter = _adapter()
-    rt = compile_program(parse_program(src), adapter=adapter)
+    rt = compile_program(parse_program(src), agent=adapter)
     rt.run_main()
     assert adapter.instruction_calls == [
         f"{TEMPLATE_INSTRUCTIONS}\n\nYour name is Mert.\n\n{artifact_instructions()}"
@@ -1315,7 +1314,7 @@ def test_use_profile_applies_model_at_capture_time() -> None:
     >> value [x]
 """
     adapter = _adapter()
-    rt = compile_program(parse_program(src), adapter=adapter)
+    rt = compile_program(parse_program(src), agent=adapter)
     foo_def = _procedure_def(rt._procedures["foo"])
     assert foo_def.captured_agent_profile.model == "from-profile"
 
@@ -1329,7 +1328,7 @@ def test_use_profile_applies_system_at_capture_time() -> None:
     >> value [x]
 """
     adapter = _adapter()
-    rt = compile_program(parse_program(src), adapter=adapter)
+    rt = compile_program(parse_program(src), agent=adapter)
     foo_def = _procedure_def(rt._procedures["foo"])
     assert foo_def.captured_agent_profile.system == "from-profile-system"
     rt._invoke_procedure(rt._procedures["foo"], [])
@@ -1347,7 +1346,7 @@ def test_use_profile_applies_effort_at_capture_time() -> None:
     >> value [x]
 """
     adapter = _adapter()
-    rt = compile_program(parse_program(src), adapter=adapter)
+    rt = compile_program(parse_program(src), agent=adapter)
     foo_def = _procedure_def(rt._procedures["foo"])
     assert foo_def.captured_agent_profile.effort == "max"
     rt._invoke_procedure(rt._procedures["foo"], [])
@@ -1365,7 +1364,7 @@ def test_use_profile_applies_settings_at_capture_time() -> None:
     >> value [x]
 """
     adapter = _adapter()
-    rt = compile_program(parse_program(src), adapter=adapter)
+    rt = compile_program(parse_program(src), agent=adapter)
     foo_def = _procedure_def(rt._procedures["foo"])
     assert foo_def.captured_agent_profile.settings == {
         "temperature": 0.3,
@@ -1381,7 +1380,7 @@ def test_effort_applies_to_top_level_prompt() -> None:
 >> answer [x]
 """
     adapter = _adapter()
-    rt = compile_program(parse_program(src), adapter=adapter)
+    rt = compile_program(parse_program(src), agent=adapter)
     rt.run_main()
     assert adapter.effort_calls == ["medium"]
 
@@ -1400,7 +1399,7 @@ def test_settings_applies_to_top_level_prompt_and_procedure_body() -> None:
 = <foo()>
 """
     adapter = _adapter()
-    rt = compile_program(parse_program(src), adapter=adapter)
+    rt = compile_program(parse_program(src), agent=adapter)
     rt.run_main()
     settings_by_request = dict(zip(adapter.request_calls, adapter.settings_calls, strict=True))
     assert next(
@@ -1422,7 +1421,7 @@ def test_backtick_effort_applies_in_profile_and_body() -> None:
     >> value [x]
 """
     adapter = _adapter()
-    rt = compile_program(parse_program(src), adapter=adapter)
+    rt = compile_program(parse_program(src), agent=adapter)
     foo_def = _procedure_def(rt._procedures["foo"])
     assert foo_def.captured_agent_profile.effort == "medium"
     rt._invoke_procedure(rt._procedures["foo"], [])
@@ -1454,14 +1453,14 @@ def test_a_setting_kedi_does_not_know_is_the_adapters_to_take() -> None:
     # Not a parse error: the adapter selected at run time accepts the name, or refuses it.
     refused = _adapter()
     with pytest.raises(Exception, match="does not take the settings reasoning_budget"):
-        compile_program(parse_program(src), adapter=refused).run_main()
+        compile_program(parse_program(src), agent=refused).run_main()
     assert refused.model_calls == []
 
     class OwnSettings(MockAdapter):
         capabilities = replace(MockAdapter.capabilities, settings=frozenset({"reasoning_budget"}))
 
     taking = OwnSettings(default_model="m")
-    compile_program(parse_program(src), adapter=taking).run_main()
+    compile_program(parse_program(src), agent=taking).run_main()
     assert taking.settings_calls[-1]["reasoning_budget"] == 3
 
 

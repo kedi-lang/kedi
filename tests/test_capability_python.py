@@ -254,7 +254,7 @@ def test_query_uses_python_capability_tools_hooks_and_instructions(kind, reset):
         + ("> instructions: Host guidance.\n" if reset else "")
         + "[reply] << Retrieve the document revision.\n= <reply>\n"
     )
-    review = kedi.query(adapter=adapter, env={"reader": reader})(review)
+    review = kedi.query(agent=adapter, env={"reader": reader})(review)
     assert review() == "revision 7"
     assert review() == "revision 7"
     assert events == ["read_document", "read", "read_document", "read"]
@@ -288,7 +288,7 @@ def test_python_deferred_capability_loads_natively_and_isolates_parallel_runs():
         assert "Use exact source revisions." in str(messages)
         return ModelResponse([TextPart("ready")])
 
-    @kedi.query(adapter=CapabilityPydanticAdapter(FunctionModel(respond)), env={"reader": reader})
+    @kedi.query(agent=CapabilityPydanticAdapter(FunctionModel(respond)), env={"reader": reader})
     def review() -> str:
         """kedi
         > use: reader
@@ -304,7 +304,7 @@ def test_python_deferred_capability_fails_before_langchain_inference():
     model = RecordingChatModel(responses=[AIMessage(content="unexpected")])
 
     @kedi.query(
-        adapter=CapabilityLangChainAdapter(model),
+        agent=CapabilityLangChainAdapter(model),
         env={"reader": Capability(name="reader", defer=True)},
     )
     def review() -> str:
@@ -377,11 +377,11 @@ def test_python_capability_supports_typed_template_captures(kind, documented):
             if event.tool_name == "read_revision":
                 calls.append("read")
 
-        with kedi.context(adapter=adapter, hooks={"post_tool_use": record}):
+        with kedi.context(agent=adapter, hooks={"post_tool_use": record}):
             assert namespace["current_revision"]() == 7
     else:
 
-        @kedi.query(adapter=adapter, env={"reader": reader}, approval="allow")
+        @kedi.query(agent=adapter, env={"reader": reader}, approval="allow")
         def revision() -> int:
             """kedi
             > use: reader
@@ -417,7 +417,7 @@ def test_exported_definition_retains_private_python_capability(tmp_path, kind, r
             "> use: bundle\n[reply] << Review.\n= <reply>\n",
             source_path=str(source),
         ),
-        adapter=CapabilityPydanticAdapter(FunctionModel(respond)),
+        agent=CapabilityPydanticAdapter(FunctionModel(respond)),
         runtime_globals=(
             {}
             if shadow == "absent"
@@ -450,7 +450,7 @@ def test_python_capability_remains_definition_site_bound_in_exported_procedure()
             "@review() -> str:\n  [reply] << Review the document.\n  = <reply>\n"
             "> instructions: Later guidance.\n= <review()>\n"
         ),
-        adapter=CapabilityPydanticAdapter(FunctionModel(respond)),
+        agent=CapabilityPydanticAdapter(FunctionModel(respond)),
         runtime_globals={"reader": Capability(name="reader", instructions="Read source evidence.")},
     )
     try:
@@ -478,7 +478,7 @@ def test_native_capabilities_keyword_remains_native_in_python_query():
         """
 
     with kedi.context(
-        adapter="pydantic",
+        agent="pydantic",
         model="test",
         artifacts=False,
         capabilities=[NativeCapability()],

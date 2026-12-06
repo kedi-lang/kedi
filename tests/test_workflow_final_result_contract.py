@@ -80,9 +80,7 @@ def test_workflow_final_result_is_none_without_schema_or_profile_output_type_pyd
             return ModelResponse(parts=[ToolCallPart("run_workflow", {"code": CODE})])
         return ModelResponse(parts=[TextPart(repr(returns[-1]))])
 
-    runtime = compile_program(
-        parse_program(PROGRAM), adapter=PydanticAdapter(FunctionModel(respond))
-    )
+    runtime = compile_program(parse_program(PROGRAM), agent=PydanticAdapter(FunctionModel(respond)))
     try:
         assert runtime.run_main() == EXPECTED_PYDANTIC
     finally:
@@ -121,7 +119,7 @@ def test_workflow_final_result_is_none_without_schema_or_profile_output_type_lan
                 ]
             )
 
-    runtime = compile_program(parse_program(PROGRAM), adapter=LangChainAdapter(Model(responses=[])))
+    runtime = compile_program(parse_program(PROGRAM), agent=LangChainAdapter(Model(responses=[])))
     try:
         assert runtime.run_main() == EXPECTED_LANGCHAIN
     finally:
@@ -146,7 +144,7 @@ def test_workflow_final_result_is_typed_from_profile_output_type_pydantic() -> N
         return ModelResponse(parts=[TextPart(repr(returns[-1]))])
 
     runtime = compile_program(
-        parse_program(PROGRAM_TYPED), adapter=PydanticAdapter(FunctionModel(respond))
+        parse_program(PROGRAM_TYPED), agent=PydanticAdapter(FunctionModel(respond))
     )
     try:
         assert runtime.run_main() == EXPECTED_TYPED_PYDANTIC
@@ -198,7 +196,7 @@ def test_workflow_final_result_is_typed_from_profile_output_type_langchain() -> 
             )
 
     runtime = compile_program(
-        parse_program(PROGRAM_TYPED), adapter=LangChainAdapter(Model(responses=[]))
+        parse_program(PROGRAM_TYPED), agent=LangChainAdapter(Model(responses=[]))
     )
     try:
         assert runtime.run_main() == EXPECTED_TYPED_LANGCHAIN

@@ -47,7 +47,7 @@ def _compile_file(path: Path, *, adapter=None, runtime_globals: dict | None = No
     source = path.read_text(encoding="utf-8")
     return compile_program(
         parse_program(source, source_path=str(path.resolve())),
-        adapter=adapter,
+        agent=adapter,
         runtime_globals=runtime_globals,
     )
 

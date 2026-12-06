@@ -93,7 +93,7 @@ return llm_approval(request)
 ```
 """
     adapter = ApprovalJudgeAdapter(decision=decision, risk=risk)
-    runtime = compile_program(parse_program(source), adapter=adapter)
+    runtime = compile_program(parse_program(source), agent=adapter)
     result = runtime.run_main()
     assert isinstance(result, ApprovalDecision)
     return result, adapter
@@ -165,7 +165,7 @@ def test_llm_approval_helper_rejects_disabled_reason_in_tool_approval_flow() -> 
 = <result>
 """
     adapter = ApprovalToolCallingAdapter(decision="allow", risk="low")
-    runtime = compile_program(parse_program(source), adapter=adapter)
+    runtime = compile_program(parse_program(source), agent=adapter)
 
     with pytest.raises(Exception, match="llm_approval requires tool_reason=True"):
         runtime.run_main()

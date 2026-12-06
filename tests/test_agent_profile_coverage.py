@@ -209,7 +209,7 @@ def test_unsupported_adapter_raises_on_model_override() -> None:
             return SimpleNamespace(x="ok")
 
     src = "@foo():\n    > model: opus\n    >> value [x]\n"
-    rt = compile_program(parse_program(src), adapter=cast(Any, BareAdapter()))
+    rt = compile_program(parse_program(src), agent=cast(Any, BareAdapter()))
     with pytest.raises(AgentProfileOverrideUnsupported):
         rt._invoke_procedure(rt._procedures["foo"], [])
 

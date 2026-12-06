@@ -187,6 +187,7 @@ available to the profiles that need them.
   > instructions: Look for failure handling and cleanup problems in the supplied change.
 
 > profile: coordinator:
+  > agent: pydantic
   > subagent: security
   > subagent: reliability
   > max_agents: 2
@@ -199,8 +200,8 @@ Based on both reviews, the release recommendation is [recommendation: str].
 = <recommendation>
 ```
 
-The template runs with `coordinator`, which receives a `delegate_task` tool for
-its two declared children. Each child reviews the supplied change under its own
+The template runs with `coordinator`, an agent (`> agent: pydantic`) that receives a
+`delegate_task` tool for its two declared children. Each child reviews the supplied change under its own
 system instruction; the coordinator combines their findings into the typed
 `recommendation`. For program-directed orchestration, use `> task` and `> await`
 to start and collect child work explicitly, without a coordinator model call.

@@ -180,7 +180,7 @@ class Recorder:
 
 
 def run(source: str, backend: Recorder) -> None:
-    runtime = compile_program(parse_program(source), adapter=StatefulAdapter(backend, model="m1"))
+    runtime = compile_program(parse_program(source), agent=StatefulAdapter(backend, model="m1"))
     try:
         runtime.run_main()
     finally:

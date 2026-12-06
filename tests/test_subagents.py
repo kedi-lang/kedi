@@ -286,19 +286,19 @@ def _profiles_source() -> str:
     ###
     Handles one isolated worker task.
     ###
-    > adapter: pydantic
+    > agent: pydantic
     > instructions: Work carefully.
     > use: lookup
 
 > profile: manager:
-    > adapter: pydantic
+    > agent: pydantic
     > subagent: worker
 """
 
 
 def _manager_tool() -> tuple[RecordingPydanticAdapter, Any, Any]:
     adapter = RecordingPydanticAdapter()
-    runtime = compile_program(parse_program(_profiles_source()), adapter=adapter)
+    runtime = compile_program(parse_program(_profiles_source()), agent=adapter)
     definition = runtime._profile_registry["manager"]
     profile = eval_profile_definition(runtime, definition, build_capture_env(runtime))
     tool = runtime._resolve_agent_tool_specs(profile, adapter)[0]
@@ -307,7 +307,7 @@ def _manager_tool() -> tuple[RecordingPydanticAdapter, Any, Any]:
 
 def _manager_tools() -> tuple[RecordingPydanticAdapter, Any, dict[str, Any]]:
     adapter = RecordingPydanticAdapter()
-    runtime = compile_program(parse_program(_profiles_source()), adapter=adapter)
+    runtime = compile_program(parse_program(_profiles_source()), agent=adapter)
     definition = runtime._profile_registry["manager"]
     profile = eval_profile_definition(runtime, definition, build_capture_env(runtime))
     tools = {tool.name: tool for tool in runtime._resolve_agent_tool_specs(profile, adapter)}
@@ -592,7 +592,7 @@ def test_subagent_profile_parses_and_compiles() -> None:
     assert entry.name == "worker"
     assert program.profile_defs["manager"].max_agents_members[0].value == 5
 
-    runtime = compile_program(program, adapter=RecordingPydanticAdapter())
+    runtime = compile_program(program, agent=RecordingPydanticAdapter())
     definition = runtime._profile_registry["manager"]
     profile = eval_profile_definition(runtime, definition, build_capture_env(runtime))
     assert profile.subagents == ("worker",)
@@ -616,7 +616,7 @@ def test_subagent_workflow_profile_parses_and_compiles() -> None:
     entry = program.profile_defs["manager"].workflow_members[0]
     assert entry.mode == "dynamic"
 
-    runtime = compile_program(program, adapter=RecordingPydanticAdapter())
+    runtime = compile_program(program, agent=RecordingPydanticAdapter())
     definition = runtime._profile_registry["manager"]
     profile = eval_profile_definition(runtime, definition, build_capture_env(runtime))
     assert profile.workflow_mode == "dynamic"
@@ -628,7 +628,7 @@ def test_subagent_profile_output_type_is_default_delegation_schema() -> None:
         "    > instructions: Work carefully.\n    > output: dict[str, int]\n",
     )
     adapter = RecordingPydanticAdapter()
-    runtime = compile_program(parse_program(source), adapter=adapter)
+    runtime = compile_program(parse_program(source), agent=adapter)
     definition = runtime._profile_registry["worker"]
     worker = eval_profile_definition(runtime, definition, build_capture_env(runtime))
     assert worker.output_type == dict[str, int]
@@ -665,7 +665,7 @@ def test_explicit_delegation_does_not_apply_profile_python_validator() -> None:
         "    > instructions: Work carefully.\n    > output: str\n",
     )
     adapter = RecordingPydanticAdapter()
-    runtime = compile_program(parse_program(source), adapter=adapter)
+    runtime = compile_program(parse_program(source), agent=adapter)
     manager_definition = runtime._profile_registry["manager"]
     manager = eval_profile_definition(runtime, manager_definition, build_capture_env(runtime))
     tool = runtime._resolve_agent_tool_specs(manager, adapter)[0]
@@ -714,7 +714,7 @@ def test_explicit_delegate_workflow_preserves_default_tool_surface() -> None:
         "    > subagent: worker\n    > workflow: delegate\n",
     )
     explicit_adapter = RecordingPydanticAdapter()
-    explicit_runtime = compile_program(parse_program(explicit_source), adapter=explicit_adapter)
+    explicit_runtime = compile_program(parse_program(explicit_source), agent=explicit_adapter)
     definition = explicit_runtime._profile_registry["manager"]
     profile = eval_profile_definition(
         explicit_runtime,
@@ -786,7 +786,7 @@ def _dynamic_workflow_tool(
         f"    > subagent: worker\n    > workflow: dynamic\n    > max_agents: {max_agents}\n",
     )
     adapter = RecordingPydanticAdapter()
-    runtime = compile_program(parse_program(source), adapter=adapter)
+    runtime = compile_program(parse_program(source), agent=adapter)
     definition = runtime._profile_registry["manager"]
     profile = eval_profile_definition(runtime, definition, build_capture_env(runtime))
     tools = {tool.name: tool for tool in runtime._resolve_agent_tool_specs(profile, adapter)}
@@ -865,7 +865,7 @@ def test_dynamic_workflow_rejects_parent_output_until_workflow_returns() -> None
     )
     runtime = compile_program(
         parse_program(source),
-        adapter=PydanticAdapter(FunctionModel(respond), retries=2),
+        agent=PydanticAdapter(FunctionModel(respond), retries=2),
     )
 
     assert runtime.run_main() == "parent used verified workflow result"
@@ -915,7 +915,7 @@ def test_dynamic_workflow_retries_when_parent_never_calls_required_tool() -> Non
     )
     runtime = compile_program(
         parse_program(source),
-        adapter=PydanticAdapter(FunctionModel(respond), retries=1),
+        agent=PydanticAdapter(FunctionModel(respond), retries=1),
     )
 
     assert runtime.run_main() == "parent used verified workflow result"
@@ -967,7 +967,7 @@ def _required_workflow_source() -> str:
 def test_non_pydantic_adapter_rejects_output_after_required_tool_failure() -> None:
     runtime = compile_program(
         parse_program(_required_workflow_source()),
-        adapter=_RequiredWorkflowMockAdapter(
+        agent=_RequiredWorkflowMockAdapter(
             workflow_code="await worker(task=",
             ignore_tool_error=True,
         ),
@@ -983,7 +983,7 @@ def test_non_pydantic_adapter_rejects_output_after_required_tool_failure() -> No
 def test_non_pydantic_adapter_rejects_output_without_required_tool_call() -> None:
     runtime = compile_program(
         parse_program(_required_workflow_source()),
-        adapter=_RequiredWorkflowMockAdapter(workflow_code=None),
+        agent=_RequiredWorkflowMockAdapter(workflow_code=None),
     )
 
     with pytest.raises(
@@ -996,7 +996,7 @@ def test_non_pydantic_adapter_rejects_output_without_required_tool_call() -> Non
 def test_non_pydantic_adapter_accepts_output_after_required_tool_returns() -> None:
     runtime = compile_program(
         parse_program(_required_workflow_source()),
-        adapter=_RequiredWorkflowMockAdapter(workflow_code="42"),
+        agent=_RequiredWorkflowMockAdapter(workflow_code="42"),
     )
 
     assert runtime.run_main() == "parent adapter response"
@@ -1773,14 +1773,14 @@ def test_delegation_budget_hard_cap() -> None:
 
     runtime = compile_program(
         parse_program(_profiles_source()),
-        adapter=RecordingPydanticAdapter(),
+        agent=RecordingPydanticAdapter(),
         subagent_max_concurrency=1000,
     )
     assert runtime._subagent_coordinator.max_concurrency == MAX_SUBAGENT_CONCURRENCY
     with pytest.raises(ValueError, match="at least 1"):
         compile_program(
             parse_program(_profiles_source()),
-            adapter=RecordingPydanticAdapter(),
+            agent=RecordingPydanticAdapter(),
             subagent_max_concurrency=0,
         )
 
@@ -1791,28 +1791,28 @@ def test_subagent_tool_contract_exposes_direct_children_and_descriptions() -> No
     ###
     Must not be directly routable.
     ###
-    > adapter: pydantic
+    > agent: pydantic
 
 > profile: calculator:
     ###
     Performs arithmetic.
     ###
-    > adapter: pydantic
+    > agent: pydantic
     > subagent: hidden
 
 > profile: summarizer:
     ###
     Condenses prose.
     ###
-    > adapter: pydantic
+    > agent: pydantic
 
 > profile: manager:
-    > adapter: pydantic
+    > agent: pydantic
     > subagent: calculator
     > subagent: summarizer
 """
     adapter = RecordingPydanticAdapter()
-    runtime = compile_program(parse_program(source), adapter=adapter)
+    runtime = compile_program(parse_program(source), agent=adapter)
     definition = runtime._profile_registry["manager"]
     profile = eval_profile_definition(runtime, definition, build_capture_env(runtime))
     tool = runtime._resolve_agent_tool_specs(profile, adapter)[0]
@@ -2129,7 +2129,7 @@ def test_pydantic_subagent_continuation_uses_native_message_history() -> None:
         return ModelResponse(parts=[TextPart(f"turn-{len(calls)}")])
 
     adapter = PydanticAdapter(FunctionModel(respond))
-    runtime = compile_program(parse_program(_profiles_source()), adapter=adapter)
+    runtime = compile_program(parse_program(_profiles_source()), agent=adapter)
     definition = runtime._profile_registry["manager"]
     profile = eval_profile_definition(runtime, definition, build_capture_env(runtime))
     tools = {tool.name: tool for tool in runtime._resolve_agent_tool_specs(profile, adapter)}
@@ -2158,7 +2158,7 @@ def test_subagent_state_restores_terminal_results_and_continuation(tmp_path: Pat
     first_adapter = RecordingPydanticAdapter()
     first_runtime = compile_program(
         parse_program(_profiles_source()),
-        adapter=first_adapter,
+        agent=first_adapter,
         subagent_state_path=state_path,
     )
     definition = first_runtime._profile_registry["manager"]
@@ -2176,7 +2176,7 @@ def test_subagent_state_restores_terminal_results_and_continuation(tmp_path: Pat
     second_adapter = RecordingPydanticAdapter()
     second_runtime = compile_program(
         parse_program(_profiles_source()),
-        adapter=second_adapter,
+        agent=second_adapter,
         subagent_state_path=state_path,
     )
     restored = asyncio.run(second_runtime._wait_subagent(first["run_id"]))
@@ -2205,7 +2205,7 @@ def test_subagent_state_marks_nonterminal_runs_interrupted(tmp_path: Path) -> No
     adapter = RecordingPydanticAdapter()
     runtime = compile_program(
         parse_program(_profiles_source()),
-        adapter=adapter,
+        agent=adapter,
         subagent_state_path=state_path,
     )
     definition = runtime._profile_registry["manager"]
@@ -2220,7 +2220,7 @@ def test_subagent_state_marks_nonterminal_runs_interrupted(tmp_path: Path) -> No
 
     restored = compile_program(
         parse_program(_profiles_source()),
-        adapter=RecordingPydanticAdapter(),
+        agent=RecordingPydanticAdapter(),
         subagent_state_path=state_path,
     )
     with pytest.raises(KediExecutionError, match="interrupted by a process restart"):
@@ -2249,7 +2249,7 @@ def test_subagent_state_rejects_invalid_data(
     with pytest.raises(ValueError, match=message):
         compile_program(
             parse_program(_profiles_source()),
-            adapter=RecordingPydanticAdapter(),
+            agent=RecordingPydanticAdapter(),
             subagent_state_path=state_path,
         )
 
@@ -2341,7 +2341,7 @@ def test_subagent_state_removes_temporary_file_after_replace_failure(
 def test_subagent_state_is_opt_in(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
     monkeypatch.chdir(tmp_path)
     adapter = RecordingPydanticAdapter()
-    runtime = compile_program(parse_program(_profiles_source()), adapter=adapter)
+    runtime = compile_program(parse_program(_profiles_source()), agent=adapter)
     definition = runtime._profile_registry["manager"]
     profile = eval_profile_definition(runtime, definition, build_capture_env(runtime))
     tool = runtime._resolve_agent_tool_specs(profile, adapter)[0]
@@ -2369,7 +2369,7 @@ def test_concurrent_subagent_state_writes_cannot_restore_an_older_snapshot(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
     adapter = RecordingPydanticAdapter()
-    runtime = compile_program(parse_program(_profiles_source()), adapter=adapter)
+    runtime = compile_program(parse_program(_profiles_source()), agent=adapter)
     coordinator = runtime._subagent_coordinator
 
     class BlockingStateStore:
@@ -2437,12 +2437,12 @@ def test_subagent_continuation_is_limited_to_owning_profile() -> None:
         + """
 
 > profile: other_manager:
-    > adapter: pydantic
+    > agent: pydantic
     > subagent: worker
 """
     )
     adapter = RecordingPydanticAdapter()
-    runtime = compile_program(parse_program(source), adapter=adapter)
+    runtime = compile_program(parse_program(source), agent=adapter)
 
     def tools_for(profile_name: str) -> dict[str, Any]:
         definition = runtime._profile_registry[profile_name]
@@ -2472,7 +2472,7 @@ def test_pydantic_native_message_history_survives_restart(tmp_path: Path) -> Non
     first_adapter = PydanticAdapter(FunctionModel(respond))
     first_runtime = compile_program(
         parse_program(_profiles_source()),
-        adapter=first_adapter,
+        agent=first_adapter,
         subagent_state_path=state_path,
     )
     definition = first_runtime._profile_registry["manager"]
@@ -2487,7 +2487,7 @@ def test_pydantic_native_message_history_survives_restart(tmp_path: Path) -> Non
     second_adapter = PydanticAdapter(FunctionModel(respond))
     second_runtime = compile_program(
         parse_program(_profiles_source()),
-        adapter=second_adapter,
+        agent=second_adapter,
         subagent_state_path=state_path,
     )
     definition = second_runtime._profile_registry["manager"]
@@ -2583,7 +2583,7 @@ def test_adapter_neutral_child_execution_enforces_reported_usage_limits(
     monkeypatch.setattr(adapter, "invoke", over_limit)
     runtime = compile_program(
         parse_program(_profiles_source()),
-        adapter=adapter,
+        agent=adapter,
         subagent_usage_limits=SubagentUsageLimits(request_limit=1),
     )
     monkeypatch.setattr(runtime, "_resolve_adapter", lambda _profile: adapter)
@@ -2612,7 +2612,7 @@ def test_token_limits_refuse_a_child_adapter_that_reports_no_token_usage(
     monkeypatch.setattr(adapter, "invoke", unreachable)
     runtime = compile_program(
         parse_program(_profiles_source()),
-        adapter=adapter,
+        agent=adapter,
         subagent_usage_limits=SubagentUsageLimits(total_tokens_limit=100),
     )
     monkeypatch.setattr(runtime, "_resolve_adapter", lambda _profile: adapter)
@@ -2639,7 +2639,7 @@ def test_an_unmeasured_report_cannot_satisfy_a_token_limit(
     monkeypatch.setattr(adapter, "invoke", unmeasured)
     runtime = compile_program(
         parse_program(_profiles_source()),
-        adapter=adapter,
+        agent=adapter,
         subagent_usage_limits=SubagentUsageLimits(input_tokens_limit=100),
     )
     monkeypatch.setattr(runtime, "_resolve_adapter", lambda _profile: adapter)
@@ -2650,7 +2650,7 @@ def test_an_unmeasured_report_cannot_satisfy_a_token_limit(
     with pytest.raises(KediExecutionError, match="input token limit 100 cannot be enforced"):
         asyncio.run(tool.fn(subagent="worker", task="count tokens"))
     # Without a token limit, an unmeasured report is recorded without inventing tokens.
-    runtime = compile_program(parse_program(_profiles_source()), adapter=adapter)
+    runtime = compile_program(parse_program(_profiles_source()), agent=adapter)
     monkeypatch.setattr(runtime, "_resolve_adapter", lambda _profile: adapter)
     definition = runtime._profile_registry["manager"]
     profile = eval_profile_definition(runtime, definition, build_capture_env(runtime))
@@ -2681,13 +2681,13 @@ def test_pydantic_subagent_execution_requires_an_object_result(
 def test_delegate_task_without_child_system_has_default_artifact_contract() -> None:
     source = """
 > profile: worker:
-    > adapter: pydantic
+    > agent: pydantic
 > profile: manager:
-    > adapter: pydantic
+    > agent: pydantic
     > subagent: worker
 """
     adapter = RecordingPydanticAdapter()
-    runtime = compile_program(parse_program(source), adapter=adapter)
+    runtime = compile_program(parse_program(source), agent=adapter)
     definition = runtime._profile_registry["manager"]
     profile = eval_profile_definition(runtime, definition, build_capture_env(runtime))
     tool = runtime._resolve_agent_tool_specs(profile, adapter)[0]
@@ -2714,9 +2714,9 @@ def test_delegate_task_omits_artifact_contract_for_unsupported_child_adapter(
 ) -> None:
     source = """
 > profile: worker:
-    > adapter: pydantic
+    > agent: pydantic
 > profile: manager:
-    > adapter: pydantic
+    > agent: pydantic
     > subagent: worker
 """
     parent_adapter = RecordingPydanticAdapter()
@@ -2727,7 +2727,7 @@ def test_delegate_task_omits_artifact_contract_for_unsupported_child_adapter(
         supports_profile_override=True,
         supports_subagents=True,
     )
-    runtime = compile_program(parse_program(source), adapter=parent_adapter)
+    runtime = compile_program(parse_program(source), agent=parent_adapter)
     monkeypatch.setattr(runtime, "_resolve_adapter", lambda _profile: child_adapter)
     definition = runtime._profile_registry["manager"]
     profile = eval_profile_definition(runtime, definition, build_capture_env(runtime))
@@ -2772,11 +2772,11 @@ def test_pydantic_agent_delegates_and_resumes_parent_run() -> None:
 
     source = """
 > profile: worker:
-    > adapter: pydantic
+    > agent: pydantic
     > instructions: Work carefully.
 
 > profile: manager:
-    > adapter: pydantic
+    > agent: pydantic
     > subagent: worker
 
 > use: manager
@@ -2785,7 +2785,7 @@ def test_pydantic_agent_delegates_and_resumes_parent_run() -> None:
 """
     runtime = compile_program(
         parse_program(source),
-        adapter=PydanticAdapter(FunctionModel(respond)),
+        agent=PydanticAdapter(FunctionModel(respond)),
     )
 
     assert runtime.run_main() == "parent received child result"
@@ -2994,7 +2994,7 @@ def test_background_subagent_runtime_timeout_starts_with_the_run(
     adapter = RecordingPydanticAdapter()
     runtime = compile_program(
         parse_program(_profiles_source()),
-        adapter=adapter,
+        agent=adapter,
         subagent_timeout_seconds=0.005,
     )
     definition = runtime._profile_registry["manager"]
@@ -3042,7 +3042,7 @@ def test_subagent_concurrency_limit_is_shared_across_root_invocations(
     adapter = RecordingPydanticAdapter()
     runtime = compile_program(
         parse_program(_profiles_source()),
-        adapter=adapter,
+        agent=adapter,
         subagent_max_concurrency=1,
     )
     definition = runtime._profile_registry["manager"]
@@ -3102,7 +3102,7 @@ def test_max_agents_counts_repeated_failed_and_rejected_calls(
         "    > subagent: worker\n    > max_agents: 2\n",
     )
     adapter = RecordingPydanticAdapter()
-    runtime = compile_program(parse_program(source), adapter=adapter)
+    runtime = compile_program(parse_program(source), agent=adapter)
     definition = runtime._profile_registry["manager"]
     profile = eval_profile_definition(runtime, definition, build_capture_env(runtime))
     tool = runtime._resolve_agent_tool_specs(profile, adapter)[0]
@@ -3115,7 +3115,7 @@ def test_max_agents_counts_repeated_failed_and_rejected_calls(
 
     failing_source = source.replace("> max_agents: 2", "> max_agents: 1")
     failing_adapter = RecordingPydanticAdapter()
-    failing_runtime = compile_program(parse_program(failing_source), adapter=failing_adapter)
+    failing_runtime = compile_program(parse_program(failing_source), agent=failing_adapter)
     failing_definition = failing_runtime._profile_registry["manager"]
     failing_profile = eval_profile_definition(
         failing_runtime,
@@ -3139,7 +3139,7 @@ def test_max_agents_counts_repeated_failed_and_rejected_calls(
     assert len(failing_runtime._subagent_coordinator.runs.snapshot()) == 1
 
     rejected_adapter = RecordingPydanticAdapter()
-    rejected_runtime = compile_program(parse_program(failing_source), adapter=rejected_adapter)
+    rejected_runtime = compile_program(parse_program(failing_source), agent=rejected_adapter)
     rejected_definition = rejected_runtime._profile_registry["manager"]
     rejected_profile = eval_profile_definition(
         rejected_runtime,
@@ -3162,7 +3162,7 @@ def test_max_agents_reservation_is_atomic_for_parallel_calls() -> None:
         "    > subagent: worker\n    > max_agents: 1\n",
     )
     adapter = RecordingPydanticAdapter()
-    runtime = compile_program(parse_program(source), adapter=adapter)
+    runtime = compile_program(parse_program(source), agent=adapter)
     definition = runtime._profile_registry["manager"]
     profile = eval_profile_definition(runtime, definition, build_capture_env(runtime))
     tool = runtime._resolve_agent_tool_specs(profile, adapter)[0]
@@ -3188,7 +3188,7 @@ def test_concurrency_limit_fails_fast_and_releases_success_and_cancel_slots(
     adapter = RecordingPydanticAdapter()
     runtime = compile_program(
         parse_program(_profiles_source()),
-        adapter=adapter,
+        agent=adapter,
         subagent_max_concurrency=1,
     )
     definition = runtime._profile_registry["manager"]
@@ -3248,15 +3248,15 @@ def test_parallel_subagent_results_keep_profile_tools_schema_and_run_identity_is
     = beta-<value>
 
 > profile: alpha:
-    > adapter: pydantic
+    > agent: pydantic
     > use: alpha_tool
 
 > profile: beta:
-    > adapter: pydantic
+    > agent: pydantic
     > use: beta_tool
 
 > profile: manager:
-    > adapter: pydantic
+    > agent: pydantic
     > subagent: alpha
     > subagent: beta
     > max_agents: 4
@@ -3294,7 +3294,7 @@ def test_parallel_subagent_results_keep_profile_tools_schema_and_run_identity_is
             return {"task_summary": template, "final_result": values[template]}
 
     adapter = ParallelAdapter()
-    runtime = compile_program(parse_program(source), adapter=adapter)
+    runtime = compile_program(parse_program(source), agent=adapter)
     definition = runtime._profile_registry["manager"]
     profile = eval_profile_definition(runtime, definition, build_capture_env(runtime))
     tool = runtime._resolve_agent_tool_specs(profile, adapter)[0]
@@ -3392,15 +3392,15 @@ def test_parallel_subagent_results_keep_profile_tools_schema_and_run_identity_is
 def test_nested_delegation_consumes_parent_and_child_budgets() -> None:
     source = """
 > profile: leaf:
-    > adapter: pydantic
+    > agent: pydantic
 
 > profile: worker:
-    > adapter: pydantic
+    > agent: pydantic
     > subagent: leaf
     > max_agents: 1
 
 > profile: manager:
-    > adapter: pydantic
+    > agent: pydantic
     > subagent: worker
     > max_agents: 2
 """
@@ -3416,7 +3416,7 @@ def test_nested_delegation_consumes_parent_and_child_budgets() -> None:
             return await super().invoke(prompt=prompt, **kwargs)
 
     adapter = NestedAdapter()
-    runtime = compile_program(parse_program(source), adapter=adapter)
+    runtime = compile_program(parse_program(source), agent=adapter)
     definition = runtime._profile_registry["manager"]
     profile = eval_profile_definition(runtime, definition, build_capture_env(runtime))
     tool = runtime._resolve_agent_tool_specs(profile, adapter)[0]
@@ -3435,18 +3435,18 @@ def test_nested_delegation_consumes_parent_and_child_budgets() -> None:
 def test_runtime_depth_limit_uses_invocation_stack_and_rejects_before_start() -> None:
     source = """
 > profile: leaf:
-    > adapter: pydantic
+    > agent: pydantic
 
 > profile: verifier:
-    > adapter: pydantic
+    > agent: pydantic
     > subagent: leaf
 
 > profile: planner:
-    > adapter: pydantic
+    > agent: pydantic
     > subagent: verifier
 
 > profile: manager:
-    > adapter: pydantic
+    > agent: pydantic
     > subagent: planner
 """
 
@@ -3465,7 +3465,7 @@ def test_runtime_depth_limit_uses_invocation_stack_and_rejects_before_start() ->
         adapter = DepthAdapter()
         runtime = compile_program(
             parse_program(source),
-            adapter=adapter,
+            agent=adapter,
             subagent_max_depth=max_depth,
         )
         definition = runtime._profile_registry["manager"]
@@ -3495,7 +3495,7 @@ def test_runtime_depth_limit_uses_invocation_stack_and_rejects_before_start() ->
     assert (
         compile_program(
             parse_program(source),
-            adapter=DepthAdapter(),
+            agent=DepthAdapter(),
             subagent_max_depth=50,
         )._subagent_coordinator.max_depth
         == 5
@@ -3503,7 +3503,7 @@ def test_runtime_depth_limit_uses_invocation_stack_and_rejects_before_start() ->
     with pytest.raises(ValueError, match="at least 1"):
         compile_program(
             parse_program(source),
-            adapter=DepthAdapter(),
+            agent=DepthAdapter(),
             subagent_max_depth=0,
         )
 
@@ -3514,7 +3514,7 @@ def test_timeout_and_parent_cancellation_propagate_and_cleanup(
     adapter = RecordingPydanticAdapter()
     runtime = compile_program(
         parse_program(_profiles_source()),
-        adapter=adapter,
+        agent=adapter,
         subagent_max_concurrency=1,
         subagent_timeout_seconds=0.01,
     )
@@ -3539,7 +3539,7 @@ def test_timeout_and_parent_cancellation_propagate_and_cleanup(
     assert (
         compile_program(
             parse_program(_profiles_source()),
-            adapter=RecordingPydanticAdapter(),
+            agent=RecordingPydanticAdapter(),
             subagent_timeout_seconds=1000,
         )._subagent_coordinator.timeout_seconds
         == 600
@@ -3547,7 +3547,7 @@ def test_timeout_and_parent_cancellation_propagate_and_cleanup(
     with pytest.raises(ValueError, match="greater than zero"):
         compile_program(
             parse_program(_profiles_source()),
-            adapter=RecordingPydanticAdapter(),
+            agent=RecordingPydanticAdapter(),
             subagent_timeout_seconds=0,
         )
 
@@ -3555,12 +3555,12 @@ def test_timeout_and_parent_cancellation_propagate_and_cleanup(
 def test_timeout_cancels_active_nested_subtree() -> None:
     source = """
 > profile: leaf:
-    > adapter: pydantic
+    > agent: pydantic
 > profile: worker:
-    > adapter: pydantic
+    > agent: pydantic
     > subagent: leaf
 > profile: manager:
-    > adapter: pydantic
+    > agent: pydantic
     > subagent: worker
 """
 
@@ -3578,7 +3578,7 @@ def test_timeout_cancels_active_nested_subtree() -> None:
     adapter = NestedTimeoutAdapter()
     runtime = compile_program(
         parse_program(source),
-        adapter=adapter,
+        agent=adapter,
         subagent_timeout_seconds=0.02,
     )
     definition = runtime._profile_registry["manager"]
@@ -3605,7 +3605,7 @@ def test_subagent_graph_rejects_unknown_and_cycles() -> None:
     with pytest.raises(KediExecutionError, match="Unknown subagent profile 'missing'"):
         compile_program(
             parse_program("> profile: parent:\n    > subagent: missing\n"),
-            adapter=RecordingPydanticAdapter(),
+            agent=RecordingPydanticAdapter(),
         )
 
     source = """
@@ -3618,7 +3618,7 @@ def test_subagent_graph_rejects_unknown_and_cycles() -> None:
         KediExecutionError,
         match="first -> second -> first",
     ):
-        compile_program(parse_program(source), adapter=RecordingPydanticAdapter())
+        compile_program(parse_program(source), agent=RecordingPydanticAdapter())
 
 
 def test_non_pydantic_adapter_rejects_subagent_tools() -> None:
@@ -3630,7 +3630,7 @@ def test_non_pydantic_adapter_rejects_subagent_tools() -> None:
 > use: parent
 >> Produce [value].
 """
-    runtime = compile_program(parse_program(source), adapter=MockAdapter())
+    runtime = compile_program(parse_program(source), agent=MockAdapter())
     with pytest.raises(AgentSubagentUnsupported):
         runtime.run_main()
 
@@ -3752,9 +3752,9 @@ def test_pydantic_parent_failure_policy_controls_unresolved_delegation(
 
     source = """
 > profile: worker:
-    > adapter: pydantic
+    > agent: pydantic
 > profile: manager:
-    > adapter: pydantic
+    > agent: pydantic
     > subagent: worker
 > use: manager
 [answer] << Delegate once, then recover if the child fails.
@@ -3762,7 +3762,7 @@ def test_pydantic_parent_failure_policy_controls_unresolved_delegation(
 """
     runtime = compile_program(
         parse_program(source),
-        adapter=PydanticAdapter(
+        agent=PydanticAdapter(
             FunctionModel(respond),
             subagent_failure_policy=failure_policy,
         ),
@@ -3813,9 +3813,9 @@ def test_pydantic_parent_can_recover_with_successful_replacement_delegation() ->
 
     source = """
 > profile: worker:
-    > adapter: pydantic
+    > agent: pydantic
 > profile: manager:
-    > adapter: pydantic
+    > agent: pydantic
     > subagent: worker
     > max_agents: 2
 > use: manager
@@ -3824,7 +3824,7 @@ def test_pydantic_parent_can_recover_with_successful_replacement_delegation() ->
 """
     runtime = compile_program(
         parse_program(source),
-        adapter=PydanticAdapter(FunctionModel(respond)),
+        agent=PydanticAdapter(FunctionModel(respond)),
     )
 
     assert runtime.run_main() == "parent used verified recovery"
@@ -4002,7 +4002,7 @@ def test_delegation_ledger_tracks_runtime_terminal_statuses(
     timeout_adapter = RecordingPydanticAdapter()
     timeout_runtime = compile_program(
         parse_program(_profiles_source()),
-        adapter=timeout_adapter,
+        agent=timeout_adapter,
         subagent_timeout_seconds=0.001,
     )
     timeout_definition = timeout_runtime._profile_registry["manager"]
@@ -4231,19 +4231,19 @@ def test_subagent_pydantic_usage_limits_stop_child_loops_and_cleanup(
     = looped
 
 > profile: worker:
-    > adapter: pydantic
+    > agent: pydantic
     > approval: allow
     > use: loop
 
 > profile: manager:
-    > adapter: pydantic
+    > agent: pydantic
     > approval: allow
     > subagent: worker
 """
     adapter = PydanticAdapter(FunctionModel(repeat_tool))
     runtime = compile_program(
         parse_program(source),
-        adapter=adapter,
+        agent=adapter,
         subagent_usage_limits=limits,
     )
     definition = runtime._profile_registry["manager"]
@@ -4268,14 +4268,14 @@ def test_subagent_pydantic_usage_limits_stop_child_loops_and_cleanup(
 def test_subagent_records_native_pydantic_usage_and_invocation_metadata() -> None:
     source = """
 > profile: worker:
-    > adapter: pydantic
+    > agent: pydantic
 
 > profile: manager:
-    > adapter: pydantic
+    > agent: pydantic
     > subagent: worker
 """
     adapter = PydanticAdapter(TestModel(custom_output_text="child output", call_tools=[]))
-    runtime = compile_program(parse_program(source), adapter=adapter)
+    runtime = compile_program(parse_program(source), agent=adapter)
     definition = runtime._profile_registry["manager"]
     profile = eval_profile_definition(runtime, definition, build_capture_env(runtime))
     tool = runtime._resolve_agent_tool_specs(profile, adapter)[0]
@@ -5082,15 +5082,15 @@ def test_imported_profile_brings_private_subagent_dependencies(tmp_path: Path) -
     ###
     Resolves one focused leaf task.
     ###
-    > adapter: pydantic
+    > agent: pydantic
 > profile: worker:
     ###
     Coordinates leaf-level analysis.
     ###
-    > adapter: pydantic
+    > agent: pydantic
     > subagent: leaf
 > profile: manager:
-    > adapter: pydantic
+    > agent: pydantic
     > subagent: worker
     > subagent: worker
 > export:
@@ -5103,7 +5103,7 @@ def test_imported_profile_brings_private_subagent_dependencies(tmp_path: Path) -
     adapter = RecordingPydanticAdapter()
     runtime = compile_program(
         parse_program(main.read_text(encoding="utf-8"), source_path=str(main)),
-        adapter=adapter,
+        agent=adapter,
     )
 
     assert set(runtime._profile_registry) == {"manager"}

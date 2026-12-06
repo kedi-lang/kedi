@@ -151,7 +151,7 @@ SOURCE = """
 """
 
 backend = Recorder()
-runtime = compile_program(parse_program(SOURCE), adapter=CapabilityAdapter(backend, model="m1"))
+runtime = compile_program(parse_program(SOURCE), agent=CapabilityAdapter(backend, model="m1"))
 try:
     assert runtime.run_main() == "ok"
 finally:

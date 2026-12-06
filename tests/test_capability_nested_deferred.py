@@ -96,7 +96,7 @@ def test_nested_deferred_catalog_and_execution_follow_parent_activation(codemode
             + ("> instructions: Replacement rules.\n" if reset else "")
             + "[reply] << Prepare the product image.\n= <reply>\n"
         ),
-        adapter=PydanticAdapter(FunctionModel(respond), codemode=codemode),
+        agent=PydanticAdapter(FunctionModel(respond), codemode=codemode),
         runtime_globals={"generate_image": generate_image},
     )
     try:
@@ -193,7 +193,7 @@ def test_deferred_subagent_is_hidden_and_gated_until_loading(guess_first, nested
             )
             + "[reply] << Verify the product evidence.\n= <reply>\n"
         ),
-        adapter=PydanticAdapter(FunctionModel(respond), retries=3),
+        agent=PydanticAdapter(FunctionModel(respond), retries=3),
     )
     try:
         assert runtime.run_main() == "done"
@@ -229,7 +229,7 @@ def test_guessed_nested_load_cannot_skip_parent_confirmation(same_response):
             "> capability: social:\n  > defer: true\n  > use: images\n"
             "> use: social\n[reply] << Inspect the available capabilities.\n= <reply>\n"
         ),
-        adapter=PydanticAdapter(FunctionModel(respond), retries=3),
+        agent=PydanticAdapter(FunctionModel(respond), retries=3),
     )
     try:
         assert runtime.run_main() == "done"
@@ -330,7 +330,7 @@ def test_mixed_deferred_subagents_keep_target_policies_and_hooks(workflow, codem
             f"  > workflow: {workflow}\n> use: host\n"
             "[reply] << Verify the evidence.\n= <reply>\n"
         ),
-        adapter=PydanticAdapter(FunctionModel(respond), codemode=codemode),
+        agent=PydanticAdapter(FunctionModel(respond), codemode=codemode),
         runtime_globals={"before": before, "after": after},
     )
     try:
@@ -617,7 +617,7 @@ def test_deferred_subagent_background_wait_and_continuation_keep_owned_binding(b
             "> capability: research:\n  > defer: true\n  > subagent: researcher\n"
             "> use: research\n[reply] << Verify evidence, then double check it.\n= <reply>\n"
         ),
-        adapter=PydanticAdapter(FunctionModel(respond)),
+        agent=PydanticAdapter(FunctionModel(respond)),
     )
     try:
         assert runtime.run_main() == "done"
@@ -679,7 +679,7 @@ def test_guessed_inactive_target_cannot_use_an_eager_siblings_shared_control(wor
             "> profile: host:\n  > subagent: writer\n  > use: research\n"
             f"  > workflow: {workflow}\n> use: host\n[reply] << Inspect the specialists.\n= <reply>\n"
         ),
-        adapter=PydanticAdapter(FunctionModel(respond), retries=3),
+        agent=PydanticAdapter(FunctionModel(respond), retries=3),
         runtime_globals={"before": before},
     )
     try:
@@ -846,7 +846,7 @@ def test_deferred_parent_activates_its_eager_child_tools_and_guidance_together()
             "> capability: social:\n  > defer: true\n  > use: images\n"
             "> use: social\n[reply] << Prepare a product image.\n= <reply>\n"
         ),
-        adapter=PydanticAdapter(FunctionModel(respond)),
+        agent=PydanticAdapter(FunctionModel(respond)),
         runtime_globals={"generate_image": generate_image},
     )
     try:
@@ -900,9 +900,7 @@ def test_dynamic_workflow_accepts_subagents_contributed_only_by_a_capability(def
         "> profile: manager:\n  > use: research\n  > workflow: dynamic\n"
         "> use: manager\n[reply] << Verify evidence through the specialist.\n= <reply>\n"
     )
-    runtime = compile_program(
-        parse_program(source), adapter=PydanticAdapter(FunctionModel(respond))
-    )
+    runtime = compile_program(parse_program(source), agent=PydanticAdapter(FunctionModel(respond)))
     try:
         assert runtime.run_main() == "done"
     finally:
@@ -922,6 +920,6 @@ def test_dynamic_workflow_rejects_a_tool_only_use_after_resolution_before_infere
     with pytest.raises(KediExecutionError, match="dynamic workflow requires"):
         compile_program(
             parse_program(source),
-            adapter=PydanticAdapter(FunctionModel(respond)),
+            agent=PydanticAdapter(FunctionModel(respond)),
             runtime_globals={"read_document": lambda: "document"},
         ).run_main()

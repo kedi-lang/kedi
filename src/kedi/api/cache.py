@@ -267,6 +267,8 @@ def _profile_identity(profile: AgentProfile) -> tuple[Any, ...]:
         profile.model,
         profile.adapter_kind,
         profile.adapter_shortname,
+        profile.mode,
+        profile.retries,
         _stable_repr(profile.agent_command),
         profile.a2a_connection.identity() if profile.a2a_connection is not None else None,
         profile.effort,

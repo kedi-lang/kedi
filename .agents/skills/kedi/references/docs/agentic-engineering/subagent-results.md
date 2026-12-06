@@ -13,12 +13,12 @@ delegation interface.
     ###
     Inspect supplied test evidence without inventing missing results.
     ###
-    > adapter: pydantic
+    > agent: pydantic
     > instructions: Return only facts supported by the task's evidence.
     > output: Evidence
 
 > profile: coordinator:
-    > adapter: pydantic
+    > agent: pydantic
     > subagent: investigator
     > max_agents: 2
 

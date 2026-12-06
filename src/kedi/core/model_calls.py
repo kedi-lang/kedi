@@ -183,6 +183,42 @@ def _media_output_instruction() -> Any:
     )
 
 
+def _lower(
+    self: KediRuntime,
+    adapter: Any,
+    request: AgentRunRequest,
+    *,
+    direct: bool,
+    profile: Any,
+    tools: Sequence[Any] = (),
+    stream: Any = None,
+) -> Any:
+    """Send ``request``: one direct request (``> adapter:``), or an agent run (``> agent:``)."""
+    from kedi.agent_adapter.direct import lower_direct_request_sync
+    from kedi.agent_adapter.request import lower_request_sync
+
+    if not direct:
+        return lower_request_sync(adapter, request)
+    return lower_direct_request_sync(
+        adapter,
+        request,
+        tools=tools,
+        retries=getattr(profile, "retries", None) or 0,
+        stream=stream,
+    )
+
+
+def _direct_instruction_parts(profile: Any) -> tuple[Any, ...]:
+    """Direct mode sends the program's own instructions only: no tool, artifact or skill
+    contract, since it has none of those."""
+    from kedi.agent_adapter.request import InstructionPart
+
+    system = getattr(profile, "system", None)
+    if not system:
+        return ()
+    return (InstructionPart(identity="profile.instructions", source="profile", content=system),)
+
+
 def _submits_outputs(profile: Any) -> bool:
     """Whether typed captures in this scope are filled by CodeMode code (``submit_outputs``)."""
 
@@ -304,7 +340,14 @@ def _invoke_text_parts(
 
     block_profile = current_block_agent_profile().frozen_copy()
     adapter = self._concrete_adapter(self._resolve_adapter(block_profile))
-    captured_tool_specs = self._resolve_agent_tool_specs(block_profile, adapter)
+    direct = self.call_mode(block_profile, adapter) == "direct"
+    if direct:
+        self._check_direct(block_profile, adapter)
+    captured_tool_specs = (
+        self._direct_tool_specs(block_profile)
+        if direct
+        else self._resolve_agent_tool_specs(block_profile, adapter)
+    )
     self._assert_profile_override_supported(block_profile, adapter)
     from kedi.streams import (
         KediStream,
@@ -319,6 +362,12 @@ def _invoke_text_parts(
     stream_kind = capture_stream_kind(output_type)
     stream = StreamBuffer() if stream_kind is not None else None
     submit_outputs = _submits_outputs(block_profile)
+    if stream_kind == "commentary" and direct:
+        raise ValueError(
+            "A Stream[Commentary] capture streams an agent's commentary, and this call runs in "
+            "direct mode (one request). Select agent mode with > agent: pydantic, or "
+            "> agent: langchain"
+        )
     if stream_kind is not None:
         if submit_outputs:
             raise ValueError(
@@ -396,21 +445,37 @@ def _invoke_text_parts(
             tool_adapter = adapter
             tool_ctx = tool_adapter.tool_scope()
 
+        # Speech and drawn images come from the model's own media output in either mode, so
+        # they keep the adapter's path, with no tools.
+        lowered_directly = direct and output_media is None
         with tool_ctx:
-            if tool_adapter is not None:
+            if tool_adapter is not None and not direct:
                 for spec in captured_tool_specs:
                     tool_adapter.register_tool(spec)
-            instruction_parts = self._agent_instruction_parts(profile, adapter)
+            instruction_parts = (
+                _direct_instruction_parts(profile)
+                if direct
+                else self._agent_instruction_parts(profile, adapter)
+            )
+
+            def send(request: AgentRunRequest) -> Any:
+                return _lower(
+                    self,
+                    adapter,
+                    request,
+                    direct=lowered_directly,
+                    profile=profile,
+                    tools=captured_tool_specs,
+                    stream=stream if stream_kind == "text" else None,
+                )
 
             def invoke_request(request: AgentRunRequest) -> str:
-                return str(lower_request_sync(adapter, request))
+                return str(send(request))
 
             def produce_request(request: AgentRunRequest) -> Any:
                 # A capture is the program's value, never an artifact: artifacts are what an
                 # agent session creates for its own tool results.
-                return self._validate_adapter_output(
-                    lower_request_sync(adapter, request), output_type, explicit_type=True
-                )
+                return self._validate_adapter_output(send(request), output_type, explicit_type=True)
 
             def submitted_request(request: AgentRunRequest) -> Any:
                 assert submissions is not None and capture_key is not None
@@ -545,7 +610,11 @@ def _evaluate_claim(self: KediRuntime, claim: str | Sequence[Any]) -> bool:
 
     profile = current_block_agent_profile().frozen_copy()
     adapter = self._concrete_adapter(self._resolve_adapter(profile))
-    captured_tool_specs = self._resolve_agent_tool_specs(profile, adapter)
+    direct = self.call_mode(profile, adapter) == "direct"
+    if direct:
+        self._check_direct(profile, adapter)
+    # A claim offers no tools in direct mode: its answer is a bool.
+    captured_tool_specs = () if direct else self._resolve_agent_tool_specs(profile, adapter)
     self._assert_profile_override_supported(profile, adapter)
     from kedi.agent_adapter.request import (
         CLAIM_INSTRUCTION,
@@ -553,7 +622,6 @@ def _evaluate_claim(self: KediRuntime, claim: str | Sequence[Any]) -> bool:
         InstructionPart,
         TypedOutput,
         compose_prompt,
-        lower_request_sync,
     )
 
     claim_text, media = (
@@ -576,7 +644,7 @@ def _evaluate_claim(self: KediRuntime, claim: str | Sequence[Any]) -> bool:
         tool_ctx = tool_adapter.tool_scope()
 
     with tool_ctx:
-        if tool_adapter is not None:
+        if tool_adapter is not None and not direct:
             for spec in captured_tool_specs:
                 tool_adapter.register_tool(spec)
         question = question.with_media(
@@ -589,7 +657,11 @@ def _evaluate_claim(self: KediRuntime, claim: str | Sequence[Any]) -> bool:
         )
         try:
             instruction_parts = (
-                *self._agent_instruction_parts(profile, adapter),
+                *(
+                    _direct_instruction_parts(profile)
+                    if direct
+                    else self._agent_instruction_parts(profile, adapter)
+                ),
                 InstructionPart(
                     identity="runtime.claim",
                     source="runtime",
@@ -602,7 +674,8 @@ def _evaluate_claim(self: KediRuntime, claim: str | Sequence[Any]) -> bool:
             )
 
             def produce_claim(request: AgentRunRequest) -> bool:
-                result = lower_request_sync(adapter, request)
+                # A claim offers no tools in direct mode: its answer is a bool.
+                result = _lower(self, adapter, request, direct=direct, profile=profile)
                 if type(result) is not bool:
                     raise TypeError(
                         "Kedi template condition must return an exact bool; "
@@ -722,9 +795,16 @@ def _kedi_run(
 
     block_profile = current_block_agent_profile().frozen_copy()
     adapter = self._concrete_adapter(self._resolve_adapter(block_profile))
-    captured_tool_specs = self._resolve_agent_tool_specs(block_profile, adapter)
+    direct = self.call_mode(block_profile, adapter) == "direct"
+    if direct:
+        self._check_direct(block_profile, adapter)
+    captured_tool_specs = (
+        self._direct_tool_specs(block_profile)
+        if direct
+        else self._resolve_agent_tool_specs(block_profile, adapter)
+    )
     # Validate the profile override on the main thread too, so it raises synchronously at the
-    # call site in BOTH modes — symmetric with the tool guard above, instead of surfacing late
+    # call site in BOTH engines — symmetric with the tool guard above, instead of surfacing late
     # at drain (wrapped, differently typed) when _produce runs on a parallel worker.
     self._assert_profile_override_supported(block_profile, adapter)
     submitted = (
@@ -750,7 +830,6 @@ def _kedi_run(
             SchemaOutput,
             SubmittedOutput,
             compose_prompt,
-            lower_request_sync,
         )
         from kedi.agent_adapter.tools.specs import SupportsToolRegistration
 
@@ -778,7 +857,14 @@ def _kedi_run(
 
         def produce_and_validate(request: AgentRunRequest) -> Dict[str, Any]:
             with collect_decision_evidence() as evidence:
-                result = lower_request_sync(adapter, request)
+                result = _lower(
+                    self,
+                    adapter,
+                    request,
+                    direct=direct,
+                    profile=profile,
+                    tools=captured_tool_specs,
+                )
             captured_evidence.extend(evidence)
             if submissions is not None:
                 # What code submitted, validated as each field was accepted.
@@ -797,7 +883,7 @@ def _kedi_run(
             return out_map
 
         with tool_ctx:
-            if tool_adapter is not None:
+            if tool_adapter is not None and not direct:
                 for spec in captured_tool_specs:
                     tool_adapter.register_tool(spec)
             template, media = compose_prompt(resolved_parts, namer=_media_namer(conversation_state))
@@ -817,7 +903,11 @@ def _kedi_run(
             prompt = prompt_builder.build().with_media(attachments)
             instruction_parts = (
                 *prompt_builder.instruction_parts(),
-                *self._agent_instruction_parts(profile, adapter),
+                *(
+                    _direct_instruction_parts(profile)
+                    if direct
+                    else self._agent_instruction_parts(profile, adapter)
+                ),
             )
             if _may_name_media(typed_fields.values(), attachments, captured_tool_specs, profile):
                 instruction_parts = (*instruction_parts, _media_output_instruction())

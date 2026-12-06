@@ -148,7 +148,7 @@ def run(budget: str) -> tuple[object, Script]:
 [answer] << Look up Paris.
 = <answer>
 """
-    runtime = compile_program(parse_program(source), adapter=ChatAdapter(backend, model="m1"))
+    runtime = compile_program(parse_program(source), agent=ChatAdapter(backend, model="m1"))
     try:
         return runtime.run_main(), backend
     except Exception as error:

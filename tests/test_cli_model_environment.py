@@ -63,7 +63,7 @@ def test_interactive_fragments_preserve_lexical_instructions_after_parse_failure
 
     engine, state = SequentialEngine(), ConversationState()
     session = InteractiveSession(
-        adapter=PydanticAdapter(FunctionModel(respond)),
+        agent=PydanticAdapter(FunctionModel(respond)),
         engine=engine,
         conversation_state=state,
         runtime_globals={"observe": observations.append},

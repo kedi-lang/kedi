@@ -43,7 +43,7 @@ class GroupAdapter(RecordingPydanticAdapter):
 def runtime_for(body: str, *, adapter: Any = None, engine: Any = None) -> Any:
     return compile_program(
         parse_program(PROFILES.replace("max_agents: 2", "max_agents: 8") + body),
-        adapter=adapter or GroupAdapter(),
+        agent=adapter or GroupAdapter(),
         engine=engine or SequentialEngine(),
     )
 
@@ -705,8 +705,8 @@ def test_both_adapters_use_identical_group_lifecycle(adapter_name: str) -> None:
 """
     )
     rt = compile_program(
-        parse_program(source.replace("adapter: pydantic", f"adapter: {adapter_name}")),
-        adapter=Adapter() if adapter_name == "langchain" else GroupAdapter(),
+        parse_program(source.replace("agent: pydantic", f"agent: {adapter_name}")),
+        agent=Adapter() if adapter_name == "langchain" else GroupAdapter(),
         engine=engine,
     )
     seen: list[int] = []

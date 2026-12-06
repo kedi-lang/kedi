@@ -13,7 +13,12 @@ from kedi.agent_adapter import ConversationState
 from kedi.agent_adapter.approvals.policy import ApprovalHandler, ApprovalMode, ApprovalPolicy
 from kedi.agent_adapter.subagents.limits import SubagentUsageLimits
 from kedi.agent_profile import HookInput, HookSettings, McpServerSpec, SkillsSettings
-from kedi.api.configuration import _build_adapter, _build_config, _execution_engine
+from kedi.api.configuration import (
+    _build_adapter,
+    _build_config,
+    _execution_engine,
+    runtime_selection,
+)
 from kedi.api.state import (
     _UNSET,
     AdapterLike,
@@ -188,8 +193,10 @@ def interactive(
     if active_conversation is None:
         active_conversation = ConversationState()
     active_engine = engine if engine is not None else _execution_engine(config)
+    direct_adapter, agent = runtime_selection(_build_adapter(config), config.mode)
     return InteractiveSession(
-        adapter=_build_adapter(config),
+        adapter=direct_adapter,
+        agent=agent,
         executor=executor,
         runtime_globals={**config.tools, **config.env},
         engine=active_engine,

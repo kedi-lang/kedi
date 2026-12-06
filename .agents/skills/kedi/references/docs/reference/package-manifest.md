@@ -57,7 +57,7 @@ package directive fail validation.
 | Entry field | Required | Validation |
 | --- | --- | --- |
 | shortname | yes | `[a-z][a-z0-9_]*`, not a built-in adapter's (`pydantic`, `langchain`, `claude`, `codex`, `acp`, `a2a`, `rpc`, `dspy`) |
-| `kind` | yes | `agent` (selected with `> agent:`, an agent harness) or `adapter` (selected with `> adapter:`, an agent framework) |
+| `kind` | yes | `agent` (an agent harness) or `adapter` (an agent framework); `> agent:` selects either, `> adapter:` only a framework that makes direct requests (not a JSON-RPC bridge) |
 | `command` | one of `command` or `class` | a shell-style command line; arguments naming regular files of `source` become absolute paths |
 | `class` | one of `command` or `class` | `module:Class`, a Python adapter class built with `Class(model=...)` |
 | `environment` | no | `uv`, with `command` only: the command runs in an environment of the package's own, from the uv project (`pyproject.toml`, `uv.lock`) at the root of `source` |

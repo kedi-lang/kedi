@@ -1,26 +1,16 @@
 from __future__ import annotations
 
-import inspect
 from collections.abc import Callable, Mapping, Sequence
-from dataclasses import dataclass, replace
+from dataclasses import dataclass
 from typing import Any
 
 from ..approvals.policy import ApprovalPolicy
 from ..approvals.reason import accepts_tool_reason, reason_schema, split_tool_reason
-from ..execution import run_in_worker
-from ..hooks.tool_wrapper import (
-    _is_async_callable,
-    dispatch_pre_tool_use,
-    new_tool_call_id,
-    with_hook_lifecycle,
-)
-from ..tools.execution import resolve_tool_arguments_async
-from ..tools.records import track_tool_call
+from ..tools.invoke import invoke_tool_call
 from ..tools.scope import defer_artifact_admission
 from ..tools.specs import (
     ToolResultAdmitter,
     ToolSpec,
-    tool_capability_policy,
     tool_parameters_schema,
 )
 from .core import (
@@ -283,45 +273,16 @@ class CodeModeToolSpecBridge:
         reason = None
         if self._tool_reason and accepts_tool_reason(tool):
             final_arguments, reason = split_tool_reason(arguments)
-        if tool.capability_policy_resolver is not None:
-            tool = replace(tool, capability_policy=tool_capability_policy(tool, final_arguments))
-        policies = self._policies
-        if self._policy_resolver is not None:
-            policies += tuple(self._policy_resolver(tool))
-        call_id = new_tool_call_id()
-        with track_tool_call(call_id):
-            final_arguments = await dispatch_pre_tool_use(
-                tool,
-                final_arguments,
-                adapter_shortname=self._adapter_shortname,
-                tool_call_id=call_id,
-            )
-            for policy in policies:
-                final_arguments = await resolve_tool_arguments_async(
-                    tool,
-                    final_arguments,
-                    policy=policy,
-                    adapter_shortname=self._adapter_shortname,
-                    reason=reason,
-                    tool_reason_enabled=self._tool_reason,
-                )
-        with defer_artifact_admission():
-            wrapped = with_hook_lifecycle(
-                tool,
-                adapter_shortname=self._adapter_shortname,
-                tool_call_id=call_id,
-                pre_hook_applied=True,
-            )
-            if _is_async_callable(wrapped.fn):
-                result = await wrapped.fn(**final_arguments)
-            else:
-                # A synchronous body runs off the loop, so calls gathered in the generated code
-                # overlap and the loop keeps serving other Kedi work. Sequential tools are
-                # still ordered by the CodeMode gate before they get here.
-                result = await run_in_worker(wrapped.fn, **final_arguments)
-                if inspect.isawaitable(result):
-                    result = await result
-        return result
+        return await invoke_tool_call(
+            tool,
+            final_arguments,
+            policies=self._policies,
+            policy_resolver=self._policy_resolver,
+            adapter_shortname=self._adapter_shortname,
+            reason=reason,
+            tool_reason_enabled=self._tool_reason,
+            body_scope=defer_artifact_admission,
+        )
 
 
 def codemode_projection(

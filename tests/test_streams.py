@@ -78,7 +78,7 @@ def _agent(final: Any = "The parser drops comments.", *, requests: list[int] | N
 
 
 def _run(source: str, adapter: Any, **options: Any) -> Any:
-    return compile_program(parse_program(PRELUDE + source), adapter=adapter, **options).run_main()
+    return compile_program(parse_program(PRELUDE + source), agent=adapter, **options).run_main()
 
 
 class _Printed(io.StringIO):
@@ -156,9 +156,7 @@ def test_history_records_the_value() -> None:
         "[first: Stream[Commentary]] << Inspect the parser.\n[second] << And now?\n"
         "= <first>, <second>\n"
     )
-    program = compile_program(
-        parse_program(source), adapter=PydanticAdapter(FunctionModel(respond))
-    )
+    program = compile_program(parse_program(source), agent=PydanticAdapter(FunctionModel(respond)))
     assert program.run_main() == "answer 1, answer 2"
     assert "answer 1" in seen[-1]
 
@@ -459,7 +457,7 @@ def test_raw_text_streams_while_other_calls_stay_unstreamed(kind: str) -> None:
     adapter = _pydantic_story(calls) if kind == "pydantic" else _langchain_story(calls)
     pieces: list[str] = []
     result = compile_program(
-        parse_program(STORY_SOURCE), adapter=adapter, runtime_globals={"pieces": pieces}
+        parse_program(STORY_SOURCE), agent=adapter, runtime_globals={"pieces": pieces}
     ).run_main()
     assert pieces == STORY
     assert result == {"story": "Once upon a time.", "greeting": "Hello."}
@@ -478,7 +476,7 @@ def test_raw_text_is_not_retried_after_its_first_chunk(kind: str) -> None:
     pieces: list[str] = []
     with pytest.raises(KediExecutionError):
         compile_program(
-            parse_program(STORY_SOURCE), adapter=adapter, runtime_globals={"pieces": pieces}
+            parse_program(STORY_SOURCE), agent=adapter, runtime_globals={"pieces": pieces}
         ).run_main()
     # The readers saw two chunks; a retry would have repeated them.
     assert pieces == STORY[:2]
@@ -504,7 +502,7 @@ def test_raw_text_includes_commentary_before_a_tool_and_the_value_is_the_answer(
             PRELUDE + "[answer: Stream[str]] << Inspect the parser.\n"
             "> loop [piece]: `answer`:\n    `pieces.append(piece)`\n= <answer>\n"
         ),
-        adapter=PydanticAdapter(FunctionModel(respond, stream_function=stream)),
+        agent=PydanticAdapter(FunctionModel(respond, stream_function=stream)),
         runtime_globals={"pieces": pieces},
     ).run_main()
     assert pieces == ["Reading the parser. ", "It drops comments."]
@@ -609,7 +607,7 @@ def test_claude_streams_only_its_own_visible_text_and_only_for_raw_text_calls(
     pieces: list[str] = []
     runtime = compile_program(
         parse_program(STORY_SOURCE),
-        adapter=ClaudeAdapter(),
+        agent=ClaudeAdapter(),
         runtime_globals={"pieces": pieces},
     )
     result = runtime.run_main()

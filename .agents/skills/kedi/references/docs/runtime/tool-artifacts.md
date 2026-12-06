@@ -103,6 +103,7 @@ Kedi stores an `ArtifactHandle[T]` internally. When Kedi or embedded Python
 reads that binding, the handle asks its session manager for the original value:
 
 ```kedi
+> agent: pydantic
 > artifacts:
     threshold: 1b
 

@@ -154,22 +154,24 @@ def test_the_bridge_command_names_the_installed_file(registry: Path, tmp_path: P
 
 def test_without_the_import_the_name_is_unknown(registry: Path, tmp_path: Path) -> None:
     install(tmp_path, "pi", bridge("pi"))
-    with pytest.raises(Exception, match="unknown agent harness adapter 'pi'"):
+    with pytest.raises(Exception, match="> agent: unknown adapter 'pi'"):
         run("> agent: pi\n" + PROMPT)
 
 
-def test_an_agent_is_not_an_adapter(registry: Path, tmp_path: Path) -> None:
+def test_a_harness_is_not_a_direct_mode_adapter(registry: Path, tmp_path: Path) -> None:
     install(tmp_path, "pi", bridge("pi"))
     with pytest.raises(
-        Exception, match="package 'pi' declares it as an agent, selected with > agent:"
+        Exception, match=r"cannot select 'pi': it is an agent harness.*\(package 'pi'\)"
     ):
         run("> import: pi\n> adapter: pi\n" + PROMPT)
 
 
-def test_a_framework_bridge_is_selected_as_an_adapter(registry: Path, tmp_path: Path) -> None:
-    # `> agent: rpc:` takes harnesses only; a package declares a framework bridge as an adapter.
+def test_a_framework_bridge_runs_in_agent_mode(registry: Path, tmp_path: Path) -> None:
+    # A bridge runs an agent; direct mode needs a framework that makes one request (#172).
     install(tmp_path, "pi", bridge("pi_framework", kind="adapter", scenario="framework"))
-    assert run("> import: pi\n> adapter: pi_framework\n" + PROMPT) == "echo: Say hello."
+    assert run("> import: pi\n> agent: pi_framework\n" + PROMPT) == "echo: Say hello."
+    with pytest.raises(Exception, match="cannot make a direct request"):
+        run("> import: pi\n> adapter: pi_framework\n" + PROMPT)
 
 
 def test_a_bridge_of_another_kind_than_declared_is_refused(registry: Path, tmp_path: Path) -> None:
@@ -255,7 +257,7 @@ def test_the_name_stays_in_the_importing_module(registry: Path, tmp_path: Path) 
     # A procedure written where pi is imported keeps its adapter when called from elsewhere.
     assert run("> import: lib\n= `ask()`\n", path=main) == "echo: Say hello."
     # Importing lib does not make pi selectable here.
-    with pytest.raises(Exception, match="unknown agent harness adapter 'pi'"):
+    with pytest.raises(Exception, match="> agent: unknown adapter 'pi'"):
         run("> import: lib\n> agent: pi\n" + PROMPT, path=main)
 
 
@@ -300,7 +302,7 @@ def test_the_editor_knows_the_imported_names(registry: Path, tmp_path: Path) -> 
         if d.severity == 1
     ]
     assert [d.code for d in wrong] == ["K-ADAPTER-KIND"]
-    assert "package 'pi' declares it as an agent" in wrong[0].message
+    assert "cannot select 'pi': it is an agent harness" in wrong[0].message
     source = "> import: pi\n> agent: p"
     items = compute_completion(source, None, lsp.Position(line=1, character=len("> agent: p")))
     assert "pi" in [item.label for item in items]

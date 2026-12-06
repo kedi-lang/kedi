@@ -70,6 +70,11 @@ def test_one_bridge_per_command() -> None:
     ]
 
 
+def test_agent_mode_takes_a_framework_bridge() -> None:
+    # Agent mode runs a framework as well as a harness (#172).
+    assert run(agent("framework") + PROMPT)[0] == "echo: Say hello."
+
+
 def test_requires_is_checked_against_the_launched_bridge() -> None:
     source = "> requires: structured_output\n" + PROMPT
     assert run(agent("default") + source)[0] == "echo: Say hello."
@@ -80,7 +85,6 @@ def test_requires_is_checked_against_the_launched_bridge() -> None:
 @pytest.mark.parametrize(
     ("source", "message"),
     [
-        (agent("framework") + PROMPT, "is an agent-framework bridge; select it from Python"),
         ("> agent: rpc\n" + PROMPT, "> agent: rpc: needs a connection with 'command'"),
         (
             "> agent: rpc:\n    command: x\n    cwd: /tmp\n" + PROMPT,

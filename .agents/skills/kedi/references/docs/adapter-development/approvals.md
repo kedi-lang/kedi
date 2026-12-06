@@ -181,7 +181,7 @@ class Script:
 
 
 def run(source: str, adapter_type: type[ChatAdapter]) -> str:
-    runtime = compile_program(parse_program(source), adapter=adapter_type(Script(), model="m1"))
+    runtime = compile_program(parse_program(source), agent=adapter_type(Script(), model="m1"))
     try:
         return runtime.run_main()
     finally:

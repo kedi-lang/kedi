@@ -18,7 +18,31 @@ _OUTPUT_KEY_RE = re.compile(r"\[([A-Za-z_]\w*)(?::[^\]]*)?\]")
 _PREV_WORD_RE = re.compile(r"last letter of (\S+)", re.IGNORECASE)
 
 
-class MockAdapter(AgentAdapter[AttrDict[str, Any]]):
+class AnswersDirectlyLikeItsAgent:
+    """A test double's direct request (#172) answers as its agent path does: text, a template's
+    fields, or a typed value."""
+
+    def direct_sync(
+        self,
+        *,
+        prompt: str,
+        output: Any,
+        instructions: str | None = None,
+        retries: int = 0,
+    ) -> Any:
+        adapter: Any = self
+        if output.text:
+            return adapter.invoke_sync(prompt=prompt, instructions=instructions)
+        if output.fields is not None:
+            return adapter.produce_sync(
+                template=prompt, output_schema=dict(output.fields), instructions=instructions
+            )
+        return adapter.produce_sync(
+            template=prompt, output_type=output.output_type, instructions=instructions
+        )
+
+
+class MockAdapter(AnswersDirectlyLikeItsAgent, AgentAdapter[AttrDict[str, Any]]):
     kind: AgentAdapterKind = "agent-framework"
     shortname = "mock"
     capabilities = AdapterCapabilities(
@@ -51,6 +75,8 @@ class MockAdapter(AgentAdapter[AttrDict[str, Any]]):
         self.tool_calls: list[tuple[str, ...]] = []
         self.mcp_calls: list[tuple[str | None, ...]] = []
         self.request_calls: list[str] = []
+        # Prompts of the calls made in direct mode (#172), also recorded as requests.
+        self.direct_calls: list[str] = []
 
     @property
     def last_effective_model(self) -> str | None:
@@ -160,6 +186,10 @@ class MockAdapter(AgentAdapter[AttrDict[str, Any]]):
 
     async def invoke(self, *, prompt: str, **kwargs: Any) -> str:
         return self.invoke_sync(prompt=prompt, **kwargs)
+
+    def direct_sync(self, *, prompt: str, output: Any, **kwargs: Any) -> Any:
+        self.direct_calls.append(prompt)
+        return super().direct_sync(prompt=prompt, output=output, **kwargs)
 
     def invoke_sync(self, *, prompt: str, **kwargs: Any) -> str:
         with self._record_lock:

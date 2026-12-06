@@ -1046,7 +1046,7 @@ def test_run_idle_loads_and_continues_recording_same_snapshot(
     monkeypatch.setattr(
         kedi.interactive_session,
         "load_session",
-        lambda path, *, adapter, trusted=False: (
+        lambda path, *, adapter, agent=None, trusted=False: (
             events.append(("load", path, adapter.shortname, adapter.default_model())) or Session()
         ),
     )
@@ -1158,6 +1158,7 @@ def test_cli_idle_launches_without_source(monkeypatch: Any) -> None:
         *,
         adapter: str,
         model: str,
+        mode: str,
         record: bool,
         load_path: Path | None,
         highlight: bool,
@@ -1167,6 +1168,7 @@ def test_cli_idle_launches_without_source(monkeypatch: Any) -> None:
         received.update(
             adapter=adapter,
             model=model,
+            mode=mode,
             record=record,
             load_path=load_path,
             highlight=highlight,
@@ -1183,6 +1185,7 @@ def test_cli_idle_launches_without_source(monkeypatch: Any) -> None:
     assert received == {
         "adapter": "langchain",
         "model": "openai:gpt-test",
+        "mode": "direct",
         "record": False,
         "load_path": None,
         "highlight": True,
@@ -1316,7 +1319,7 @@ def test_idle_console_shows_commentary_while_a_call_runs() -> None:
         return ModelResponse(parts=[TextPart("Done." if shown else "not shown live")])
 
     stdout = StringIO()
-    with kedi.interactive(adapter=PydanticAdapter(FunctionModel(respond))) as session:
+    with kedi.interactive(agent=PydanticAdapter(FunctionModel(respond))) as session:
         console = IdleConsole(session, stdout=stdout, stderr=stderr, highlight=False)
         console._execute(
             "@inspect() -> str:\n  = fine\n> approval: allow\n> use: inspect\n"
@@ -1370,3 +1373,32 @@ def test_run_idle_gives_the_cli_model_to_its_default_adapter_only(monkeypatch: A
     assert idle_module.run_idle(adapter="pydantic", model="openai/gpt-6-luna") == 0
     # The profile, which every adapter reads, has no model; the default adapter has it.
     assert seen == [(None, "openai/gpt-6-luna")]
+
+
+def test_run_idle_with_agent_runs_the_session_in_agent_mode(monkeypatch: Any) -> None:
+    selected: list[tuple[str, str]] = []
+
+    class Session:
+        def __enter__(self) -> Session:
+            return self
+
+        def __exit__(self, *args: object) -> None:
+            return None
+
+    class Console:
+        def __init__(self, session: object, **_: object) -> None:
+            pass
+
+        def interact(self) -> None:
+            pass
+
+    def fake_interactive(**kwargs: Any) -> Session:
+        [(key, value)] = kwargs.items()
+        selected.append((key, value.shortname))
+        return Session()
+
+    monkeypatch.setattr(kedi.api, "interactive", fake_interactive)
+    monkeypatch.setattr(idle_module, "IdleConsole", Console)
+    monkeypatch.setattr(idle_module, "_configure_readline", lambda: lambda: None)
+    assert idle_module.run_idle(adapter="claude", model="test", mode="agent") == 0
+    assert selected == [("agent", "claude")]

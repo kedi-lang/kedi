@@ -12,11 +12,11 @@ any profile or inspect the parent's local variables.
     ###
     Inspect supplied test evidence and identify what remains unverified.
     ###
-    > adapter: pydantic
+    > agent: pydantic
     > instructions: Separate observed results from missing evidence.
 
 > profile: coordinator:
-    > adapter: pydantic
+    > agent: pydantic
     > subagent: investigator
     > max_agents: 3
 
@@ -54,7 +54,7 @@ model sees. `delegate_task` is always offered:
 
 ```kedi
 > profile: coordinator:
-    > adapter: pydantic
+    > agent: pydantic
     > subagent: researcher
     > workflow:
         > mode: delegate

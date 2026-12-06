@@ -88,7 +88,7 @@ def test_python_rebinding_cannot_transfer_capability_authority(kind, codemode, e
             + ("> use: access\n" if explicit_reuse else "")
             + "[reply] << Read the document.\n= <reply>\n"
         ),
-        adapter=scripted_adapter(kind, codemode, requests),
+        agent=scripted_adapter(kind, codemode, requests),
         runtime_globals={"access": read, "write": write},
     )
     try:
@@ -127,7 +127,7 @@ def test_nested_procedure_shadow_does_not_replace_a_capability_tool(kind, codemo
             "  [reply] << Read the document.\n  = <reply>\n"
             "= <review()>\n"
         ),
-        adapter=scripted_adapter(kind, codemode, requests),
+        agent=scripted_adapter(kind, codemode, requests),
         runtime_globals={"record": record},
     )
     try:
@@ -171,7 +171,7 @@ def test_unchanged_tool_can_be_shared_and_explicitly_reused(kind):
             "> use: first\n> use: second\n> use: first\n> use: access\n"
             "[reply] << Read the document.\n= <reply>\n"
         ),
-        adapter=scripted_adapter(kind, False, []),
+        agent=scripted_adapter(kind, False, []),
         runtime_globals={"access": access},
     )
     try:

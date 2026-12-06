@@ -216,7 +216,7 @@ def test_assignment_preserves_template_output_type_contract() -> None:
 [value] := invalid
 """.lstrip()
         ),
-        adapter=MockAdapter(),
+        agent=MockAdapter(),
     )
 
     with pytest.raises(TypeError, match="binding's annotated type"):
@@ -354,7 +354,7 @@ def test_parallel_map_uses_record_local_template_outputs() -> None:
 = `sorted(results)`
 """.lstrip()
         ),
-        adapter=ItemAdapter(),
+        agent=ItemAdapter(),
         engine=engine,
     )
     try:
@@ -400,7 +400,7 @@ def test_parallel_map_chains_a_second_template_per_iteration_record() -> None:
             "    `results.append((item, score, summary))`\n"
             "= `sorted(results)`\n"
         ),
-        adapter=adapter,
+        agent=adapter,
         engine=engine,
     )
     try:
@@ -830,7 +830,7 @@ def test_template_if_renders_native_segments_and_uses_annotated_bool() -> None:
 = <status>
 """.lstrip()
         ),
-        adapter=adapter,
+        agent=adapter,
     )
 
     assert runtime.run_main() == "accepted"
@@ -870,7 +870,7 @@ def test_template_if_treats_unestablished_claim_as_false() -> None:
             '  `result = "no"`\n'
             "= <result>\n"
         ),
-        adapter=adapter,
+        agent=adapter,
     )
 
     assert runtime.run_main() == "no"
@@ -888,7 +888,7 @@ def test_template_if_supports_adapter_without_override_seams_or_instructions() -
             '  `result = "no"`\n'
             "= <result>\n"
         ),
-        adapter=BareClaimAdapter(),
+        agent=BareClaimAdapter(),
     )
 
     assert runtime.run_main() == "yes"
@@ -897,7 +897,7 @@ def test_template_if_supports_adapter_without_override_seams_or_instructions() -
 def test_template_if_requires_an_exact_bool_from_the_adapter() -> None:
     runtime = compile_program(
         parse_program("> if: established\n  [result] = yes\n"),
-        adapter=ClaimAdapter(lambda _prompt: 1),
+        agent=ClaimAdapter(lambda _prompt: 1),
     )
 
     with pytest.raises(TypeError, match="exact bool"):
@@ -944,7 +944,7 @@ def test_template_conditional_loop_rerenders_claim_each_iteration() -> None:
 = `count`
 """.lstrip()
         ),
-        adapter=ClaimAdapter(classify),
+        agent=ClaimAdapter(classify),
     )
 
     assert runtime.run_main() == 3

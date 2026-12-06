@@ -47,7 +47,7 @@ async def test_imported_scope_fixture_observes_all_four_model_bindings(monkeypat
     engine = SequentialEngine()
     runtime = compile_program(
         parse_program(path.read_text(), source_path=str(path)),
-        adapter=adapter,
+        agent=adapter,
         engine=engine,
         runtime_globals={
             "root_model": "root",

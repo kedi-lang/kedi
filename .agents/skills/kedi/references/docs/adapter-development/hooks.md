@@ -157,7 +157,7 @@ class Script:
 
 
 def run(adapter: HookedAdapter) -> str:
-    runtime = compile_program(parse_program(SOURCE), adapter=adapter)
+    runtime = compile_program(parse_program(SOURCE), agent=adapter)
     try:
         return runtime.run_main()
     finally:

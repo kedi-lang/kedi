@@ -246,7 +246,7 @@ def test_comments_hover_navigation_and_virtual_types_in_processing() -> None:
 
 def test_explain_and_nested_procedure_virtual_scope_include_process_models() -> None:
     source = """
-> adapter: pydantic
+> agent: pydantic
 > model: parent-model
 @run():
     > task_group:

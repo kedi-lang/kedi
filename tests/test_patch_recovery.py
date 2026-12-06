@@ -92,7 +92,7 @@ def test_real_kedi_program_corrects_more_than_three_patch_rejections(
     )
     program = tmp_path / "patch.kedi"
     program.write_text(source, encoding="utf-8")
-    runtime = compile_program(parse_program(source, source_path=str(program)), adapter=adapter)
+    runtime = compile_program(parse_program(source, source_path=str(program)), agent=adapter)
     assert runtime.run_main() == "done"
     if framework == "langchain":
         results = lc_model.results

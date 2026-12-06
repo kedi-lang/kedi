@@ -12,11 +12,11 @@
 
 | Surface | Selections | Read before use |
 | --- | --- | --- |
-| Framework `> adapter:` / Python `adapter=` | `pydantic`, `langchain` | [Pydantic](docs/agent-adapters/pydantic-ai.md), [LangChain](docs/agent-adapters/langchain.md) |
-| Harness `> agent:` / Python `agent=` | `codex`, `claude`, `acp`, `a2a` | [Codex](docs/agent-adapters/codex.md), [Claude](docs/agent-adapters/claude.md), [ACP](docs/agent-adapters/acp.md), [A2A](docs/agent-adapters/a2a.md) |
+| Direct mode `> adapter:` / Python `adapter=` (the default): one request per call | `pydantic`, `langchain` | [Direct and Agent Mode](docs/agentic-engineering/backend-selection.md), [Pydantic](docs/agent-adapters/pydantic-ai.md), [LangChain](docs/agent-adapters/langchain.md) |
+| Agent mode `> agent:` / Python `agent=`: an agent run per call | `pydantic`, `langchain`, `codex`, `claude`, `acp`, `a2a` | [Codex](docs/agent-adapters/codex.md), [Claude](docs/agent-adapters/claude.md), [ACP](docs/agent-adapters/acp.md), [A2A](docs/agent-adapters/a2a.md) |
 | Codex-authenticated framework model | `codex_responses_model(...)` | [Codex models](docs/agent-adapters/codex-models.md); distinct from the Codex harness |
 
-The CLI's historical `--adapter` flag accepts both kinds; that does not make `> adapter: codex` valid source. ACP needs an explicit command in `> agent: acp:` or `ACPAdapter(command=...)`. A2A needs an endpoint/auth reference; the remote service owns its model/tools. Generic A2A peers provide text; typed outputs need the negotiated Kedi extension.
+Tools whose results a field needs, subagents, hooks, MCP, skills, CodeMode, artifacts and capabilities need agent mode; direct mode offers `> use:` tools inside the one answer and runs them after it. The CLI matches: `--adapter` (frameworks, direct mode) and `--agent` (agent mode). `> adapter: codex` is invalid: a harness only runs agents. ACP needs an explicit command in `> agent: acp:` or `ACPAdapter(command=...)`. A2A needs an endpoint/auth reference; the remote service owns its model/tools. Generic A2A peers provide text; typed outputs need the negotiated Kedi extension.
 
 Read the [capability matrix](docs/reference/capability-matrix.md) for the specific operation. Use `> requires:` for hard contracts such as `structured_output`, `tool_registration`, or `background_subagents`. Unsupported capability checks must fail, not silently turn into manual JSON prompting or nonexistent tools. Literal selections improve static diagnostics. Install/authenticate the chosen integration; an extra alone does not do that.
 

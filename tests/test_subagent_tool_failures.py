@@ -174,15 +174,15 @@ def test_terminal_failures_remain_bounded_by_run_limits(backend, budget_kind):
 
 SOURCE = """
 > profile: worker:
-    > adapter: pydantic
+    > agent: pydantic
 > profile: manager:
-    > adapter: pydantic
+    > agent: pydantic
     > subagent: worker
 """
 
 
 def runtime_tools(child):
-    runtime = compile_program(parse_program(SOURCE), adapter=child)
+    runtime = compile_program(parse_program(SOURCE), agent=child)
     profile = eval_profile_definition(
         runtime, runtime._profile_registry["manager"], build_capture_env(runtime)
     )
@@ -255,12 +255,12 @@ def test_actual_child_failures_preserve_fail_closed_and_replacement(backend, rec
     child = PydanticAdapter(FunctionModel(child_response))
     source = (
         SOURCE.replace(
-            "> profile: manager:\n    > adapter: pydantic",
-            f"> profile: manager:\n    > adapter: {backend}",
+            "> profile: manager:\n    > agent: pydantic",
+            f"> profile: manager:\n    > agent: {backend}",
         )
         + "\n> use: manager\n[answer] << Delegate the task.\n= <answer>\n"
     )
-    runtime = compile_program(parse_program(source), adapter=parent)
+    runtime = compile_program(parse_program(source), agent=parent)
     coordinator = runtime._subagent_coordinator
     coordinator._deps = replace(coordinator._deps, resolve_adapter=lambda profile: child)
     try:
@@ -407,12 +407,12 @@ def test_spent_invocation_budget_refusal_does_not_demand_recovery(backend):
     )
     source = (
         SOURCE.replace(
-            "> profile: manager:\n    > adapter: pydantic",
-            f"> profile: manager:\n    > adapter: {backend}\n    > max_agents: 2",
+            "> profile: manager:\n    > agent: pydantic",
+            f"> profile: manager:\n    > agent: {backend}\n    > max_agents: 2",
         )
         + "\n> use: manager\n[answer] << Delegate the items.\n= <answer>\n"
     )
-    runtime = compile_program(parse_program(source), adapter=parent)
+    runtime = compile_program(parse_program(source), agent=parent)
     coordinator = runtime._subagent_coordinator
     coordinator._deps = replace(coordinator._deps, resolve_adapter=lambda profile: child)
     try:

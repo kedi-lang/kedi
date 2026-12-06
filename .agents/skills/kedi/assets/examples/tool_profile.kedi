@@ -14,6 +14,7 @@ release_index = {"1.4.0": "Typed child results and cancellation cleanup."}
   = `release_index[version]`
 
 > profile: release_assistant:
+  > agent: pydantic
   > instructions: Call lookup_release for version 1.4.0 before answering. Use only its result.
   > use: lookup_release
 

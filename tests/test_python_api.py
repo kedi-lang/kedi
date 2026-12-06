@@ -41,6 +41,7 @@ from kedi.artifacts import artifact_instructions
 from kedi.errors import KediExecutionError
 from kedi.resolved_types import ResolvedKediType
 from kedi.utils import AttrDict
+from tests.mock_adapter import AnswersDirectlyLikeItsAgent
 
 T = TypeVar("T")
 TEMPLATE_INSTRUCTIONS = (
@@ -53,7 +54,7 @@ class Person(BaseModel):
     age: int
 
 
-class ApiAdapter(AgentAdapter[AttrDict[str, Any]]):
+class ApiAdapter(AnswersDirectlyLikeItsAgent, AgentAdapter[AttrDict[str, Any]]):
     kind = "agent-framework"
     shortname = "test"
     capabilities = AdapterCapabilities(
@@ -888,7 +889,7 @@ def test_reset_config_restores_default_config(monkeypatch: pytest.MonkeyPatch) -
 
 
 def test_query_profile_arguments_apply_for_one_call(adapter: ApiAdapter) -> None:
-    @query(system="Use terse prose.", settings={"temperature": 0.2}, tools=[lookup])
+    @query(agent=adapter, system="Use terse prose.", settings={"temperature": 0.2}, tools=[lookup])
     def answer() -> str:
         """kedi
         >> Call the available tool if useful and return [answer].
@@ -947,7 +948,7 @@ def test_tool_decorator_sets_name_description_and_retries(adapter: ApiAdapter) -
     assert flaky_lookup() == "lookup result"
     assert calls == 2
 
-    @query(tools=[flaky_lookup])
+    @query(agent=adapter, tools=[flaky_lookup])
     def answer() -> str:
         """kedi
         > use: search_docs
@@ -1015,7 +1016,7 @@ def test_tool_rejects_negative_retries() -> None:
 
 
 def test_query_registers_callable_tools(adapter: ApiAdapter) -> None:
-    @query(tools=[lookup])
+    @query(agent=adapter, tools=[lookup])
     def answer() -> str:
         """kedi
         >> Return [answer].
@@ -1139,6 +1140,7 @@ def test_bind_file_profile_arguments_apply_for_one_call(
 
     @bind(
         file=source,
+        agent=adapter,
         system="Use terse prose.",
         settings={"temperature": 0.2},
         tools=[lookup],
@@ -1227,7 +1229,7 @@ def test_bind_file_reports_missing_file(tmp_path: Path) -> None:
 def test_configure_default_tools_are_available_to_use_directive(
     adapter: ApiAdapter,
 ) -> None:
-    configure(adapter=adapter, tools=[lookup])
+    configure(agent=adapter, tools=[lookup])
 
     @query
     def answer() -> str:
@@ -1417,18 +1419,30 @@ def test_configure_rejects_unknown_adapter_name() -> None:
         configure(adapter="unknown")  # type: ignore[arg-type]
 
 
-def test_framework_and_harness_selections_are_distinct() -> None:
-    with pytest.raises(ValueError, match="pass it with agent="):
+def test_adapter_is_direct_mode_and_agent_is_agent_mode() -> None:
+    # adapter= is the client of direct mode: a framework only. agent= runs agent mode with a
+    # framework or a harness (#172).
+    with pytest.raises(
+        ValueError, match="agent harness, which runs in agent mode: pass it as agent="
+    ):
         configure(adapter="claude")  # type: ignore[arg-type]
-    with pytest.raises(ValueError, match="pass it with adapter="):
-        configure(agent="pydantic")  # type: ignore[arg-type]
+    with pytest.raises(ValueError, match="pass it as agent="):
+        configure(adapter=HarnessApiAdapter())
     with pytest.raises(ValueError, match="mutually exclusive"):
         configure(adapter="pydantic", agent="claude")
 
-    with pytest.raises(ValueError, match="pass it with agent="):
-        configure(adapter=HarnessApiAdapter())
-    with pytest.raises(ValueError, match="pass it with adapter="):
-        configure(agent=ApiAdapter())
+    configure(adapter="pydantic")
+    assert api_state_module._config_var.get().mode == "direct"
+    configure(agent="pydantic")
+    assert (
+        api_state_module._config_var.get().mode,
+        api_state_module._config_var.get().adapter_shortname,
+    ) == ("agent", "pydantic")
+    configure(agent=ApiAdapter())
+    assert (
+        api_state_module._config_var.get().mode,
+        api_state_module._config_var.get().profile.mode,
+    ) == ("agent", "agent")
 
 
 def test_configure_accepts_harness_agent_instance() -> None:

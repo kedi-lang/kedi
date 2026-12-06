@@ -8,6 +8,10 @@ A **profile** selects agent configuration. A **capability** contributes reusable
 instructions, tools, and tool-local policies without replacing the host model or
 base instructions. Both are applied with `> use:`. Neither starts a model call.
 
+Capabilities belong to agent mode: a model call in a scope that uses one runs as an
+agent, selected with `> agent:` (see [Direct and agent mode](backend-selection.md)).
+In direct mode, the default, such a call fails before its request.
+
 Use a [subagent](subagents.md) when the contribution needs a separate model,
 conversation, or execution loop.
 
@@ -24,6 +28,7 @@ conversation, or execution loop.
     > instructions: Keep the explanation to one sentence.
 
 > profile: release_reviewer:
+    > agent: pydantic
     > instructions: Assess whether the release can proceed.
     > use: evidence
     > use: concise
@@ -96,6 +101,7 @@ from pathlib import Path
     > approval: allow
     > use: read_source
 
+> agent: pydantic
 > instructions: Review code without changing files.
 > use: source_reader
 
@@ -146,6 +152,8 @@ instructions or tools; an explicitly captured model continues to win.
 Using the source tool defined above:
 
 ```kedi
+> agent: pydantic
+
 > capability: source_reader_on_demand:
     ###
     Read source files when implementation evidence is required.
@@ -183,6 +191,8 @@ promise of lazy connections or zero resource cost.
 Using `read_source` from the earlier example:
 
 ```kedi
+> agent: pydantic
+
 > capability: implementation_evidence:
     > defer: true
     > instructions: Read the named source before making implementation claims.
@@ -211,6 +221,8 @@ and loading relationships, not a sequence of tasks or separate agents.
 ### Deferred Subagent Targets
 
 ```kedi
+> agent: pydantic
+
 > profile: evidence_reviewer:
     > instructions: Review supplied evidence and identify unsupported conclusions.
 
@@ -248,6 +260,8 @@ Use deterministic guards to choose an instruction/tool bundle or its loading
 policy. The capability still contributes resources, not agent-wide overrides:
 
 ```kedi
+> agent: pydantic
+
 [needs_citations: bool] = `True`
 
 > capability: evidence_policy:

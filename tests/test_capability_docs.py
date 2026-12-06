@@ -26,9 +26,9 @@ def examples():
 def test_documented_conditional_contribution_runs_unchanged(examples):
     from tests.test_capabilities_language import instruction_calls
 
-    calls = instruction_calls(
-        examples[6] + "\n>> The conclusion is [conclusion].\n= <conclusion>\n"
-    )
+    # The recording adapter already runs agent mode; the example selects Pydantic AI.
+    example = examples[6].replace("> agent: pydantic\n", "")
+    calls = instruction_calls(example + "\n>> The conclusion is [conclusion].\n= <conclusion>\n")
     assert "Support factual conclusions with supplied sources." in calls[0]
     assert "Clearly distinguish suggestions" not in calls[0]
 

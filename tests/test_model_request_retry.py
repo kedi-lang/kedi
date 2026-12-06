@@ -174,7 +174,7 @@ def test_transient_child_retry_does_not_consume_another_agent_start(kind: str) -
             "> profile: coordinator:\n  > subagent: worker\n  > max_agents: 1\n"
             "> use: coordinator\n[reply] << Delegate verification to worker.\n= `reply`\n"
         ),
-        adapter=adapter,
+        agent=adapter,
     )
     try:
         assert runtime.run_main() == "done"

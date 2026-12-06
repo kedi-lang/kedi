@@ -64,7 +64,7 @@ from datetime import date
 
 
 def run(model: OutputToolModel) -> Any:
-    return compile_program(parse_program(PROGRAM), adapter=LangChainAdapter(model)).run_main()
+    return compile_program(parse_program(PROGRAM), agent=LangChainAdapter(model)).run_main()
 
 
 def test_langchain_accepts_json_dates_for_strict_kedi_types() -> None:

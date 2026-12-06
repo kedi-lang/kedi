@@ -200,7 +200,7 @@ def test_deferred_python_tool_is_valid_before_activation(codemode):
             "> capability: reader:\n  > defer: true\n  > use: lookup\n"
             "> use: reader\n[reply] << No lookup needed.\n= <reply>\n"
         ),
-        adapter=Adapter(FunctionModel(respond), codemode=codemode),
+        agent=Adapter(FunctionModel(respond), codemode=codemode),
         runtime_globals={"lookup": lookup},
     )
     try:

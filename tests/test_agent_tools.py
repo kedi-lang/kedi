@@ -155,7 +155,7 @@ def test_profile_body_single_line_use_composes_profile() -> None:
     >> answer [x]
 """
     adapter = _adapter()
-    rt = compile_program(parse_program(src), adapter=adapter)
+    rt = compile_program(parse_program(src), agent=adapter)
     agent_def = _procedure_def(rt._procedures["agent"])
     assert agent_def.captured_agent_profile.system == "Filesystem access."
     assert agent_def.captured_agent_profile.model == "opus"
@@ -177,7 +177,7 @@ def test_profile_body_use_procedure_over_profile_when_both_exist() -> None:
     >> answer [x]
 """
     adapter = _adapter()
-    rt = compile_program(parse_program(src), adapter=adapter)
+    rt = compile_program(parse_program(src), agent=adapter)
     agent_def = _procedure_def(rt._procedures["agent"])
     assert agent_def.captured_agent_profile.tools == ("lookup",)
     assert agent_def.captured_agent_profile.model is None
@@ -196,7 +196,7 @@ def test_profile_body_use_rejects_cycles_and_unknown_targets() -> None:
     = ok
 """
     with pytest.raises(Exception, match="Cyclic profile use reference"):
-        compile_program(parse_program(cyclic), adapter=_adapter())
+        compile_program(parse_program(cyclic), agent=_adapter())
 
     unknown = """
 > profile: agent:
@@ -207,7 +207,7 @@ def test_profile_body_use_rejects_cycles_and_unknown_targets() -> None:
     = ok
 """
     with pytest.raises(Exception, match="Unknown use target 'missing' in profile 'agent'"):
-        compile_program(parse_program(unknown), adapter=_adapter())
+        compile_program(parse_program(unknown), agent=_adapter())
 
 
 def test_profile_body_skills_directive_enables_skills() -> None:
@@ -219,7 +219,7 @@ def test_profile_body_skills_directive_enables_skills() -> None:
 @main():
     >> answer [x]
 """
-    rt = compile_program(parse_program(src), adapter=_adapter())
+    rt = compile_program(parse_program(src), agent=_adapter())
     main = _procedure_def(rt._procedures["main"])
     assert main.captured_agent_profile.skills is not None
     assert main.captured_agent_profile.skills.enabled is True
@@ -238,7 +238,7 @@ def test_use_procedure_over_profile_when_both_exist() -> None:
     >> value [x]
 """
     adapter = _adapter()
-    rt = compile_program(parse_program(src), adapter=adapter)
+    rt = compile_program(parse_program(src), agent=adapter)
     agent_def = _procedure_def(rt._procedures["agent"])
     assert agent_def.captured_agent_profile.tools == ("foo",)
     assert agent_def.captured_agent_profile.model is None
@@ -272,7 +272,7 @@ def test_nested_tool_override_and_scope_restore() -> None:
 >> outer [y]
 """
     adapter = _adapter()
-    rt = compile_program(parse_program(src), adapter=adapter)
+    rt = compile_program(parse_program(src), agent=adapter)
     rt.run_main()
     assert len(adapter.tool_calls) == 2
     assert adapter.tool_calls == [
@@ -307,7 +307,7 @@ def test_sample_nested_tool_override_uses_inner_then_restores_outer(
             self._tool_scope.register_tool(SimpleNamespace(name=name))
 
     adapter = LocAwareAdapter(default_model="default-model")
-    rt = compile_program(parse_program(src), adapter=adapter)
+    rt = compile_program(parse_program(src), agent=adapter)
 
     rt.run_main()
 
@@ -341,7 +341,7 @@ def test_profile_body_use_registers_tools() -> None:
     >> answer [x]
 """
     adapter = _adapter()
-    rt = compile_program(parse_program(src), adapter=adapter)
+    rt = compile_program(parse_program(src), agent=adapter)
     agent_def = _procedure_def(rt._procedures["agent"])
     assert agent_def.captured_agent_profile.model == "opus"
     assert agent_def.captured_agent_profile.tools == ("web_search",)
@@ -385,7 +385,7 @@ def test_imported_profile_can_use_prelude_python_callable_tool(tmp_path) -> None
     adapter = _adapter()
     rt = compile_program(
         parse_program(agent_source, source_path=str(agent_path)),
-        adapter=adapter,
+        agent=adapter,
     )
 
     assert "read_file_content" not in rt._import_env
@@ -425,7 +425,7 @@ def test_imported_profile_can_use_private_kedi_procedure_tool(tmp_path) -> None:
     adapter = _adapter()
     rt = compile_program(
         parse_program(agent_source, source_path=str(agent_path)),
-        adapter=adapter,
+        agent=adapter,
     )
 
     assert "read_file_content" not in rt._procedures
@@ -466,7 +466,7 @@ def test_imported_profile_can_compose_private_profile(tmp_path) -> None:
     adapter = _adapter()
     rt = compile_program(
         parse_program(agent_source, source_path=str(agent_path)),
-        adapter=adapter,
+        agent=adapter,
     )
 
     assert rt.run_main() == "content-value"
@@ -494,7 +494,7 @@ def test_imported_profile_reports_unknown_composed_target(tmp_path) -> None:
     with pytest.raises(Exception, match="Unknown use target 'missing' in profile 'outer'"):
         compile_program(
             parse_program(source, source_path=str(main_path)),
-            adapter=_adapter(),
+            agent=_adapter(),
         )
 
 
@@ -524,7 +524,7 @@ def test_imported_profile_tool_binding_does_not_publish_or_rebind_dependency() -
 def test_unknown_use_target_raises() -> None:
     src = "> use: missing\n@main():\n  >> value [x]\n"
     with pytest.raises(KediExecutionError, match="Unknown use target"):
-        compile_program(parse_program(src), adapter=_adapter())
+        compile_program(parse_program(src), agent=_adapter())
 
 
 def test_empty_use_directive_raises() -> None:
@@ -568,7 +568,7 @@ def test_unknown_tool_procedure_at_runtime_raises(
 >> value [x]
 """
     adapter = _adapter()
-    rt = compile_program(parse_program(src), adapter=adapter)
+    rt = compile_program(parse_program(src), agent=adapter)
     monkeypatch.setattr(
         "kedi.agent_profile.use_resolution.procedure_def_for_tool", lambda _rt, _name: None
     )
@@ -590,7 +590,7 @@ def test_tool_use_with_adapter_without_tool_support_raises() -> None:
 > use: p
 >> value [x]
 """
-    rt = compile_program(parse_program(src), adapter=NoToolAdapter())
+    rt = compile_program(parse_program(src), agent=NoToolAdapter())
     with pytest.raises(KediExecutionError, match="does not support tool registration"):
         rt.run_main()
 
@@ -629,7 +629,7 @@ def test_pydantic_adapter_tool_scope_registers_toolsets() -> None:
 
     src = "@search(query: str) -> str:\n  = <query>\n"
     prog = parse_program(src)
-    rt = compile_program(prog, adapter=PydanticAdapter(model="test"))
+    rt = compile_program(prog, agent=PydanticAdapter(model="test"))
     tool = kedi_procedure_tool_spec(rt, prog.procedures[0])
     model = TestModel()
     adapter = PydanticAdapter(model=model)

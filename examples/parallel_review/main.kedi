@@ -12,6 +12,7 @@ from pathlib import Path
   > instructions: Review failure handling and resource cleanup in the supplied change.
 
 > profile: coordinator:
+  > agent: pydantic
   > subagent: security
   > subagent: reliability
   > max_agents: 2

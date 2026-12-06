@@ -28,13 +28,16 @@ source-file identity and adjacent artifacts.
 
 | Option | Default | Meaning |
 | --- | --- | --- |
-| `--adapter NAME` | `pydantic` | `pydantic`, `langchain`, `claude`, `codex`, or `acp` |
+| `--adapter NAME` | `pydantic` | Direct mode, one request per model call: `pydantic` or `langchain` (env `KEDI_ADAPTER`) |
+| `--agent NAME` | none | Agent mode, an agent run per model call: `pydantic`, `langchain`, `claude`, `codex`, or `acp` (env `KEDI_AGENT`) |
 | `--adapter-model MODEL` | `openai/gpt-6-luna` | Default model identifier; examples explicitly select `openai:gpt-6-luna` |
 
-The historical option name is `--adapter`, but it accepts both framework
-adapters and harnesses. In Kedi source and the Python API, `adapter` and `agent`
-remain separate type-safe concepts. A2A is not an `--adapter` value: remote
-A2A agents are served with `kedi a2a serve` (see [A2A Server](#a2a-server)).
+`--adapter` and `--agent` are mutually exclusive, and `--adapter` refuses a
+harness: a harness only runs agents. They match `> adapter:` and `> agent:` in
+source, which override them in their scope (see
+[Direct and Agent Mode](../agentic-engineering/backend-selection.md)). A2A is
+not an `--agent` value: remote A2A agents are served with `kedi a2a serve` (see
+[A2A Server](#a2a-server)).
 
 ## Interactive Mode
 
@@ -61,7 +64,7 @@ Live Kedi and embedded-Python syntax highlighting is enabled by default while
 preserving the shared REPL history. `--no-color` disables input highlighting and
 REPL error colors; a nonempty `NO_COLOR` environment variable does the same.
 Redirected input or output uses plain line input. The existing `--highlight`
-flag remains supported. Interactive mode accepts `--adapter` and
+flag remains supported. Interactive mode accepts `--adapter`, `--agent` and
 `--adapter-model`. It rejects a source
 file, `-c/--command`, program arguments, `--parse`, `--test`, `--eval`, and
 `--optimize`. `--record`, `--load`, `--highlight`, and `--no-color` require `--idle`. See
@@ -144,8 +147,8 @@ GitHub `git+https` URL. Package subcommands reject ordinary runtime options.
 ## Inspection Commands
 
 `kedi explain SOURCE` inspects the model calls a program would make without
-running it. It accepts the same `--adapter` and `--adapter-model` selection as
-an ordinary run.
+running it. It accepts the same `--adapter`, `--agent` and `--adapter-model`
+selection as an ordinary run.
 
 `kedi adapter check MODULE:CLASS [--json]` runs the adapter conformance kit
 against `CLASS.for_conformance(base_url)` and exits 1 when a check fails. See

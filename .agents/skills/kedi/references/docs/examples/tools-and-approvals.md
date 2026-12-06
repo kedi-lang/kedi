@@ -42,7 +42,7 @@ def review_tool(request):
     )
 ```
 
-> adapter: pydantic
+> agent: pydantic
 > model: openai:gpt-6-luna
 > instructions: Fetch incident 42, summarize it, and save reports/incident-42.md.
 > use:

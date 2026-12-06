@@ -101,7 +101,7 @@ def test_runner_selects_adapter_and_observer_without_model_io(
         request_observation=observation,
     )
     assert record.state == "completed"
-    configured = captured[0]["adapter"]
+    configured = captured[0]["agent"]
     assert (configured if isinstance(configured, str) else configured.shortname) == adapter
 
 

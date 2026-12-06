@@ -66,7 +66,7 @@ def test_all_adapters_use_scoped_query_policy_for_tools_and_instructions(name, d
             "codex": "CodexAdapter",
         }[name],
     )
-    runtime = KediRuntime(adapter=cls(query_artifact=default))
+    runtime = KediRuntime(agent=cls(query_artifact=default))
     try:
         for mode in (None, "enabled", "disabled", None):
             policy = ArtifactPolicy(threshold_bytes=8192, query_artifacts=mode)
@@ -132,7 +132,7 @@ def test_real_program_query_policy_profile_and_procedure_scoping():
 [after] << Inspect restored outer policy.
 = `before, inside, dynamic, after`
 """),
-        adapter=PydanticAdapter(FunctionModel(respond)),
+        agent=PydanticAdapter(FunctionModel(respond)),
     )
     try:
         assert runtime.run_main() == ("enabled", "disabled", "disabled", "enabled")

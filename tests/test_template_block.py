@@ -38,7 +38,7 @@ from tests.mock_adapter import MockAdapter
 
 
 def _run(src: str) -> str:
-    rt = compile_program(parse_program(src), adapter=MockAdapter())
+    rt = compile_program(parse_program(src), agent=MockAdapter())
     out = rt.run_main()
     assert isinstance(out, str)
     return out
@@ -89,7 +89,7 @@ def test_optimize_span_executes_its_lines_as_one_template_block() -> None:
     assert isinstance(group.body[0], TemplateBlock)
     assert group.body[0].lines is proc.optimize_spans[0].template_lines
 
-    runtime = compile_program(program, adapter=adapter)
+    runtime = compile_program(program, agent=adapter)
     assert runtime.run_main() == "summary-value"
     assert len(adapter.instruction_calls) == 1
 
@@ -116,7 +116,7 @@ def test_optimize_span_accepts_explicit_template_block_syntax() -> None:
     assert isinstance(group.body[0], TemplateBlock)
     assert group.body[0].lines is proc.optimize_spans[0].template_lines
 
-    runtime = compile_program(program, adapter=adapter)
+    runtime = compile_program(program, agent=adapter)
     assert runtime.run_main() == "summary-value"
     assert len(adapter.instruction_calls) == 1
 
@@ -140,7 +140,7 @@ def test_optimize_block_allows_layout_whitespace_and_preserves_paragraphs(ending
     assert len(lines) == 3
     assert lines[1].segments == []
     adapter = MockAdapter()
-    assert compile_program(program, adapter=adapter).run_main() == "summary-value"
+    assert compile_program(program, agent=adapter).run_main() == "summary-value"
     assert len(adapter.instruction_calls) == 1
     assert "summary of Kedi.\n\nThe summary is [summary]." in adapter.request_calls[0]
 
@@ -267,7 +267,7 @@ def test_raw_invoke_parses_capture_statement() -> None:
 def test_raw_invoke_capture_runs_adapter_invoke() -> None:
     src = "[name] = Ada\n[answer] << Hello <name>\n= <answer>\n"
     adapter = MockAdapter()
-    rt = compile_program(parse_program(src), adapter=adapter)
+    rt = compile_program(parse_program(src), agent=adapter)
 
     assert rt.run_main() == "response:Hello Ada"
     assert len(adapter.instruction_calls) == 1
@@ -281,7 +281,7 @@ def test_raw_invoke_supports_adapter_without_profile_override() -> None:
 
     rt = compile_program(
         parse_program("[answer] << Hello\n= <answer>\n"),
-        adapter=InvokeOnlyAdapter(),
+        agent=InvokeOnlyAdapter(),
     )
 
     assert rt.run_main() == "ok"
@@ -290,14 +290,14 @@ def test_raw_invoke_supports_adapter_without_profile_override() -> None:
 def test_raw_invoke_capture_runs_inside_procedure_body() -> None:
     src = "@p(name):\n  [answer] << Hello <name>\n  = <answer>\n\n= <p(Ada)>\n"
     adapter = MockAdapter()
-    rt = compile_program(parse_program(src), adapter=adapter)
+    rt = compile_program(parse_program(src), agent=adapter)
 
     assert rt.run_main() == "response:Hello Ada"
     assert len(adapter.instruction_calls) == 1
 
 
 def test_raw_invoke_direct_runtime_guards(monkeypatch: Any) -> None:
-    rt = KediRuntime(adapter=MockAdapter())
+    rt = KediRuntime(agent=MockAdapter())
     with pytest.raises(RuntimeError, match="outside of a kedi procedure"):
         rt.invoke(["prompt"])
 
@@ -330,7 +330,7 @@ def test_raw_invoke_uses_profile_tools_system_and_parallel_engine() -> None:
         "= <answer>\n"
     )
     adapter = MockAdapter()
-    rt = compile_program(parse_program(src), adapter=adapter)
+    rt = compile_program(parse_program(src), agent=adapter)
 
     assert rt.run_main() == "response:Hello"
     assert adapter.model_calls == ["raw-model"]
@@ -350,7 +350,7 @@ def test_raw_invoke_uses_profile_tools_system_and_parallel_engine() -> None:
     parallel_adapter = MockAdapter()
     parallel_rt = compile_program(
         parse_program(">> Give me [name]\n[answer] << Hello <name>\n= <answer>\n"),
-        adapter=parallel_adapter,
+        agent=parallel_adapter,
         engine=ThreadEngine(max_workers=1),
     )
     try:
@@ -361,7 +361,7 @@ def test_raw_invoke_uses_profile_tools_system_and_parallel_engine() -> None:
     discard_adapter = MockAdapter()
     discard_rt = compile_program(
         parse_program(">> Hello\n= done\n"),
-        adapter=discard_adapter,
+        agent=discard_adapter,
         engine=ThreadEngine(max_workers=1),
     )
     try:
@@ -377,7 +377,7 @@ def test_parallel_raw_invoke_preserves_kedi_execution_errors() -> None:
 
     rt = compile_program(
         parse_program("[answer] << Hello\n= <answer>\n"),
-        adapter=FailingAdapter(),
+        agent=FailingAdapter(),
         engine=ThreadEngine(max_workers=1),
     )
     try:
@@ -394,7 +394,7 @@ def test_parallel_raw_invoke_wraps_unexpected_adapter_errors() -> None:
 
     rt = compile_program(
         parse_program("[answer] << Hello\n= <answer>\n"),
-        adapter=FailingAdapter(),
+        agent=FailingAdapter(),
         engine=ThreadEngine(max_workers=1),
     )
     try:
@@ -409,7 +409,7 @@ def test_parallel_raw_invoke_wraps_unexpected_adapter_errors() -> None:
 def test_outputless_template_block_runs_adapter_invoke_and_discards_response() -> None:
     src = ">> Hello raw\n= done\n"
     adapter = MockAdapter()
-    rt = compile_program(parse_program(src), adapter=adapter)
+    rt = compile_program(parse_program(src), agent=adapter)
 
     assert rt.run_main() == "done"
     assert len(adapter.instruction_calls) == 1
@@ -459,7 +459,7 @@ def test_template_block_single_agent_run() -> None:
             return super().produce_sync(template=template, output_schema=output_schema)
 
     src = "@p():\n  >> Foo bar [baz]\n  Baz foo [bar]\n  Bar baz [foo]\n  = ok\n\n= <p()>\n"
-    rt = compile_program(parse_program(src), adapter=CountingAdapter())
+    rt = compile_program(parse_program(src), agent=CountingAdapter())
     rt.run_main()
     assert len(calls) == 1
     assert "Foo bar [baz]" in calls[0]

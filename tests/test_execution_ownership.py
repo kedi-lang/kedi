@@ -52,7 +52,7 @@ def test_async_query_cancels_and_joins_model_cleanup() -> None:
             finally:
                 finished.set()
 
-        @kedi.query(adapter=PydanticAdapter(FunctionModel(respond)))
+        @kedi.query(agent=PydanticAdapter(FunctionModel(respond)))
         async def code() -> str:
             """kedi
             >> The code is [code: str].
@@ -82,7 +82,7 @@ def test_async_query_cache_waiter_cancels_without_cancelling_producer() -> None:
             await release.wait()
             return ModelResponse([ToolCallPart(info.output_tools[0].name, {"code": "ready"})])
 
-        @kedi.query(adapter=PydanticAdapter(FunctionModel(respond)), cache=True)
+        @kedi.query(agent=PydanticAdapter(FunctionModel(respond)), cache=True)
         async def code() -> str:
             """kedi
             >> The code is [code: str].
@@ -221,7 +221,7 @@ def test_retry_preserves_conversation_source_order(terminal: bool, raw: bool) ->
         else ">> The first code is [one: str].\n>> The second code is [two: str].\n= <two>\n"
     )
     runtime = compile_program(
-        parse_program(source), adapter=FlakyAdapter(), engine=engine, conversation_state=state
+        parse_program(source), agent=FlakyAdapter(), engine=engine, conversation_state=state
     )
     try:
         if terminal:
@@ -281,7 +281,7 @@ def test_response_cache_distinguishes_tool_closures() -> None:
     kedi.clear_cache()
     try:
         for tool, expected in ((first, "first"), (second, "second"), (first, "first")):
-            with kedi.context(adapter=adapter, tools=[tool]):
+            with kedi.context(agent=adapter, tools=[tool]):
                 assert read_value() == expected
     finally:
         kedi.clear_cache()
@@ -310,7 +310,7 @@ def test_response_cache_distinguishes_prompt_hook_closures() -> None:
     kedi.clear_cache()
     try:
         for hook, expected in zip(hooks, ("first", "second"), strict=True):
-            with kedi.context(adapter=adapter, hooks={"user_prompt_submit": hook}):
+            with kedi.context(agent=adapter, hooks={"user_prompt_submit": hook}):
                 assert code() == expected
     finally:
         kedi.clear_cache()
@@ -333,7 +333,7 @@ def test_job_manager_retries_real_pydantic_conversation_without_partial_history(
     engine = JobManagerEngine(max_workers=1, max_attempts=2, _sleep=lambda _: None)
     runtime = compile_program(
         parse_program(">> The code is [code: str].\n= <code>\n"),
-        adapter=PydanticAdapter(FunctionModel(respond)),
+        agent=PydanticAdapter(FunctionModel(respond)),
         engine=engine,
         conversation_state=state,
     )
@@ -348,7 +348,7 @@ def test_job_manager_retries_real_pydantic_conversation_without_partial_history(
 
 
 def test_closed_runtime_rejects_main_procedure_and_surface() -> None:
-    runtime = compile_program(parse_program("= done\n"), adapter=MockAdapter())
+    runtime = compile_program(parse_program("= done\n"), agent=MockAdapter())
     asyncio.run(runtime.aclose())
     for invoke in (
         runtime.run_main,
@@ -388,7 +388,7 @@ def test_runtime_close_cancels_active_model_and_waits_for_cleanup() -> None:
         engine = ThreadEngine(max_workers=1)
         runtime = compile_program(
             parse_program(">> The code is [code: str].\n= <code>\n"),
-            adapter=PydanticAdapter(FunctionModel(respond)),
+            agent=PydanticAdapter(FunctionModel(respond)),
             engine=engine,
         )
         task = asyncio.create_task(run_in_worker(runtime.run_main))

@@ -390,7 +390,7 @@ def _run(endpoint: RecordingEndpoint, factory: Callable[[str], Any], variant: Va
     endpoint.script = variant.script
     endpoint.take()
     adapter = factory(endpoint.base_url)
-    runtime = compile_program(parse_program(variant.source), adapter=adapter)
+    runtime = compile_program(parse_program(variant.source), agent=adapter)
     try:
         with observe_requests(observe):
             run.value = runtime.run_main()

@@ -136,7 +136,7 @@ class Script:
 
 
 backend = Script()
-runtime = compile_program(parse_program(SOURCE), adapter=ChatAdapter(backend, model="m1"))
+runtime = compile_program(parse_program(SOURCE), agent=ChatAdapter(backend, model="m1"))
 try:
     answer = runtime.run_main()
 finally:

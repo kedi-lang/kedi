@@ -228,7 +228,7 @@ def _run_http(
 ) -> Any:
     runtime = compile_program(
         parse_program(source, source_path="loops.kedi"),
-        adapter=PydanticAdapter(model),
+        agent=PydanticAdapter(model),
         **({"engine": SequentialEngine()} if sequential else {}),
     )
     if not host:
@@ -303,7 +303,7 @@ class _Recorder:
 def _run_recorded(source: str, recorder: _Recorder, *, host: bool = False) -> Any:
     runtime = compile_program(
         parse_program(source, source_path="loops.kedi"),
-        adapter=PydanticAdapter(FunctionModel(recorder.respond)),
+        agent=PydanticAdapter(FunctionModel(recorder.respond)),
     )
     if not host:
         return runtime.run_main()
@@ -437,7 +437,7 @@ def test_nested_procedure_calls_reuse_the_operation_loop(tmp_path: Any) -> None:
     recorder = _Recorder()
     runtime = compile_program(
         parse_program(main.read_text(encoding="utf-8"), source_path=str(main)),
-        adapter=PydanticAdapter(FunctionModel(recorder.respond)),
+        agent=PydanticAdapter(FunctionModel(recorder.respond)),
     )
     assert runtime.run_main() == ["ok"] * 3
     assert len(recorder.spans) == 3
@@ -502,7 +502,7 @@ def test_async_tool_running_a_sync_operation_inline_does_not_deadlock(mode: str)
     recorder = _Recorder()
     source = "\n".join(f">> Item {i}: [a{i}: str]" for i in range(2)) + _captures(2)
     inner = compile_program(
-        parse_program(source), adapter=PydanticAdapter(FunctionModel(recorder.respond))
+        parse_program(source), agent=PydanticAdapter(FunctionModel(recorder.respond))
     )
 
     async def research() -> str:
@@ -593,7 +593,7 @@ class _DecisionModel(FunctionModel):
 def test_concurrent_decisions_close_their_shared_client_once(host: bool) -> None:
     model = _DecisionModel()
     source = "\n".join(f">> Item {i} is a duplicate [a{i}: bool]" for i in range(8)) + _captures(8)
-    runtime = compile_program(parse_program(source), adapter=PydanticAdapter(model))
+    runtime = compile_program(parse_program(source), agent=PydanticAdapter(model))
     if host:
 
         async def async_host() -> Any:
@@ -617,7 +617,7 @@ def test_overlapping_operations_close_a_shared_decision_client_once(host: bool) 
         for i in range(4)
     ) + _captures(4)
     first, second = (
-        compile_program(parse_program(source), adapter=PydanticAdapter(model))
+        compile_program(parse_program(source), agent=PydanticAdapter(model))
         for source in (single, chain)
     )
 
@@ -706,7 +706,7 @@ def test_interactive_fragments_each_run_on_one_closed_loop() -> None:
     recorder = _Recorder()
     fragment = "\n".join(f">> Item {i}: [a{i}: str]" for i in range(4)) + "\n"
     loops = []
-    with kedi.interactive(adapter=PydanticAdapter(FunctionModel(recorder.respond))) as session:
+    with kedi.interactive(agent=PydanticAdapter(FunctionModel(recorder.respond))) as session:
         for _ in range(2):
             before = len(recorder.spans)
             session.execute(fragment)
@@ -872,7 +872,7 @@ TWO_TOOL_LOOPS = (
 def _runtimes(source: str, model: Any, count: int) -> list[Any]:
     return [
         compile_program(
-            parse_program(source, source_path="loops.kedi"), adapter=PydanticAdapter(model)
+            parse_program(source, source_path="loops.kedi"), agent=PydanticAdapter(model)
         )
         for _ in range(count)
     ]

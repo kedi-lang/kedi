@@ -58,7 +58,7 @@ class _ToolResultModel(FakeMessagesListChatModel):
 )
 def test_langchain_sends_list_tool_results_as_json_text(value, sent):
     model = _ToolResultModel(responses=[], seen=[])
-    runtime = compile_program(parse_program(_items_program(value)), adapter=LangChainAdapter(model))
+    runtime = compile_program(parse_program(_items_program(value)), agent=LangChainAdapter(model))
     assert _run(runtime) == 0
     assert model.seen == [sent]
 
@@ -74,7 +74,7 @@ def test_pydantic_sends_an_empty_list_tool_result_as_json_text():
         return ModelResponse(parts=[ToolCallPart(info.output_tools[0].name, {"response": 0})])
 
     runtime = compile_program(
-        parse_program(_items_program("[]")), adapter=PydanticAdapter(FunctionModel(respond))
+        parse_program(_items_program("[]")), agent=PydanticAdapter(FunctionModel(respond))
     )
     assert _run(runtime) == 0
     assert seen == ["[]"]
@@ -147,7 +147,7 @@ def test_business_tool_calls_run_before_the_output_correction():
     )
     runtime = compile_program(
         parse_program(source),
-        adapter=LangChainAdapter(ChatModel(responses=[])),
+        agent=LangChainAdapter(ChatModel(responses=[])),
         runtime_globals={"inspect_tool": inspect_tool},
     )
     assert _run(runtime) == ("main", True)

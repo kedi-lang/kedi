@@ -10,12 +10,12 @@ This program starts two independent reviews before waiting for either one:
 
 ```kedi
 > profile: reviewer:
-    > adapter: pydantic
+    > agent: pydantic
     > model: openai:gpt-6-luna
     > instructions: Review only the supplied change. Separate evidence from assumptions.
 
 > profile: coordinator:
-    > adapter: pydantic
+    > agent: pydantic
     > subagent: reviewer
     > max_agents: 2
 
@@ -71,10 +71,10 @@ A task prompt is a model prompt, so `<<x>>` attaches media for the child to read
 > import: media
 
 > profile: looker:
-    > adapter: pydantic
+    > agent: pydantic
 
 > profile: coordinator:
-    > adapter: pydantic
+    > agent: pydantic
     > subagent: looker
 
 > use: coordinator

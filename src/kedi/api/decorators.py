@@ -40,6 +40,7 @@ from kedi.api.configuration import (
     _build_adapter,
     _execution_engine,
     _resolve_selection,
+    runtime_selection,
 )
 from kedi.api.registration import _auto_type_env, _callable_name, _is_async_callable
 from kedi.api.state import _UNSET, AdapterLike, AgentName, FrameworkAdapterName, P, R, _config_var
@@ -205,9 +206,11 @@ def _decorate_kedi_program(
 
                 return cast(R, _isolate_cached(_wait_response_flight(cache_flight)))
         try:
+            direct_adapter, agent = runtime_selection(active_adapter, profile.mode or config.mode)
             runtime = compile_program(
                 active_program,
-                adapter=active_adapter,
+                adapter=direct_adapter,
+                agent=agent,
                 runtime_globals=runtime_globals,
                 engine=_execution_engine(config),
                 default_agent_profile=profile,
@@ -322,13 +325,14 @@ def query(
     cache: bool = False,
 ) -> Callable[P, R] | Callable[[Callable[P, R]], Callable[P, R]]:
     selection = _resolve_selection(adapter=adapter, agent=agent)
-    adapter_shortname, adapter_kind, adapter_override = (
-        selection if selection is not None else (None, None, None)
+    adapter_shortname, adapter_kind, adapter_override, mode = (
+        selection if selection is not None else (None, None, None, None)
     )
     tool_map, profile_override = _agent_profile_overrides(
         model=model,
         adapter_kind=adapter_kind,
         adapter_shortname=adapter_shortname,
+        mode=mode,
         system=system,
         effort=effort,
         settings=settings,
@@ -388,13 +392,14 @@ def bind(
     reload: bool = False,
 ) -> Callable[[Callable[P, R]], Callable[P, R]]:
     selection = _resolve_selection(adapter=adapter, agent=agent)
-    adapter_shortname, adapter_kind, adapter_override = (
-        selection if selection is not None else (None, None, None)
+    adapter_shortname, adapter_kind, adapter_override, mode = (
+        selection if selection is not None else (None, None, None, None)
     )
     tool_map, profile_override = _agent_profile_overrides(
         model=model,
         adapter_kind=adapter_kind,
         adapter_shortname=adapter_shortname,
+        mode=mode,
         system=system,
         effort=effort,
         settings=settings,

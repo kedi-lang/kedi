@@ -1,8 +1,14 @@
 # Tools and `> use:`
 
-`> use:` exposes a callable as an agent tool, applies a profile, or composes a
+`> use:` exposes a callable as a tool, applies a profile, or composes a
 [capability](capabilities.md). Its block form resolves each listed target in order.
 Profiles override configuration; capabilities add owned tools and instructions.
+
+How a tool is used depends on the call's mode. An agent (`> agent:`) calls tools
+and reads their results before it answers. In direct mode, the default, a call
+is one request: the tool calls are part of the answer and run after it, so no
+field can depend on a tool's result (see
+[Direct and Agent Mode](backend-selection.md#tools-in-direct-mode)).
 
 ## Expose a Procedure
 
@@ -20,6 +26,7 @@ release_index = {"1.4.0": "Adds typed child results and fixes cancellation clean
       risk: read_only
   = `release_index[version]`
 
+> agent: pydantic
 > use: lookup_release
 > approval: allow
 
@@ -28,7 +35,8 @@ release_index = {"1.4.0": "Adds typed child results and fixes cancellation clean
 ````
 
 This fixture exposes one local lookup, marks it read-only, and explicitly
-permits its invocation.
+permits its invocation. The answer depends on what the lookup returns, so the
+call runs as an agent.
 
 Kedi converts the procedure signature and docstring into a tool name,
 description, JSON argument schema, and validated callable. Custom Kedi types
@@ -135,9 +143,12 @@ reduce validation and model reliability.
 
 ## Tool Results
 
-Tools return their native procedure or Python value. Framework adapters encode
-that value into their tool-result protocol. A model-facing tool should return a
-small, serializable object or text with enough context to interpret it.
+Tools return their native procedure or Python value. In agent mode, framework
+adapters encode that value into their tool-result protocol for the model. In
+direct mode the result goes nowhere: declare a tool that only acts `-> None`,
+and the editor will not warn that a field might need its result
+(`K-DIRECT-TOOL-RESULT`). A model-facing tool should return a small,
+serializable object or text with enough context to interpret it.
 
 Do not return open file handles, generators, process objects, or enormous
 payloads. Use custom types or dictionaries for structured results and include
@@ -149,6 +160,8 @@ sentinel.
 Tool frames are lexical:
 
 ```kedi
+> agent: pydantic
+
 @outer_tool(query: str) -> str:
   = outer
 

@@ -557,7 +557,7 @@ def test_native_alias_collision_fails_before_model_request() -> None:
 >> Result is [answer].
 """
         ),
-        adapter=adapter,
+        agent=adapter,
     )
 
     with pytest.raises(KediExecutionError, match="Tool name collision"):

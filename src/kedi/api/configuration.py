@@ -5,6 +5,7 @@ from collections.abc import Mapping, Sequence
 from typing import (
     Any,
     Callable,
+    Literal,
     cast,
 )
 
@@ -28,6 +29,7 @@ from kedi.agent_adapter.registry import (
 )
 from kedi.agent_profile import (
     AgentProfile,
+    CallMode,
     HookInput,
     HookSettings,
     McpServerSpec,
@@ -66,6 +68,7 @@ def _agent_profile_overrides(
     model: str | None | object,
     adapter_kind: AgentAdapterKind | None,
     adapter_shortname: str | None,
+    mode: CallMode | None,
     system: str | None,
     effort: EffortValue | None,
     settings: Mapping[str, Any] | None,
@@ -83,6 +86,7 @@ def _agent_profile_overrides(
         model=None if model is _UNSET else cast(str | None, model),
         adapter_kind=adapter_kind,
         adapter_shortname=adapter_shortname,
+        mode=mode,
         effort=effort,
         system=system,
         settings=dict(settings or {}),
@@ -97,63 +101,63 @@ def _agent_profile_overrides(
     )
 
 
-def _known_adapter_names(kind: AgentAdapterKind) -> tuple[str, ...]:
-    return tuple(name for name in known_adapter_shortnames() if adapter_factory(name).kind == kind)
+Selection = tuple[str, AgentAdapterKind, "AdapterLike | None", CallMode]
 
 
 def _selection_metadata(
     value: str | AdapterLike,
     *,
-    expected_kind: AgentAdapterKind,
-    parameter: str,
-) -> tuple[str, AgentAdapterKind, AdapterLike | None]:
+    parameter: Literal["adapter", "agent"],
+) -> Selection:
+    """``adapter=`` selects direct mode and takes a framework; ``agent=`` selects agent mode
+    and takes a framework or a harness (#172)."""
+    mode: CallMode = "agent" if parameter == "agent" else "direct"
     if isinstance(value, str):
         try:
             factory = adapter_factory(value)
         except KediExecutionError as exc:
-            known = ", ".join(_known_adapter_names(expected_kind))
-            raise ValueError(f"unknown {parameter} {value!r}; expected one of: {known}") from exc
-        if factory.kind != expected_kind:
-            other = "agent" if expected_kind == "agent-framework" else "adapter"
-            raise ValueError(
-                f"{value!r} is an {factory.kind}; pass it with {other}= instead of {parameter}="
+            known = ", ".join(
+                name
+                for name in known_adapter_shortnames()
+                if parameter == "agent" or adapter_factory(name).kind == "agent-framework"
             )
-        return value, factory.kind, None
-
-    kind = getattr(value, "kind", None)
-    shortname = getattr(value, "shortname", None)
-    if kind not in ("agent-framework", "agent-harness") or not isinstance(shortname, str):
-        raise TypeError(
-            f"{parameter} instances must implement AgentAdapter and define kind and shortname"
-        )
-    if kind != expected_kind:
-        other = "agent" if expected_kind == "agent-framework" else "adapter"
+            raise ValueError(f"unknown {parameter} {value!r}; expected one of: {known}") from exc
+        shortname, kind, instance = value, factory.kind, None
+    else:
+        kind = getattr(value, "kind", None)
+        shortname = getattr(value, "shortname", None)
+        if kind not in ("agent-framework", "agent-harness") or not isinstance(shortname, str):
+            raise TypeError(
+                f"{parameter} instances must implement AgentAdapter and define kind and shortname"
+            )
+        instance = value
+    if parameter == "adapter" and kind == "agent-harness":
         raise ValueError(
-            f"{shortname!r} is an {kind}; pass it with {other}= instead of {parameter}="
+            f"{shortname!r} is an agent harness, which runs in agent mode: pass it as agent=, "
+            "not adapter="
         )
-    return shortname, kind, value
+    return shortname, kind, instance, mode
 
 
 def _resolve_selection(
     *,
     adapter: FrameworkAdapterName | AdapterLike | object,
     agent: AgentName | AdapterLike | object,
-) -> tuple[str, AgentAdapterKind, AdapterLike | None] | None:
+) -> Selection | None:
     if adapter is not _UNSET and agent is not _UNSET:
         raise ValueError("adapter and agent are mutually exclusive")
     if agent is not _UNSET:
-        return _selection_metadata(
-            cast(str | AdapterLike, agent),
-            expected_kind="agent-harness",
-            parameter="agent",
-        )
+        return _selection_metadata(cast(str | AdapterLike, agent), parameter="agent")
     if adapter is not _UNSET:
-        return _selection_metadata(
-            cast(str | AdapterLike, adapter),
-            expected_kind="agent-framework",
-            parameter="adapter",
-        )
+        return _selection_metadata(cast(str | AdapterLike, adapter), parameter="adapter")
     return None
+
+
+def runtime_selection(
+    adapter: AdapterLike, mode: CallMode | None
+) -> tuple[AdapterLike | None, AdapterLike | None]:
+    """The runtime's ``(adapter, agent)`` arguments that run ``adapter`` in ``mode``."""
+    return (None, adapter) if mode == "agent" else (adapter, None)
 
 
 def _lazy_adapter(
@@ -245,14 +249,14 @@ def _build_config(
         base_adapter_kwargs: Mapping[str, Any] = {}
     else:
         if selection is None:
-            selection = (base.adapter_shortname, base.adapter_kind, base.adapter)
+            selection = (base.adapter_shortname, base.adapter_kind, base.adapter, base.mode)
         model_default = base.model if model is _UNSET else model
         base_profile = base.profile
         base_tools = base.tools
         base_env = base.env
         base_adapter_kwargs = base.adapter_kwargs
 
-    shortname, kind, selected_instance = selection
+    shortname, kind, selected_instance, mode = selection
     same_selection = (
         base is not None and shortname == base.adapter_shortname and kind == base.adapter_kind
     )
@@ -274,6 +278,7 @@ def _build_config(
         model=cast(str | None, model_default),
         adapter_kind=kind,
         adapter_shortname=shortname,
+        mode=mode,
         effort=effort,
         system=system,
         settings=dict(settings or {}),
@@ -290,6 +295,7 @@ def _build_config(
         adapter=adapter_obj,
         adapter_kind=kind,
         adapter_shortname=shortname,
+        mode=mode,
         model=cast(str | None, model_default),
         adapter_kwargs=merged_kwargs,
         profile=profile,

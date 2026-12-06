@@ -10,6 +10,7 @@ returns only the aggregate needed by the template:
 
 ```kedi
 > approval: allow
+> agent: pydantic
 > artifacts:
     threshold: 1kb
     preview_chars: 120

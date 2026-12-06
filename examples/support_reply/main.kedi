@@ -16,6 +16,7 @@ from pathlib import Path
   ```
 
 > profile: support:
+  > agent: pydantic
   > instructions:
     Ground policy claims in read_delivery_policy before drafting a reply.
     You cannot inspect orders, issue refunds, or promise delivery dates.

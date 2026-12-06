@@ -26,7 +26,7 @@ class CapabilityAdapter(MockAdapter):
 
 def instruction_calls(source: str, *, adapter=None, source_path=None) -> list[str]:
     adapter = adapter or CapabilityAdapter()
-    runtime = compile_program(parse_program(source, source_path=source_path), adapter=adapter)
+    runtime = compile_program(parse_program(source, source_path=source_path), agent=adapter)
     try:
         runtime.run_main()
         return adapter.instruction_calls
@@ -205,7 +205,7 @@ def test_local_instruction_reset_unwinds_on_failure(error):
             "> instructions: Definition guidance.\n> use: concise\n"
             "@attempt():\n  > instructions: Local guidance.\n  `fail()`\n"
         ),
-        adapter=CapabilityAdapter(),
+        agent=CapabilityAdapter(),
         runtime_globals={"fail": fail},
     )
     try:
@@ -245,7 +245,7 @@ def test_instruction_reset_does_not_change_an_in_flight_template_snapshot():
             "> instructions: Replacement guidance.\n"
             ">> The second result is [second: str].\n= <second>\n"
         ),
-        adapter=adapter,
+        agent=adapter,
         engine=engine,
         runtime_globals={"started": started},
     )
@@ -326,7 +326,7 @@ def test_deferred_capability_retains_catalog_without_eager_instructions():
         "> capability: search:\n  > defer: true\n  > instructions: Search guidance.\n"
     )
     definition = profile_stmt_to_definition(program.profile_defs["search"])
-    runtime = compile_program(parse_program("= done\n"), adapter=MockAdapter())
+    runtime = compile_program(parse_program("= done\n"), agent=MockAdapter())
     try:
         patch = eval_profile_definition(runtime, definition, {})
         assert patch.system is None and patch.capability_instructions == ()
@@ -427,7 +427,7 @@ def test_imported_capability_mcp_settings_resolve_in_the_defining_module(tmp_pat
 
     runtime = compile_program(
         parse_program("> import: tooling\n= `1`\n", source_path=str(tmp_path / "main.kedi")),
-        adapter=MockAdapter(),
+        agent=MockAdapter(),
     )
     profile = eval_profile_definition(runtime, runtime._profile_registry["tooling"], {})
     (capability,) = profile.capabilities
@@ -451,7 +451,7 @@ def test_imported_capabilities_reject_different_private_tools_with_the_same_name
             ">> The revision is [revision: str].\n= <revision>\n",
             source_path=str(tmp_path / "main.kedi"),
         ),
-        adapter=adapter,
+        agent=adapter,
     )
     try:
         with pytest.raises(

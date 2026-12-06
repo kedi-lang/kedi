@@ -150,7 +150,7 @@ class Script:
 
 events: list[object] = []
 dispatcher = AgentEventDispatcher(events.append)
-runtime = compile_program(parse_program(SOURCE), adapter=EventAdapter(Script(), model="m1"))
+runtime = compile_program(parse_program(SOURCE), agent=EventAdapter(Script(), model="m1"))
 try:
     with bind_agent_event_dispatcher(dispatcher):
         assert runtime.run_main() == "About 2.1 million."

@@ -1124,7 +1124,7 @@ def test_codemode_value_without_json_form_does_not_end_the_run() -> None:
 
     rt = compile_program(
         parse_program("> codemode: enabled\n[reply] << Use execute_code.\n= `reply`\n"),
-        adapter=PydanticAdapter(FunctionModel(model)),
+        agent=PydanticAdapter(FunctionModel(model)),
     )
 
     assert rt.run_main() == "fixed"
@@ -1400,7 +1400,7 @@ def test_native_tool_requirements_preload_and_selective_retry_compose() -> None:
     adapter = PydanticAdapter(FunctionModel(respond))
     runtime = compile_program(
         parse_program(source),
-        adapter=adapter,
+        agent=adapter,
         runtime_globals={"release_client": client},
     )
 

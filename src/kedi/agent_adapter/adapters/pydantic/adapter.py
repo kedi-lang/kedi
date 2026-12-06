@@ -74,6 +74,7 @@ from kedi.agent_adapter.adapters.pydantic.tools import (
 from kedi.agent_adapter.approvals.policy import ApprovalPolicy
 from kedi.agent_adapter.compaction.archive import HistoryArchiveSettings
 from kedi.agent_adapter.conversation import AdapterConversationContext
+from kedi.agent_adapter.direct import DirectOutput
 from kedi.agent_adapter.events import agent_event_run, current_agent_run_identity
 from kedi.agent_adapter.history_processing import (
     HistoryProcessorCallback,
@@ -1279,6 +1280,35 @@ class PydanticAdapter(HookRegistrationMixin, Agent[AgentDepsT, OutputDataT]):
                 await close_typesafe_model_current(model)
 
         return run_sync(produce_and_close())
+
+    def direct_sync(
+        self,
+        *,
+        prompt: str,
+        output: DirectOutput,
+        instructions: str | None = None,
+        retries: int = 0,
+    ) -> Any:
+        """One direct-mode request (#172), plus ``retries`` corrections: no agent run."""
+        from kedi.agent_adapter.execution import run_sync
+
+        from .direct import direct_request
+
+        model = self._model_for_sync_cleanup()
+
+        async def request_and_close() -> Any:
+            try:
+                return await direct_request(
+                    self,
+                    prompt=prompt,
+                    output=output,
+                    instructions=instructions,
+                    retries=retries,
+                )
+            finally:
+                await close_typesafe_model_current(model)
+
+        return run_sync(request_and_close())
 
     def _model_for_sync_cleanup(self) -> object:
         profile = self.active_profile

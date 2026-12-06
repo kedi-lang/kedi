@@ -6,10 +6,10 @@ from .utils import load_project_dotenv
 
 load_project_dotenv()
 
-# The adapter choices offered by the CLI (``--adapter``) and accepted by
-# ``kedi.configure()``: the framework adapters (pydantic, langchain) plus the
-# agent adapters (claude, codex, acp). ``a2a`` is a separate path, not a
-# choice here. This Literal is the single source of truth; ADAPTER_CHOICES
+# The adapter choices offered by the CLI: ``--adapter`` takes the framework
+# adapters (pydantic, langchain), which run direct mode; ``--agent`` takes those
+# and the agent harnesses (claude, codex, acp), which run agent mode (#172).
+# ``a2a`` is a separate path, not a choice here. This Literal is the single source of truth; ADAPTER_CHOICES
 # derives from it so the CLI option never duplicates the list. (A Literal
 # cannot be unpacked from a tuple variable, so the derivation runs this way.)
 AdapterName = Literal["pydantic", "langchain", "claude", "codex", "acp"]

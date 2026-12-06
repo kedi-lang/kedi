@@ -34,6 +34,7 @@ profile, and does not grant permission to read repositories or deploy releases.
 ## Enable Skills
 
 ```kedi
+> agent: pydantic
 > skills: enabled
 
 >> Use a relevant project skill if one applies. The result is [answer: str].
@@ -47,7 +48,7 @@ Profiles can carry the same setting:
 
 ```kedi
 > profile: maintainer:
-    > adapter: pydantic
+    > agent: pydantic
     > skills: enabled
 ```
 

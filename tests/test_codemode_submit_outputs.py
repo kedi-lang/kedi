@@ -100,7 +100,7 @@ def _scripted(*scripts: str, final: str = "", seen: list[Any] | None = None) -> 
 
 def _run(source: str, model: FunctionModel, **options: Any) -> Any:
     adapter = options.pop("adapter", None) or PydanticAdapter(model)
-    return compile_program(parse_program(source), adapter=adapter, **options).run_main()
+    return compile_program(parse_program(source), agent=adapter, **options).run_main()
 
 
 # ------------------------------------------------------------------ the fields
@@ -764,7 +764,7 @@ def test_code_submits_media_by_the_name_its_request_gave_it(
         + ">> The best photo is [best: Image], showing a [label: str].\n"
         + "= `(type(best).__name__, best.data == image('cat.png').data, label)`\n"
     )
-    runtime = compile_program(parse_program(source), adapter=PydanticAdapter(model))
+    runtime = compile_program(parse_program(source), agent=PydanticAdapter(model))
     try:
         assert runtime.run_main() == ("Image", True, "cat")
     finally:

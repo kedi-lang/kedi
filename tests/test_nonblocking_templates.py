@@ -43,7 +43,7 @@ class ConcurrencyProbeAdapter(MockAdapter):
 
 
 def _run(src: str, adapter: MockAdapter, engine: Any) -> Any:
-    return compile_program(parse_program(src), adapter=adapter, engine=engine).run_main()
+    return compile_program(parse_program(src), agent=adapter, engine=engine).run_main()
 
 
 # --------------------------------------------------------------------------------------------
@@ -216,7 +216,7 @@ def test_call_with_output_evaluates_once() -> None:
     # evaluate_call double-eval. inner() runs one template; the return adds [w] => 2 calls total.
     adapter = MockAdapter()
     src = "@inner():\n  >> gen [v]\n  = <v>\n\n@outer():\n  = <inner()> and [w]\n\n= <outer()>\n"
-    out = compile_program(parse_program(src), adapter=adapter, engine=SequentialEngine()).run_main()
+    out = compile_program(parse_program(src), agent=adapter, engine=SequentialEngine()).run_main()
     assert out == "v-value and w-value"
     assert len(adapter.model_calls) == 2  # inner once + w once (not inner twice)
 

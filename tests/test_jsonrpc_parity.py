@@ -120,7 +120,7 @@ def _delegate(factory: Any) -> tuple[Any, list[dict[str, Any]], list[Any]]:
     with DelegatingEndpoint() as endpoint:
         adapter = factory(endpoint.base_url)
         rendered: list[dict[str, Any]] = []
-        runtime = compile_program(parse_program(DELEGATION), adapter=adapter)
+        runtime = compile_program(parse_program(DELEGATION), agent=adapter)
         try:
             with observe_requests(lambda request: rendered.append(_summary(request))):
                 value = runtime.run_main()

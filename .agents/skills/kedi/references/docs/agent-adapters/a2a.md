@@ -224,7 +224,7 @@ subagent-capable coordinator:
             token_env: RESEARCH_AGENT_TOKEN
 
 > profile: coordinator:
-    > adapter: pydantic
+    > agent: pydantic
     > model: openai:gpt-6-luna
     > subagent: cloud_worker
 

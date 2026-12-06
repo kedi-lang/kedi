@@ -521,7 +521,7 @@ def _two_turns(history: bool) -> tuple[Any, list[Any]]:
     )
     runtime = compile_program(
         parse_program(source),
-        adapter=PydanticAdapter(FunctionModel(respond)),
+        agent=PydanticAdapter(FunctionModel(respond)),
         engine=SequentialEngine(),
     )
     return runtime.run_main(), seen
@@ -583,9 +583,7 @@ def test_a_correction_names_the_snapshot_of_the_last_cell() -> None:
         "> codemode:\n    snapshots: enabled\n    submit_outputs: enabled\n"
         ">> Give [a: int] and [b: int].\n= `(a, b)`\n"
     )
-    runtime = compile_program(
-        parse_program(source), adapter=PydanticAdapter(FunctionModel(respond))
-    )
+    runtime = compile_program(parse_program(source), agent=PydanticAdapter(FunctionModel(respond)))
 
     assert runtime.run_main() == (4, 5)
     assert 'Pass `snapshot_id="snap_' in corrections[0]
@@ -605,9 +603,7 @@ def test_langchain_runs_with_snapshots() -> None:
     chat = _Chat(responses=[_call("kept = 5", "c1"), AIMessage("done")])
     source = SNAPSHOTS + "[reply] << Keep five.\n= `reply`\n"
 
-    assert (
-        compile_program(parse_program(source), adapter=LangChainAdapter(chat)).run_main() == "done"
-    )
+    assert compile_program(parse_program(source), agent=LangChainAdapter(chat)).run_main() == "done"
     assert "A call without `snapshot_id` starts an empty sandbox." in str(chat.seen[0][0].content)
     assert '"snapshot_id": "snap_' in str(chat.seen[1][-1].content)
 
@@ -637,7 +633,7 @@ def test_claude_runs_with_snapshots(monkeypatch: pytest.MonkeyPatch) -> None:
     setattr(sdk, "query", query)
     source = SNAPSHOTS + "[reply] << Keep five.\n= `reply`\n"
 
-    assert compile_program(parse_program(source), adapter=ClaudeAdapter()).run_main() == "done"
+    assert compile_program(parse_program(source), agent=ClaudeAdapter()).run_main() == "done"
     assert "snapshot_id" in cells[0]["properties"]
     assert '"snapshot_id":"snap_' in cells[1]["content"][0]["text"]
     system_prompt = str(events["options"][-1]["system_prompt"])
@@ -671,7 +667,7 @@ def test_codex_runs_with_snapshots() -> None:
     adapter = CodexAdapter(model="gpt-test", client=cast(CodexAppServerClient, Client()))
     source = SNAPSHOTS + "[reply] << Keep five.\n= `reply`\n"
 
-    assert compile_program(parse_program(source), adapter=adapter).run_main() == "5"
+    assert compile_program(parse_program(source), agent=adapter).run_main() == "5"
     execute_code = next(
         tool for tool in seen["thread_params"]["dynamicTools"] if tool["name"] == "execute_code"
     )
@@ -761,7 +757,7 @@ def test_codex_continues_a_snapshot_in_a_later_turn_of_the_conversation() -> Non
         + SNAPSHOTS
         + "[kept] << Keep the order.\n[total] << And its total?\n= `total`\n"
     )
-    runtime = compile_program(parse_program(source), adapter=adapter, engine=SequentialEngine())
+    runtime = compile_program(parse_program(source), agent=adapter, engine=SequentialEngine())
 
     assert runtime.run_main() == "7"
 
@@ -1046,9 +1042,7 @@ def test_a_model_forks_through_the_pydantic_tool_and_a_bridge() -> None:
         return ModelResponse(parts=[TextPart(str(results[1]["result"]))])
 
     source = SNAPSHOTS + "[reply] << Try it in a copy.\n= `reply`\n"
-    runtime = compile_program(
-        parse_program(source), adapter=PydanticAdapter(FunctionModel(respond))
-    )
+    runtime = compile_program(parse_program(source), agent=PydanticAdapter(FunctionModel(respond)))
     assert runtime.run_main() == "[1, 2]"
     execute_code = next(tool for tool in seen[0].function_tools if tool.name == "execute_code")
     assert "fork" in execute_code.parameters_json_schema["properties"]
@@ -1228,7 +1222,7 @@ def test_a_session_dump_carries_the_sandbox_a_model_made(tmp_path: Any, format: 
     dumped = tmp_path / "session.state"
     conversation = ConversationState()
     with kedi.InteractiveSession(
-        adapter=PydanticAdapter(_two_turn_model()), conversation_state=conversation
+        agent=PydanticAdapter(_two_turn_model()), conversation_state=conversation
     ) as session:
         session.execute(SESSION + "[first] << Keep 41.\n")
         assert session.value("first") == "kept"
@@ -1236,13 +1230,13 @@ def test_a_session_dump_carries_the_sandbox_a_model_made(tmp_path: Any, format: 
     conversation.close()
 
     with kedi.load_session(
-        dumped, trusted=True, adapter=PydanticAdapter(_two_turn_model())
+        dumped, trusted=True, agent=PydanticAdapter(_two_turn_model())
     ) as restored:
         restored.execute("[second] << Add one.\n")
         assert "'result': 42" in restored.value("second")
     if format == "portable":
         # A portable file nobody vouched for: the id is expired.
-        with kedi.load_session(dumped, adapter=PydanticAdapter(_two_turn_model())) as untrusted:
+        with kedi.load_session(dumped, agent=PydanticAdapter(_two_turn_model())) as untrusted:
             untrusted.execute("[second] << Add one.\n")
             assert "Unknown or expired snapshot_id" in untrusted.value("second")
 
@@ -1257,7 +1251,7 @@ def test_a_session_with_an_application_tool_has_no_portable_dump(tmp_path: Any) 
 
     conversation = ConversationState()
     with kedi.InteractiveSession(
-        adapter=PydanticAdapter(_two_turn_model()), conversation_state=conversation
+        agent=PydanticAdapter(_two_turn_model()), conversation_state=conversation
     ) as session:
         session.execute("@lookup() -> int:\n  = `7`\n")
         session.execute(SESSION + "> use:\n    lookup\n[first] << Keep 41.\n")

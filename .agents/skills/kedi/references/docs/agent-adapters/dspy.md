@@ -27,9 +27,9 @@ The external package is installed from GitHub and imported separately:
 python -m pip install "git+https://github.com/kedi-lang/dspy-adapter.git"
 ```
 
-It exports `kedi_dspy_adapter.DSPyAdapter`. Pass an adapter object through
-`kedi.context(adapter=...)` or `compile_program(..., adapter=...)` rather than
-using the removed built-in shortname. See the external repository for its
+It exports `kedi_dspy_adapter.DSPyAdapter`. It runs DSPy modules, so it runs in agent mode:
+pass the adapter object through `kedi.context(agent=...)` or
+`compile_program(..., agent=...)` rather than using the removed built-in shortname. See the external repository for its
 tested Python example, compatibility requirements, and original limitations.
 
 DSPy-only `> settings:` keys such as `model_type`, `cache`, `num_retries`, and
@@ -43,4 +43,4 @@ DSPy-only `> settings:` keys such as `model_type`, `cache`, `num_retries`, and
 `kedi[dspy]` still installs DSPy for [GEPA optimization](../evals-and-optimization/gepa.md).
 GEPA's DSPy modules, optimizer LM, and reflection LM remain in Kedi and do not
 depend on the external runtime adapter. Calls outside an optimized span use
-the selected runtime `--adapter` and `--adapter-model`.
+the selected runtime `--adapter` or `--agent`, and `--adapter-model`.

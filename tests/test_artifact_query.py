@@ -298,7 +298,7 @@ def test_constructor_controls_tools_and_instructions(adapter_name, enabled):
         }[adapter_name],
     )
     adapter = cls(query_artifact=enabled)
-    runtime = KediRuntime(adapter=adapter)
+    runtime = KediRuntime(agent=adapter)
     try:
         with runtime.bind_agent(profile=AgentProfile.empty()) as surface:
             assert ("query_artifact" in {tool.name for tool in surface.tool_specs}) is enabled
@@ -400,7 +400,7 @@ def test_pydantic_model_can_repair_missing_query_arguments():
         return ModelResponse(parts=[TextPart("manager")])
 
     adapter = PydanticAdapter(FunctionModel(respond), query_artifact=True)
-    runtime = KediRuntime(adapter=adapter)
+    runtime = KediRuntime(agent=adapter)
     manager = runtime.artifacts
     ref_id = manager.artifactize(
         "The invoice requires manager approval.", policy=ArtifactPolicy(threshold_bytes=1)
@@ -478,7 +478,7 @@ def test_real_kedi_program_retrieves_answer_outside_preview():
 [answer] << Find the verified release codename in the manual.
 = <answer>
 """),
-        adapter=PydanticAdapter(FunctionModel(respond)),
+        agent=PydanticAdapter(FunctionModel(respond)),
     )
     try:
         assert runtime.run_main() == "Lale"

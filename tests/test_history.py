@@ -207,7 +207,7 @@ def test_history_defaults_to_stateless_and_enabled_reuses_checkpoint() -> None:
     stateless_adapter = StatefulHistoryAdapter()
     stateless = compile_program(
         parse_program("[answer] << Stateless.\n= <answer>\n"),
-        adapter=stateless_adapter,
+        agent=stateless_adapter,
     )
     assert stateless.run_main() == "stateless"
     assert stateless_adapter.resume_states == [None]
@@ -215,7 +215,7 @@ def test_history_defaults_to_stateless_and_enabled_reuses_checkpoint() -> None:
     adapter = StatefulHistoryAdapter()
     runtime = compile_program(
         parse_program("> history: enabled\n[first] << First.\n[second] << Second.\n= <second>\n"),
-        adapter=adapter,
+        agent=adapter,
     )
     assert runtime.run_main() == "response-2"
     assert adapter.resume_states == [{}, {"turn": 1}]
@@ -225,7 +225,7 @@ def test_parallel_history_turns_execute_in_source_order() -> None:
     adapter = DelayedStatefulHistoryAdapter()
     runtime = compile_program(
         parse_program("> history: enabled\n[first] << First.\n[second] << Second.\n= <second>\n"),
-        adapter=adapter,
+        agent=adapter,
         engine=ThreadEngine(max_workers=2),
     )
 
@@ -262,7 +262,7 @@ def test_parallel_engine_admission_failure_retires_reserved_history_turn(
     source = "> history: enabled\n[answer] << First.\n= <answer>\n"
     failed_runtime = compile_program(
         parse_program(source),
-        adapter=adapter,
+        agent=adapter,
         engine=FailingEngine(),
         conversation_state=state,
     )
@@ -272,7 +272,7 @@ def test_parallel_engine_admission_failure_retires_reserved_history_turn(
 
     retry_runtime = compile_program(
         parse_program(source),
-        adapter=adapter,
+        agent=adapter,
         conversation_state=state,
     )
     assert retry_runtime.run_main() == "response-1"
@@ -290,7 +290,7 @@ def test_parallel_template_schedule_failure_retires_reserved_history_turn() -> N
     state = ConversationState(session_id="template-schedule-failure")
     runtime = compile_program(
         parse_program("> history: enabled\n>> Return [answer].\n= <answer>\n"),
-        adapter=StatefulHistoryAdapter(),
+        agent=StatefulHistoryAdapter(),
         engine=FailingEngine(),
         conversation_state=state,
     )
@@ -310,7 +310,7 @@ def test_claim_preparation_failure_retires_reserved_history_turn(
     profile = AgentProfile(history=True, artifacts=ArtifactPolicy(enabled=False))
     runtime = compile_program(
         parse_program(""),
-        adapter=StatefulHistoryAdapter(),
+        agent=StatefulHistoryAdapter(),
         default_agent_profile=profile,
         conversation_state=state,
     )
@@ -333,7 +333,7 @@ def test_lane_fingerprint_failure_does_not_reserve_a_history_turn() -> None:
     adapter = StatefulHistoryAdapter()
     runtime = compile_program(
         parse_program(""),
-        adapter=adapter,
+        agent=adapter,
         conversation_state=state,
     )
     invalid_profile = SimpleNamespace(
@@ -362,7 +362,7 @@ def test_profile_history_policy_enables_shared_context() -> None:
 [second] << Second.
 = <second>
 """
-    runtime = compile_program(parse_program(source), adapter=adapter)
+    runtime = compile_program(parse_program(source), agent=adapter)
 
     assert runtime.run_main() == "response-2"
     assert adapter.resume_states == [{}, {"turn": 1}]
@@ -394,7 +394,7 @@ def test_nested_history_disabled_does_not_read_or_mutate_outer_checkpoint() -> N
 [second] << Second.
 = <second>
 """
-    runtime = compile_program(parse_program(source), adapter=adapter)
+    runtime = compile_program(parse_program(source), agent=adapter)
 
     assert runtime.run_main() == "response-2"
     assert adapter.states_by_prompt == {
@@ -408,7 +408,7 @@ def test_failed_history_turn_does_not_commit_implicit_state() -> None:
     adapter = StatefulHistoryAdapter()
     runtime = compile_program(
         parse_program("> history: enabled\n[answer] << Fail.\n= <answer>\n"),
-        adapter=adapter,
+        agent=adapter,
     )
     adapter.fail = True
     with pytest.raises(Exception, match="history test failure"):
@@ -422,7 +422,7 @@ def test_failed_history_turn_does_not_commit_implicit_state() -> None:
 def test_history_enabled_rejects_adapter_without_stateful_capability() -> None:
     runtime = compile_program(
         parse_program("> history: enabled\n[answer] << Hello.\n= <answer>\n"),
-        adapter=MockAdapter(),
+        agent=MockAdapter(),
     )
 
     with pytest.raises(Exception, match="does not support stateful history"):

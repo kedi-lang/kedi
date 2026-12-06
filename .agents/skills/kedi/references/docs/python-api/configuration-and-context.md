@@ -81,18 +81,23 @@ when it is created. A context does not globally reconfigure unrelated task
 contexts.
 
 
-## Framework and Harness Selection
+<span id="framework-and-harness-selection"></span>
 
-Use `adapter=` for frameworks:
+## Direct Mode and Agent Mode
+
+`adapter=` selects direct mode, the default: each model call is one request on a
+framework.
 
 ```python
 kedi.configure(adapter="pydantic")
 kedi.configure(adapter="langchain")
 ```
 
-Use `agent=` for process-backed harnesses:
+`agent=` selects agent mode: each model call runs as an agent, on a framework's
+agent loop or on a harness.
 
 ```python
+kedi.configure(agent="pydantic")
 kedi.configure(agent="claude")
 kedi.configure(agent="codex")
 from kedi.agent_adapter.adapters import ACPAdapter
@@ -100,10 +105,14 @@ from kedi.agent_adapter.adapters import ACPAdapter
 kedi.configure(agent=ACPAdapter(command=("uv", "run", "my-acp-agent")))
 ```
 
-Passing both is an error. Passing a harness name through `adapter=` or a
-framework name through `agent=` also fails with a corrective message.
-`AdapterLike` instances must expose `kind` and `shortname` metadata consistent
-with the parameter used.
+A query that uses tools whose results its fields need, subagents, hooks, MCP
+servers, skills, CodeMode, artifacts or capabilities needs agent mode. See
+[Direct and Agent Mode](../agentic-engineering/backend-selection.md).
+
+Passing both is an error, and so is a harness passed as `adapter=`: a harness
+only runs agents. `AdapterLike` instances must expose `kind` and `shortname`
+metadata. A program's own `> adapter:` or `> agent:` overrides the configured
+mode for its scope.
 
 
 ## Models, Instructions, Effort, and Settings
@@ -165,8 +174,8 @@ environment values are not overwritten.
 
 When no explicit selection is passed:
 
-- `KEDI_AGENT` selects an agent harness;
-- otherwise `KEDI_ADAPTER` selects a framework, defaulting to `pydantic`;
+- `KEDI_AGENT` selects agent mode on a framework or a harness;
+- otherwise `KEDI_ADAPTER` selects direct mode on a framework, defaulting to `pydantic`;
 - `KEDI_ADAPTER_MODEL` supplies the model.
 
 `KEDI_AGENT` and `KEDI_ADAPTER` are mutually exclusive. `context()` does not
@@ -215,7 +224,8 @@ Configuration fails early for:
 
 - `adapter=` and `agent=` together;
 - unknown adapter or harness names;
-- an instance with missing or mismatched `kind`/`shortname`;
+- a harness passed as `adapter=`;
+- an instance with missing `kind`/`shortname`;
 - both `KEDI_AGENT` and `KEDI_ADAPTER`;
 - invalid approval values;
 - invalid backend-specific options when the adapter is built or used.

@@ -29,12 +29,42 @@ protocol on its stdio.
 
 ## Kinds
 
-| `kind` | Selected with | Typical backend |
-|---|---|---|
-| `"agent-framework"` | `> adapter:` or `compile_program(adapter=...)` | a model framework where Kedi supplies the tools and the loop is in-process (Pydantic AI, LangChain) |
-| `"agent-harness"` | `> agent:` or `compile_program(agent=...)` | an agent runtime with its own tools, sandbox, and loop (Codex, Claude Agent SDK, ACP, A2A) |
+| `kind` | Typical backend |
+|---|---|
+| `"agent-framework"` | a model framework where Kedi supplies the tools and the loop is in-process (Pydantic AI, LangChain) |
+| `"agent-harness"` | an agent runtime with its own tools, sandbox, and loop (Codex, Claude Agent SDK, ACP, A2A) |
 
-Kedi rejects an instance passed through the wrong parameter.
+The kind does not decide the mode. Every adapter runs in agent mode, selected with
+`> agent:` or `compile_program(agent=...)`: `invoke` and `produce` run its agent.
+Direct mode (`> adapter:` or `compile_program(adapter=...)`, the default) makes each
+model call one request; it takes a framework adapter that implements direct
+requests, and refuses a harness.
+
+## Direct Requests
+
+A framework adapter makes direct requests by implementing `SupportsDirectRequest`
+(`kedi.agent_adapter.direct`):
+
+```python
+def direct_sync(
+    self,
+    *,
+    prompt: str,
+    output: DirectOutput,
+    instructions: str | None = None,
+    retries: int = 0,
+) -> Any: ...
+```
+
+`output.text` asks for text. Otherwise the request asks for `output.json_schema`,
+and the adapter reads the answer with `read_answer(output, data, answer=...)`,
+which validates it and returns the value and the tool calls it asks for; the
+adapter runs those with `run_tool_calls` after validation. A text request of a
+`Stream[str]` call publishes its deltas to `output.stream`. On a failed
+validation the adapter sends the error back at most `retries` times, then raises
+`DirectRetriesExhausted`. The Pydantic AI and LangChain adapters are the
+reference implementations (`adapters/pydantic/direct.py`,
+`adapters/langchain/direct.py`).
 
 ## The Surface
 

@@ -18,7 +18,7 @@ Download both files into one directory:
     ###
     Read the named test suite and report failures without inventing results.
     ###
-    > adapter: pydantic
+    > agent: pydantic
     > use: read_evidence
     > output: Review
     > instructions:
@@ -26,7 +26,7 @@ Download both files into one directory:
         Release only if no tests failed.
 
 > profile: coordinator:
-    > adapter: pydantic
+    > agent: pydantic
     > subagent: reviewer
     > max_agents: 2
     > use: write_report

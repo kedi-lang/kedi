@@ -98,7 +98,9 @@ def test_whisper_hears_the_clip_after_leading_silence(speech_models: Any) -> Non
     "source",
     [
         "> import: media\n[n: int] << Count the words in <<clip>>.\n= `n`\n",
-        "> import: media\n@shout(text: str) -> str:\n  > tool:\n      risk: read_only\n"
+        # Agent mode: a direct text call offers no tools.
+        "> import: media\n> agent: langchain\n@shout(text: str) -> str:\n"
+        "  > tool:\n      risk: read_only\n"
         "  = `text.upper()`\n> use: shout\n[t] << Transcribe <<clip>>.\n= <t>\n",
     ],
     ids=["typed capture", "program tool"],

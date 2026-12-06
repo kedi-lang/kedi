@@ -62,7 +62,7 @@ SECOND = "await submit_output_field('b', 2)\nawait finalize()"
 
 
 def _run(source: str, adapter: Any, **options: Any) -> Any:
-    return compile_program(parse_program(source), adapter=adapter, **options).run_main()
+    return compile_program(parse_program(source), agent=adapter, **options).run_main()
 
 
 def _submitted_request(fields: SubmittedFields) -> Any:

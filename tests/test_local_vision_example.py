@@ -102,7 +102,9 @@ def test_the_ground_truth_matches_the_images() -> None:
     "source",
     [
         "> import: media\n~Total(total: float)\n[t: Total] << Read <<photo>>.\n= `t`\n",
-        "> import: media\n@shout(text: str) -> str:\n  > tool:\n      risk: read_only\n"
+        # Agent mode: a direct text call offers no tools.
+        "> import: media\n> agent: langchain\n@shout(text: str) -> str:\n"
+        "  > tool:\n      risk: read_only\n"
         "  = `text.upper()`\n> use: shout\n[w] << Read <<photo>>.\n= <w>\n",
     ],
     ids=["typed capture", "program tool"],

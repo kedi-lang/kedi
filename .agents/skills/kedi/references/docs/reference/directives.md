@@ -4,8 +4,8 @@
 
 | Directive | Scope and contract |
 | --- | --- |
-| `> adapter: pydantic` | Select framework adapter: `pydantic` or `langchain` |
-| `> agent: codex` | Select harness: `claude`, `codex`, `acp`, `a2a`, or `rpc` |
+| `> adapter: pydantic` | Direct mode, one request per call, on `pydantic` (the default) or `langchain` |
+| `> agent: codex` | Agent mode on a framework (`pydantic`, `langchain`) or a harness (`claude`, `codex`, `acp`, `a2a`, `rpc`) |
 | `> agent: acp:` | Select ACP and bind its explicit stdio `command` |
 | `> agent: rpc:` | Launch a [JSON-RPC bridge](../adapter-development/json-rpc-bridges.md) from its `command` |
 | `> agent: a2a:` | Select a remote A2A endpoint, auth reference, and transport timeouts |

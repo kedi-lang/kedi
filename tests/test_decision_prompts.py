@@ -172,7 +172,7 @@ def test_claim_description_reaches_decision_question(surface) -> None:
     engine = SequentialEngine()
     runtime = compile_program(
         parse_program("> if: Ankara is the capital of Turkey\n  = `True`\n= `False`\n"),
-        adapter=adapter,
+        agent=adapter,
         engine=engine,
     )
     try:
@@ -209,7 +209,7 @@ def test_decision_prompt_reaches_hooks_history_and_model_without_losing_criteria
             '>> The private account payment was approved. The review is [approved: Annotated[bool, "Was the payment approved?"]].\n'
             "= <approved>\n"
         ),
-        adapter=adapter,
+        agent=adapter,
     )
     assert runtime.run_main() == "true"
     assert len(client.calls) == len(observed) == 1
@@ -232,7 +232,7 @@ def test_regular_llm_keeps_completion_prompt_in_kedi_runtime() -> None:
     adapter.on("user_prompt_submit")(lambda event: observed.append(event.content))
     runtime = compile_program(
         parse_program(">> The review is [approved: bool].\n= <approved>\n"),
-        adapter=adapter,
+        agent=adapter,
     )
     assert runtime.run_main() == "true"
     assert observed[0].startswith("Fields to be substituted")
@@ -261,7 +261,7 @@ def test_completion_instructions_do_not_leak_into_raw_invokes_or_claims(monkeypa
             ">> The final check is [final: bool].\n"
             "= <final>\n"
         ),
-        adapter=adapter,
+        agent=adapter,
         engine=engine,
         default_agent_profile=AgentProfile(artifacts=ArtifactPolicy(enabled=False)),
     )

@@ -604,4 +604,14 @@ def _adapter_capability_diagnostics(
             media_names=media_names(prog),
         )
     )
-    return diagnostics
+    # An agent-only directive used by several model calls is reported once.
+    unique: dict[tuple[object, ...], lsp.Diagnostic] = {}
+    for index, diagnostic in enumerate(diagnostics):
+        start, end = diagnostic.range.start, diagnostic.range.end
+        key = (
+            (diagnostic.code, start.line, start.character, end.line, end.character)
+            if diagnostic.code in ("K-AGENT-ONLY", "K-ARTIFACTS-AGENT")
+            else (index,)
+        )
+        unique.setdefault(key, diagnostic)
+    return list(unique.values())

@@ -8,6 +8,8 @@ import click
 from click.core import ParameterSource
 
 from kedi._interactive import SessionPersistenceError
+from kedi.agent_adapter.registry import adapter_factory
+from kedi.agent_profile import CallMode
 from kedi.app import (
     maybe_run_codegen,
     run_evals_cli,
@@ -295,6 +297,24 @@ def _run_notebook_command(arguments: list[str]) -> int:
     return serve_cli(arguments)
 
 
+def _call_selection(ctx: click.Context, adapter: str, agent: str | None) -> tuple[str, CallMode]:
+    """``--adapter`` runs model calls in direct mode and takes a framework; ``--agent`` runs them
+    in agent mode and takes a framework or a harness (#172)."""
+    if agent is not None:
+        if ctx.get_parameter_source("adapter") in (
+            ParameterSource.COMMANDLINE,
+            ParameterSource.ENVIRONMENT,
+        ):
+            raise click.UsageError("--adapter and --agent are mutually exclusive.")
+        return agent, "agent"
+    if adapter_factory(adapter).kind == "agent-harness":
+        raise click.UsageError(
+            f"--adapter {adapter}: {adapter} is an agent harness, which runs in agent mode. "
+            f"Use --agent {adapter}."
+        )
+    return adapter, "direct"
+
+
 @click.command(context_settings=context_settings, help="Run a .kedi program with KediRuntime")
 @click.argument("source", required=False)
 @click.option("-h", "--help", "show_help", is_flag=True, help="Show this message and exit.")
@@ -309,7 +329,15 @@ def _run_notebook_command(arguments: list[str]) -> int:
     type=click.Choice(ADAPTER_CHOICES),
     envvar="KEDI_ADAPTER",
     default="pydantic",
-    help="Backend adapter for template execution",
+    help="Framework that makes each model call as one request (direct mode)",
+)
+@click.option(
+    "--agent",
+    "agent_name",
+    type=click.Choice(ADAPTER_CHOICES),
+    envvar="KEDI_AGENT",
+    default=None,
+    help="Framework or harness that runs each model call as an agent (agent mode)",
 )
 @click.option(
     "--adapter-model",
@@ -467,6 +495,7 @@ def main(
     source: str | None,
     command_source: str | None,
     adapter: str,
+    agent_name: str | None,
     adapter_model: str,
     codegen_agent: str,
     codegen_model: str,
@@ -495,6 +524,7 @@ def main(
     parse_only: bool = False,
     show_help: bool = False,
 ):
+    adapter, mode = _call_selection(ctx, adapter, agent_name)
     if show_help:
         if source == "debug" and command_source is None:
             click.echo(
@@ -547,6 +577,7 @@ def main(
         try:
             return run_idle(
                 adapter=adapter,
+                mode=mode,
                 model=adapter_model,
                 record=record_idle,
                 load_path=load_session_path,
@@ -662,6 +693,7 @@ def main(
             code, out = run_source_cli(
                 command_source,
                 adapter=adapter,
+                mode=mode,
                 model=adapter_model,
                 runtime_args=runtime_args,
                 forms=forms,
@@ -686,6 +718,7 @@ def main(
                 reflection_minibatch_size=optimizer_reflection_minibatch_size,
                 max_validation_examples=optimizer_max_validation_examples,
                 adapter=adapter,
+                mode=mode,
                 adapter_model=adapter_model,
                 optimizer_fresh=optimizer_fresh,
                 runtime_args=runtime_args,
@@ -708,6 +741,7 @@ def main(
                     code, out = run_tests_cli(
                         source,
                         adapter=adapter,
+                        mode=mode,
                         model=adapter_model,
                         codegen_agent=codegen_agent,
                         codegen_model=codegen_model,
@@ -732,6 +766,7 @@ def main(
                     code, out = run_evals_cli(
                         source,
                         adapter=adapter,
+                        mode=mode,
                         adapter_model=adapter_model,
                         codegen_model=codegen_model,
                         optimizer=optimizer,
@@ -776,6 +811,7 @@ def main(
             code, out = run_program_cli(
                 source,
                 adapter=adapter,
+                mode=mode,
                 model=adapter_model,
                 runtime_args=runtime_args,
                 forms=forms,
