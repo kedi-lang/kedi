@@ -207,6 +207,10 @@ class _Walker:
         """Record a diagnostic at a specific (0-based) line, full-line span."""
         return _cst_helpers._line_error(self, line_index, message, code=code)
 
+    def _delimiter_error(self, node: Node) -> bool:
+        """Record an unpaired template delimiter on the error ``node``'s lines, if any."""
+        return _cst_helpers._delimiter_error(self, node)
+
     def _record_tree_error(self, node: Node) -> None:
         """Convert one ERROR / MISSING node into a parser diagnostic."""
         return _cst_helpers._record_tree_error(self, node)

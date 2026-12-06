@@ -143,6 +143,9 @@ def test_template_call_returning_none_is_a_type_error():
     with pytest.raises(
         KediExecutionError, match=r"<empty\(\)> renders text, but the value is None"
     ):
+        run("@empty() -> str | None:\n  = `None`\n[value: str | None] = <empty()>\n")
+    # Text never fits int | None, so that line is rejected before the program runs (#340).
+    with pytest.raises(KediParseError, match="The right-hand side is text"):
         run("@empty() -> int | None:\n  = `None`\n[value: int | None] = <empty()>\n")
 
 

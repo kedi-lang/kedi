@@ -208,8 +208,10 @@ class ProgramCompiler:
     def compile(self, prog: Program) -> KediRuntime:
         """Compile program and return configured runtime."""
         from ..parser.control_flow_validation import validate_control_flow
+        from ..parser.text_initialization import reject_text_initializations
 
         validate_control_flow(prog)
+        reject_text_initializations(prog)
         # Initialize type environment
         self.rt._type_env_stack = [{}]
         self.rt._program = prog
@@ -265,8 +267,10 @@ class ProgramCompiler:
         fragment defines are defined under it, as they would be at that point of a file.
         """
         from ..parser.control_flow_validation import validate_control_flow
+        from ..parser.text_initialization import reject_text_initializations
 
         validate_control_flow(prog, interactive=True)
+        reject_text_initializations(prog)
         if prog.package is not None:
             raise ValueError("package metadata is not supported in interactive fragments")
         if prog.exports:

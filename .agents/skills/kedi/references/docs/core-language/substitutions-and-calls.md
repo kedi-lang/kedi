@@ -162,7 +162,12 @@ right-hand side is a single call:
 ```
 
 Native values come from single-backtick Python only. Strings are never
-converted to other types implicitly.
+converted to other types implicitly. When the annotation can never accept a
+string (`int`, `float`, `bool`, `bytes`, `None`, `list[...]`, `dict[...]`,
+`set[...]`, a declared `~Type`, or a union or `Optional` of those), the program
+is rejected before it runs and the editor marks the line (`K-TEXT-INIT`).
+`str`, `Literal[...]`, a union with `str`, `Any` and a backtick type are
+checked when the line runs.
 
 ## References
 

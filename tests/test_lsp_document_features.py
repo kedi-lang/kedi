@@ -400,9 +400,13 @@ def test_control_flow_symbols_cover_nested_scopes_types_and_procedures() -> None
     )
     assert {item.range.start.line for item in type_refs} >= {0, 1, 3}
 
-    # `<outer>` renders text and an Item has none: the only diagnostic, reported statically.
+    # `<outer>` renders text and an Item has none, and text never fits `copy: Item` (#340):
+    # both reported statically, without losing the features above.
     diagnostics = lsp_diagnostics_module.compute_diagnostics(source, path)
-    assert [(d.code, d.range.start.line) for d in diagnostics] == [("K-SUBSTITUTION-TYPE", 3)]
+    assert [(d.code, d.range.start.line) for d in diagnostics] == [
+        ("K-SUBSTITUTION-TYPE", 3),
+        ("K-TEXT-INIT", 3),
+    ]
 
 
 def test_generic_hover_visits_legacy_top_level_body() -> None:
