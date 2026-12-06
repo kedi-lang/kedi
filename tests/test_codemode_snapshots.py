@@ -1377,3 +1377,24 @@ def test_closing_a_conversation_frees_its_sandbox_snapshots() -> None:
     assert conversation.sandbox_snapshots.holds(snapshot_id)
     conversation.close()
     assert not conversation.sandbox_snapshots.holds(snapshot_id)
+
+
+def test_a_subagent_child_keeps_its_sandboxes_in_a_store_of_its_own() -> None:
+    # Q9: a child's CodeMode run does not take its parent's slots or checkpoint.
+    from kedi.agent_adapter.request.context import conversation_sandbox_scope, run_sandbox_snapshots
+    from kedi.agent_profile import CodeModeSettings
+    from tests.test_subagents import _manager_tools
+
+    adapter, _, tools = _manager_tools()
+    settings = CodeModeSettings(enabled=True, snapshots=True)
+    stores: list[Any] = []
+
+    async def invoke(*, prompt: str, **kwargs: Any) -> str:
+        stores.append(run_sandbox_snapshots(settings))
+        return f"child:{prompt}"
+
+    adapter.invoke = invoke  # type: ignore[method-assign]
+    parent = SandboxSnapshots()
+    with conversation_sandbox_scope(parent):
+        _run(lambda: tools["delegate_task"].fn(subagent="worker", task="Look", final_schema=None))
+    assert len(stores) == 1 and stores[0] is not parent

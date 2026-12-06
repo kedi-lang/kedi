@@ -12,7 +12,11 @@ from pydantic import TypeAdapter
 from kedi.agent_adapter.events import bind_agent_run, current_agent_run_identity
 from kedi.agent_adapter.invocation import observe_invocations
 from kedi.agent_adapter.meta import AdapterCapabilities
-from kedi.agent_adapter.request.context import notify_request_observers, subagent_entry_scope
+from kedi.agent_adapter.request.context import (
+    conversation_sandbox_scope,
+    notify_request_observers,
+    subagent_entry_scope,
+)
 from kedi.agent_adapter.subagents import (
     _NO_TYPED_OUTPUT,
     DelegationResult,
@@ -334,6 +338,8 @@ async def _run_child(
         # tools that request requires (its `@` captures); the child's own tools are.
         subagent_entry_scope(),
         required_tool_call_scope(tools),
+        # Its CodeMode sandboxes are its own, for its run: not its parent's slots or checkpoint.
+        conversation_sandbox_scope(None),
     ):
         schema = None if final_schema is None else wrapped_final_schema(final_schema)
         notify_request_observers(
