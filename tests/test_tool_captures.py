@@ -272,7 +272,7 @@ def test_agent_mode_corrects_then_fails_when_the_captured_tool_was_not_called() 
         )
 
     source = "> agent: pydantic\n> use: get_time\n>> Plan: [now @get_time], [plan]\n= `plan`\n"
-    with pytest.raises(KediExecutionError, match="the agent did not call get_time"):
+    with pytest.raises(KediExecutionError, match="Required tool get_time was not called"):
         _run_agent(source, FunctionModel(respond))
     assert len(seen) == 2
     assert "Call required tool get_time" in str(seen[-1][-1])
@@ -721,3 +721,88 @@ def test_hover_explains_a_raw_invoke_capture_and_its_tool_reference() -> None:
     for line, column in ((raw, 1), (template, lines[template].index("@get_time") + 2)):
         hover = compute_hover(source, None, lsp.Position(line=line, character=column))
         assert hover is not None and "Holds the result of `get_time`" in hover.contents.value
+
+
+def test_a_direct_pydantic_run_without_its_required_tool_still_fails() -> None:
+    from kedi.agent_adapter.tools.errors import RequiredToolCallError
+    from kedi.agent_adapter.tools.specs import ToolSpec
+
+    adapter = PydanticAdapter(FunctionModel(lambda m, i: ModelResponse(parts=[TextPart("skip")])))
+    lookup = ToolSpec(
+        fn=lambda: "found",
+        name="lookup",
+        description="",
+        json_schema={"type": "object", "properties": {}},
+        metadata={"required_before_output": True},
+    )
+    with adapter.tool_scope((lookup,)):
+        with pytest.raises(RequiredToolCallError, match="lookup was not called"):
+            adapter.invoke_sync(prompt="Use lookup.")
+
+
+CODEMODE_ASK = (
+    "> codemode:\n    enabled: true\n    preload_tools: get_time\n"
+    "> use: get_time\n[now @get_time] << What time is it?\n= `now`\n"
+)
+CODE = "t = await get_time(city='Van')"
+
+
+def test_codex_in_codemode_follows_up_until_code_called_the_tool() -> None:
+    from typing import cast
+
+    from kedi.agent_adapter.adapters import CodexAdapter
+    from kedi.agent_adapter.adapters.codex.app_server import CodexAppServerClient, CodexTurnResult
+
+    class Client:
+        corrections: list[str] = []
+
+        async def run_stateless_turn(self, **kwargs: Any) -> CodexTurnResult:
+            self.corrections.append(kwargs["follow_up"]())
+            await kwargs["tools"]["execute_code"](code=CODE)
+            assert kwargs["follow_up"]() is None
+            return CodexTurnResult(text="done", turn={})
+
+        def close(self) -> None:
+            pass
+
+        async def aclose(self) -> None:
+            pass
+
+    client = Client()
+    adapter = CodexAdapter(model="gpt-test", client=cast(CodexAppServerClient, client))
+    assert compile_program(parse_program(TOOLS + CODEMODE_ASK), agent=adapter).run_main() == (
+        "09:00 in Van"
+    )
+    assert client.corrections[0] is not None and "get_time" in client.corrections[0]
+
+
+def test_langchain_in_codemode_corrects_until_code_called_the_tool() -> None:
+    from langchain_core.messages import AIMessage, HumanMessage
+
+    from kedi.agent_adapter.adapters import LangChainAdapter
+    from tests.test_codemode_submit_outputs_adapters import _call, _Chat
+
+    chat = _Chat(responses=[AIMessage("It is morning."), _call(CODE, "c1"), AIMessage("done")])
+    program = compile_program(parse_program(TOOLS + CODEMODE_ASK), agent=LangChainAdapter(chat))
+    assert program.run_main() == "09:00 in Van"
+    corrections = [m for m in chat.seen[1] if isinstance(m, HumanMessage)]
+    assert "Call required tool get_time" in str(corrections[-1].content)
+
+
+def test_langchain_agent_fills_a_field_next_to_a_capture() -> None:
+    from langchain_core.messages import AIMessage
+
+    def output(plan: str, index: int) -> AIMessage:
+        call = {"name": "_OutputModel", "args": {"plan": plan}, "id": f"out_{index}"}
+        return AIMessage(content="", tool_calls=[call])
+
+    time = AIMessage(
+        content="", tool_calls=[{"name": "get_time", "args": {"city": "Van"}, "id": "c1"}]
+    )
+    source = (
+        "> agent: langchain\n> use: get_time\n>> Plan: [now @get_time], [plan]\n= `(now, plan)`\n"
+    )
+    # The structured answer comes before the tool: a correction, then the call, then the answer.
+    adapter = _langchain_agent(output("Wait", 1), time, output("Go", 2))
+    program = compile_program(parse_program(TOOLS + source), agent=adapter)
+    assert program.run_main() == ("09:00 in Van", "Go")
