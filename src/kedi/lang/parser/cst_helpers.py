@@ -259,24 +259,30 @@ def _tool_names(self: _Walker, node: Node) -> list[str]:
 
 
 def _delimiter_error(self: _Walker, node: Node) -> bool:
-    """Record the first unpaired template delimiter on the lines of the error ``node`` (from
-    the line before a missing token), pointing at the character; ``False`` if there is none."""
+    """Record an unpaired template delimiter on the line where the error ``node`` starts,
+    pointing at the character; ``False`` if there is none.
+
+    Only that line: an error node can run over later lines (an unterminated fence, a broken
+    header) whose text is not where the parser failed. A token missing at a line start, such
+    as a closing backtick, belongs to the line before.
+    """
 
     lines = self.source.decode("utf-8", "replace").split("\n")
-    first = node.start_point[0] - (1 if node.is_missing else 0)
-    for row in range(max(0, first), min(node.end_point[0], len(lines) - 1) + 1):
-        found = unpaired_delimiter(lines[row])
-        if found is not None:
-            char, column, opened = found
-            _line_error(
-                self,
-                row,
-                delimiter_message(char, column, opened),
-                code="K-PARSE",
-                columns=(column, column + 1),
-            )
-            return True
-    return False
+    row, column = node.start_point
+    if node.is_missing and column == 0:
+        row -= 1
+    found = unpaired_delimiter(lines[row]) if 0 <= row < len(lines) else None
+    if found is None:
+        return False
+    char, column, opened = found
+    _line_error(
+        self,
+        row,
+        delimiter_message(char, column, opened),
+        code="K-PARSE",
+        columns=(column, column + 1),
+    )
+    return True
 
 
 # `[x @ proc]`: an `@` capture's procedure written apart from its `@` (#172).
