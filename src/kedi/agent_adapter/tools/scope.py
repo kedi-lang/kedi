@@ -23,6 +23,8 @@ class RequiredToolCalls:
     returned: set[str] = field(default_factory=set)
     # Tool name -> the error its last failed call raised.
     errors: dict[str, str] = field(default_factory=dict)
+    # Tool name -> why an approval denied its last call ("" without a reason).
+    denied: dict[str, str] = field(default_factory=dict)
 
     @property
     def names(self) -> frozenset[str]:
@@ -211,15 +213,23 @@ def required_tool_error(
     returned: set[str] | frozenset[str],
     attempted: set[str] | frozenset[str],
     errors: Mapping[str, str] | None = None,
+    denied: Mapping[str, str] | None = None,
 ) -> RequiredToolCallError | None:
     """The error that ends a call whose required groups no call satisfied, the same on every
-    adapter, or ``None``: the tool was not called, or it failed (with its error)."""
+    adapter, or ``None``: the tool was not called, was denied, or failed (with its error)."""
 
     missing = missing_groups(groups, returned)
     if not missing:
         return None
     names = ", ".join(_listing(group) for group in missing)
     failed = sorted({name for group in missing for name in group & attempted})
+    refused = sorted({name for group in missing for name in group if name in (denied or {})})
+    if not failed and refused:
+        reasons = [f"{name}: {denied[name]}" for name in refused if denied and denied[name]]
+        detail = f" ({'; '.join(reasons)})" if reasons else ""
+        return RequiredToolCallError(
+            f"Required tool {names} was denied{detail}; the adapter response cannot be accepted"
+        )
     if not failed:
         return RequiredToolCallError(
             f"Required tool {names} was not called; the adapter response cannot be accepted"
@@ -232,6 +242,14 @@ def required_tool_error(
     )
 
 
+def note_denied_tool(name: str, reason: str | None) -> None:
+    """Record that an approval denied a call of ``name``, for the call's final error."""
+
+    state = _required_tool_calls.get()
+    if state is not None and name in state.names:
+        state.denied[name] = reason or ""
+
+
 def validate_required_tool_calls() -> None:
     """Reject an adapter result if a required tool did not return successfully."""
 
@@ -239,7 +257,11 @@ def validate_required_tool_calls() -> None:
     if state is None:
         return
     error = required_tool_error(
-        state.groups, returned=state.returned, attempted=state.attempted, errors=state.errors
+        state.groups,
+        returned=state.returned,
+        attempted=state.attempted,
+        errors=state.errors,
+        denied=state.denied,
     )
     if error is not None:
         raise error

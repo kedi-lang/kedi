@@ -433,3 +433,18 @@ def test_a_configured_model_leaves_an_adapter_instance_its_own_model(
         assert kedi.query(adapter=instance)(ask)() == 3
     # Named in the same call, the model applies to the instance too.
     assert kedi.query(adapter=instance, model="test")(ask)() == 0
+
+
+def test_a_configured_adapters_codemode_is_refused_in_direct_mode() -> None:
+    # Constructor settings usually come through kedi.configure, behind a lazy adapter.
+    import kedi
+
+    def ask() -> int:
+        """kedi
+        [n: int] << Count them.
+        = `n`
+        """
+
+    kedi.configure(adapter="pydantic", model="test", codemode=True)
+    with pytest.raises(KediExecutionError, match="the adapter's codemode is an agent-mode feature"):
+        kedi.query(ask)()

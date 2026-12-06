@@ -87,8 +87,7 @@ passing prior results directly: `user = await find_user(name="Ada")`, then
 use `await asyncio.gather(...)`. No third-party packages, host filesystem, environment, network,
 generators, or unrestricted OS access are available. Prefer direct expressions over dynamic code.
 Return only the value needed by the agent.
-Treat `execute_code` calls as persistent notebook cells: await each tool call in the cell that
-makes it (a call left unawaited cannot be awaited by a later cell), assign reusable outputs to variables and
+Treat `execute_code` calls as persistent notebook cells: assign reusable outputs to variables and
 continue from those variables in later calls. Never repeat a successful application tool call merely
 to inspect, reformat, or recompute its result; printing or returning a variable does not consume it.
 On failure, `execute_code` returns separate `output` and `error` fields. Variables assigned before

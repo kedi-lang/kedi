@@ -27,6 +27,7 @@ from .scope import (
     _defer_artifact_admission,
     _required_tool_calls,
     current_artifact_admission,
+    note_denied_tool,
     report_own_result,
 )
 from .specs import ToolSpec
@@ -647,6 +648,7 @@ def arguments_after_approval(
     decision: ApprovalDecision,
 ) -> dict[str, Any]:
     if decision.decision == "deny":
+        note_denied_tool(tool.name, decision.reason)
         suffix = f": {decision.reason}" if decision.reason else ""
         raise ToolApprovalDenied(f"Tool {tool.name!r} was denied{suffix}")
     arguments = (

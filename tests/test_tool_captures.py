@@ -1304,3 +1304,43 @@ def test_the_use_quick_fix_keeps_the_files_line_endings() -> None:
     [action] = compute_code_actions(source, "file:///a.kedi", diagnostics)
     [edit] = action.edit.changes["file:///a.kedi"]
     assert edit.new_text == "> use: get_weather\r\n"
+
+
+def test_a_denied_captured_tool_ends_the_call_saying_so() -> None:
+    # The final error names the denial, not a tool the model never called (#359 item 30).
+    import kedi
+    from kedi.agent_adapter.approvals.policy import ApprovalDecision
+
+    def lookup(city: str) -> str:
+        """Look a city up."""
+        return city
+
+    def approve(request: Any) -> ApprovalDecision:
+        return ApprovalDecision.deny(reason="not today")
+
+    def ask() -> str:
+        """kedi
+        > approval: `approve`
+        > use: lookup
+        [r @lookup] << Look up Van.
+        = `r`
+        """
+
+    model = _agent_model([("lookup", {"city": "Van"})] * 3, "done")
+    query = kedi.query(agent=PydanticAdapter(model), env={"approve": approve, "lookup": lookup})(
+        ask
+    )
+    with pytest.raises(
+        KediExecutionError, match="Required tool lookup was denied \\(lookup: not today\\)"
+    ):
+        query()
+
+
+def test_a_denial_without_a_reason_is_named_too() -> None:
+    from kedi.agent_adapter.tools.scope import required_tool_error
+
+    error = required_tool_error(
+        (frozenset({"lookup"}),), returned=set(), attempted=set(), denied={"lookup": ""}
+    )
+    assert error is not None
+    assert str(error).startswith("Required tool lookup was denied; ")
