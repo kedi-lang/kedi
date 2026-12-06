@@ -1,32 +1,38 @@
 """The results an agent-mode model call's `@` captures bind (#172).
 
 In agent mode the agent calls its tools as usual and their results return to the model; an
-``[x @tool]`` capture then holds the result of the last call to that tool in the run. A model
-call records the results of the procedures its captures name while it runs.
+``[x @tool]`` capture then holds the result of the last call to that tool in the model call.
+The call offers its captured tools through :func:`recorded_tools`, whose functions note each
+result, so every way an agent runs a tool (a framework's tool loop, CodeMode, a bridge) records
+it.
 """
 
 from __future__ import annotations
 
-from collections.abc import Collection, Generator, Sequence
-from contextlib import contextmanager
-from contextvars import ContextVar
-from dataclasses import dataclass, field
+import inspect
+from collections.abc import Sequence
+from dataclasses import dataclass, field, replace
+from functools import wraps
 from itertools import count
 from typing import Any
 
+from kedi.agent_adapter.tools.specs import ToolSpec
 from kedi.errors import KediExecutionError
+
+
+def procedure_name(tool: ToolSpec) -> str:
+    """The name an `@` capture uses: the procedure's, which ``> tool: name`` may not be."""
+    return tool.proc.name if tool.proc is not None else tool.name
 
 
 @dataclass
 class ToolResults:
-    watched: frozenset[str]
     # Procedure name -> (call order, result) of its last finished call.
     last: dict[str, tuple[int, Any]] = field(default_factory=dict)
     _order: count[int] = field(default_factory=count)
 
     def note(self, procedure: str, result: Any) -> None:
-        if procedure in self.watched:
-            self.last[procedure] = (next(self._order), result)
+        self.last[procedure] = (next(self._order), result)
 
     def result(self, capture: str, procedures: Sequence[str]) -> Any:
         """The result of the last call to any of ``procedures``; an error if none ran."""
@@ -34,27 +40,37 @@ class ToolResults:
         if not calls:
             raise KediExecutionError(
                 f"[{capture} {' | '.join('@' + name for name in procedures)}] has no value: the "
-                "agent did not call "
-                f"{' or '.join(procedures)} in this call"
+                f"agent did not call {' or '.join(procedures)} in this call"
             )
         return max(calls, key=lambda call: call[0])[1]
 
 
-_RESULTS: ContextVar[ToolResults | None] = ContextVar("kedi_capture_results", default=None)
+def recorded_tools(
+    tools: Sequence[ToolSpec], watched: set[str], results: ToolResults
+) -> tuple[ToolSpec, ...]:
+    """``tools`` with each watched procedure's function noting its results in ``results``."""
 
+    def recorded(tool: ToolSpec) -> ToolSpec:
+        name = procedure_name(tool)
+        if name not in watched:
+            return tool
+        fn = tool.fn
+        if inspect.iscoroutinefunction(fn):
 
-@contextmanager
-def recording_tool_results(procedures: Collection[str]) -> Generator[ToolResults, None, None]:
-    results = ToolResults(watched=frozenset(procedures))
-    token = _RESULTS.set(results)
-    try:
-        yield results
-    finally:
-        _RESULTS.reset(token)
+            @wraps(fn)
+            async def noting_async(**arguments: Any) -> Any:
+                result = await fn(**arguments)
+                results.note(name, result)
+                return result
 
+            return replace(tool, fn=noting_async)
 
-def note_tool_result(procedure: str, result: Any) -> None:
-    """Called by a procedure tool after its body returns."""
-    results = _RESULTS.get()
-    if results is not None:
-        results.note(procedure, result)
+        @wraps(fn)
+        def noting(**arguments: Any) -> Any:
+            result = fn(**arguments)
+            results.note(name, result)
+            return result
+
+        return replace(tool, fn=noting)
+
+    return tuple(recorded(tool) for tool in tools)

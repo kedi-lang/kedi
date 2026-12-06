@@ -136,10 +136,11 @@ def lower_direct_request_sync(
         output = replace(direct_output(None), stream=stream)
     elif isinstance(contract, SchemaOutput):
         from kedi.agent_adapter.output_schema import build_output_model
+        from kedi.agent_adapter.tools.capture_results import procedure_name
 
         fields = dict(contract.schema)
         # A capture names its procedure; ``> tool:`` metadata may give the tool another name.
-        by_name = {(tool.proc.name if tool.proc is not None else tool.name): tool for tool in tools}
+        by_name = {procedure_name(tool): tool for tool in tools}
         captured = tuple(
             (field, tuple(by_name[name] for name in names))
             for field, names in (captures or {}).items()

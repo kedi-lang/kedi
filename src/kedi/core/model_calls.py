@@ -18,6 +18,7 @@ from typing import (
 
 from pydantic import Field
 
+from kedi.agent_adapter.tools.capture_results import ToolResults, procedure_name, recorded_tools
 from kedi.core.expressions import (
     CallExpr,
     ComputedExpr,
@@ -214,7 +215,7 @@ def _lower(
 def _check_capture_tools(procedures: Mapping[str, tuple[str, ...]], tools: Sequence[Any]) -> None:
     """A capture's procedure must be offered with ``> use:`` in its scope (``K-CAPTURE-TOOL``)."""
 
-    offered = {tool.proc.name if tool.proc is not None else tool.name for tool in tools}
+    offered = {procedure_name(tool) for tool in tools}
     for field, names in procedures.items():
         missing = [name for name in names if name not in offered]
         if missing:
@@ -849,8 +850,11 @@ def _kedi_run(
     # call site in BOTH engines — symmetric with the tool guard above, instead of surfacing late
     # at drain (wrapped, differently typed) when _produce runs on a parallel worker.
     self._assert_profile_override_supported(block_profile, adapter)
+    # Code submits the fields the model writes; an agent-mode `@` capture comes from the call.
     submitted = (
-        _SubmittedCall(typed_fields, parallel=parallel) if _submits_outputs(block_profile) else None
+        _SubmittedCall(asked_fields, parallel=parallel)
+        if asked_fields and _submits_outputs(block_profile)
+        else None
     )
     conversation_state, conversation_ticket, lane_identity = self._reserve_conversation_turn(
         block_profile, adapter, captured_tool_specs
@@ -892,6 +896,18 @@ def _kedi_run(
             tool_ctx = tool_adapter.tool_scope()
 
         captured_evidence: list[Any] = []
+        # An agent-mode `@` capture holds the last result of its tool in this call: the call
+        # offers its captured tools with functions that note their results.
+        calls = ToolResults()
+        call_tools = (
+            captured_tool_specs
+            if direct or not capture_procedures
+            else recorded_tools(
+                captured_tool_specs,
+                {name for names in capture_procedures.values() for name in names},
+                calls,
+            )
+        )
         submissions = (
             submitted.start_attempt(conversation_state, block_profile, self.artifacts)
             if submitted is not None
@@ -899,27 +915,29 @@ def _kedi_run(
         )
 
         def produce_and_validate(request: AgentRunRequest) -> Dict[str, Any]:
-            from kedi.agent_adapter.tools.capture_results import recording_tool_results
-
-            watched = {name for names in capture_procedures.values() for name in names}
-            with collect_decision_evidence() as evidence, recording_tool_results(watched) as calls:
+            with collect_decision_evidence() as evidence:
                 result = _lower(
                     self,
                     adapter,
                     request,
                     direct=direct,
                     profile=profile,
-                    tools=captured_tool_specs,
+                    tools=call_tools,
                     captures=capture_procedures,
                 )
             captured_evidence.extend(evidence)
+            captured = (
+                {}
+                if direct
+                else {key: calls.result(key, names) for key, names in capture_procedures.items()}
+            )
             if submissions is not None:
                 # What code submitted, validated as each field was accepted.
-                return submissions.values()
-            if not direct:
+                return {**submissions.values(), **captured}
+            if captured:
                 result = {
                     **{key: output_value(result, key, NotFound) for key in asked_fields},
-                    **{key: calls.result(key, names) for key, names in capture_procedures.items()},
+                    **captured,
                 }
             out_map: Dict[str, Any] = {}
             for key in required:
@@ -936,7 +954,7 @@ def _kedi_run(
 
         with tool_ctx:
             if tool_adapter is not None and not direct:
-                for spec in captured_tool_specs:
+                for spec in call_tools:
                     tool_adapter.register_tool(spec)
             template, media = compose_prompt(resolved_parts, namer=_media_namer(conversation_state))
             prompt_builder = KediTemplatePromptBuilder(
@@ -951,7 +969,7 @@ def _kedi_run(
                 fields_section=None if submissions is None else submissions.prompt_section(),
             )
             attachments = _prepare_attachments(
-                self, media, profile=profile, adapter=adapter, tools=captured_tool_specs
+                self, media, profile=profile, adapter=adapter, tools=call_tools
             )
             prompt = prompt_builder.build().with_media(attachments)
             instruction_parts = (
@@ -962,7 +980,7 @@ def _kedi_run(
                     else self._agent_instruction_parts(profile, adapter)
                 ),
             )
-            if _may_name_media(typed_fields.values(), attachments, captured_tool_specs, profile):
+            if _may_name_media(typed_fields.values(), attachments, call_tools, profile):
                 instruction_parts = (*instruction_parts, _media_output_instruction())
 
             with (
@@ -974,7 +992,7 @@ def _kedi_run(
                     prompt,
                     produce_and_validate,
                     instructions=instruction_parts,
-                    tools=captured_tool_specs,
+                    tools=call_tools,
                     profile=profile,
                     # An agent whose fields are all `@` captures answers in text.
                     call_kind="produce" if asked_fields else "invoke",
@@ -1085,13 +1103,11 @@ def _kedi_run(
 
     future.add_done_callback(_finish_parallel_produce)
     self._register_outstanding(future)
-    # With submit_outputs, each field resolves when code submits it, so its dependents start
-    # before the call ends.
-    views: Dict[str, Any] = (
-        {key: KediPromise(future, key) for key in required}
-        if submitted is None
-        else submitted.views(future)
-    )
+    # With submit_outputs, each submitted field resolves when code submits it, so its
+    # dependents start before the call ends; an `@` capture resolves with the call.
+    views: Dict[str, Any] = {key: KediPromise(future, key) for key in required}
+    if submitted is not None:
+        views.update(submitted.views(future))
     for key in required:
         declare_output(key, views[key])
     return dict(views)
