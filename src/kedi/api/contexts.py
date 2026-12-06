@@ -193,8 +193,10 @@ def interactive(
     if active_conversation is None:
         active_conversation = ConversationState()
     active_engine = engine if engine is not None else _execution_engine(config)
+    direct_adapter, agent = runtime_selection(_build_adapter(config), config.mode)
     return InteractiveSession(
-        **runtime_selection(_build_adapter(config), config.mode),
+        adapter=direct_adapter,
+        agent=agent,
         executor=executor,
         runtime_globals={**config.tools, **config.env},
         engine=active_engine,

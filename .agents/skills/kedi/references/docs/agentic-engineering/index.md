@@ -18,21 +18,17 @@ Start with a procedure when the sequence is known. Add a tool-using call where
 the model needs to choose an action. Use a child agent when a task needs a
 separate conversation and capability boundary, not merely a different prompt.
 
-## Framework Adapters and Agent Harnesses
+## Direct Mode and Agent Mode
 
-Framework adapters embed Kedi's prompt and tool contracts in an agent framework:
+A model call runs in one of two modes ([Direct and Agent Mode](backend-selection.md)):
 
-- `pydantic`
-- `langchain`
+- **Direct mode**, `> adapter:` and the default: the call is one request on a
+  framework, `pydantic` or `langchain`.
+- **Agent mode**, `> agent:`: the call runs as an agent. A framework (`pydantic`,
+  `langchain`) runs its agent loop; a harness (`claude`, `codex`, `acp`, `a2a`,
+  `rpc`) drives a complete external coding or agent runtime.
 
-Agent harnesses drive a complete external coding/agent runtime:
-
-- `claude`
-- `codex`
-- `acp`
-
-Select the first group with `> adapter:` and the second with `> agent:`. These
-are mutually exclusive backend kinds, not interchangeable aliases.
+Framework or harness is the agent's kind; the directive decides the mode.
 
 ## Active Agent State
 
@@ -40,7 +36,7 @@ Directives update immutable agent state for following calls in the lexical
 scope:
 
 ```kedi
-> adapter: pydantic
+> agent: pydantic
 > model: openai:gpt-6-luna
 > effort: low
 > instructions: Use tools only when they improve factual accuracy.

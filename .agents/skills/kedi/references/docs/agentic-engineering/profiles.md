@@ -38,7 +38,7 @@ A profile body contains directives, not an executable procedure body:
 
 | Concern | Members | Meaning |
 | --- | --- | --- |
-| Backend | `adapter`, `agent`, `model`, `fallback`, `effort` | Select execution backend, primary model, ordered alternatives, and reasoning behavior. |
+| Backend | `adapter`, `agent`, `model`, `fallback`, `effort` | Select direct mode (`adapter`) or agent mode (`agent`), primary model, ordered alternatives, and reasoning behavior. |
 | Instructions | `instructions`, `settings` | Supply instructions and supported runtime/model settings. |
 | Tools | `use`, `mcp`, `skills` | Expose procedures, external tools, and skill discovery. |
 | Permissions and lifecycle | `approval`, `hooks` | Mediate sensitive calls and lifecycle boundaries. |
@@ -46,7 +46,9 @@ A profile body contains directives, not an executable procedure body:
 | Tool execution | `codemode` | Enable the code-based tool interface. |
 | Child agents | `subagent`, `max_agents`, `workflow`, `output` | Define delegation, its budget, orchestration mode, and a default child result type. |
 
-Choose either `adapter` or `agent` on one selected profile path, not both. Profiles are
+Choose either `adapter` or `agent` on one selected profile path, not both. Tools whose
+results a field needs, `mcp`, `skills`, `hooks`, `artifacts`, `codemode` and the child-agent
+members need agent mode (see [Direct and Agent Mode](backend-selection.md)). Profiles are
 top-level declarations. Tools referenced by the profile must exist; declaring
 their names does not implement them.
 
@@ -172,7 +174,7 @@ Pydantic AI and LangChain, not harness adapters or capability bundles. See
     ###
     Reviews supplied evidence and returns actionable findings.
     ###
-    > adapter: pydantic
+    > agent: pydantic
     > model: openai:gpt-6-luna
     > instructions: Base findings only on the evidence supplied in the task.
     > output: list[Finding]
@@ -213,8 +215,8 @@ helpers private.
 A profile can name a child profile declared later. Kedi resolves the complete
 profile graph and rejects unknown children and cycles.
 
-On one selected profile path, framework and harness selection remain mutually exclusive.
-Invalid backend kinds, unknown members, duplicate output/workflow declarations, invalid settings,
+On one selected profile path, `> adapter:` and `> agent:` remain mutually exclusive.
+A harness in `> adapter:`, unknown members, duplicate output/workflow declarations, invalid settings,
 nonpositive `max_agents`, missing tools, and unsupported required capabilities
 produce diagnostics or compile-time errors.
 
@@ -222,13 +224,13 @@ produce diagnostics or compile-time errors.
 
 ```kedi
 > profile: coordinator:
-    > adapter: pydantic
+    > agent: pydantic
     > subagent: researcher
     > max_agents: 3
     > workflow: dynamic
 
 > profile: researcher:
-    > adapter: pydantic
+    > agent: pydantic
     > instructions: Investigate one self-contained question.
 ```
 

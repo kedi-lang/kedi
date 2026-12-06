@@ -167,7 +167,7 @@ from rendered_adapter import PromptedAdapter
 
 adapter = PromptedAdapter(['{"action": "final", "data": "three"}', '{"action": "final", "data": 3}'])
 runtime = compile_program(
-    parse_program("[count: int] << How many sides has a triangle?\n= `count`\n"), adapter=adapter
+    parse_program("[count: int] << How many sides has a triangle?\n= `count`\n"), agent=adapter
 )
 assert runtime.run_main() == 3
 

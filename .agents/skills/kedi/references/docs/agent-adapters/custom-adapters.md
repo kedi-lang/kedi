@@ -6,13 +6,17 @@ is the [Adapter Development](../adapter-development/index.md) section. Start
 with the [Reference Adapter](../adapter-development/reference-adapter.md): a
 working adapter that every page of the section extends.
 
-Pass an adapter instance when compiling a program:
+Pass an adapter instance when compiling a program, as `agent=` for agent mode:
 
 ```python
 from kedi.lang import compile_program, parse_program
 
-runtime = compile_program(parse_program(source), adapter=MyAdapter())
+runtime = compile_program(parse_program(source), agent=MyAdapter())
 ```
+
+A framework adapter that also makes direct requests (`direct_sync`, see
+[Direct Requests](../adapter-development/index.md#direct-requests)) can be
+passed as `adapter=` for direct mode.
 
 ## The Adapter Contract
 
@@ -24,9 +28,10 @@ and [Prompts and Instructions](../adapter-development/prompt-contract.md).
 
 ## Framework and Harness Kinds
 
-`"agent-framework"` adapters are selected with `adapter=` / `> adapter:`,
-`"agent-harness"` adapters with `agent=` / `> agent:`. See the
-[overview](../adapter-development/index.md#kinds).
+Both kinds run in agent mode (`agent=` / `> agent:`). Only an
+`"agent-framework"` adapter with direct requests runs in direct mode
+(`adapter=` / `> adapter:`); an `"agent-harness"` passed as `adapter=` is an
+error. See the [overview](../adapter-development/index.md#kinds).
 
 ## Shortnames
 

@@ -62,9 +62,12 @@ def _build_lazy_runtime_adapter(adapter: str, model: str | None) -> LazyAdapter:
 CliArgs = AttrDict[str, ArgType]
 
 
-def _runtime_selection(adapter: AgentAdapter[Any], mode: CallMode) -> dict[str, AgentAdapter[Any]]:
-    """``--adapter`` runs direct mode, ``--agent`` agent mode (#172)."""
-    return {"agent": adapter} if mode == "agent" else {"adapter": adapter}
+def _runtime_selection(
+    adapter: AgentAdapter[Any], mode: CallMode
+) -> tuple[AgentAdapter[Any] | None, AgentAdapter[Any] | None]:
+    """The runtime's ``(adapter, agent)``: ``--adapter`` runs direct mode, ``--agent`` agent
+    mode (#172)."""
+    return (None, adapter) if mode == "agent" else (adapter, None)
 
 
 def _runtime_globals(runtime_args: CliArgs | None) -> dict[str, Any]:
@@ -116,7 +119,13 @@ def run_tests_cli(
         if not ok:
             return 1, (err or "Code generation failed")
         kwargs: dict[str, Any] = {
-            **_runtime_selection(_build_lazy_runtime_adapter(adapter, model), mode),
+            **dict(
+                zip(
+                    ("adapter", "agent"),
+                    _runtime_selection(_build_lazy_runtime_adapter(adapter, model), mode),
+                    strict=True,
+                )
+            ),
             "forms": forms,
         }
         if runtime_args is not None:
@@ -247,9 +256,11 @@ def run_optimization_cli(
         if prompt_loader.has_optimized_prompts():
             prompt_loader.inject_optimized_prompts(prog)
 
+    direct_adapter, agent = _runtime_selection(adapter_for_runtime, mode)
     rt = compile_program(
         prog,
-        **_runtime_selection(adapter_for_runtime, mode),
+        adapter=direct_adapter,
+        agent=agent,
         runtime_globals=_runtime_globals(runtime_args),
     )
 
@@ -402,7 +413,13 @@ def run_evals_cli(
             return 1, (err or "Code generation failed")
 
         kwargs: dict[str, Any] = {
-            **_runtime_selection(_build_runtime_adapter(adapter, adapter_model), mode),
+            **dict(
+                zip(
+                    ("adapter", "agent"),
+                    _runtime_selection(_build_runtime_adapter(adapter, adapter_model), mode),
+                    strict=True,
+                )
+            ),
             "forms": forms,
         }
         if runtime_args is not None:
@@ -506,10 +523,13 @@ def run_program_cli(
             program = load_program_with_optimized_prompts(source_path, debug=DEBUG)
 
             # Offline programs never construct the lazy adapter or require an API key.
-            lazy_adapter = _build_lazy_runtime_adapter(adapter, model)
+            direct_adapter, agent = _runtime_selection(
+                _build_lazy_runtime_adapter(adapter, model), mode
+            )
             rt = compile_program(
                 program,
-                **_runtime_selection(lazy_adapter, mode),
+                adapter=direct_adapter,
+                agent=agent,
                 runtime_globals=_runtime_globals(runtime_args),
                 default_agent_profile=_cli_default_profile(),
                 forms=forms,
@@ -555,10 +575,13 @@ def run_source_cli(
     ) as active:
         try:
             program = parse_program(source_text, source_path=source_path)
-            lazy_adapter = _build_lazy_runtime_adapter(adapter, model)
+            direct_adapter, agent = _runtime_selection(
+                _build_lazy_runtime_adapter(adapter, model), mode
+            )
             rt = compile_program(
                 program,
-                **_runtime_selection(lazy_adapter, mode),
+                adapter=direct_adapter,
+                agent=agent,
                 runtime_globals=_runtime_globals(runtime_args),
                 default_agent_profile=_cli_default_profile(),
                 forms=forms,

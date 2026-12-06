@@ -1,9 +1,17 @@
-# Backend Selection
+# Direct Mode and Agent Mode
 
-Kedi separates framework adapters from agent harnesses because they expose
-different execution and capability contracts.
+Every model call in Kedi runs in one of two modes.
 
-## Frameworks with `> adapter:`
+| | Direct mode | Agent mode |
+| --- | --- | --- |
+| Selected with | `> adapter:` (the default: `> adapter: pydantic`) | `> agent:` |
+| What a call is | exactly one model request | an agent run: a loop of requests and tool calls |
+| Runs on | a framework: `pydantic`, `langchain` | a framework (`pydantic`, `langchain`) or a harness (`claude`, `codex`, `acp`, `a2a`, `rpc`, a package bridge) |
+
+Framework or harness is the agent's kind; it does not decide the mode. `> agent: pydantic`
+runs a Pydantic AI agent, `> adapter: pydantic` sends one Pydantic AI model request.
+
+## Direct Mode with `> adapter:`
 
 ```kedi
 > adapter: pydantic
@@ -12,11 +20,56 @@ different execution and capability contracts.
 >> A summary of <document> is [summary: str].
 ```
 
-Built-in framework shortnames are `pydantic` and `langchain`.
-Frameworks are appropriate when Kedi owns structured prompting and registers
-typed tools through the framework's model interface.
+A program that selects nothing runs as `> adapter: pydantic`. Each template, raw invoke and
+claim is one request:
 
-## Harnesses with `> agent:`
+- **Typed output.** A template or a typed invoke asks for one object, in the structured output
+  mode the framework uses for that model (an output tool, native JSON schema output, or
+  instructions in the prompt). Kedi validates the answer.
+- **No hidden retries.** An answer that does not validate fails the statement, with the model's
+  answer and the validation error. Nothing is sent again.
+- **Instructions.** The request carries the program's own instructions (`> instructions:`) and
+  the template's contract; no tool or artifact instructions.
+- **History.** With `> history: enabled`, each call adds its prompt and the answer's text to the
+  conversation.
+- **Media and streams.** Images, audio, video and documents go with the request as in agent
+  mode. `[x: Stream[str]] <<` streams the request's text. Speech and drawn images come from the
+  model's own media output in both modes.
+
+### Tools in direct mode
+
+The tools a statement names with `> use:` are part of its answer. The output object gets one
+reserved optional field, `kedi_tool_calls`: a list of calls, each naming a tool and its
+arguments. Kedi validates the whole answer first, then runs the calls in order, each after its
+approval policy, and never sends their results back to the model.
+
+```kedi
+@log_decision(note: str) -> None:
+    = `print(note)`
+
+> approval: allow
+> use: log_decision
+>> Summarize <ticket> in one sentence as [summary], and log that summary.
+= <summary>
+```
+
+That suits a tool that only acts (`log_decision` above, declared `-> None`). When a field must
+depend on what a tool returns, the answer has to be written after the tool runs, which takes an
+agent: use `> agent: pydantic`. The editor warns about such a template
+(`K-DIRECT-TOOL-RESULT`). Plain text calls (`[x] << ...`) and claims offer no tools in direct
+mode.
+
+## Agent Mode with `> agent:`
+
+```kedi
+> agent: pydantic
+> use: lookup_order
+>> The delivery date of order <order_id> is [date: str].
+```
+
+The call runs as an agent: the model may call `lookup_order`, read its result, and then answer.
+A framework runs its own agent loop; a harness owns its loop, repository context or protocol
+session:
 
 ```kedi
 > agent: codex
@@ -29,9 +82,17 @@ typed tools through the framework's model interface.
 = <answer>
 ```
 
-Built-in harness shortnames are `claude`, `codex`, `acp`, `a2a`, and `rpc`. Harnesses are
-appropriate when the underlying agent owns its tool loop, repository context,
-or protocol session.
+Built-in harness shortnames are `claude`, `codex`, `acp`, `a2a`, and `rpc`.
+
+These directives belong to agent mode: `> hooks:`, `> mcp:`, `> subagent:`, `> max_agents:`,
+`> workflow:`, `> output:`, `> skills:`, `> codemode:`, `> artifacts:`, capabilities
+(`> capability:` and `> defer:`), and history compaction and processors. A model call that uses
+one in direct mode fails before its request, and the editor reports it (`K-AGENT-ONLY`,
+`K-ARTIFACTS-AGENT`). `> task`, `> await` and the other subagent statements start child agents.
+
+The same in both modes: `> model:`, `> effort:`, `> settings:`, `> instructions:`,
+`> history: enabled`, `> approval:`, `> budget:`, `> requires:`, `> use:` of a tool, usage and
+cost accounting, telemetry, decision records and the debugger.
 
 ## Literal and Dynamic Selection
 
@@ -102,9 +163,8 @@ same way:
 Kedi launches one bridge for each distinct command, completes its handshake
 before the first call, and stops it when the runtime closes. The bridge
 negotiates its capabilities, so `> requires:` is checked against the launched
-bridge. `> agent: rpc:` accepts bridges that negotiate `agent-harness`; select
-an `agent-framework` bridge from Python with
-`compile_program(adapter=JsonRpcAdapter(...))`.
+bridge. A bridge runs an agent, so it is selected with `> agent:`, whether it
+negotiates `agent-harness` or `agent-framework`.
 
 ## Package Adapters
 
@@ -118,8 +178,9 @@ Importing it makes them selectable in the importing module:
 ```
 
 A package adapter takes no connection body: the package says how to launch it.
-Its kind is the one the package declares, so a package can also offer an
-agent-framework bridge through `> adapter:`.
+Its kind is the one the package declares. A bridge runs in agent mode
+(`> agent:`), whatever its kind; `> adapter:` takes only a framework adapter that
+makes direct requests.
 
 A package can also publish models for the framework adapters
 ([Package Manifests](../modules-and-packaging/package-manifests.md#models)):
@@ -144,14 +205,15 @@ support raw text; Kedi-served peers can negotiate typed captures. See
 
 ## CLI and Environment Defaults
 
-If source does not select a backend, Python configuration or CLI defaults can
-provide one. The Python API loads `.env` and recognizes:
+If source does not select a mode, Python configuration or CLI defaults can
+provide one: `--adapter` / `adapter=` for direct mode, `--agent` / `agent=` for
+agent mode. The CLI and the Python API read:
 
 | Variable | Meaning |
 | --- | --- |
-| `KEDI_ADAPTER` | Framework adapter shortname |
-| `KEDI_AGENT` | Harness shortname |
-| `KEDI_ADAPTER_MODEL` | Model for either selected backend |
+| `KEDI_ADAPTER` | Framework for direct mode |
+| `KEDI_AGENT` | Framework or harness for agent mode |
+| `KEDI_ADAPTER_MODEL` | Model for either selection |
 
 `KEDI_ADAPTER` and `KEDI_AGENT` are mutually exclusive.
 
@@ -164,8 +226,8 @@ For a model call, selection priority is:
 3. Python/CLI default agent profile;
 4. environment-based default selection.
 
-Nested scopes may choose another backend and restore the outer selection when
-they exit. Sequential directives can also change backend kinds in the same
+Nested scopes may choose another backend or mode and restore the outer selection
+when they exit. Sequential directives can also change the mode in the same
 scope: the most recent selection applies to following calls. Python/CLI and
 environment defaults do not prevent this. Procedures retain the selection
 captured where they were defined.
@@ -195,9 +257,8 @@ history explicitly when calls should share context.
 
 A declarative `> profile:` cannot contain both `> adapter:` and `> agent:` members.
 Unlike executable directives, these describe one backend, not a sequence.
-Kedi also rejects
-a framework name in `> agent:`, a harness name in `> adapter:`, conflicting
-environment defaults, a dynamic value with the wrong type, and an adapter
-instance whose declared kind does not match the selected API.
+Kedi also rejects a harness in `> adapter:` (a harness only runs agents),
+conflicting environment defaults, a dynamic value with the wrong type, and a
+harness instance passed as `adapter=` in Python.
 
-Define separate profiles when you need reusable configurations for both kinds.
+Define separate profiles when you need reusable configurations for both modes.

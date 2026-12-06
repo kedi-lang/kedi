@@ -66,7 +66,7 @@ current scope. A nested policy overlays only the fields it specifies. Setting
 
 ```kedi
 > profile: compact:
-    > adapter: pydantic
+    > agent: pydantic
     > artifacts:
         threshold: 64kb
 

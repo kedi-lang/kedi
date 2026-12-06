@@ -302,7 +302,7 @@ def test_the_editor_knows_the_imported_names(registry: Path, tmp_path: Path) -> 
         if d.severity == 1
     ]
     assert [d.code for d in wrong] == ["K-ADAPTER-KIND"]
-    assert "package 'pi' declares it as an agent" in wrong[0].message
+    assert "cannot select 'pi': it is an agent harness" in wrong[0].message
     source = "> import: pi\n> agent: p"
     items = compute_completion(source, None, lsp.Position(line=1, character=len("> agent: p")))
     assert "pi" in [item.label for item in items]

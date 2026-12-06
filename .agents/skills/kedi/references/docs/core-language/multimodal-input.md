@@ -349,6 +349,7 @@ media, an attachment or a tool result, and Kedi binds that value:
 
 ```kedi
 > import: media
+> agent: pydantic
 
 @satellite(region: str) -> Image:
   = `image("tiles/" + region + ".png")`

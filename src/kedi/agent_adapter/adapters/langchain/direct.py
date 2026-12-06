@@ -61,11 +61,11 @@ async def direct_request(
     attempts = 0
     while True:
         attempts += 1
-        raw, parsed, error = await _request(
+        raw, parsed = await _request(
             runnable, sent, structured=not output.text, stream=output.stream
         )
         try:
-            value, calls = _read(output, raw, parsed, error)
+            value, calls = _read(output, raw, parsed)
         except DirectAnswerError as exc:
             if attempts > retries:
                 raise DirectRetriesExhausted(exc, attempts=attempts) from exc
@@ -93,7 +93,8 @@ async def direct_request(
 
 
 def _structured(chat: Any, output: DirectOutput) -> Any:
-    schema = {"title": OUTPUT_NAME, **dict(output.json_schema or {})}
+    # The title names the output tool, which LangChain's parser reads the answer from.
+    schema = {**dict(output.json_schema or {}), "title": OUTPUT_NAME}
     profile = getattr(chat, "profile", None) or {}
     if isinstance(profile, dict) and profile.get("structured_output") is True:
         try:
@@ -105,7 +106,7 @@ def _structured(chat: Any, output: DirectOutput) -> Any:
 
 async def _request(
     runnable: Any, messages: list[Any], *, structured: bool, stream: Any
-) -> tuple[Any, Any, Any]:
+) -> tuple[Any, Any]:
     admit_run_operation("request")
     try:
         if stream is None:
@@ -123,10 +124,10 @@ async def _request(
             InvocationUsage(requests=1, input_tokens=None, output_tokens=None, total_tokens=None)
         )
         raise
-    raw, parsed, error = (
-        (result.get("raw"), result.get("parsed"), result.get("parsing_error"))
+    raw, parsed = (
+        (result.get("raw"), result.get("parsed"))
         if structured and isinstance(result, dict)
-        else (result, None, None)
+        else (result, None)
     )
     usage = getattr(raw, "usage_metadata", None) or {}
     details = usage.get("input_token_details") or {}
@@ -139,34 +140,27 @@ async def _request(
             total_tokens=usage.get("total_tokens"),
         )
     )
-    return raw, parsed, error
+    return raw, parsed
 
 
-def _read(output: DirectOutput, raw: Any, parsed: Any, error: Any) -> tuple[Any, list[Any]]:
+def _read(output: DirectOutput, raw: Any, parsed: Any) -> tuple[Any, list[Any]]:
+    """The answer: the output call's arguments LangChain parsed, else the JSON of the text."""
     text = _text(raw)
     if output.text:
         return text, []
     if parsed is not None:
         return read_answer(output, parsed, answer=json.dumps(parsed, default=str))
-    call = (getattr(raw, "tool_calls", None) or [None])[0]
-    if call is not None:
-        return read_answer(
-            output, call.get("args"), answer=json.dumps(call.get("args"), default=str)
-        )
-    if error is not None and not text:
-        raise DirectAnswerError(str(error), answer=text)
     return read_answer(output, text.strip(), answer=text)
 
 
 def _text(message: Any) -> str:
-    content = getattr(message, "content", "")
+    """A message's text: its string content, or its content blocks' text joined."""
+    content = message.content
     if isinstance(content, str):
         return content
-    if isinstance(content, list):
-        return "".join(
-            block.get("text", "") if isinstance(block, dict) else str(block) for block in content
-        )
-    return str(content)
+    return "".join(
+        block.get("text", "") if isinstance(block, dict) else str(block) for block in content
+    )
 
 
 def _record(conversation: Any, history: list[Any], current: Any, value: Any, raw: Any) -> None:

@@ -379,23 +379,23 @@ def test_legacy_template_lines_receive_adapter_capability_diagnostics(
         (
             "> agent: foobarbaz\n",
             "K-ADAPTER-NOT-FOUND",
-            "Unknown agent harness adapter 'foobarbaz'",
+            "> agent: unknown adapter 'foobarbaz'",
             0,
             len("> agent: "),
         ),
         (
             "> adapter: foobarbaz\n",
             "K-ADAPTER-NOT-FOUND",
-            "Unknown agent framework adapter 'foobarbaz'",
+            "> adapter: unknown adapter 'foobarbaz'",
             0,
             len("> adapter: "),
         ),
         (
-            "> agent: pydantic\n",
+            "> adapter: claude\n",
             "K-ADAPTER-KIND",
-            "cannot select 'pydantic'",
+            "cannot select 'claude': it is an agent harness",
             0,
-            len("> agent: "),
+            len("> adapter: "),
         ),
         (
             "> profile: invalid:\n    > adapter: codex\n",
@@ -1260,11 +1260,12 @@ def test_adapter_capability_diagnostic_helpers_cover_defensive_edges() -> None:
         ],
         approval_members=[kedi_ast.ProfileApprovalEntry(plain_value="deny")],
     )
-    assert capability_state_module._profile_adapter_state(partial_profile).shortname is None
-    assert capability_state_module._adapter_state_from_plain_value(None, "agent-harness") is None
-    assert (
-        capability_state_module._adapter_state_from_plain_value("pydantic", "agent-harness") is None
-    )
+    # > agent: takes a framework (#172); the later dynamic > adapter: selects direct mode.
+    partial_state = capability_state_module._profile_adapter_state(partial_profile)
+    assert (partial_state.shortname, partial_state.mode) == ("pydantic", "direct")
+    assert capability_state_module._adapter_state_from_plain_value(None, "agent") is None
+    assert capability_state_module._adapter_state_from_plain_value("claude", "adapter") is None
+    assert capability_state_module._adapter_state_from_plain_value("pydantic", "agent") is not None
 
     state = capability_state_module._AdapterDiagnosticState(shortname="codex", kind="agent-harness")
     assert (

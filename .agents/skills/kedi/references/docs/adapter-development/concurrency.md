@@ -97,7 +97,7 @@ SOURCE = """
 """
 
 backend = Slow()
-runtime = compile_program(parse_program(SOURCE), adapter=ChatAdapter(backend, model="m1"))
+runtime = compile_program(parse_program(SOURCE), agent=ChatAdapter(backend, model="m1"))
 try:
     assert runtime.run_main() == ("answer", "answer")
 finally:

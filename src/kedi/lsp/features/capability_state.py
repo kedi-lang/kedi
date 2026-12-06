@@ -2,7 +2,7 @@ from __future__ import annotations
 
 from collections.abc import Sequence
 from dataclasses import dataclass, replace
-from typing import cast
+from typing import Any, Literal, cast
 
 from kedi.agent_adapter.meta import (
     AdapterCapabilities,
@@ -17,6 +17,7 @@ from kedi.agent_adapter.registry import (
     selection_error,
 )
 from kedi.lang.ast import (
+    ArtifactsField,
     HistoryDirectiveStmt,
     HooksDirectiveStmt,
     ProfileDefStmt,
@@ -53,13 +54,19 @@ class _AdapterDiagnosticState:
     fallback_loc: Span | None = None
     fallback_enabled: bool | None = None
     requirements: tuple[tuple[AdapterCapability, Span | None], ...] = ()
+    # #172: the scope's call mode (``> agent:`` agent, ``> adapter:`` direct; ``None`` is the
+    # default, direct), its agent-only directives, and the tools it offers whose result a
+    # field might need (a direct-mode answer is written before they run).
+    mode: Literal["direct", "agent"] | None = None
+    agent_only: tuple[tuple[str, Span], ...] = ()
+    result_tools: tuple[tuple[str, Span], ...] = ()
 
 
 def _profile_adapter_state(profile: ProfileDefStmt) -> _AdapterDiagnosticState:
     members: list[
         tuple[
             int,
-            AgentAdapterKind | None,
+            SelectionDirective | None,
             str | None,
             Span | None,
         ]
@@ -116,6 +123,39 @@ def _profile_adapter_state(profile: ProfileDefStmt) -> _AdapterDiagnosticState:
         )
     for member in profile.requires_members:
         state = _with_requirements_state(state, member)
+    selections = sorted(
+        (
+            (member.loc.start_byte, "agent" if directive == "agent" else "direct")
+            for directive, group in (
+                ("agent", profile.agent_members),
+                ("adapter", profile.adapter_members),
+            )
+            for member in group
+            if member.loc is not None
+        ),
+    )
+    if selections:
+        state = replace(state, mode=cast(Literal["direct", "agent"], selections[-1][1]))
+    if state.hooks_enabled is True or (state.hooks_enabled is None and state.hook_events):
+        state = with_agent_only(state, "> hooks:", state.hooks_loc)
+    if state.codemode_enabled:
+        state = with_agent_only(state, "> codemode:", state.codemode_loc)
+    agent_only_members: tuple[tuple[str, Sequence[Any]], ...] = (
+        ("> mcp:", profile.mcp_members),
+        ("> subagent:", profile.subagent_members),
+        ("> max_agents:", profile.max_agents_members),
+        ("> workflow:", profile.workflow_members),
+        ("> output:", profile.output_members),
+    )
+    for name, entries in agent_only_members:
+        for entry in entries:
+            state = with_agent_only(state, name, entry.loc)
+    for member in profile.skills_members:
+        if _activation_state(member.enabled, member.fields):
+            state = with_agent_only(state, "> skills:", member.loc)
+    for member in profile.artifacts_members:
+        if artifacts_enabled(member.fields):
+            state = with_agent_only(state, "> artifacts:", member.loc)
     for member in sorted(
         profile.fallback_members, key=lambda member: member.loc.start_byte if member.loc else -1
     ):
@@ -214,6 +254,32 @@ def _merge_adapter_state(
         fallback_loc=fallback_owner.fallback_loc,
         fallback_enabled=fallback_owner.fallback_enabled,
         requirements=_merge_requirement_entries(outer.requirements, inner.requirements),
+        mode=inner.mode if inner.mode is not None else outer.mode,
+        agent_only=_merge_unique(outer.agent_only, inner.agent_only),
+        result_tools=_merge_unique(outer.result_tools, inner.result_tools),
+    )
+
+
+def _merge_unique(
+    outer: tuple[tuple[str, Span], ...], inner: tuple[tuple[str, Span], ...]
+) -> tuple[tuple[str, Span], ...]:
+    return outer + tuple(entry for entry in inner if entry not in outer)
+
+
+def with_agent_only(
+    state: _AdapterDiagnosticState, name: str, loc: Span | None
+) -> _AdapterDiagnosticState:
+    """``state`` with the agent-only directive ``name`` at ``loc``."""
+    if loc is None or (name, loc) in state.agent_only:
+        return state
+    return replace(state, agent_only=(*state.agent_only, (name, loc)))
+
+
+def artifacts_enabled(fields: Sequence[ArtifactsField]) -> bool:
+    """Whether an ``> artifacts:`` block enables artifacts (``enabled: false`` turns them off)."""
+    return not any(
+        field.name == "enabled" and (field.plain_value or "").strip().lower() == "false"
+        for field in fields
     )
 
 

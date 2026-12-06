@@ -153,9 +153,11 @@ def _resolve_selection(
     return None
 
 
-def runtime_selection(adapter: AdapterLike, mode: CallMode | None) -> dict[str, AdapterLike]:
-    """The runtime argument that runs ``adapter`` in ``mode``: ``agent=`` or ``adapter=``."""
-    return {"agent": adapter} if mode == "agent" else {"adapter": adapter}
+def runtime_selection(
+    adapter: AdapterLike, mode: CallMode | None
+) -> tuple[AdapterLike | None, AdapterLike | None]:
+    """The runtime's ``(adapter, agent)`` arguments that run ``adapter`` in ``mode``."""
+    return (None, adapter) if mode == "agent" else (adapter, None)
 
 
 def _lazy_adapter(

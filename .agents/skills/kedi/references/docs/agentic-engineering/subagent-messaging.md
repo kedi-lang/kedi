@@ -9,12 +9,12 @@ remain unchanged.
 
 ```kedi
 > profile: reviewer:
-    > adapter: pydantic
+    > agent: pydantic
     > model: openai:gpt-6-luna
     > instructions: Review the supplied evidence. State uncertainties explicitly.
 
 > profile: coordinator:
-    > adapter: pydantic
+    > agent: pydantic
     > subagent: reviewer
 
 > use: coordinator
@@ -65,15 +65,15 @@ restart the release note or consume another delegation slot:
 > model: openai:gpt-6-luna
 
 > profile: reviewer:
-    > adapter: pydantic
+    > agent: pydantic
     > instructions: Review the supplied change and identify concrete security concerns.
 
 > profile: writer:
-    > adapter: pydantic
+    > agent: pydantic
     > instructions: Write a release note using only the supplied facts.
 
 > profile: coordinator:
-    > adapter: pydantic
+    > agent: pydantic
     > subagent: reviewer
     > subagent: writer
     > max_agents: 2

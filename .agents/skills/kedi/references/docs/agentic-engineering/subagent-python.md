@@ -18,11 +18,11 @@ from kedi.lang import compile_program, parse_program
 
 source = """
 > profile: reviewer:
-    > adapter: pydantic
+    > agent: pydantic
     > instructions: Identify what the supplied evidence does not establish.
 
 > profile: coordinator:
-    > adapter: pydantic
+    > agent: pydantic
     > subagent: reviewer
     > max_agents: 2
 
@@ -40,7 +40,7 @@ limits = SubagentUsageLimits(
 )
 runtime = compile_program(
     parse_program(source),
-    adapter=PydanticAdapter("openai:gpt-6-luna"),
+    agent=PydanticAdapter("openai:gpt-6-luna"),
     subagent_max_depth=2,
     subagent_max_concurrency=2,
     subagent_timeout_seconds=60,

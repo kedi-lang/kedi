@@ -126,6 +126,7 @@ def load_counts() -> list[int]:
     return [2, 3, 5]
 ```
 
+> agent: pydantic
 > use: load_counts
 > codemode: enabled
 [answer] << Sum load_counts through CodeMode. Return only the total.
@@ -375,6 +376,7 @@ With `submit_outputs: enabled`, code fills typed captures instead of the model
 writing them as a structured answer:
 
 ```kedi
+> agent: pydantic
 > codemode:
     submit_outputs: enabled
 

@@ -36,7 +36,7 @@ if TYPE_CHECKING:
 
 
 async def direct_request(
-    adapter: PydanticAdapter,
+    adapter: PydanticAdapter[Any, Any],
     *,
     prompt: str,
     output: DirectOutput,
@@ -117,7 +117,9 @@ async def direct_request(
     return value
 
 
-def _settings(adapter: PydanticAdapter, model: Model, lane: Any) -> Mapping[str, Any] | None:
+def _settings(
+    adapter: PydanticAdapter[Any, Any], model: Model, lane: Any
+) -> Mapping[str, Any] | None:
     from kedi.agent_adapter.prefix_cache import pydantic_cache_settings
     from kedi.agent_profile.settings import pydantic_model_settings
     from kedi.effort import pydantic_effort_value
@@ -134,8 +136,8 @@ def _settings(adapter: PydanticAdapter, model: Model, lane: Any) -> Mapping[str,
 
 
 def _parameters(model: Model, output: DirectOutput) -> ModelRequestParameters:
-    from pydantic_ai._output import OutputObjectDefinition
     from pydantic_ai.models import ModelRequestParameters
+    from pydantic_ai.output import OutputObjectDefinition
     from pydantic_ai.tools import ToolDefinition
 
     if output.text:
@@ -226,7 +228,7 @@ async def _streamed_request(
             elif isinstance(event, PartDeltaEvent) and isinstance(event.delta, TextPartDelta):
                 text = event.delta.content_delta
             else:
-                continue
+                text = ""
             if text:
                 stream.publish(text)
         return streamed.get()

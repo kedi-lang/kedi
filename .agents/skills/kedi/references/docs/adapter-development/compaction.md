@@ -128,7 +128,7 @@ SOURCE = """
 
 
 def run(source: str, adapter: StatefulAdapter) -> None:
-    runtime = compile_program(parse_program(source), adapter=adapter)
+    runtime = compile_program(parse_program(source), agent=adapter)
     try:
         runtime.run_main()
     finally:

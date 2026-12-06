@@ -127,7 +127,7 @@ class Script:
 
 
 backend = Script()
-runtime = compile_program(parse_program(SOURCE), adapter=CodeModeAdapter(backend, model="m1"))
+runtime = compile_program(parse_program(SOURCE), agent=CodeModeAdapter(backend, model="m1"))
 try:
     assert runtime.run_main() == "2620000"
 finally:

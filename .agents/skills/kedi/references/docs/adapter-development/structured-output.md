@@ -156,7 +156,7 @@ class Recorder:
 
 def run(source: str, answer: Callable[[BackendRequest], Reply], adapter_type=ChatAdapter):
     backend = Recorder(answer)
-    runtime = compile_program(parse_program(source), adapter=adapter_type(backend, model="m1"))
+    runtime = compile_program(parse_program(source), agent=adapter_type(backend, model="m1"))
     try:
         return runtime.run_main(), backend.requests
     finally:

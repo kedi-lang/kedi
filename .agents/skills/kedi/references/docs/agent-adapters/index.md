@@ -1,23 +1,25 @@
 # Models and Integrations { #agent-adapters }
 
 Adapters translate Kedi's uniform prompt contract into a model framework or an
-agent harness. Selection is explicit because those backends have materially
-different capabilities.
+agent harness. A model call runs in direct mode (`> adapter:`, one request) or
+in agent mode (`> agent:`, an agent run); see
+[Direct and Agent Mode](../agentic-engineering/backend-selection.md).
 
 ## Agent Framework Adapters
 
-Use `> adapter:` or Python `adapter=`:
+Use `> adapter:` / Python `adapter=` for direct mode, or `> agent:` / `agent=`
+for their agent loops:
 
 | Shortname | Backend |
 | --- | --- |
 | `pydantic` | Pydantic AI |
-| `langchain` | LangChain agents |
+| `langchain` | LangChain |
 
 Framework adapters accept Kedi-defined tools and structured output directly.
 
 ## Agent Harness Adapters
 
-Use `> agent:` or Python `agent=`:
+Harnesses run agents only: use `> agent:` or Python `agent=`:
 
 | Shortname | Backend |
 | --- | --- |
@@ -69,7 +71,7 @@ details are adapter-specific and remain documented on each adapter page.
 
 **Selection**
 
-- [Backend Selection](../agentic-engineering/backend-selection.md)
+- [Direct and Agent Mode](../agentic-engineering/backend-selection.md)
 - [Models and Reasoning](../agentic-engineering/models-and-reasoning.md)
 - [Capability Matrix](../reference/capability-matrix.md)
 - [Codex Model Connections](codex-models.md)

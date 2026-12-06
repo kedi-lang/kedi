@@ -109,15 +109,12 @@ def lower_direct_request_sync(
 
     from kedi.agent_adapter.request import (
         SchemaOutput,
-        SubmittedOutput,
         TextOutput,
         TypedOutput,
         agent_run_request_scope,
     )
 
     contract = request.output
-    if isinstance(contract, SubmittedOutput):
-        raise TypeError("submit_outputs is a CodeMode feature, which runs in agent mode")
     if isinstance(contract, TextOutput):
         output = replace(direct_output(None), stream=stream)
     elif isinstance(contract, SchemaOutput):
@@ -125,10 +122,10 @@ def lower_direct_request_sync(
 
         fields = dict(contract.schema)
         output = replace(direct_output(build_output_model(fields), tools), fields=fields)
-    elif isinstance(contract, TypedOutput):
-        output = direct_output(contract.output_type, tools)
     else:
-        raise TypeError(f"Unsupported Kedi output contract: {type(contract).__name__}")
+        # CodeMode's submitted outputs belong to agent mode, refused before any request.
+        assert isinstance(contract, TypedOutput)
+        output = direct_output(contract.output_type, tools)
     with agent_run_request_scope(request):
         return adapter.direct_sync(
             prompt=request.prompt.content,
@@ -274,7 +271,7 @@ def agent_only_settings(profile: AgentProfile) -> list[str]:
 
     codemode = profile.codemode
     found = []
-    if profile.hooks is not None and profile.hooks.active():
+    if profile.hooks is not None and profile.hooks.active:
         found.append("> hooks:")
     if profile.mcp_servers:
         found.append("> mcp:")
@@ -352,8 +349,7 @@ def _hoist(schema: dict[str, Any], defs: dict[str, Any], *, prefix: str) -> dict
             ref = node.get("$ref")
             if isinstance(ref, str) and ref.startswith("#/$defs/"):
                 target = ref.removeprefix("#/$defs/")
-                if target in renamed:
-                    node = {**node, "$ref": f"#/$defs/{renamed[target]}"}
+                node = {**node, "$ref": f"#/$defs/{renamed.get(target, target)}"}
             return {key: rewrite(value) for key, value in node.items()}
         if isinstance(node, list):
             return [rewrite(value) for value in node]

@@ -410,7 +410,7 @@ def tool_results(request: BackendRequest) -> list[dict]:
 def run(source: str, answer: Callable[[BackendRequest], Reply]) -> tuple[object, ScriptedBackend]:
     backend = ScriptedBackend(answer)
     adapter = SubagentChatAdapter(backend, model="m1")
-    runtime = compile_program(parse_program(source), adapter=adapter)
+    runtime = compile_program(parse_program(source), agent=adapter)
     try:
         return runtime.run_main(), backend
     finally:

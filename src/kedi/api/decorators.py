@@ -206,9 +206,11 @@ def _decorate_kedi_program(
 
                 return cast(R, _isolate_cached(_wait_response_flight(cache_flight)))
         try:
+            direct_adapter, agent = runtime_selection(active_adapter, profile.mode or config.mode)
             runtime = compile_program(
                 active_program,
-                **runtime_selection(active_adapter, profile.mode or config.mode),
+                adapter=direct_adapter,
+                agent=agent,
                 runtime_globals=runtime_globals,
                 engine=_execution_engine(config),
                 default_agent_profile=profile,

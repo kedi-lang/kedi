@@ -354,3 +354,66 @@ def test_a_nested_direct_call_never_writes_into_the_callers_stream() -> None:
     ).run_main()
     assert result == "Done."
     assert pieces == ["Asking. ", "Done."]
+
+
+@pytest.mark.parametrize(
+    ("source", "codes"),
+    [
+        ("> hooks:\n    pre_tool_use: `print`\n>> Fill [x].\n>> Fill [y].\n", ["K-AGENT-ONLY"]),
+        ("> agent: pydantic\n> hooks:\n    pre_tool_use: `print`\n>> Fill [x].\n", []),
+        ("> hooks:\n    pre_tool_use: `print`\n", []),
+        (
+            "> profile: w:\n    > instructions: x\n> profile: m:\n    > subagent: w\n"
+            "> use: m\n>> Fill [x].\n",
+            ["K-AGENT-ONLY"],
+        ),
+        (
+            "> capability: c:\n    > instructions: Brief.\n> use: c\n>> Fill [x].\n",
+            ["K-AGENT-ONLY"],
+        ),
+        ("> artifacts:\n    threshold: 2kb\n>> Fill [x].\n", ["K-ARTIFACTS-AGENT"]),
+        ("> artifacts:\n    enabled: false\n>> Fill [x].\n", []),
+        (
+            "> profile: p:\n    > artifacts:\n        enabled: false\n> use: p\n>> Fill [x].\n",
+            [],
+        ),
+        (
+            "> profile: p:\n    > artifacts:\n        threshold: 2kb\n> use: p\n>> Fill [x].\n",
+            ["K-ARTIFACTS-AGENT"],
+        ),
+        (
+            "@lookup(q: str) -> str:\n    = `q`\n> use: lookup\n>> The answer is [x].\n",
+            ["K-DIRECT-TOOL-RESULT"],
+        ),
+        ("@log(q: str) -> None:\n    = `None`\n> use: log\n>> The answer is [x].\n", []),
+        ("@lookup(q: str) -> str:\n    = `q`\n> use: lookup\n[t] << Say hi.\n", []),
+        (
+            "> agent: pydantic\n@lookup(q: str) -> str:\n    = `q`\n> use: lookup\n"
+            ">> The answer is [x].\n",
+            [],
+        ),
+    ],
+)
+def test_the_editor_reports_what_direct_mode_cannot_do(source: str, codes: list[str]) -> None:
+    from kedi.lsp.features.diagnostics import compute_diagnostics
+
+    found = [
+        diagnostic.code
+        for diagnostic in compute_diagnostics(source, None)
+        if diagnostic.code in ("K-AGENT-ONLY", "K-ARTIFACTS-AGENT", "K-DIRECT-TOOL-RESULT")
+    ]
+    assert found == codes
+
+
+def test_a_profile_with_skills_is_agent_only_and_entries_are_kept_once() -> None:
+    from kedi.lang.ast import Span
+    from kedi.lsp.features.capability_state import _AdapterDiagnosticState, with_agent_only
+    from kedi.lsp.features.diagnostics import compute_diagnostics
+
+    source = "> profile: p:\n    > skills: enabled\n> use: p\n>> Fill [x].\n"
+    assert "K-AGENT-ONLY" in {d.code for d in compute_diagnostics(source, None)}
+    disabled = source.replace("enabled", "disabled")
+    assert "K-AGENT-ONLY" not in {d.code for d in compute_diagnostics(disabled, None)}
+    state = with_agent_only(_AdapterDiagnosticState(), "> mcp:", Span(0, 1, 1, 1, 1, 2))
+    assert with_agent_only(state, "> mcp:", Span(0, 1, 1, 1, 1, 2)) is state
+    assert with_agent_only(state, "> hooks:", None) is state

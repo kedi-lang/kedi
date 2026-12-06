@@ -3,6 +3,7 @@
   > instructions: Distinguish observed facts from unfinished checks.
 
 > profile: reviewer:
+  > agent: pydantic
   > instructions: Assess release readiness.
   > use: evidence
 

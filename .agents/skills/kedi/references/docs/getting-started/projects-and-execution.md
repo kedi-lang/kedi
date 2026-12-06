@@ -78,9 +78,10 @@ configured `env` for shared dependencies or types.
 
 ## Backend and Model Selection
 
-The CLI defaults to the Pydantic adapter and `openai/gpt-6-luna`, unless
-overridden by environment configuration. The learning examples explicitly select
-`openai:gpt-6-luna` instead. To configure a source file that has no model directive:
+The CLI defaults to direct mode on the Pydantic adapter (one request per model
+call) and `openai/gpt-6-luna`, unless overridden by environment configuration.
+The learning examples explicitly select `openai:gpt-6-luna` instead. To configure
+a source file that has no model directive:
 
 ```bash
 kedi main.kedi \
@@ -88,12 +89,14 @@ kedi main.kedi \
   --adapter-model openai:gpt-6-luna
 ```
 
-Source directives and profiles can override CLI defaults in lexical scope. A
-single scope cannot select both a framework adapter and an agent harness.
+`--agent pydantic` runs each model call as an agent instead, and `--agent codex`
+on a harness. Source directives and profiles can override CLI defaults in
+lexical scope. A declarative profile cannot select both `> adapter:` and
+`> agent:`.
 
 The deterministic `main.kedi` above does not need that model or call it. Model
 selection becomes relevant only at a model boundary; loading credentials does
-not introduce one. See [Backend Selection](../agentic-engineering/backend-selection.md)
+not introduce one. See [Direct and Agent Mode](../agentic-engineering/backend-selection.md)
 for profile precedence and capability checks.
 
 ## Generated and Cached Artifacts

@@ -14,16 +14,16 @@ composition; it does not grant access to arbitrary profiles.
 
 ```kedi
 > profile: evidence:
-    > adapter: pydantic
+    > agent: pydantic
     > instructions: Assess the supplied evidence and return an integer count of failures.
     > output: int
 
 > profile: explanation:
-    > adapter: pydantic
+    > agent: pydantic
     > instructions: Explain the supplied findings concisely.
 
 > profile: coordinator:
-    > adapter: pydantic
+    > agent: pydantic
     > subagent: evidence
     > subagent: explanation
     > max_agents: 4

@@ -110,17 +110,19 @@ kedi parse program.kedi
 
 This is an alternate parse-only form. It requires one source path.
 
-## Select an Adapter or Agent
+## Select Direct or Agent Mode
 
-The CLI option is historically named `--adapter` and accepts all built-ins:
+`--adapter` runs each model call as one request (direct mode, the default);
+`--agent` runs it as an agent, on a framework or a harness:
 
 ```bash
 kedi program.kedi --adapter pydantic
-kedi program.kedi --adapter codex
+kedi program.kedi --agent pydantic
+kedi program.kedi --agent codex
 ```
 
-Inside source, use the semantically strict `> adapter:` for Pydantic/
-LangChain and `> agent:` for Claude/Codex/ACP/A2A.
+Inside source, `> adapter:` and `> agent:` select the same modes for their
+scope; see [Direct and Agent Mode](../agentic-engineering/backend-selection.md).
 
 ## Select a Model
 
@@ -130,8 +132,9 @@ kedi program.kedi \
   --adapter-model openai:gpt-6-luna
 ```
 
-Environment equivalents are `KEDI_ADAPTER` and `KEDI_ADAPTER_MODEL`. Lexical
-source directives and profiles can override CLI defaults.
+Environment equivalents are `KEDI_ADAPTER` (or `KEDI_AGENT`) and
+`KEDI_ADAPTER_MODEL`. Lexical source directives and profiles can override CLI
+defaults.
 
 A provider API key authenticates requests; it does not select a model. Set the
 model identifier explicitly and install its provider dependency. Deterministic
