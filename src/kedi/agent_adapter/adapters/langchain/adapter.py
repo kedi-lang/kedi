@@ -74,6 +74,7 @@ from kedi.agent_adapter.models import (
     is_decision_model_id,
     model_factory,
     model_template_prompt_mode,
+    release_model_connections,
 )
 from kedi.agent_adapter.output_schema import OutputCorrection, build_output_model
 from kedi.agent_adapter.prefix_cache import langchain_cache_settings
@@ -644,6 +645,7 @@ class LangChainAdapter(HookRegistrationMixin):
                 return await self.invoke(prompt=prompt, **kwargs)
             finally:
                 await close_typesafe_model_current(model)
+                await self._release_connections()
 
         return run_sync(invoke_and_close())
 
@@ -673,6 +675,7 @@ class LangChainAdapter(HookRegistrationMixin):
                 )
             finally:
                 await close_typesafe_model_current(model)
+                await self._release_connections()
 
         return run_sync(request_and_close())
 
@@ -703,6 +706,7 @@ class LangChainAdapter(HookRegistrationMixin):
                 )
             finally:
                 await close_typesafe_model_current(model)
+                await self._release_connections()
 
         return run_sync(produce_and_close())
 
@@ -869,6 +873,12 @@ class LangChainAdapter(HookRegistrationMixin):
                     final_text=_final_text(result, submissions) if emit_final else None
                 )
             return result
+
+    async def _release_connections(self) -> None:
+        """Release the HTTP connections of every chat model this adapter keeps across runs:
+        its own and those it built for profiles and fallbacks (#361)."""
+        for model in (self._model, *self._model_overrides.values()):
+            await release_model_connections(model)
 
     def _model_for_run(self) -> str | Any:
         profile = self.active_profile

@@ -6,6 +6,7 @@ import dataclasses
 import inspect
 import operator
 import symtable
+import threading
 import typing
 from functools import reduce
 from typing import TYPE_CHECKING, Any, Callable, Mapping, Protocol, cast
@@ -23,6 +24,8 @@ if TYPE_CHECKING:
 _REFERENCE_KEY = "__kedi_playground_ref__"
 _LEGACY_REFERENCE_KEY = "__kedi_pyodide_ref__"
 _PROCEDURE_KEY = "__kedi_playground_procedure__"
+# A worker-owned callable: its reference handle, name, docstring and parameters (#362).
+_FUNCTION_KEY = "__kedi_playground_function__"
 # The worker raises this type when a procedure call it made failed on the host.
 _PROCEDURE_ERROR = "KediProcedureError"
 
@@ -36,6 +39,11 @@ class PlaygroundBridge(Protocol):
     result and waits. The executor runs the procedure and replies with a
     ``procedure_result`` request. Python that the procedure runs meanwhile arrives at the
     worker as nested requests, which it answers before the procedure result.
+
+    A worker-owned callable reaches Kedi as ``{"__kedi_playground_function__": {"handle",
+    "name", "doc", "parameters", "returns"}}`` and becomes a Python function of that
+    signature, so it works as a `> use:` tool. Calling it sends a ``call_function`` request
+    with ``function`` (its reference), ``args`` and ``kwargs``.
     """
 
     def request(self, payload: Mapping[str, Any], *, timeout: float) -> Mapping[str, Any]: ...
@@ -61,6 +69,10 @@ class PlaygroundExecutor:
         self._bridge = bridge
         self._timeout = timeout
         self._stdout: list[str] = []
+        # The latest call reply written back per module name, from which worker (#362).
+        self._writeback_lock = threading.Lock()
+        self._written: dict[str, int] = {}
+        self._written_worker: object = None
         self.debug_exporter = debug_exporter
 
     def set_debug_exporter(self, exporter: ExecutorDebugExporter | None) -> None:
@@ -114,7 +126,7 @@ class PlaygroundExecutor:
             execution_env,
             sync_names=_prelude_names(code),
         )
-        return _response_env(response)
+        return _response_env(response, self._functions(rt))
 
     def execute_prelude_incremental(
         self,
@@ -140,7 +152,7 @@ class PlaygroundExecutor:
             execution_env,
             sync_names=sync_names,
         )
-        namespace = _response_env(response)
+        namespace = _response_env(response, self._functions(rt))
         # Kedi variables stay Kedi's: the fragment's assignments to them are written back under
         # their type contracts, all or nothing, and do not enter the prelude namespace.
         validated = [
@@ -227,7 +239,7 @@ class PlaygroundExecutor:
                 kedi_line_offset=kedi_line_offset,
                 sync_names=list(owners),
             )
-            updates = _response_env(response)
+            updates = _response_env(response, self._functions(rt))
             validated = [
                 (
                     owner,
@@ -239,7 +251,7 @@ class PlaygroundExecutor:
             ]
             for owner, name, value in validated:
                 write_owned_value(owner, name, value)
-            result = _decode_bridge_value(response.get("result"))
+            result = _decode_bridge_value(response.get("result"), self._functions(rt))
         except Exception as exc:
             self._emit_debug(
                 "execution_failed",
@@ -271,16 +283,63 @@ class PlaygroundExecutor:
     ) -> Mapping[str, Any]:
         referenced = _referenced_names(code, action)
         procedures = _visible_procedures(rt, env)
-        response = self._exchange(
-            {
-                "operation": "python",
-                "action": action,
-                "code": code,
-                "env": _serialize_env(env, referenced, procedures),
-                "syncNames": list(env) if sync_names is None else sync_names,
-                "kediLineOffset": kedi_line_offset,
-            }
-        )
+        payload = {
+            "operation": "python",
+            "action": action,
+            "code": code,
+            "env": _serialize_env(env, referenced, procedures),
+            "syncNames": list(env) if sync_names is None else sync_names,
+            "kediLineOffset": kedi_line_offset,
+        }
+        return self._send(payload, procedures)
+
+    def _call_function(
+        self, rt: KediRuntime, handle: str, args: tuple[Any, ...], kwargs: dict[str, Any]
+    ) -> Any:
+        """Call the worker-owned callable ``handle`` and return its decoded result."""
+        from ..lang.compiler.environment import build_python_env
+
+        # The module's Python names come back when the call changed them, as after a block,
+        # so a tool that updates module state leaves it updated for later cells.
+        prelude = rt._prelude_env if rt._prelude_env is not None else {}
+        payload = {
+            "operation": "python",
+            "action": "call_function",
+            "code": "",
+            "env": {},
+            "syncNames": list(prelude),
+            "function": {_REFERENCE_KEY: handle},
+            "args": _json_value(list(args)),
+            "kwargs": _json_value(kwargs),
+        }
+        # The callable may call Kedi procedures back, as the module's Python can.
+        procedures = _visible_procedures(rt, build_python_env(rt, {}))
+        response = self._send(payload, procedures)
+        updates = _response_env(response, self._functions(rt))
+        sequence = response.get("sequence")
+        with self._writeback_lock:
+            if response.get("worker") != self._written_worker:
+                # A restarted worker counts from the start again.
+                self._written_worker, self._written = response.get("worker"), {}
+            for name, value in updates.items():
+                if name not in prelude:
+                    continue
+                if isinstance(sequence, int):
+                    # Concurrent calls return in any order: keep the latest value per name.
+                    if sequence <= self._written.get(name, 0):
+                        continue
+                    self._written[name] = sequence
+                prelude[name] = value
+        return _decode_bridge_value(response.get("result"), self._functions(rt))
+
+    def _functions(self, rt: KediRuntime) -> Callable[[Mapping[str, Any]], Callable[..., Any]]:
+        """Bind the worker-owned callables a response names to this executor and ``rt``."""
+        return lambda payload: _worker_function(self, rt, payload)
+
+    def _send(
+        self, payload: Mapping[str, Any], procedures: Mapping[str, Callable[..., Any]]
+    ) -> Mapping[str, Any]:
+        response = self._exchange(payload)
         failure: Exception | None = None
         while "call" in response:
             reply, error = _call_procedure(procedures, response["call"])
@@ -424,6 +483,10 @@ def _json_value(value: Any) -> Any:
         return value
     if isinstance(value, PlaygroundReference):
         return {_REFERENCE_KEY: value.handle}
+    reference = getattr(value, "__kedi_playground_reference__", None)
+    if isinstance(reference, PlaygroundReference):
+        # A worker-owned callable goes back as the object the worker holds.
+        return {_REFERENCE_KEY: reference.handle}
     if isinstance(value, media.Media):
         return media.to_bridge(value)
     if isinstance(value, BaseModel):
@@ -439,18 +502,30 @@ def _json_value(value: Any) -> Any:
     raise TypeError(f"Unsupported playground bridge value: {type(value).__name__}")
 
 
-def _response_env(response: Mapping[str, Any]) -> dict[str, Any]:
+def _response_env(
+    response: Mapping[str, Any],
+    functions: Callable[[Mapping[str, Any]], Any] | None = None,
+) -> dict[str, Any]:
     value = response.get("env", {})
     if not isinstance(value, dict) or not all(isinstance(name, str) for name in value):
         raise TypeError("Playground response env must be an object")
-    return {name: _decode_bridge_value(item) for name, item in value.items()}
+    return {name: _decode_bridge_value(item, functions) for name, item in value.items()}
 
 
-def _decode_bridge_value(value: Any) -> Any:
+def _decode_bridge_value(
+    value: Any, functions: Callable[[Mapping[str, Any]], Any] | None = None
+) -> Any:
+    """Decode a worker value. ``functions`` binds worker-owned callables; without it they stay
+    opaque references."""
     if isinstance(value, list):
-        return [_decode_bridge_value(item) for item in value]
+        return [_decode_bridge_value(item, functions) for item in value]
     if not isinstance(value, dict):
         return value
+    if set(value) == {_FUNCTION_KEY}:
+        payload = value[_FUNCTION_KEY]
+        if not isinstance(payload, dict) or not isinstance(payload.get("handle"), str):
+            raise TypeError("Playground function needs a string handle")
+        return PlaygroundReference(payload["handle"]) if functions is None else functions(payload)
     if set(value) in ({_REFERENCE_KEY}, {_LEGACY_REFERENCE_KEY}):
         handle = value.get(_REFERENCE_KEY, value.get(_LEGACY_REFERENCE_KEY))
         if not isinstance(handle, str):
@@ -458,7 +533,95 @@ def _decode_bridge_value(value: Any) -> Any:
         return PlaygroundReference(handle)
     if set(value) == {media.BRIDGE_KEY}:
         return media.from_bridge(value[media.BRIDGE_KEY])
-    return {name: _decode_bridge_value(item) for name, item in value.items()}
+    return {name: _decode_bridge_value(item, functions) for name, item in value.items()}
+
+
+class _WorkerDefault:
+    """A default the worker holds but cannot send: the call leaves the argument out."""
+
+    def __repr__(self) -> str:
+        return "<worker default>"
+
+
+_WORKER_DEFAULT = _WorkerDefault()
+
+
+def _worker_function(
+    executor: PlaygroundExecutor, rt: KediRuntime, payload: Mapping[str, Any]
+) -> Callable[..., Any]:
+    """A Python function standing for a worker-owned callable, with its signature (#362).
+
+    It is a plain function, so Kedi reads its tool schema as it does for local Python.
+    """
+    handle = cast(str, payload["handle"])
+    raw_parameters = payload.get("parameters")
+    if raw_parameters is None:
+        # The worker could not read a signature: any arguments go through.
+        parameters = [
+            inspect.Parameter("args", inspect.Parameter.VAR_POSITIONAL),
+            inspect.Parameter("kwargs", inspect.Parameter.VAR_KEYWORD),
+        ]
+    else:
+        parameters = [_worker_parameter(item) for item in raw_parameters]
+    returns = _worker_annotation(payload.get("returns"))
+    signature = inspect.Signature(parameters, return_annotation=returns)
+
+    def function(*args: Any, **kwargs: Any) -> Any:
+        bound = signature.bind(*args, **kwargs)
+        positional: list[Any] = []
+        named: dict[str, Any] = {}
+        for parameter in signature.parameters.values():
+            if parameter.name not in bound.arguments:
+                continue
+            value = bound.arguments[parameter.name]
+            if parameter.kind is inspect.Parameter.VAR_POSITIONAL:
+                positional.extend(value)
+            elif parameter.kind is inspect.Parameter.VAR_KEYWORD:
+                named.update(value)
+            elif value is _WORKER_DEFAULT:
+                continue
+            elif parameter.kind is inspect.Parameter.POSITIONAL_ONLY:
+                positional.append(value)
+            else:
+                named[parameter.name] = value
+        return executor._call_function(rt, handle, tuple(positional), named)
+
+    name = payload.get("name")
+    function.__name__ = function.__qualname__ = name if isinstance(name, str) else "function"
+    doc = payload.get("doc")
+    function.__doc__ = doc if isinstance(doc, str) else None
+    setattr(function, "__signature__", signature)
+    function.__annotations__ = {
+        parameter.name: parameter.annotation
+        for parameter in parameters
+        if parameter.annotation is not inspect.Parameter.empty
+    } | ({"return": returns} if returns is not inspect.Signature.empty else {})
+    setattr(function, "__kedi_playground_reference__", PlaygroundReference(handle))
+    return function
+
+
+def _worker_parameter(item: Any) -> inspect.Parameter:
+    if not isinstance(item, dict) or not isinstance(item.get("name"), str):
+        raise TypeError("Playground function parameters need a name")
+    kind = getattr(inspect.Parameter, str(item.get("kind")), None)
+    if not isinstance(kind, inspect._ParameterKind):
+        raise TypeError(f"Unknown playground parameter kind: {item.get('kind')!r}")
+    default: Any = inspect.Parameter.empty
+    if item.get("hasDefault"):
+        default = item["default"] if "default" in item else _WORKER_DEFAULT
+    return inspect.Parameter(
+        item["name"], kind, default=default, annotation=_worker_annotation(item.get("annotation"))
+    )
+
+
+def _worker_annotation(descriptor: Any) -> Any:
+    """The type a worker descriptor names; one Kedi cannot decode is left unannotated."""
+    if not isinstance(descriptor, dict):
+        return inspect.Parameter.empty
+    try:
+        return _decode_type_descriptor(descriptor)
+    except TypeError:
+        return inspect.Parameter.empty
 
 
 def _decode_type_descriptor(descriptor: Mapping[str, Any]) -> Any:

@@ -12,6 +12,14 @@ its arguments and result must cross the bridge as JSON values. A failed call
 raises an exception that Python can catch; if it is not handled, the cell
 reports the procedure's Kedi error.
 
+A function defined in embedded Python is a tool too, as in a `.kedi` file:
+`> use: greet` and capability bodies take it, and the editor shows its
+signature. Kedi reads its name, docstring and parameters, and each call runs it
+in the runtime where it was defined, with arguments and result as JSON values.
+Module values the call changes, such as a list it appends to, stay changed for
+later cells. The host runtime waits for an `async def` function; the browser
+runtime cannot, and such a call fails asking for a synchronous function.
+
 ## Browser Python
 
 Browser execution through Pyodide 3.14 is selected by default. Embedded Python
