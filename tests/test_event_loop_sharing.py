@@ -230,8 +230,10 @@ def _run_http(
     host: bool = False,
     sequential: bool = False,
     mode: str = "agent",
+    adapter: Any = None,
 ) -> Any:
-    selection = {"adapter" if mode == "direct" else "agent": PydanticAdapter(model)}
+    selected = PydanticAdapter(model) if adapter is None else adapter
+    selection = {"adapter" if mode == "direct" else "agent": selected}
     runtime = compile_program(
         parse_program(source, source_path="loops.kedi"),
         **selection,
@@ -385,6 +387,32 @@ def test_direct_requests_reuse_one_model_across_runs(source: str, host: bool) ->
             _bounded(lambda: _run_http(source, model, host=host, mode="direct")) for _ in range(3)
         ]
     assert all(result == results[0] for result in results)
+
+
+@pytest.mark.parametrize("mode", ["agent", "direct"])
+@pytest.mark.parametrize("host", [False, True], ids=["sync", "async-host"])
+def test_langchain_requests_reuse_one_chat_model_across_runs(mode: str, host: bool) -> None:
+    # A LangChain chat model keeps its httpx pool across runs, and each run's loop closes at its
+    # end: the next run must not take a connection bound to the closed loop (#361).
+    from langchain_openai import ChatOpenAI
+
+    from kedi.agent_adapter.adapters.langchain import LangChainAdapter
+
+    with _fake_model() as model:
+        chat = ChatOpenAI(
+            model="fake",
+            api_key="test",
+            base_url=str(model.client.base_url),
+            use_responses_api=True,
+            max_retries=0,
+        )
+        adapter = LangChainAdapter(chat)
+        source = "[a] << Say something.\n= <a>\n"
+        results = [
+            _bounded(lambda: _run_http(source, model, host=host, mode=mode, adapter=adapter))
+            for _ in range(5)
+        ]
+    assert results == [results[0]] * 5
 
 
 def test_sequential_calls_survive_retries_across_loops() -> None:

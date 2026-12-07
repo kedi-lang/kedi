@@ -10,7 +10,7 @@ import pytest
 from pydantic import BaseModel
 
 from kedi.core import KediRuntime
-from kedi.executors.playground import _call_procedure
+from kedi.executors.playground import _call_procedure, _decode_bridge_value
 from kedi.executors.pyodide import (
     PyodideExecutor,
     PyodideReference,
@@ -721,3 +721,151 @@ def test_pyodide_response_and_name_analysis_validation() -> None:
         _response_env({"env": {1: "bad"}})
     with pytest.raises(TypeError, match="reference handle must be a string"):
         _response_env({"env": {"bad": {"__kedi_pyodide_ref__": 1}}})
+
+
+# Worker-owned callables (#362): a function defined in the worker is a Python function to Kedi.
+
+_GREET = {
+    "__kedi_playground_function__": {
+        "handle": "7",
+        "name": "greet",
+        "doc": "Greet someone.",
+        "parameters": [
+            {
+                "name": "name",
+                "kind": "POSITIONAL_OR_KEYWORD",
+                "annotation": {"kind": "builtin", "name": "str"},
+            },
+            {"name": "punctuation", "kind": "KEYWORD_ONLY", "hasDefault": True, "default": "!"},
+            # A default the worker cannot send: Kedi leaves the argument out.
+            {"name": "style", "kind": "KEYWORD_ONLY", "hasDefault": True},
+        ],
+        "returns": {"kind": "builtin", "name": "str"},
+    }
+}
+
+
+def test_a_worker_function_is_a_python_function_kedi_can_call() -> None:
+    def answer(payload: dict[str, Any]) -> dict[str, Any]:
+        if payload["action"] == "execute_prelude":
+            return {"ok": True, "result": None, "env": {"greet": _GREET, "calls": []}}
+        assert payload["action"] == "call_function"
+        assert payload["function"] == {"__kedi_playground_ref__": "7"}
+        # The module names Kedi mirrors come back when the call changed them.
+        assert payload["syncNames"] == ["greet", "calls"]
+        name = payload["kwargs"]["name"]
+        # The worker applies its own defaults.
+        return {
+            "ok": True,
+            "result": f"hi {name}{payload['kwargs'].get('punctuation', '!')}",
+            # Only names the prelude holds are written back.
+            "env": {"calls": [name], "stranger": 1},
+            "stdout": "called\n",
+        }
+
+    bridge = WorkerBridge(answer)
+    executor = PyodideExecutor(bridge)
+    runtime = compile_program(
+        parse_program("```\ndef greet(name): ...\n```\n"), adapter=None, executor=executor
+    )
+    runtime.run_main()
+    greet = runtime._prelude_env["greet"]
+
+    assert inspect.isfunction(greet)
+    assert (greet.__name__, greet.__doc__) == ("greet", "Greet someone.")
+    assert (
+        str(inspect.signature(greet))
+        == "(name: str, *, punctuation='!', style=<worker default>) -> str"
+    )
+    assert typing.get_type_hints(greet) == {"name": str, "return": str}
+    assert greet("Ada") == "hi Ada!"
+    assert bridge.requests[-1]["kwargs"] == {"name": "Ada"}
+    # A tool layer fills every default; the one the worker kept is left out.
+    style = inspect.signature(greet).parameters["style"].default
+    assert greet("Ada", punctuation="?", style=style) == "hi Ada?"
+    assert bridge.requests[-1]["kwargs"] == {"name": "Ada", "punctuation": "?"}
+    assert runtime._prelude_env["calls"] == ["Ada"]
+    assert "stranger" not in runtime._prelude_env
+    assert executor.drain_stdout() == "called\ncalled\n"
+    # It goes back to the worker as the object the worker holds.
+    assert _json_value(greet) == {"__kedi_playground_ref__": "7"}
+
+
+def test_worker_function_arguments_keep_their_kinds() -> None:
+    sent: list[dict[str, Any]] = []
+
+    def answer(payload: dict[str, Any]) -> dict[str, Any]:
+        sent.append(payload)
+        return {"ok": True, "result": None, "env": {}}
+
+    executor = PyodideExecutor(WorkerBridge(answer))
+    runtime = KediRuntime()
+    function = executor._functions(runtime)(
+        {
+            "handle": "1",
+            "parameters": [
+                {"name": "first", "kind": "POSITIONAL_ONLY"},
+                {"name": "rest", "kind": "VAR_POSITIONAL"},
+                {"name": "options", "kind": "VAR_KEYWORD"},
+            ],
+        }
+    )
+    function(1, 2, 3, flag=True)
+    assert (sent[-1]["args"], sent[-1]["kwargs"]) == ([1, 2, 3], {"flag": True})
+    with pytest.raises(TypeError):
+        function()  # a missing argument fails before the bridge
+    assert function.__name__ == "function"
+
+    # Without a readable signature, any arguments go through.
+    loose = executor._functions(runtime)({"handle": "2", "name": "loose"})
+    loose(1, key="v")
+    assert (sent[-1]["args"], sent[-1]["kwargs"]) == ([1], {"key": "v"})
+
+
+def test_worker_function_payloads_are_validated() -> None:
+    assert _decode_bridge_value(_GREET) == PyodideReference("7")  # no executor to bind to
+    with pytest.raises(TypeError, match="string handle"):
+        _decode_bridge_value({"__kedi_playground_function__": {"name": "x"}})
+    executor = PyodideExecutor(WorkerBridge(lambda payload: {}))
+    functions = executor._functions(KediRuntime())
+    with pytest.raises(TypeError, match="need a name"):
+        functions({"handle": "1", "parameters": [{"kind": "POSITIONAL_ONLY"}]})
+    with pytest.raises(TypeError, match="Unknown playground parameter kind"):
+        functions({"handle": "1", "parameters": [{"name": "x", "kind": "SIDEWAYS"}]})
+    # An annotation Kedi cannot decode is left out.
+    vague = functions(
+        {
+            "handle": "1",
+            "parameters": [
+                {"name": "x", "kind": "POSITIONAL_OR_KEYWORD", "annotation": {"kind": "mystery"}}
+            ],
+        }
+    )
+    assert inspect.signature(vague).parameters["x"].annotation is inspect.Parameter.empty
+
+
+def test_concurrent_call_replies_keep_the_latest_value_per_name() -> None:
+    replies = iter(
+        [
+            {"sequence": 5, "worker": "w1", "env": {"calls": ["a", "b"]}},
+            # An older reply that arrives later does not overwrite the newer value.
+            {"sequence": 3, "worker": "w1", "env": {"calls": ["a"]}},
+            # A restarted worker counts from the start again.
+            {"sequence": 1, "worker": "w2", "env": {"calls": ["fresh"]}},
+            # A worker that sends no order is written as it comes.
+            {"env": {"calls": ["unordered"]}},
+        ]
+    )
+
+    def answer(payload: dict[str, Any]) -> dict[str, Any]:
+        return {"ok": True, "result": None, **next(replies)}
+
+    executor = PyodideExecutor(WorkerBridge(answer))
+    runtime = KediRuntime()
+    runtime._prelude_env = {"calls": []}
+    call = executor._functions(runtime)({"handle": "1", "parameters": []})
+    seen = []
+    for _ in range(4):
+        call()
+        seen.append(runtime._prelude_env["calls"])
+    assert seen == [["a", "b"], ["a", "b"], ["fresh"], ["unordered"]]

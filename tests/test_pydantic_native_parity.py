@@ -1300,3 +1300,23 @@ def test_pydantic_compat_reports_unsupported_private_layout(
         match="unsupported Agent tool layout",
     ):
         operation(partial_agent)
+
+
+def test_a_builtin_function_is_a_tool_like_any_other() -> None:
+    # Kedi's own wrappers keep `*args: Any` as strings; a builtin such as `print` has no module
+    # globals to resolve them in, so they stay out and its parameters are unannotated.
+    from pydantic_ai.messages import ModelResponse, TextPart
+    from pydantic_ai.models.function import FunctionModel
+
+    from kedi.lang import compile_program, parse_program
+
+    offered: list[str] = []
+
+    def respond(messages: list[Any], info: Any) -> ModelResponse:
+        offered.extend(tool.name for tool in info.function_tools)
+        return ModelResponse(parts=[TextPart("done")])
+
+    source = "```\nshout = print\n```\n\n> use: shout\n\n[a] << Shout.\n= <a>\n"
+    runtime = compile_program(parse_program(source), agent=PydanticAdapter(FunctionModel(respond)))
+    assert runtime.run_main() == "done"
+    assert "shout" in offered

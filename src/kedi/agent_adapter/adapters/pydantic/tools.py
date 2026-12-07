@@ -150,7 +150,14 @@ def _preserve_tool_introspection(wrapper: Any, function: Callable[..., Any]) -> 
         try:
             resolved = get_type_hints(current, include_extras=True)
         except (NameError, TypeError):
-            resolved = inspect.get_annotations(current, eval_str=False)
+            # A name that does not resolve stays unannotated. A wrapper of a builtin such as
+            # `print` keeps its own `*args: Any` as strings, which nothing can resolve: the
+            # builtin has no module globals.
+            resolved = {
+                name: annotation
+                for name, annotation in inspect.get_annotations(current, eval_str=False).items()
+                if not isinstance(annotation, str)
+            }
         for name, annotation in resolved.items():
             annotations.setdefault(name, annotation)
         if required.issubset(annotations):

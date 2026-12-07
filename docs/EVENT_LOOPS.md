@@ -89,6 +89,14 @@ releases it.
     `Agent.run` does. Without the refresh, the second run on one model reuses
     a client bound to the first run's closed loop and fails with "Event loop is
     closed" (#359).
+12. **A framework model's idle connections end with their loop.** A LangChain
+    chat model keeps its SDK client, and its httpx (or httpx2) pool, across
+    runs, and LangChain has no per-loop refresh. After each call Kedi registers
+    `release_model_connections` with `_defer_loop_cleanup`, which closes the
+    pool's idle connections when Kedi stops using that loop. Connections in use
+    stay open, so a host's own concurrent requests on the same model keep
+    theirs. Without this, the next run takes a connection bound to the closed
+    loop and fails with "Event loop is closed" (#361).
 
 ## Decisions and rejected alternatives
 
@@ -138,6 +146,7 @@ releases it.
   - overlapping-request invariants with a recording model,
   - the same scenarios over HTTP,
   - direct-mode requests reusing one model across runs, over HTTP,
+  - a LangChain chat model reused across runs in both modes, over HTTP,
   - user threads, direct calls and Codex bridges,
   - async hosts,
   - decision-client cleanup,

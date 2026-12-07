@@ -121,7 +121,10 @@ Provider clients such as Pydantic AI's HTTP connection pool support one running
 loop at a time. One shared loop lets concurrent calls, provider retries, tool
 loops and delegations share a client safely, within a run and across runs.
 Decision-model clients shared on a loop are closed once, when Kedi stops using
-that loop. A Codex App Server client holds the loop from its first tool call
+that loop. A LangChain chat model keeps its HTTP connections across runs, while
+each run's loop closes at its end; Kedi closes the idle connections a call opened
+when it stops using that call's loop, so the next run opens fresh ones instead
+of failing with "Event loop is closed". A Codex App Server client holds the loop from its first tool call
 until it is closed, so a background delegation outlives the tool that started
 it.
 

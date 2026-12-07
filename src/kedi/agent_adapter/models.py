@@ -3,6 +3,7 @@ from __future__ import annotations
 # pyright: reportMissingImports=false
 import importlib
 import os
+import sys
 from collections.abc import Awaitable, Callable, Mapping
 from dataclasses import dataclass
 from pathlib import Path
@@ -233,6 +234,55 @@ async def close_typesafe_model_current(model: object) -> None:
             await cleanup()
 
 
+async def release_model_connections(model: object) -> None:
+    """Close the idle connections of ``model``'s async HTTP clients when Kedi stops using the
+    loop that opened them (#361).
+
+    A LangChain chat model keeps its SDK client, and so its httpx pool, across runs, while each
+    synchronous run ends its loop. A connection left in the pool belongs to that loop: the next
+    run would take it and fail with "Event loop is closed". Connections in use stay open.
+    """
+
+    from .execution import _defer_loop_cleanup
+
+    for client in _async_http_clients(model):
+
+        async def close(client: Any = client) -> None:
+            await _close_idle_connections(client)
+
+        if not _defer_loop_cleanup(id(client), close):
+            await close()
+
+
+def _async_http_clients(model: object) -> list[Any]:
+    """The async HTTP clients ``model`` holds itself or through an SDK client's ``_client``.
+
+    httpx and httpx2 (the OpenAI SDK's) share the structure used here. A model holding one has
+    imported its module already.
+    """
+
+    kinds = tuple(
+        module.AsyncClient for name in ("httpx", "httpx2") if (module := sys.modules.get(name))
+    )
+    values = list(getattr(model, "__dict__", {}).values())
+    values += list((getattr(model, "__pydantic_private__", None) or {}).values())
+    found: dict[int, Any] = {}
+    for value in values:
+        for candidate in (value, getattr(value, "_client", None)):
+            if isinstance(candidate, kinds):
+                found[id(candidate)] = candidate
+    return list(found.values())
+
+
+async def _close_idle_connections(client: Any) -> None:
+    # httpx keeps its transports on private attributes; the pool API (httpcore) is public.
+    transports = [client._transport, *client._mounts.values()]
+    for transport in transports:
+        for connection in getattr(getattr(transport, "_pool", None), "connections", ()):
+            if connection.is_idle():
+                await connection.aclose()
+
+
 def codex_responses_model(
     model_id: str,
     adapter: ModelAdapter,
@@ -361,6 +411,7 @@ __all__ = [
     "CodexResponsesFallback",
     "codex_responses_model",
     "close_typesafe_model_current",
+    "release_model_connections",
     "BUILTIN_MODEL_PROVIDERS",
     "ModelAdapter",
     "ModelProvider",
