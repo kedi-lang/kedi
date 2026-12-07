@@ -209,7 +209,13 @@ def _eval_profile_use_member(
     active_definitions: tuple[int, ...],
     defer_values: dict[tuple[str | int, int], bool],
 ) -> AgentProfile:
-    from .use_resolution import python_callable_for_tool, python_capability_for_use
+    from .use_resolution import (
+        class_is_not_a_tool,
+        is_tool_function,
+        python_callable_for_tool,
+        python_capability_for_use,
+        python_class_named,
+    )
 
     name = member.name
     if name in owner.capability_bindings:
@@ -220,7 +226,7 @@ def _eval_profile_use_member(
     if (
         name in owner.tool_bindings
         or name in available_procedures
-        or callable(env.get(name))
+        or is_tool_function(env.get(name))
         or (capability is None and python_callable_for_tool(rt, name) is not None)
     ):
         if owner.kind == "capability":
@@ -245,6 +251,8 @@ def _eval_profile_use_member(
             _active_definitions=active_definitions,
             _defer_values=defer_values,
         )
+    if python_class_named(rt, name, env):
+        raise class_is_not_a_tool(name)
     raise KediExecutionError(f"Unknown use target {name!r} in profile {owner.name!r}")
 
 
@@ -255,7 +263,7 @@ def _bound_capability_tool(
         kedi_procedure_tool_spec,
         python_callable_tool_spec,
     )
-    from .use_resolution import procedure_def_for_tool, python_callable_for_tool
+    from .use_resolution import is_tool_function, procedure_def_for_tool, python_callable_for_tool
 
     spec = owner.tool_bindings.get(name)
     if spec is None:
@@ -264,7 +272,7 @@ def _bound_capability_tool(
             spec = kedi_procedure_tool_spec(rt, proc, local_env=env)
         else:
             fn = env.get(name)
-            if not callable(fn):
+            if not is_tool_function(fn):
                 fn = python_callable_for_tool(rt, name)
             if fn is None:
                 raise KediExecutionError(f"Unknown tool {name!r} in capability {owner.name!r}")

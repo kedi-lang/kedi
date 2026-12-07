@@ -906,27 +906,32 @@ def test_profile_names_and_fixed_directive_values_share_the_constant_role() -> N
         (
             '```\ndef greet(name: str) -> str:\n    """Greet someone."""\n    return name\n```\n\n'
             "> capability: advisor:\n  > use: `greet`\n",
-            ("def greet(name: str) -> str", "Greet someone."),
+            ("**Agent tool** `> use: greet`", "def greet(name: str) -> str", "Greet someone."),
         ),
         (
             "```\nasync def greet(name):\n    return name\n```\n\n> use: greet\n",
-            ("async def greet(name)",),
+            ("**Agent tool** `> use: greet`", "async def greet(name)"),
         ),
         (
             "```\nimport os\nclass greet:\n    pass\n```\n\n> use: greet\n",
-            ("Python class `greet`",),
+            ("`greet` is a Python class defined in a Python block, not a tool",),
         ),
         (
             "```\nfrom json import dumps as greet\n```\n\n> use: greet\n",
-            ("Imported in a Python block: `from json import dumps as greet`.",),
+            (
+                "**Agent tool** `> use: greet`",
+                "Imported in a Python block: `from json import dumps as greet`.",
+            ),
         ),
-        ("```\ngreet = print\n```\n\n> use: greet\n", ("Python value `greet` assigned",)),
+        (
+            "```\ngreet = print\n```\n\n> use: greet\n",
+            ("**Agent tool** `> use: greet`", "Python value `greet` assigned"),
+        ),
     ],
 )
 def test_hover_on_a_tool_from_a_python_block(source: str, expected: tuple[str, ...]) -> None:
     # Tools are tools: a function, class, import or value of a Python block is a `> use:` target.
     body = hover_text_at(source, "main.kedi", "greet", occurrence=2)
-    assert "**Agent tool** `> use: greet`" in body
     for part in expected:
         assert part in body
 

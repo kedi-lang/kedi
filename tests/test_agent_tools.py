@@ -661,3 +661,50 @@ def test_pydantic_adapter_output_schema_uses_annotated_description() -> None:
         {"capital": Annotated[str, int, "ignored description"]}
     ).model_json_schema()
     assert "description" not in ignored["properties"]["capital"]
+
+
+@pytest.mark.parametrize(
+    "uses",
+    [
+        "> use: Box\n",
+        "> use:\n    Box\n",
+        "> profile: boxes:\n    > use: Box\n\n> use: boxes\n",
+        "> capability: boxes:\n    > use: `Box`\n\n> use: boxes\n",
+    ],
+    ids=["single-line", "block", "profile", "capability"],
+)
+def test_a_class_is_not_a_tool(uses: str) -> None:
+    # A class is callable, but calling it builds an object: `> use:` takes functions.
+    src = "```\nclass Box:\n    def __init__(self, size: int):\n        self.size = size\n```\n\n"
+    src += uses + "@main():\n  >> value [x]\n"
+    with pytest.raises(KediExecutionError, match="'Box' is a class, not a tool"):
+        compile_program(parse_program(src), agent=_adapter()).run_main()
+
+
+def test_a_callable_object_is_a_tool() -> None:
+    from kedi.agent_profile.use_resolution import is_tool_function
+
+    class Counter:
+        def __call__(self, step: int) -> int:
+            return step
+
+    assert is_tool_function(Counter()) and is_tool_function(len)
+    assert not is_tool_function(Counter) and not is_tool_function("Counter")
+    profile = eval_use_directive(
+        KediRuntime(),
+        UseDirectiveStmt(target="count"),
+        {},
+        {"count": Counter()},
+        available_procedures=set(),
+    )
+    assert profile.tools == ("count",)
+
+
+def test_a_python_capability_refuses_a_class_tool() -> None:
+    import kedi
+
+    class Box:
+        pass
+
+    with pytest.raises(TypeError, match="'Box' is a class, not a tool"):
+        kedi.Capability(name="boxes", tools=[Box]).as_profile()

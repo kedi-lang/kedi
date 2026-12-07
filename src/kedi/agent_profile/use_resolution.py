@@ -47,7 +47,7 @@ def eval_use_directive(
         raise KediExecutionError("Empty '> use:' directive")
     if name in available_procedures:
         return AgentProfile(tools=(name,))
-    if callable(env.get(name)):
+    if is_tool_function(env.get(name)):
         return AgentProfile(tools=(name,))
     capability = python_capability_for_use(rt, name, env)
     if capability is not None:
@@ -64,6 +64,8 @@ def eval_use_directive(
             available_procedures=available_procedures,
             _defer_values=defer_values,
         )
+    if python_class_named(rt, name, env):
+        raise class_is_not_a_tool(name)
     raise KediExecutionError(f"Unknown use target: {name!r}")
 
 
@@ -84,7 +86,7 @@ def use_needs_lazy_capture(
         if (
             (owner is not None and name in owner.tool_bindings)
             or name in available_procedures
-            or callable(env.get(name))
+            or is_tool_function(env.get(name))
         ):
             return False
         if (owner is None or name not in owner.profile_bindings) and (
@@ -142,6 +144,24 @@ def procedure_def_for_tool(rt: KediRuntime, name: str) -> ProcedureDef | None:
     return proc
 
 
+def is_tool_function(value: object) -> bool:
+    """Whether a Python value can be a tool: a function or a callable object, not a class."""
+    return callable(value) and not isinstance(value, type)
+
+
+def python_class_named(rt: KediRuntime, name: str, env: dict[str, Any]) -> bool:
+    """Whether ``name`` is bound to a class, which `> use:` refuses by name."""
+    envs = (env, rt._import_env, rt._prelude_env, rt._globals_env, rt._initial_globals_env)
+    return any(isinstance(e, dict) and isinstance(e.get(name), type) for e in envs)
+
+
+def class_is_not_a_tool(name: str) -> KediExecutionError:
+    return KediExecutionError(
+        f"{name!r} is a class, not a tool: `> use:` takes Kedi procedures and Python "
+        "functions. Write a function that uses the class."
+    )
+
+
 def python_callable_for_tool(rt: KediRuntime, name: str) -> Callable[..., Any] | None:
     for env in (
         rt._import_env,
@@ -152,6 +172,6 @@ def python_callable_for_tool(rt: KediRuntime, name: str) -> Callable[..., Any] |
         if not isinstance(env, dict):
             continue
         value = env.get(name)
-        if callable(value):
+        if is_tool_function(value):
             return value
     return None
