@@ -74,6 +74,13 @@ tool spans appear at their native detail beneath the Kedi operation that owns
 them. Kedi reclassifies those native spans with Kedi agent semantics instead of
 emitting duplicate agent, chat, and tool spans.
 
+A direct-mode call (`> adapter:`, the default) is one model request with no
+agent run, so Pydantic AI produces no native span for it. Kedi traces it
+itself: one agent span and one `chat` span with the request's token usage,
+streamed or not. Without a Kedi telemetry backend, a direct request follows the
+adapter's own Pydantic AI instrumentation (`Agent.instrument_all`, for example
+through Logfire), as an agent run does.
+
 HTTPX instrumentation is disabled by default. Install the extra and enable it
 when outbound request spans are useful:
 

@@ -409,12 +409,14 @@ def agent_call_span(
     history_count: int = 0,
     cache_epoch: int | None = None,
     turn_sequence: int | None = None,
+    direct: bool = False,
 ) -> Generator[AgentCallTelemetry, None, None]:
-    """Trace one semantic Kedi agent call unless its adapter owns a native span."""
+    """Trace one semantic Kedi agent call unless its adapter owns a native span. A ``direct``
+    call is one request with no agent run, so no native span exists for it."""
 
     adapter_name = adapter_shortname(adapter)
     kind_name = adapter_kind_name(adapter_kind(adapter))
-    native_owned = adapter_owns_native_span(adapter, "run_agent")
+    native_owned = not direct and adapter_owns_native_span(adapter, "run_agent")
     attributes: dict[str, bool | str | int] = {
         "gen_ai.agent.name": profile_name or "kedi",
         "gen_ai.output.type": "json" if call_kind == "produce" else "text",
@@ -686,11 +688,13 @@ def model_call_span(
     *,
     call_kind: AgentCallKind,
     configured_model: str | None,
+    direct: bool = False,
 ) -> Generator[ModelCallTelemetry, None, None]:
-    """Trace one adapter model boundary when no native instrumentor owns it."""
+    """Trace one adapter model boundary when no native instrumentor owns it. A ``direct``
+    request makes no agent run, so no native instrumentor sees it: Kedi traces it."""
 
     adapter_name = adapter_shortname(adapter)
-    native_owned = adapter_owns_native_span(adapter, "chat")
+    native_owned = not direct and adapter_owns_native_span(adapter, "chat")
     display_model = configured_model or adapter_name
     span_context = (
         nullcontext(None)

@@ -37,6 +37,7 @@ from kedi.run_budget import admit_run_operation, assert_no_hidden_model_retries
 if TYPE_CHECKING:
     from pydantic_ai.messages import ModelMessage, ModelResponse
     from pydantic_ai.models import Model, ModelRequestParameters
+    from pydantic_ai.models.instrumented import InstrumentationSettings
 
     from kedi.streams import StreamBuffer
 
@@ -107,11 +108,15 @@ async def direct_request(
         ),
     ]
     messages: list[ModelMessage] = [*history, request]
+    instrument = _instrumentation(adapter)
     attempts = 0
     while True:
         attempts += 1
         response = await send_with_fallback(
-            [partial(_send, model, candidate, messages, settings, output) for candidate in models],
+            [
+                partial(_send, model, candidate, messages, settings, output, instrument)
+                for candidate in models
+            ],
             retries=request_retry_limit(profile.settings, adapter.request_retries),
             stream=output.stream,
         )
@@ -151,12 +156,24 @@ async def direct_request(
     return bound
 
 
+def _instrumentation(adapter: PydanticAdapter[Any, Any]) -> InstrumentationSettings | bool | None:
+    """How Pydantic AI traces a direct request. With a Kedi telemetry backend installed, Kedi
+    traces it (no agent run owns its span), so a native span would record it twice; without
+    one, the adapter's own setting applies, as for an agent run (``None`` follows
+    ``Agent.instrument_all``)."""
+
+    from kedi.telemetry import NoOpTelemetryBackend, get_backend
+
+    return adapter.instrument if isinstance(get_backend(), NoOpTelemetryBackend) else False
+
+
 async def _send(
     primary: Model,
     model: Model,
     messages: list[ModelMessage],
     settings: Mapping[str, Any] | None,
     output: DirectOutput,
+    instrument: InstrumentationSettings | bool | None,
 ) -> ModelResponse:
     """The request on ``model``: the primary, or a fallback that gets the request moved to it."""
 
@@ -165,7 +182,9 @@ async def _send(
     moved = moved_request(primary, model, settings, messages)
     if moved is not None:
         settings, messages = moved[0] or None, moved[1]
-    return await _request(model, messages, settings, _parameters(model, output), output.stream)
+    return await _request(
+        model, messages, settings, _parameters(model, output), output.stream, instrument
+    )
 
 
 def _settings(
@@ -234,7 +253,10 @@ async def _request(
     settings: Mapping[str, Any] | None,
     parameters: ModelRequestParameters,
     stream: StreamBuffer | None,
+    instrument: InstrumentationSettings | bool | None,
 ) -> ModelResponse:
+    """One request; ``instrument`` comes from :func:`_instrumentation`."""
+
     from pydantic_ai.direct import model_request
 
     from .run_config import require_claim_threshold
@@ -254,10 +276,12 @@ async def _request(
                     messages,
                     model_settings=cast("Any", settings),
                     model_request_parameters=parameters,
-                    instrument=False,
+                    instrument=instrument,
                 )
             else:
-                response = await _streamed_request(model, messages, settings, parameters, stream)
+                response = await _streamed_request(
+                    model, messages, settings, parameters, stream, instrument
+                )
     except BaseException:
         # A failed request still counts, with nothing measured.
         report_invocation(
@@ -285,6 +309,7 @@ async def _streamed_request(
     settings: Mapping[str, Any] | None,
     parameters: ModelRequestParameters,
     stream: StreamBuffer,
+    instrument: InstrumentationSettings | bool | None,
 ) -> ModelResponse:
     """A ``Stream[str]`` call's request: its text deltas go to the stream as they arrive."""
     from pydantic_ai.direct import model_request_stream
@@ -295,7 +320,7 @@ async def _streamed_request(
         messages,
         model_settings=cast("Any", settings),
         model_request_parameters=parameters,
-        instrument=False,
+        instrument=instrument,
     ) as streamed:
         async for event in streamed:
             if isinstance(event, PartStartEvent) and isinstance(event.part, TextPart):

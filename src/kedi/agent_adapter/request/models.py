@@ -183,6 +183,9 @@ class RunMetadata:
     turn_sequence: int
     prompt_kind: PromptKind
     call_kind: CallKind
+    # One direct request (``> adapter:``), not an agent run: no native agent or model span
+    # exists for it, so Kedi traces it itself.
+    direct: bool = False
 
 
 @dataclass(frozen=True, slots=True, kw_only=True)

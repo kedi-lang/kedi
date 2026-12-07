@@ -577,6 +577,7 @@ def _invoke_text_parts(
                     if submissions is None
                     else submitted_request,
                     instructions=instruction_parts,
+                    direct=lowered_directly,
                     tools=call_tools,
                     profile=profile,
                     call_kind="invoke" if output_type is None else "produce",
@@ -751,6 +752,7 @@ def _evaluate_claim(self: KediRuntime, claim: str | Sequence[Any]) -> bool:
                     question,
                     produce_claim,
                     instructions=instruction_parts,
+                    direct=direct,
                     tools=captured_tool_specs,
                     profile=profile,
                     call_kind="produce",
@@ -1019,6 +1021,7 @@ def _kedi_run(
                     prompt,
                     produce_and_validate,
                     instructions=instruction_parts,
+                    direct=direct,
                     tools=call_tools,
                     profile=profile,
                     # An agent whose fields are all `@` captures answers in text.

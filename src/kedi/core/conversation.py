@@ -75,6 +75,7 @@ def _execute_conversation_call(
     conversation_ticket: ConversationTurnTicket | None = None,
     lane_identity: str | None = None,
     retain_failed_turn: bool = False,
+    direct: bool = False,
 ) -> Any:
     """Assemble and execute one adapter-neutral request transaction."""
     from functools import partial
@@ -146,6 +147,7 @@ def _execute_conversation_call(
                     run_id=run_id,
                     turn_sequence=0,
                     call_kind=call_kind,
+                    direct=direct,
                     protocol=request_protocol(getattr(adapter, "capabilities", None)),
                 )
                 return execute(request)
@@ -185,6 +187,7 @@ def _execute_conversation_call(
                     run_id=run_id,
                     turn_sequence=conversation.turn_sequence,
                     call_kind=call_kind,
+                    direct=direct,
                     protocol=request_protocol(getattr(adapter, "capabilities", None)),
                 )
                 adapter_scope = (

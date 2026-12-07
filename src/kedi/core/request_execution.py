@@ -132,6 +132,7 @@ def execute_request(
         history_count=(0 if request.conversation is None else request.conversation.history_count),
         cache_epoch=(None if request.conversation is None else request.conversation.cache_epoch),
         turn_sequence=request.metadata.turn_sequence,
+        direct=request.metadata.direct,
     ) as agent_telemetry:
         from kedi.agent_profile.settings import context_limit_tokens
         from kedi.agent_profile.telemetry import record_capability_snapshot
@@ -185,6 +186,7 @@ def execute_request(
                     adapter,
                     call_kind=call_kind,
                     configured_model=configured_model,
+                    direct=request.metadata.direct,
                 ) as model_telemetry,
             ):
 

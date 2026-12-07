@@ -541,6 +541,7 @@ class KediRuntime:
         conversation_ticket: ConversationTurnTicket | None = None,
         lane_identity: str | None = None,
         retain_failed_turn: bool = False,
+        direct: bool = False,
     ) -> Any:
         """Assemble and execute one adapter-neutral request transaction."""
         return _conversation._run_conversation_call(
@@ -557,6 +558,7 @@ class KediRuntime:
             conversation_ticket=conversation_ticket,
             lane_identity=lane_identity,
             retain_failed_turn=retain_failed_turn,
+            direct=direct,
         )
 
     def _conversation_state_for_profile(
