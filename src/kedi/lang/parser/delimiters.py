@@ -3,6 +3,10 @@
 In template text ``<``, ``>``, ``[``, ``]`` and the backtick are syntax. A delimiter without its
 partner is almost always a typo (``<field`` for ``<field>``), so it stays an error, and the error
 names the character, its column and the escape that writes it literally.
+
+Arrows and comparisons are plain text, as the grammar's text scanner reads them: ``->``, ``=>``,
+``<-``, ``<->``, ``<=``, ``<=>`` and ``>=``. A ``=>`` at the start of a line's text is not one:
+there ``=`` starts a return.
 """
 
 from __future__ import annotations
@@ -11,6 +15,8 @@ import re
 from collections.abc import Sequence
 
 _OPENERS = {">": "<", "]": "["}
+# Longest first, so `<->` is not read as `<-` and a `>` that closes nothing.
+PLAIN_ANGLES = ("<->", "<=>", "<-", "<=", ">=", "->", "=>")
 # Where the template text of a line starts: a template line, a natural-language condition, a
 # `> show:` or one-line `> instructions:`, or a return. Raw invokes and initializations are read
 # past their capture target below.
@@ -36,6 +42,10 @@ def unpaired_delimiter(lines: Sequence[str], row: int) -> tuple[str, int, bool] 
             continue
         if char == "#":
             break
+        plain = next((seq for seq in PLAIN_ANGLES if line.startswith(seq, index)), None)
+        if plain is not None and not (plain == "=>" and index == start):
+            index += len(plain)
+            continue
         if char == "`":
             close = line.find("`", index + 1)
             if close < 0:

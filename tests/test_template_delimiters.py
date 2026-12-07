@@ -172,3 +172,43 @@ def test_a_spaced_at_in_python_or_a_comment_is_not_a_capture(source: str) -> Non
 def test_a_spaced_capture_in_template_text_is_still_named(text: str) -> None:
     diagnostic = _error(f"@get_weather() -> str:\n  = sunny\n\n>> {text}\n")
     assert diagnostic.code == "K-CAPTURE-SPACE"
+
+
+ARROWS = [
+    "fetch -> parse",
+    "a <= b and a >= b",
+    "a <- b, a <-> b, a <=> b",
+    "x --> y ==> z",
+    "<output>->done",
+    "<output> => <output>",
+    "an escaped -\\> stays",
+    "a -> b # a comment > here",
+    # Still errors: a `>` after an arrow, and the typos `<-name>` and `<=name>`.
+    "a ->> b",
+    "<-output>",
+    "<=output>",
+]
+
+
+@pytest.mark.parametrize("text", ARROWS)
+@pytest.mark.parametrize("statement", STATEMENTS)
+def test_arrows_parse_exactly_when_the_delimiter_scan_finds_nothing(
+    statement: str, text: str
+) -> None:
+    # Arrows and comparisons are plain text (#340); the editor's scan agrees with the grammar.
+    source = PRELUDE + STATEMENTS[statement].format(text=text)
+    found = unpaired_delimiter(source.splitlines(), 1)
+    try:
+        parse_program(source)
+    except KediParseError as error:
+        assert found is not None, error.diagnostics[0].message
+        char, column, _ = found
+        assert error.diagnostics[0].message.startswith(f"'{char}' at column {column} ")
+    else:
+        assert found is None
+
+
+def test_an_arrow_at_the_start_of_a_continuation_is_not_plain() -> None:
+    # There `=` starts a return, as it does without the arrow.
+    assert unpaired_delimiter([">> Steps", "   => first"], 1) == (">", 5, False)
+    assert unpaired_delimiter([">> Steps", "   -> first"], 1) is None

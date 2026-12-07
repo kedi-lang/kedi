@@ -118,6 +118,15 @@ character and its column and gives the escape:
 '<' at column 14 is never closed; write '\<' for a literal '<'
 ```
 
+Arrows and comparisons need no escape: `->`, `=>`, `<-`, `<->`, `<=`, `<=>`
+and `>=` are plain text, so `>> Plan: fetch -> parse when <count> >= 3` reads as
+written. A substitution starts with `<` and a name, `<` or a backtick, so these
+sequences never start one, and `<x>->[y]` is a substitution, an arrow and an
+output. A `<` or `>` outside them is still a delimiter: `<-name>` and `->>` are
+errors because their `>` closes nothing. As with `=`, a continuation line that
+begins with `=>` starts a return, so write `\=\>` there; one that begins with
+`->` is text.
+
 ## Comments and Literal Hashes
 
 An unescaped `#` begins a line or inline comment outside Python:
