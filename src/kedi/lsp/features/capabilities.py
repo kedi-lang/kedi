@@ -39,6 +39,7 @@ from kedi.lang.ast import (
     ProgramWithValidation,
     RawInvokeStmt,
     RequiresDirectiveStmt,
+    ReturnStmt,
     Segment,
     SettingsDirectiveStmt,
     SettingsField,
@@ -56,8 +57,10 @@ from kedi.lang.ast import (
     TypeRef,
     TypeUnion,
     UseDirectiveStmt,
+    adapters_agent_wins_over,
 )
 from kedi.lang.compiler.environment import KEDI_RUNTIME_TYPE_JSON_SCHEMA_FORMATS
+from kedi.lang.parser.control_flow_validation import contains_output_captures
 from kedi.lsp.coordinates import span_to_range as _span_to_range
 from kedi.lsp.features.capability_state import (
     _activation_state,
@@ -227,6 +230,9 @@ def _scan_capability_scope(
         else:
             expanded.append(stmt)
     model_stmt: ModelDirectiveStmt | None = None
+    # `> agent:` wins over an `> adapter:` beside it, as at run time.
+    agent_wins_over = adapters_agent_wins_over(expanded)
+    agents = [stmt.plain_value for stmt in expanded if isinstance(stmt, AgentDirectiveStmt)]
     for stmt in expanded:
         if isinstance(stmt, ModelDirectiveStmt):
             model_stmt = stmt
@@ -263,6 +269,22 @@ def _scan_capability_scope(
                 diagnostics.extend(_history_capability_diagnostics(active))
                 diagnostics.extend(_codemode_capability_diagnostics(active))
                 diagnostics.extend(_hooks_capability_diagnostics(active))
+            continue
+        if isinstance(stmt, AdapterDirectiveStmt) and id(stmt) in agent_wins_over:
+            if stmt.loc is not None and stmt.plain_value not in agents:
+                diagnostics.append(
+                    lsp.Diagnostic(
+                        range=_span_to_range(stmt.loc),
+                        severity=lsp.DiagnosticSeverity.Warning,
+                        code="K-ADAPTER-KIND",
+                        source="kedi",
+                        message=(
+                            f"> agent: {agents[-1]} in the same scope wins over > adapter: "
+                            f"{stmt.plain_value}: calls here run {agents[-1]} in agent mode. "
+                            "Keep one of them"
+                        ),
+                    )
+                )
             continue
         if isinstance(stmt, AdapterDirectiveStmt):
             active = replace(active, mode="direct")
@@ -506,6 +528,14 @@ def _scan_capability_scope(
                         media_names,
                     )
                 )
+            continue
+        if isinstance(stmt, ReturnStmt) and contains_output_captures(stmt.segments):
+            # `= Time: [now @get_time]` is a model call, as a template is.
+            diagnostics.extend(
+                _template_call_diagnostics(
+                    active, stmt.loc, list(stmt.segments), profile_defs, proc_names
+                )
+            )
             continue
         if isinstance(stmt, TemplateLine):
             diagnostics.extend(
@@ -1498,8 +1528,9 @@ def capture_tool_diagnostics(
     *,
     statement: Span | None,
 ) -> list[lsp.Diagnostic]:
-    """#172: ``[x @tool]`` names a procedure (``K-CAPTURE-UNKNOWN``) that ``> use:`` offers in
-    its scope (``K-CAPTURE-TOOL``, whose quick fix adds the ``> use:`` above ``statement``)."""
+    """#172: ``[x @tool]`` names a tool that ``> use:`` offers in its scope (``K-CAPTURE-TOOL``,
+    whose quick fix adds the ``> use:`` above ``statement``): a procedure, a Python function or a
+    capability's tool alike."""
     offered = _offered_procedures(state.used_names, profile_defs, proc_names)
     if offered is None:
         return []
@@ -1507,17 +1538,6 @@ def capture_tool_diagnostics(
     for tools, loc in captures:
         for name in tools:
             if loc is None or name in offered:
-                continue
-            if name not in proc_names:
-                diagnostics.append(
-                    lsp.Diagnostic(
-                        range=_span_to_range(loc),
-                        severity=lsp.DiagnosticSeverity.Error,
-                        code="K-CAPTURE-UNKNOWN",
-                        source="kedi",
-                        message=f"@{name} names no tool: @ names a tool given with > use:",
-                    )
-                )
                 continue
             diagnostics.append(
                 lsp.Diagnostic(

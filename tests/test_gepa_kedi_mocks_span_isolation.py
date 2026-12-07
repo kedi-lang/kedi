@@ -268,3 +268,36 @@ def test_span_outputs_listed_in_instructions(monkeypatch: pytest.MonkeyPatch):
     assert "x" in instructions or "label" in instructions, (
         "Span instructions should reference span output fields x and/or label"
     )
+
+
+def test_a_failing_run_for_span_inputs_is_reported(monkeypatch: pytest.MonkeyPatch) -> None:
+    # An adapter that cannot make direct requests fails the run that computes <p>; GEPA says
+    # so instead of optimizing against the procedure's arguments (#359).
+    from kedi.errors import KediExecutionError
+
+    src = """
+@proc(a: int, b: int, c: int) -> int:
+  [p] = pre-<a>-<b>
+  > optimize: only_span:
+    >> Using <p> produce [y: int]
+  = `y`
+
+@eval: proc:
+  > data: cases:
+    = ```
+    return [(((1,2,3)), None)]
+    ```
+  > metric: noop(cases):
+    = ```
+    _ = proc(cases)
+    return (1.0, None)
+    ```
+"""
+    agent_only = compile_program
+
+    def direct(prog, agent=None, **kwargs):
+        return agent_only(prog, adapter=agent, **kwargs)
+
+    monkeypatch.setitem(globals(), "compile_program", direct)
+    with pytest.raises(KediExecutionError, match="to compute the inputs of its span"):
+        _run_optimization(monkeypatch, src, [(((1, 2, 3)), None)])

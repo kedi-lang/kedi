@@ -176,9 +176,15 @@ class DSPyExampleFormatter:
                 if self.runtime._current_env.get() is not original_env:
                     self.runtime._current_env.set(original_env)
 
-        except Exception:
-            # Fallback on error
-            pass
+        except Exception as exc:
+            # Optimizing against the procedure's own arguments instead would score every
+            # candidate on the wrong inputs, so the run that fails is reported.
+            from kedi.errors import KediExecutionError
+
+            raise KediExecutionError(
+                f"GEPA ran {proc_name!r} to compute the inputs of its span, and the run failed: "
+                f"{exc}"
+            ) from exc
 
         # Fallback: return proc_inputs as strings
         return {k: str(v) for k, v in list(proc_inputs.items())[: len(span_input_names)]}

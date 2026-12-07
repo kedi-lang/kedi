@@ -1,7 +1,10 @@
 """Direct mode on Pydantic AI (#172): one ``Model.request``, no agent run.
 
-The request carries the conversation's history, the profile's instructions and settings, and the
-prompt with its media. A typed call asks for its object in the structured output mode Pydantic AI
+The request is prepared as an agent run prepares its requests: the provider's HTTP client is
+refreshed for the running loop, the adapter's own instructions and system prompts come first,
+Pydantic AI's direct-request helpers place the instructions a model reads and prepare a retry
+history, and Kedi's guards (Jev claims, hidden retries under a request budget) apply. It carries
+the conversation's history, the profile's instructions and settings, and the prompt with its media. A typed call asks for its object in the structured output mode Pydantic AI
 picks for the model. The answer is validated here; ``> retries:`` sends the validation error back
 and asks again. A request the provider could not serve is retried and then moves to the
 ``> fallback:`` models, as in agent mode. The calls the answer asks for run after it, and `@`
@@ -29,7 +32,7 @@ from kedi.agent_adapter.direct import (
 )
 from kedi.agent_adapter.invocation import InvocationUsage, report_invocation
 from kedi.agent_adapter.request_retry import request_retry_limit
-from kedi.run_budget import admit_run_operation
+from kedi.run_budget import admit_run_operation, assert_no_hidden_model_retries
 
 if TYPE_CHECKING:
     from pydantic_ai.messages import ModelMessage, ModelResponse
@@ -55,6 +58,7 @@ async def direct_request(
         ModelRequest,
         RetryFeedbackPart,
         RetryInfo,
+        SystemPromptPart,
         ToolCallPart,
         ToolReturnPart,
         UserPromptPart,
@@ -78,8 +82,18 @@ async def direct_request(
         )
     run_kwargs: dict[str, object] = {"message_history": history} if history else {}
     content = await adapter._user_prompt(adapter, prompt, run_kwargs, conversation)
+    own_instructions, system_prompts = adapter.direct_prompts()
+    # As in an agent run: the adapter's instructions come before the call's, and its system
+    # prompts open a conversation.
     request = ModelRequest(
-        parts=[UserPromptPart(content)], instructions=profile.call_instructions(instructions)
+        parts=[
+            *(SystemPromptPart(text) for text in (() if history else system_prompts)),
+            UserPromptPart(content),
+        ],
+        instructions="\n\n".join(
+            part for part in (*own_instructions, profile.call_instructions(instructions)) if part
+        )
+        or None,
     )
     settings = _settings(adapter, model, lane)
     alternatives = profile.fallback_models
@@ -129,6 +143,7 @@ async def direct_request(
         profile=profile,
         adapter_shortname=adapter.shortname,
         ceilings=adapter._approval_ceiling_for_current_adapter().get(),
+        tool_reason=output.tool_reason,
     )
     if lane is not None:
         # What the model wrote, its `@` calls included; their results never reached it.
@@ -220,12 +235,29 @@ async def _request(
     parameters: ModelRequestParameters,
     stream: StreamBuffer | None,
 ) -> ModelResponse:
+    from pydantic_ai.direct import model_request
+
+    from .run_config import require_claim_threshold
+
+    require_claim_threshold(lambda: model)
+    assert_no_hidden_model_retries(model)
     admit_run_operation("request")
+    # What `Agent.run` does for a model it uses without entering it: a client last used on
+    # another loop is replaced, and the run scope holds what the model opens on demand
+    # (docs/EVENT_LOOPS.md).
+    model._refresh_http_client()  # pyright: ignore[reportPrivateUsage]
     try:
-        if stream is None:
-            response = await model.request(messages, cast("Any", settings), parameters)
-        else:
-            response = await _streamed_request(model, messages, settings, parameters, stream)
+        async with model._run_scope():  # pyright: ignore[reportPrivateUsage]
+            if stream is None:
+                response = await model_request(
+                    model,
+                    messages,
+                    model_settings=cast("Any", settings),
+                    model_request_parameters=parameters,
+                    instrument=False,
+                )
+            else:
+                response = await _streamed_request(model, messages, settings, parameters, stream)
     except BaseException:
         # A failed request still counts, with nothing measured.
         report_invocation(
@@ -255,9 +287,16 @@ async def _streamed_request(
     stream: StreamBuffer,
 ) -> ModelResponse:
     """A ``Stream[str]`` call's request: its text deltas go to the stream as they arrive."""
+    from pydantic_ai.direct import model_request_stream
     from pydantic_ai.messages import PartDeltaEvent, PartStartEvent, TextPart, TextPartDelta
 
-    async with model.request_stream(messages, cast("Any", settings), parameters) as streamed:
+    async with model_request_stream(
+        model,
+        messages,
+        model_settings=cast("Any", settings),
+        model_request_parameters=parameters,
+        instrument=False,
+    ) as streamed:
         async for event in streamed:
             if isinstance(event, PartStartEvent) and isinstance(event.part, TextPart):
                 text = event.part.content

@@ -584,26 +584,46 @@ def _all_procedures(
 
 
 def _prelude_defined_names(code: str | None) -> set[str]:
-    if not code:
-        return set()
-    try:
-        module = _py_ast.parse(code)
-    except SyntaxError:
-        return set()
+    return {name for stmt in _python_statements(code) for name in _bound_names(stmt)}
 
-    names: set[str] = set()
-    for stmt in module.body:
-        if isinstance(stmt, (_py_ast.ClassDef, _py_ast.FunctionDef, _py_ast.AsyncFunctionDef)):
-            names.add(stmt.name)
-        elif isinstance(stmt, (_py_ast.Import, _py_ast.ImportFrom)):
-            for alias in stmt.names:
-                names.add(alias.asname or alias.name.split(".")[-1])
-        elif isinstance(stmt, (_py_ast.Assign, _py_ast.AnnAssign)):
-            targets = stmt.targets if isinstance(stmt, _py_ast.Assign) else [stmt.target]
-            for target in targets:
-                if isinstance(target, _py_ast.Name):
-                    names.add(target.id)
-    return names
+
+def _python_statements(code: str | None) -> list[_py_ast.stmt]:
+    if not code:
+        return []
+    try:
+        return _py_ast.parse(code).body
+    except SyntaxError:
+        return []
+
+
+def _bound_names(stmt: _py_ast.stmt) -> set[str]:
+    """The names a top-level Python statement binds."""
+
+    if isinstance(stmt, (_py_ast.ClassDef, _py_ast.FunctionDef, _py_ast.AsyncFunctionDef)):
+        return {stmt.name}
+    if isinstance(stmt, (_py_ast.Import, _py_ast.ImportFrom)):
+        return {alias.asname or alias.name.split(".")[-1] for alias in stmt.names}
+    if isinstance(stmt, (_py_ast.Assign, _py_ast.AnnAssign)):
+        targets = stmt.targets if isinstance(stmt, _py_ast.Assign) else [stmt.target]
+        return {target.id for target in targets if isinstance(target, _py_ast.Name)}
+    return set()
+
+
+def _python_block_definition(
+    prog: Program | ProgramWithValidation, name: str
+) -> _py_ast.stmt | None:
+    """The last statement of the module's top-level Python blocks that binds ``name``.
+
+    The runtime takes such a name as a `> use:` tool when its value is callable.
+    """
+
+    codes = [prog.prelude, *(s.code for s in prog.toplevel_body if isinstance(s, PythonBlock))]
+    found: _py_ast.stmt | None = None
+    for code in codes:
+        for stmt in _python_statements(code):
+            if name in _bound_names(stmt):
+                found = stmt
+    return found
 
 
 def _module_scope_python_names(prog: Program | ProgramWithValidation) -> set[str]:

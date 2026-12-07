@@ -159,6 +159,10 @@ def _load_conversation(
         supplied._adapter_lane_identities = dict(restored._adapter_lane_identities)
         supplied.media_namer.restore(restored.media_namer.names)
         supplied.sandbox_snapshots = restored.sandbox_snapshots
+        # The store moves to the caller's object; closing the temporary frees only its own.
+        from ..agent_adapter.codemode.snapshots import SandboxSnapshots
+
+        restored.sandbox_snapshots = SandboxSnapshots()
     restored.close()
     return supplied, False
 

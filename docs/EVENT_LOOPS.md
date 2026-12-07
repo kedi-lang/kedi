@@ -83,6 +83,12 @@ releases it.
     Synchronous work borrowing an async host loop must run in a worker thread,
     including its final cleanup. Borrowing the host from its own thread is
     rejected before admission instead of blocking that loop during teardown.
+11. **A request Kedi sends itself prepares the model as an agent run does.**
+    Direct mode calls the model without an agent run, so before each request
+    it calls `model._refresh_http_client()` and holds `model._run_scope()`, as
+    `Agent.run` does. Without the refresh, the second run on one model reuses
+    a client bound to the first run's closed loop and fails with "Event loop is
+    closed" (#359).
 
 ## Decisions and rejected alternatives
 
@@ -131,6 +137,7 @@ releases it.
   code. `tests/test_event_loop_sharing.py` covers:
   - overlapping-request invariants with a recording model,
   - the same scenarios over HTTP,
+  - direct-mode requests reusing one model across runs, over HTTP,
   - user threads, direct calls and Codex bridges,
   - async hosts,
   - decision-client cleanup,

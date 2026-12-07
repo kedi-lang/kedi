@@ -268,6 +268,34 @@ def test_the_cli_selects_direct_or_agent_mode(monkeypatch: pytest.MonkeyPatch) -
     assert both.exit_code != 0 and "mutually exclusive" in both.output
 
 
+def test_a_cli_flag_wins_over_the_environment(monkeypatch: pytest.MonkeyPatch) -> None:
+    # KEDI_ADAPTER and KEDI_AGENT are defaults; an explicit flag wins, and help never fails (#359).
+    seen: list[tuple[str, str]] = []
+
+    def fake_run_source_cli(source: str, *, adapter: str, mode: str, **_: Any) -> tuple[int, str]:
+        seen.append((adapter, mode))
+        return 0, ""
+
+    monkeypatch.setattr(cli_module, "run_source_cli", fake_run_source_cli)
+    runner = CliRunner()
+    source = ["-c", ">> Hi [x]."]
+    for name in ("KEDI_ADAPTER", "KEDI_AGENT"):
+        monkeypatch.delenv(name, raising=False)
+    monkeypatch.setenv("KEDI_AGENT", "claude")
+    assert runner.invoke(cli_module.main, ["--adapter", "pydantic", *source]).exit_code == 0
+    monkeypatch.delenv("KEDI_AGENT")
+    monkeypatch.setenv("KEDI_ADAPTER", "langchain")
+    assert runner.invoke(cli_module.main, ["--agent", "codex", *source]).exit_code == 0
+    assert seen == [("pydantic", "direct"), ("codex", "agent")]
+    monkeypatch.setenv("KEDI_ADAPTER", "claude")
+    assert runner.invoke(cli_module.main, ["--help"]).exit_code == 0
+    refused = runner.invoke(cli_module.main, source)
+    assert refused.exit_code != 0 and "KEDI_ADAPTER=claude" in refused.output
+    monkeypatch.setenv("KEDI_AGENT", "codex")
+    both = runner.invoke(cli_module.main, source)
+    assert both.exit_code != 0 and "KEDI_ADAPTER and KEDI_AGENT" in both.output
+
+
 def test_tool_calls_fire_adapter_hooks_and_count_against_the_budget() -> None:
     recorded: list[str] = []
     hooked: list[tuple[str, dict[str, Any]]] = []
@@ -392,6 +420,38 @@ def test_a_nested_direct_call_never_writes_into_the_callers_stream() -> None:
             ">> The answer is [x].\n",
             [],
         ),
+        # `> agent:` wins over `> adapter:` in one scope, whichever comes first.
+        (
+            "> adapter: pydantic\n> agent: pydantic\n> hooks:\n    pre_tool_use: `print`\n>> [x].\n",
+            [],
+        ),
+        (
+            "> agent: pydantic\n> adapter: pydantic\n> hooks:\n    pre_tool_use: `print`\n>> [x].\n",
+            [],
+        ),
+        ("> agent: pydantic\n> adapter: langchain\n>> Fill [x].\n", ["K-ADAPTER-KIND"]),
+        (
+            "> agent: pydantic\n~Note(text: str)\n> adapter: pydantic\n> hooks:\n"
+            "    pre_tool_use: `print`\n>> [x].\n",
+            [],
+        ),
+        # A call between them: the later selection is for the later calls.
+        ("> agent: pydantic\n>> Fill [y].\n> adapter: langchain\n>> Fill [x].\n", []),
+        # What the runtime refuses in direct mode, the editor reports (#359).
+        ("> history:\n    enabled: true\n    processor: `keep`\n>> Fill [x].\n", ["K-AGENT-ONLY"]),
+        (
+            "> history:\n    enabled: true\n    compaction_mode: native\n>> Fill [x].\n",
+            ["K-AGENT-ONLY"],
+        ),
+        (
+            "> history:\n    enabled: true\n    compaction_threshold: 9000\n>> Fill [x].\n",
+            ["K-AGENT-ONLY"],
+        ),
+        ("> history:\n    enabled: true\n    compaction_mode: disabled\n>> Fill [x].\n", []),
+        (
+            "> agent: pydantic\n> history:\n    enabled: true\n    processor: `keep`\n>> Fill [x].\n",
+            [],
+        ),
     ],
 )
 def test_the_editor_reports_what_direct_mode_cannot_do(source: str, codes: list[str]) -> None:
@@ -400,7 +460,8 @@ def test_the_editor_reports_what_direct_mode_cannot_do(source: str, codes: list[
     found = [
         diagnostic.code
         for diagnostic in compute_diagnostics(source, None)
-        if diagnostic.code in ("K-AGENT-ONLY", "K-ARTIFACTS-AGENT", "K-DIRECT-TOOL-RESULT")
+        if diagnostic.code
+        in ("K-AGENT-ONLY", "K-ARTIFACTS-AGENT", "K-DIRECT-TOOL-RESULT", "K-ADAPTER-KIND")
     ]
     assert found == codes
 

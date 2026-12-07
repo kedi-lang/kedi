@@ -271,18 +271,52 @@ def _delimiter_error(self: _Walker, node: Node) -> bool:
     row, column = node.start_point
     if node.is_missing and column == 0:
         row -= 1
-    found = unpaired_delimiter(lines[row]) if 0 <= row < len(lines) else None
+    found = unpaired_delimiter(lines, row) if 0 <= row < len(lines) else None
+    if found is None and node.is_missing and node.type == "`":
+        # A backtick missing at the end: the line that opened it is above.
+        row = next(
+            (
+                above
+                for above in range(min(row, len(lines)) - 1, -1, -1)
+                if (unpaired_delimiter(lines, above) or ("",))[0] == "`"
+            ),
+            row,
+        )
+        found = unpaired_delimiter(lines, row) if 0 <= row < len(lines) else None
     if found is None:
         return False
     char, column, opened = found
-    _line_error(
-        self,
-        row,
-        delimiter_message(char, column, opened),
-        code="K-PARSE",
-        columns=(column, column + 1),
-    )
+    message = delimiter_message(char, column, opened)
+    if not any(
+        diagnostic.message == message and diagnostic.span.start_line == row + 1
+        for diagnostic in self.diagnostics
+    ):
+        # One line's delimiter is named once, whichever error nodes reach it.
+        _line_error(self, row, message, code="K-PARSE", columns=(column, column + 1))
     return True
+
+
+def _template_part(line: str) -> str:
+    """``line`` with its backtick spans and its comment blanked, columns kept."""
+
+    kept = list(line)
+    index = 0
+    while index < len(line):
+        char = line[index]
+        if char == "\\":
+            index += 2
+            continue
+        if char == "#":
+            kept[index:] = " " * (len(line) - index)
+            break
+        if char == "`":
+            close = line.find("`", index + 1)
+            end = len(line) if close < 0 else close + 1
+            kept[index:end] = " " * (end - index)
+            index = end
+            continue
+        index += 1
+    return "".join(kept)
 
 
 # `[x @ proc]`: an `@` capture's procedure written apart from its `@` (#172).
@@ -295,11 +329,16 @@ _SPACED_CAPTURE = re.compile(
 
 def _spaced_capture_error(self: _Walker, node: Node) -> bool:
     """Record ``[x @ proc]`` on the line where the error ``node`` starts, pointing at the space
-    after ``@``; ``False`` if that line has none."""
+    after ``@``; ``False`` if that line has none outside Python and comments."""
 
     lines = self.source.decode("utf-8", "replace").split("\n")
-    row = node.start_point[0] - (1 if node.is_missing else 0)
-    match = _SPACED_CAPTURE.search(lines[row]) if 0 <= row < len(lines) else None
+    row, column = node.start_point
+    if node.is_missing and column == 0:
+        # A token missing at a line start belongs to the line before.
+        row -= 1
+    line = lines[row] if 0 <= row < len(lines) else ""
+    # Python spans and comments are blanked: `[a @ b]` there is code, not a capture.
+    match = _SPACED_CAPTURE.search(_template_part(line))
     if match is None:
         return False
     _line_error(

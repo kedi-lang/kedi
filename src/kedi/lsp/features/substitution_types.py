@@ -70,10 +70,6 @@ def substitution_type_diagnostics(prog: AnyProgram) -> list[lsp.Diagnostic]:
     calls = _calls_without_text(prog, no_text, media)
     out: list[lsp.Diagnostic] = []
     for statements, proc in _scopes(prog):
-        returned = getattr(prog, "toplevel_return", None)
-        if proc is None and returned is not None:
-            # The program's own return sits outside its top-level body.
-            statements = [*statements, returned]
         bindings = _bindings_without_text(statements, proc, no_text, calls)
         for stmt in _iter_control_statements(statements):
             segments = list(_segments_of(stmt))

@@ -553,9 +553,7 @@ class ClaudeAdapter(HookRegistrationMixin):
         )
         # Missing submitted fields, then tools the call requires (`@` captures).
         corrections = turn_corrections(
-            submissions,
-            retries=self._output_retries,
-            offered=[getattr(tool, "name", "") for tool in run_tools],
+            submissions, retries=self._output_retries, tools=self.scoped_tools
         )
         if corrections is not None:
             options_kwargs["hooks"] = _with_submitted_output_hook(

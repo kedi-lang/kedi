@@ -299,17 +299,33 @@ def _run_notebook_command(arguments: list[str]) -> int:
 
 def _call_selection(ctx: click.Context, adapter: str, agent: str | None) -> tuple[str, CallMode]:
     """``--adapter`` runs model calls in direct mode and takes a framework; ``--agent`` runs them
-    in agent mode and takes a framework or a harness (#172)."""
+    in agent mode and takes a framework or a harness (#172). ``KEDI_ADAPTER`` and ``KEDI_AGENT``
+    are defaults: a flag given on the command line wins over either."""
+    adapter_source = ctx.get_parameter_source("adapter")
+    agent_source = ctx.get_parameter_source("agent_name")
+    if agent is not None and adapter_source in (
+        ParameterSource.COMMANDLINE,
+        ParameterSource.ENVIRONMENT,
+    ):
+        if adapter_source == agent_source:
+            names = (
+                "--adapter and --agent"
+                if adapter_source == ParameterSource.COMMANDLINE
+                else "KEDI_ADAPTER and KEDI_AGENT"
+            )
+            raise click.UsageError(f"{names} are mutually exclusive.")
+        if adapter_source == ParameterSource.COMMANDLINE:
+            agent = None  # --adapter wins over KEDI_AGENT
     if agent is not None:
-        if ctx.get_parameter_source("adapter") in (
-            ParameterSource.COMMANDLINE,
-            ParameterSource.ENVIRONMENT,
-        ):
-            raise click.UsageError("--adapter and --agent are mutually exclusive.")
         return agent, "agent"
     if adapter_factory(adapter).kind == "agent-harness":
+        given = (
+            f"KEDI_ADAPTER={adapter}"
+            if adapter_source == ParameterSource.ENVIRONMENT
+            else f"--adapter {adapter}"
+        )
         raise click.UsageError(
-            f"--adapter {adapter}: {adapter} is an agent harness, which runs in agent mode. "
+            f"{given}: {adapter} is an agent harness, which runs in agent mode. "
             f"Use --agent {adapter}."
         )
     return adapter, "direct"
@@ -524,7 +540,7 @@ def main(
     parse_only: bool = False,
     show_help: bool = False,
 ):
-    adapter, mode = _call_selection(ctx, adapter, agent_name)
+    # Help never depends on the selection the environment makes.
     if show_help:
         if source == "debug" and command_source is None:
             click.echo(
@@ -565,6 +581,7 @@ def main(
         else:
             click.echo(ctx.get_help())
         return 0
+    adapter, mode = _call_selection(ctx, adapter, agent_name)
     if trust_snapshot and (not idle_mode or load_session_path is None):
         raise click.UsageError("--trust-snapshot requires --idle --load.")
     if test and do_eval:

@@ -66,6 +66,11 @@ validation the adapter sends the error back at most `retries` times, then raises
 reference implementations (`adapters/pydantic/direct.py`,
 `adapters/langchain/direct.py`).
 
+An adapter may also define `agent_only_features(self) -> list[str]`: what it
+was built with that only an agent run uses, such as its own tools. A direct-mode
+call then fails before its request (`K-AGENT-ONLY`) instead of dropping them.
+`run_tool_calls` takes every call through its approvals before it runs any.
+
 ## The Surface
 
 Only the first row is required. Every other protocol is optional and is

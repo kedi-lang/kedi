@@ -1,7 +1,8 @@
 """The results an agent-mode model call's `@` captures bind (#172).
 
 In agent mode the agent calls its tools as usual and their results return to the model; an
-``[x @tool]`` capture then holds the result of the last call to that tool in the model call.
+``[x @tool]`` capture then holds the result of the last call to that tool in the model call:
+the last one issued, so of two calls in one turn the later one, whichever finishes first.
 The call offers its captured tools through :func:`recorded_tools`, whose functions note each
 result, so every way an agent runs a tool (a framework's tool loop, CodeMode, a bridge) records
 it. A captured tool is required before the answer: a turn that ends without it gets a
@@ -17,8 +18,8 @@ from functools import wraps
 from itertools import count
 from typing import Any
 
+from kedi.agent_adapter.tools.scope import collect_own_result
 from kedi.agent_adapter.tools.specs import ToolSpec
-from kedi.errors import KediExecutionError
 
 
 def procedure_name(tool: ToolSpec) -> str:
@@ -28,50 +29,70 @@ def procedure_name(tool: ToolSpec) -> str:
 
 @dataclass
 class ToolResults:
-    # Procedure name -> (call order, result) of its last finished call.
+    # Procedure name -> (issue order, result) of its last call issued that returned: with two
+    # calls in one turn, the later call is the capture's, whichever finishes first.
     last: dict[str, tuple[int, Any]] = field(default_factory=dict)
     _order: count[int] = field(default_factory=count)
 
-    def note(self, procedure: str, result: Any) -> None:
-        self.last[procedure] = (next(self._order), result)
+    def issue(self) -> int:
+        """The order of a call starting now."""
+        return next(self._order)
 
-    def result(self, capture: str, procedures: Sequence[str]) -> Any:
-        """The result of the last call to any of ``procedures``; an error if none ran."""
-        calls = [self.last[name] for name in procedures if name in self.last]
-        if not calls:
-            raise KediExecutionError(
-                f"[{capture} {' | '.join('@' + name for name in procedures)}] has no value: the "
-                f"agent did not call {' or '.join(procedures)} in this call"
-            )
-        return max(calls, key=lambda call: call[0])[1]
+    def note(self, procedure: str, order: int, result: Any) -> None:
+        current = self.last.get(procedure)
+        if current is None or current[0] < order:
+            self.last[procedure] = (order, result)
+
+    def result(self, procedures: Sequence[str]) -> Any:
+        """The result of the last call to any of ``procedures``. The call validated its
+        required tools first, so one of them returned."""
+        return max(
+            (self.last[name] for name in procedures if name in self.last), key=lambda call: call[0]
+        )[1]
 
 
 def recorded_tools(
     tools: Sequence[ToolSpec], captures: Mapping[str, Sequence[str]], results: ToolResults
 ) -> tuple[ToolSpec, ...]:
-    """``tools`` with each captured procedure noting its results in ``results``, and required
-    before the answer: a turn that ends before the tool returned gets a correction, and then
-    the call fails. The tools of an `@a | @b` capture form one group, which one call satisfies.
+    """``tools`` with each captured procedure noting its own results in ``results`` (the value it
+    returned, not the artifact reference a large one becomes for the model), and required before
+    the answer: a turn that ends before the tool returned gets a correction, and then the call
+    fails. Each capture is a requirement of its own: an `@a | @b` capture is one group, which one
+    call satisfies, and a tool may be in several.
     """
 
     from kedi.agent_adapter.tools.execution import with_required_before_output
 
-    group_of = {
-        name: capture for capture, names in captures.items() if len(names) > 1 for name in names
-    }
-    watched = {name for names in captures.values() for name in names}
+    groups_of: dict[str, list[str]] = {}
+    alone: set[str] = set()
+    for capture, names in captures.items():
+        if len(names) == 1:
+            alone.add(names[0])
+        else:
+            for name in names:
+                groups_of.setdefault(name, []).append(f"capture:{capture}")
 
     def recorded(tool: ToolSpec) -> ToolSpec:
         name = procedure_name(tool)
-        if name not in watched:
+        if name not in alone and name not in groups_of:
             return tool
         fn = tool.fn
+
+        async def noting_awaited(order: int, result: Any) -> Any:
+            # A sync function that returned an awaitable: its value is what the awaitable gives.
+            with collect_own_result() as own:
+                resolved = await result
+            results.note(name, order, own[-1] if own else resolved)
+            return resolved
+
         if inspect.iscoroutinefunction(fn):
 
             @wraps(fn)
             async def noting_async(**arguments: Any) -> Any:
-                result = await fn(**arguments)
-                results.note(name, result)
+                order = results.issue()
+                with collect_own_result() as own:
+                    result = await fn(**arguments)
+                results.note(name, order, own[-1] if own else result)
                 return result
 
             noting: Callable[..., Any] = noting_async
@@ -79,14 +100,19 @@ def recorded_tools(
 
             @wraps(fn)
             def noting_sync(**arguments: Any) -> Any:
-                result = fn(**arguments)
-                results.note(name, result)
+                order = results.issue()
+                with collect_own_result() as own:
+                    result = fn(**arguments)
+                if inspect.isawaitable(result):
+                    return noting_awaited(order, result)
+                results.note(name, order, own[-1] if own else result)
                 return result
 
             noting = noting_sync
-        metadata = {**(tool.metadata or {}), "required_before_output": True}
-        if name in group_of:
-            metadata["required_group"] = f"capture:{group_of[name]}"
+        metadata: dict[str, Any] = {**(tool.metadata or {}), "required_before_output": True}
+        if name in groups_of:
+            metadata["required_groups"] = tuple(groups_of[name])
+            metadata["required_alone"] = name in alone
         # Wrapped here, before any adapter registers it, so every adapter tracks the call.
         return with_required_before_output(replace(tool, fn=noting, metadata=metadata))
 

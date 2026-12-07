@@ -1310,6 +1310,27 @@ class PydanticAdapter(HookRegistrationMixin, Agent[AgentDepsT, OutputDataT]):
 
         return run_sync(request_and_close())
 
+    def direct_prompts(self) -> tuple[list[str], list[str]]:
+        """The instructions and system prompts the adapter was built with, which an agent run
+        sends with every request; a direct request sends them too."""
+
+        instructions = [item.instruction for item in self._instructions]
+        return [text for text in instructions if isinstance(text, str)], list(self._system_prompts)
+
+    def agent_only_features(self) -> list[str]:
+        """What the adapter was built with that only an agent run can use: tools, which one
+        request does not run, and instructions computed from a run's context."""
+
+        from kedi.agent_adapter.direct import adapter_agent_only_features
+
+        found = adapter_agent_only_features(self)
+        if self._function_toolset.tools or self._user_toolsets:
+            found.append("the adapter's own tools")
+        computed = [item for item in self._instructions if not isinstance(item.instruction, str)]
+        if computed or self._system_prompt_functions or self._system_prompt_dynamic_functions:
+            found.append("instructions or system prompts computed by functions")
+        return found
+
     def _model_for_sync_cleanup(self) -> object:
         profile = self.active_profile
         if profile.model is not None:

@@ -12,7 +12,11 @@ from pydantic import TypeAdapter
 from kedi.agent_adapter.events import bind_agent_run, current_agent_run_identity
 from kedi.agent_adapter.invocation import observe_invocations
 from kedi.agent_adapter.meta import AdapterCapabilities
-from kedi.agent_adapter.request.context import notify_request_observers, subagent_entry_scope
+from kedi.agent_adapter.request.context import (
+    conversation_sandbox_scope,
+    notify_request_observers,
+    subagent_entry_scope,
+)
 from kedi.agent_adapter.subagents import (
     _NO_TYPED_OUTPUT,
     DelegationResult,
@@ -32,6 +36,7 @@ from kedi.agent_adapter.subagents.runs import SubagentCancelled, SubagentComplet
 from kedi.agent_adapter.subagents.safety import SubagentSafetyCeiling
 from kedi.agent_adapter.telemetry import current_tool_call_name
 from kedi.agent_adapter.tools.execution import with_approval_policies
+from kedi.agent_adapter.tools.scope import required_tool_call_scope
 from kedi.errors import KediExecutionError, KediTraceFrame
 from kedi.telemetry import TelemetrySpan, current_span
 from kedi.telemetry import span as telemetry_span
@@ -329,8 +334,12 @@ async def _run_child(
         self._deps.trace_frame(KediTraceFrame(kind="subagent", label=f"delegate {subagent}")),
         _subagent_execution_scope(execution_context),
         adapter.subagent_scope(request),
-        # The child runs inside the parent's request, which is not its own.
+        # The child runs inside the parent's request, which is not its own: neither are the
+        # tools that request requires (its `@` captures); the child's own tools are.
         subagent_entry_scope(),
+        required_tool_call_scope(tools),
+        # Its CodeMode sandboxes are its own, for its run: not its parent's slots or checkpoint.
+        conversation_sandbox_scope(None),
     ):
         schema = None if final_schema is None else wrapped_final_schema(final_schema)
         notify_request_observers(

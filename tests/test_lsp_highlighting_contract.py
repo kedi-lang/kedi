@@ -71,3 +71,16 @@ def test_zed_highlights_compile_and_color_fallback_like_model():
         name for name, nodes in captures.items() if any(n.text == b"fallback" for n in nodes)
     }
     assert model_scopes == fallback_scopes == {"keyword"}
+
+
+def test_plain_marks_in_template_text_are_text():
+    # `=` and `~` written between substitutions are text, not syntax (#359).
+    source = "[x] = `1`\n[y] = `2`\n>> Compare <x> = <y> ~ <x> now [z].\n"
+    tokens = compute_semantic_tokens_full(source, "/tmp/highlighting.kedi")
+    line = source.splitlines()[2]
+    kinds = {
+        line[col : col + length]: SEMANTIC_TOKEN_TYPES[token_type]
+        for row, col, length, token_type, _ in decode_semantic_tokens(tokens.data)
+        if row == 2
+    }
+    assert kinds.get("=") == "string" and kinds.get("~") == "string"

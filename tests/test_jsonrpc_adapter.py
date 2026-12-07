@@ -53,6 +53,7 @@ from kedi.agent_adapter.subagents.control import (
     RunInterrupted,
     live_input_scope,
 )
+from kedi.agent_adapter.tools.errors import RequiredToolCallError
 from kedi.agent_profile import AgentProfile
 from kedi.agent_profile.compaction import CompactionSettingsError
 from kedi.agent_profile.compile import build_capture_env
@@ -204,11 +205,17 @@ def test_required_tools_and_direct_calls_use_kedis_text(adapters: list) -> None:
     # A direct call outside a Kedi program gets the request Kedi would make from its arguments.
     with adapter.tool_scope((lookup,)):
         reply = adapter.invoke_sync(prompt="Use lookup.")
-    assert reply == (
-        "Call required tool lookup and use its result before returning the parent response."
-    )
+    assert reply == ("Call required tool lookup and use its result before you answer.")
     with pytest.raises(ValueError, match="needs output_schema or output_type"):
         adapter.produce_sync(template="Nothing to fill.")
+    # With no correction left, the call ends with the error every adapter gives.
+    uncorrected = peer("required", output_retries=0)
+    adapters.append(uncorrected)
+    with (
+        uncorrected.tool_scope((lookup,)),
+        pytest.raises(RequiredToolCallError, match="Required tool lookup was not called"),
+    ):
+        uncorrected.invoke_sync(prompt="Use lookup.")
 
 
 def test_the_bridge_calls_kedi_tools_of_its_own_run(adapters: list) -> None:
@@ -2319,3 +2326,28 @@ def test_a_malformed_compaction_or_purpose_is_refused(adapters: list) -> None:
     adapters.append(adapter)
     with pytest.raises(JsonRpcError, match="unknown purpose 'title'"):
         adapter._parse_model_call({"runId": "r", "messages": [], "purpose": "title"})
+
+
+@pytest.mark.skipif(sys.platform == "win32", reason="POSIX non-blocking stderr")
+def test_the_stderr_reader_takes_a_bounded_part_of_a_flood_per_lock_hold(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    # The state lock is released between rounds, so dispatch does not wait out a flood (#359).
+    from kedi.agent_adapter.adapters.jsonrpc import connection as connection_module
+
+    monkeypatch.setattr(connection_module, "_STDERR_READ", 1024)
+    read_fd, write_fd = os.pipe()
+    os.set_blocking(read_fd, False)
+    reader = object.__new__(Connection)
+    reader._stderr_fd, reader._stderr_partial = read_fd, b""
+    reader._stderr = connection_module.deque(maxlen=connection_module._STDERR_LINES)
+    try:
+        os.write(write_fd, (b"x" * 255 + b"\n") * 8)  # two reads of 1 KiB
+        assert reader._take_stderr(chunks=1) is True
+        assert len(reader._stderr) == 4
+        assert reader._take_stderr(chunks=1) is True
+        assert len(reader._stderr) == 8
+        os.close(write_fd)
+        assert reader._take_stderr(chunks=1) is False
+    finally:
+        os.close(read_fd)

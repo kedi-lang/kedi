@@ -52,6 +52,7 @@ from kedi.agent_adapter.tools.records import track_tool_call
 from kedi.agent_adapter.tools.retry import tool_body
 from kedi.agent_adapter.tools.scope import (
     current_required_tool_calls,
+    note_denied_tool,
 )
 from kedi.agent_adapter.tools.specs import ToolSpec
 from kedi.agent_profile import AgentProfile
@@ -267,6 +268,7 @@ def pydantic_deferred_results_from_decisions(
         request = pydantic_approval_request_from_deferred(requests, tool_call_id)
         tool = known_tools.get(call.tool_name, _external_tool_spec(call.tool_name))
         if decision.decision == "deny":
+            note_denied_tool(call.tool_name, decision.reason)
             message = decision.reason or f"Tool {call.tool_name!r} was denied"
             approvals[tool_call_id] = ToolDenied(message)
             continue

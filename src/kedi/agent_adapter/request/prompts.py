@@ -98,9 +98,9 @@ def required_tools_correction(missing: Iterable[str], *, attempted: bool) -> str
     if attempted:
         return (
             f"Required tool {names} did not complete successfully. Correct its previous "
-            "error and call it again before returning the parent response."
+            "error and call it again before you answer."
         )
-    return f"Call required tool {names} and use its result before returning the parent response."
+    return f"Call required tool {names} and use its result before you answer."
 
 
 def protocol_correction(detail: str | None = None) -> str:
@@ -148,9 +148,12 @@ class KediTemplatePromptBuilder:
                 f"Decision fields: ({fields}).\n\nContext:\n{self.template}"
             )
         elif self.mode == "completion":
+            # A template whose fields are all `@` captures has none for the model to fill.
             content = (
                 "Fields to be substituted into the template string for final construction: "
                 f"({fields}).\n\nThe template string:\n{self.template}"
+                if self.output_fields
+                else f"The template string:\n{self.template}"
             )
         else:
             raise ValueError("Template prompt mode must be 'completion' or 'decision'")

@@ -27,6 +27,8 @@ from .scope import (
     _defer_artifact_admission,
     _required_tool_calls,
     current_artifact_admission,
+    note_denied_tool,
+    report_own_result,
 )
 from .specs import ToolSpec
 
@@ -59,13 +61,20 @@ def with_required_before_output(tool: ToolSpec) -> ToolSpec:
         if state is not None:
             state.returned.add(tool.name)
 
+    def mark_failed(state: RequiredToolCalls | None, error: BaseException) -> None:
+        if state is not None:
+            state.errors[tool.name] = f"{type(error).__name__}: {error}".strip()
+
     if _is_async_callable(tool.fn):
 
         @wraps(tool.fn)
         async def required_async_tool(*args: Any, **kwargs: Any) -> Any:
             state = mark_attempted()
-            result = tool.fn(*args, **kwargs)
-            result = await result
+            try:
+                result = await tool.fn(*args, **kwargs)
+            except Exception as error:
+                mark_failed(state, error)
+                raise
             mark_returned(state)
             return result
 
@@ -74,11 +83,19 @@ def with_required_before_output(tool: ToolSpec) -> ToolSpec:
     @wraps(tool.fn)
     def required_tool(*args: Any, **kwargs: Any) -> Any:
         state = mark_attempted()
-        result = tool.fn(*args, **kwargs)
+        try:
+            result = tool.fn(*args, **kwargs)
+        except Exception as error:
+            mark_failed(state, error)
+            raise
         if inspect.isawaitable(result):
 
             async def await_required_result() -> Any:
-                resolved = await result
+                try:
+                    resolved = await result
+                except Exception as error:
+                    mark_failed(state, error)
+                    raise
                 mark_returned(state)
                 return resolved
 
@@ -491,6 +508,7 @@ def with_artifact_result(
         async def artifact_async_tool(*args: Any, **kwargs: Any) -> Any:
             call_id = result_call_id()
             result = await tool.fn(*args, **kwargs)
+            report_own_result(result)
             if admission_is_deferred():
                 return result
             try:
@@ -520,6 +538,7 @@ def with_artifact_result(
 
             async def await_and_compact() -> Any:
                 resolved = await result
+                report_own_result(resolved)
                 if admission_is_deferred():
                     return resolved
                 try:
@@ -535,9 +554,13 @@ def with_artifact_result(
                     raise
 
             return await_and_compact()
+        from kedi.artifacts import ArtifactStream
+
+        if not isinstance(result, ArtifactStream):
+            # A stream is consumed by its admission; a capture gets what admission made of it.
+            report_own_result(result)
         if admission_is_deferred():
             return result
-        from kedi.artifacts import ArtifactStream
 
         if isinstance(result, ArtifactStream) and result.is_async:
 
@@ -625,6 +648,7 @@ def arguments_after_approval(
     decision: ApprovalDecision,
 ) -> dict[str, Any]:
     if decision.decision == "deny":
+        note_denied_tool(tool.name, decision.reason)
         suffix = f": {decision.reason}" if decision.reason else ""
         raise ToolApprovalDenied(f"Tool {tool.name!r} was denied{suffix}")
     arguments = (

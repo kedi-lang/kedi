@@ -224,11 +224,17 @@ def _fake_model(fail_first: int = 0) -> Iterator[OpenAIResponsesModel]:
 
 
 def _run_http(
-    source: str, model: OpenAIResponsesModel, *, host: bool = False, sequential: bool = False
+    source: str,
+    model: OpenAIResponsesModel,
+    *,
+    host: bool = False,
+    sequential: bool = False,
+    mode: str = "agent",
 ) -> Any:
+    selection = {"adapter" if mode == "direct" else "agent": PydanticAdapter(model)}
     runtime = compile_program(
         parse_program(source, source_path="loops.kedi"),
-        agent=PydanticAdapter(model),
+        **selection,
         **({"engine": SequentialEngine()} if sequential else {}),
     )
     if not host:
@@ -367,6 +373,18 @@ def test_concurrent_calls_over_http(
 
 
 # Calls that do not overlap, and native tasks on one coordinator loop.
+
+
+@pytest.mark.parametrize("source", [">> Say [a].\n= <a>\n", INDEPENDENT], ids=["one", "eight"])
+@pytest.mark.parametrize("host", [False, True], ids=["sync", "async-host"])
+def test_direct_requests_reuse_one_model_across_runs(source: str, host: bool) -> None:
+    # Direct mode sends `Model.request` itself, so it must refresh the provider's client for
+    # the run's loop as an agent run does (#359).
+    with _fake_model(fail_first=2) as model:
+        results = [
+            _bounded(lambda: _run_http(source, model, host=host, mode="direct")) for _ in range(3)
+        ]
+    assert all(result == results[0] for result in results)
 
 
 def test_sequential_calls_survive_retries_across_loops() -> None:

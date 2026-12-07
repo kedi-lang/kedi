@@ -20,7 +20,7 @@ field and the ``type_expr`` field for every annotation it observes.
 from __future__ import annotations
 
 from dataclasses import dataclass, field, replace
-from typing import TYPE_CHECKING, Any, Iterator, List, Literal, Optional, Tuple, Union
+from typing import TYPE_CHECKING, Any, Iterator, List, Literal, Optional, Sequence, Tuple, Union
 
 if TYPE_CHECKING:
     from .parser.diagnostics import KediDiagnostic
@@ -980,3 +980,24 @@ class EvalSuite:
 class ProgramWithValidation(Program):
     tests: List[TestSuite] = field(default_factory=list)
     evals: List[EvalSuite] = field(default_factory=list)
+
+
+def adapters_agent_wins_over(statements: Sequence[object]) -> frozenset[int]:
+    """The ids of the ``> adapter:`` directives an ``> agent:`` wins over (#172, "Both in one
+    scope"): those in a run of consecutive directives that also selects an agent, since both
+    then apply to the same calls. Any other statement ends the run, so a scope can still switch
+    from one to the other for its later calls."""
+
+    lost: set[int] = set()
+    run: list[object] = []
+    for stmt in (*statements, None):
+        if isinstance(stmt, (TypeDef, ProcedureDef, ProfileDefStmt, ProcDefStmt, TypeDefStmt)):
+            continue  # a definition makes no call
+        # Every directive statement class is named ``*DirectiveStmt``.
+        if stmt is not None and type(stmt).__name__.endswith("DirectiveStmt"):
+            run.append(stmt)
+            continue
+        if any(isinstance(item, AgentDirectiveStmt) for item in run):
+            lost.update(id(item) for item in run if isinstance(item, AdapterDirectiveStmt))
+        run.clear()
+    return frozenset(lost)

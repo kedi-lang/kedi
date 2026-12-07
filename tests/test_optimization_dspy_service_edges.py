@@ -9,6 +9,7 @@ import dspy
 import pytest
 
 from kedi.core import KediRuntime
+from kedi.errors import KediExecutionError
 from kedi.lang.ast import (
     InputSegment,
     OptimizeSpan,
@@ -186,7 +187,9 @@ def test_example_formatter_span_slow_paths(monkeypatch: pytest.MonkeyPatch) -> N
         raise RuntimeError("boom")
 
     rt._procedures["broken"] = broken
-    assert formatter._compute_span_inputs(fallback_span, "broken", {"x": 1}) == {"x": "1"}
+    # The failing run is reported, not replaced by the procedure's own arguments (#359).
+    with pytest.raises(KediExecutionError, match="to compute the inputs of its span"):
+        formatter._compute_span_inputs(fallback_span, "broken", {"x": 1})
     assert formatter.format_examples([("single", "expected")], ["a", "b"])[0].a == "single"
 
     multi_span = make_optimize_span("multi", [InputSegment(name="a"), InputSegment(name="b")])

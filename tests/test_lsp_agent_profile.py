@@ -511,7 +511,7 @@ def test_hover_on_missing_agent_tool() -> None:
     src = "> use:\n    missing\n@main():\n    >> x [y]\n"
     body = hover_text_at(src, "main.kedi", "missing")
     assert "Agent tool" in body
-    assert "No procedure named `missing`" in body
+    assert "No procedure or Python function named `missing`" in body
 
 
 def test_profile_def_symbol_skips_members_without_loc() -> None:
@@ -550,7 +550,7 @@ def test_hover_on_profile_name_in_multiline_use_is_tool_entry() -> None:
 """
     body = hover_text_at(src, "main.kedi", "light", occurrence=2)
     assert "Agent tool" in body
-    assert "No procedure named `light`" in body
+    assert "No procedure or Python function named `light`" in body
 
 
 def test_hover_on_profile_composed_inside_profile_resolves_profile() -> None:
@@ -575,7 +575,7 @@ def test_hover_on_unknown_profile_use_target_reports_missing_tool() -> None:
 """
     body = hover_text_at(src, "main.kedi", "missing")
     assert "Agent tool" in body
-    assert "No procedure named `missing`" in body
+    assert "No procedure or Python function named `missing`" in body
 
 
 def test_hover_on_tool_inside_procedure_multiline_use() -> None:
@@ -696,7 +696,7 @@ def test_hover_on_profile_name_inside_procedure_multiline_use_is_tool_entry() ->
 """
     body = hover_text_at(src, "main.kedi", "light", occurrence=2)
     assert "Agent tool" in body
-    assert "No procedure named `light`" in body
+    assert "No procedure or Python function named `light`" in body
 
 
 def test_hover_on_tool_name_in_multiline_use() -> None:
@@ -898,3 +898,40 @@ def test_profile_names_and_fixed_directive_values_share_the_constant_role() -> N
         (7, "reviewer"),
     ]:
         assert roles[name] == constant, name
+
+
+@pytest.mark.parametrize(
+    ("source", "expected"),
+    [
+        (
+            '```\ndef greet(name: str) -> str:\n    """Greet someone."""\n    return name\n```\n\n'
+            "> capability: advisor:\n  > use: `greet`\n",
+            ("def greet(name: str) -> str", "Greet someone."),
+        ),
+        (
+            "```\nasync def greet(name):\n    return name\n```\n\n> use: greet\n",
+            ("async def greet(name)",),
+        ),
+        (
+            "```\nimport os\nclass greet:\n    pass\n```\n\n> use: greet\n",
+            ("Python class `greet`",),
+        ),
+        (
+            "```\nfrom json import dumps as greet\n```\n\n> use: greet\n",
+            ("Imported in a Python block: `from json import dumps as greet`.",),
+        ),
+        ("```\ngreet = print\n```\n\n> use: greet\n", ("Python value `greet` assigned",)),
+    ],
+)
+def test_hover_on_a_tool_from_a_python_block(source: str, expected: tuple[str, ...]) -> None:
+    # Tools are tools: a function, class, import or value of a Python block is a `> use:` target.
+    body = hover_text_at(source, "main.kedi", "greet", occurrence=2)
+    assert "**Agent tool** `> use: greet`" in body
+    for part in expected:
+        assert part in body
+
+
+def test_hover_on_a_builtin_tool_name_reports_it_missing() -> None:
+    # The runtime takes no builtin as a tool, so `print` is not offered.
+    body = hover_text_at("> use: print\n", "main.kedi", "print")
+    assert "no procedure, profile, capability or Python function named `print`" in body
