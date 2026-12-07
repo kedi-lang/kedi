@@ -212,11 +212,14 @@ form:
 Tool functions are async, and these calls are used without await: list_users on line 1. Write `result = await list_users(...)`, or pass the calls to `asyncio.gather(...)`. Nothing was executed.
 ```
 
-Assigning a call, `pending = list_users(team="runtime")`, is allowed and is
-awaited later in the same cell. If such a coroutine is then used without
-`await`, the sandbox error adds the same hint and names the tools that already
-ran in that snippet, so the model does not repeat them. A coroutine cannot be
-awaited by a later cell: that ends the sandbox, which restarts.
+Assigning a call, `pending = list_users(team="runtime")`, is allowed when the
+same cell awaits it later. A coroutine cannot be awaited by a later cell, so a
+call assigned only to names the snippet never reads fails the same check. If a
+kept coroutine is then used without `await`, the sandbox error adds the same
+hint and names the tools that already ran in that snippet, so the model does
+not repeat them. Monty starts a call when the code makes it: a call the snippet
+never awaited that is still running when the snippet ends is cancelled, and
+the snippet fails.
 
 A sequential tool runs exclusively relative to the other nested calls in that
 snippet. Merely hydrating it does not serialize unrelated independent calls.

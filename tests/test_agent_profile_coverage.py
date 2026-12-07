@@ -291,7 +291,7 @@ def test_lsp_profile_helpers_and_hovers() -> None:
     assert sym is not None and sym.kind == "agent_profile"
 
     body = hover_text_at("> use: ghost\n", "x.kedi", "ghost")
-    assert "definition not found" in body
+    assert "no procedure, profile, capability or Python function named `ghost`" in body
 
     src = "> profile: advanced:\n    > model: opus\n\n> export:\n  advanced\n"
     assert "Agent profile" in hover_text_at(src, "x.kedi", "advanced", occurrence=2)

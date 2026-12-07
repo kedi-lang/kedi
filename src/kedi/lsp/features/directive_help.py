@@ -1,5 +1,7 @@
 from __future__ import annotations
 
+import ast as _py_ast
+
 from kedi.agent_profile.profile import AgentProfile
 from kedi.agent_profile.settings import (
     ACP_AGENT_SETTING_KEYS,
@@ -65,6 +67,27 @@ def _agent_tool_markdown(name: str, proc: ProcedureDef) -> str:
         f"**Agent tool** `> use: {name}`\n\n{_proc_signature_markdown(proc)}\n\n"
         "Available to agent calls in the current scope."
     )
+
+
+def _python_agent_tool_markdown(name: str, stmt: _py_ast.stmt) -> str:
+    """Hover for a `> use:` target bound in a Python block."""
+
+    if isinstance(stmt, (_py_ast.FunctionDef, _py_ast.AsyncFunctionDef)):
+        prefix = "async def" if isinstance(stmt, _py_ast.AsyncFunctionDef) else "def"
+        returns = f" -> {_py_ast.unparse(stmt.returns)}" if stmt.returns else ""
+        detail = (
+            "Python function defined in a Python block:\n\n"
+            f"```python\n{prefix} {stmt.name}({_py_ast.unparse(stmt.args)}){returns}\n```"
+        )
+        if docstring := _py_ast.get_docstring(stmt):
+            detail += f"\n\n{docstring}"
+    elif isinstance(stmt, _py_ast.ClassDef):
+        detail = f"Python class `{name}` defined in a Python block."
+    elif isinstance(stmt, (_py_ast.Import, _py_ast.ImportFrom)):
+        detail = f"Imported in a Python block: `{_py_ast.unparse(stmt)}`."
+    else:
+        detail = f"Python value `{name}` assigned in a Python block; it must be callable."
+    return f"**Agent tool** `> use: {name}`\n\n{detail}\n\nAvailable to agent calls in the current scope."
 
 
 def _use_directive_markdown(stmt: UseDirectiveStmt) -> str:

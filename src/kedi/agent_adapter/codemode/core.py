@@ -524,6 +524,8 @@ class CodeModeSession:
         dispatch_cancelled = False
         handoffs: list[ToolResultHandoff] = []
         completed: list[str] = []
+        # Monty starts a call when the code makes it, awaited or not.
+        running: list[str] = []
 
         async def dispatch(
             tool: CodeModeTool,
@@ -590,6 +592,7 @@ class CodeModeSession:
             task = asyncio.current_task()
             if task is not None:  # pragma: no branch - coroutine always has a running task
                 self._active_host_tasks.add(task)
+            running.append(tool.callable_name)
             try:
                 return await dispatch(tool, args, kwargs)
             except asyncio.CancelledError:
@@ -603,6 +606,7 @@ class CodeModeSession:
                     host_error = exc
                 raise
             finally:
+                running.remove(tool.callable_name)
                 if task is not None:
                     self._active_host_tasks.discard(task)
 
@@ -701,7 +705,19 @@ class CodeModeSession:
                     if isinstance(host_error, FATAL_HOST_ERRORS):
                         await self._cancel_host_tasks()
                         raise host_error
-                    accepted = True
+                    if running:
+                        # The cell ended without awaiting these calls: their results would be
+                        # dropped, and nothing may run outside the cell.
+                        names = ", ".join(dict.fromkeys(running))
+                        await self._cancel_host_tasks()
+                        result = None
+                        error = (
+                            f"These tool calls were not awaited and had not returned when the "
+                            f"cell ended, so Kedi cancelled them: {names}. Await each call in "
+                            "the cell that makes it."
+                        )
+                    else:
+                        accepted = True
                 finally:
                     # A failed script may have consumed some results, but Monty
                     # does not acknowledge individual deliveries. Report unknown.
@@ -893,6 +909,11 @@ class CodeModeSession:
         except SyntaxError:
             return [], []
         parents = {child: node for node in ast.walk(tree) for child in ast.iter_child_nodes(node)}
+        read = frozenset(
+            node.id
+            for node in ast.walk(tree)
+            if isinstance(node, ast.Name) and isinstance(node.ctx, ast.Load)
+        )
         tools: dict[str, CodeModeTool] = {}
         unawaited: list[tuple[str, int]] = []
         for node in ast.walk(tree):
@@ -900,12 +921,12 @@ class CodeModeSession:
                 tool = self._catalog.tool_for_callable(node.func.id)
                 if tool is not None:
                     tools[tool.name] = tool
-                    if _used_without_await(node, parents):
+                    if _used_without_await(node, parents, read):
                         unawaited.append((tool.callable_name, node.lineno))
                 elif (
                     self.submissions is not None
                     and node.func.id in SUBMIT_FUNCTION_NAMES
-                    and _used_without_await(node, parents)
+                    and _used_without_await(node, parents, read)
                 ):
                     unawaited.append((node.func.id, node.lineno))
         return list(tools.values()), sorted(unawaited, key=lambda item: item[1])
@@ -1035,11 +1056,14 @@ def _json_boundary_value(value: Any) -> tuple[Any, int]:
     return jsonable, len(encoded)
 
 
-def _used_without_await(call: ast.Call, parents: dict[ast.AST, ast.AST]) -> bool:
+def _used_without_await(
+    call: ast.Call, parents: dict[ast.AST, ast.AST], read: frozenset[str]
+) -> bool:
     """Whether a tool call's coroutine is consumed directly instead of being awaited.
 
     Assignments, containers and ``asyncio`` helpers are allowed: the coroutine may be awaited
-    later. Discarding it or using it as a value is not.
+    later in the cell. Discarding it, using it as a value, or assigning it only to names the
+    cell never reads is not: no later cell can await it. ``read`` holds the names the cell reads.
     """
     parent = parents[call]
     if isinstance(parent, ast.keyword):
@@ -1056,9 +1080,61 @@ def _used_without_await(call: ast.Call, parents: dict[ast.AST, ast.AST]) -> bool
         return parent.iter is call
     if isinstance(parent, (ast.If, ast.While, ast.IfExp, ast.Assert)):
         return parent.test is call
+    if isinstance(parent, (ast.Assign, ast.AnnAssign, *_CONTAINERS)):
+        return _kept_unread(call, parents, read)
     return isinstance(
         parent, (ast.Expr, ast.BoolOp, ast.UnaryOp, ast.BinOp, ast.Compare, ast.FormattedValue)
     )
+
+
+_CONTAINERS = (
+    ast.List,
+    ast.Tuple,
+    ast.Set,
+    ast.Dict,
+    ast.ListComp,
+    ast.SetComp,
+    ast.GeneratorExp,
+    ast.DictComp,
+    ast.Starred,
+)
+
+
+def _kept_unread(call: ast.Call, parents: dict[ast.AST, ast.AST], read: frozenset[str]) -> bool:
+    """Whether ``call``'s coroutine, alone or in containers, is assigned only to names the cell
+    never reads. Subscript and attribute targets may be read through their object: allowed."""
+
+    node: ast.AST = call
+    parent = parents.get(node)
+    while isinstance(parent, _CONTAINERS):
+        node, parent = parent, parents.get(parent)
+    if not isinstance(parent, (ast.Assign, ast.AnnAssign)) or parent.value is not node:
+        return False
+    names: list[str] = []
+    for target in parent.targets if isinstance(parent, ast.Assign) else [parent.target]:
+        found = _target_names(target)
+        if found is None:
+            return False
+        names.extend(found)
+    return not read.intersection(names)
+
+
+def _target_names(target: ast.expr) -> list[str] | None:
+    """The plain names an assignment target binds, or ``None`` when it stores elsewhere."""
+
+    if isinstance(target, ast.Name):
+        return [target.id]
+    if isinstance(target, ast.Starred):
+        return _target_names(target.value)
+    if isinstance(target, (ast.Tuple, ast.List)):
+        names: list[str] = []
+        for element in target.elts:
+            found = _target_names(element)
+            if found is None:
+                return None
+            names.extend(found)
+        return names
+    return None
 
 
 def _unawaited_hint(completed: Sequence[str]) -> str:

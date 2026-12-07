@@ -128,6 +128,7 @@ from kedi.lsp.features.directive_help import (
     _profile_signature_markdown,
     _profile_skills_entry_markdown,
     _profile_system_entry_markdown,
+    _python_agent_tool_markdown,
     _python_module_scope_type_markdown,
     _requires_directive_markdown,
     _retries_directive_markdown,
@@ -149,6 +150,7 @@ from kedi.lsp.features.scope import (
     _module_scope_python_names,
     _prelude_defined_names,
     _procedure_for_declaration,
+    _python_block_definition,
     _type_def_for_declaration,
 )
 from kedi.lsp.features.symbols import _merged_profile_defs
@@ -209,10 +211,13 @@ def compute_hover(
         )
         if target is not None:
             text = _agent_tool_markdown(sym.name, target)
+        elif (binding := _python_block_definition(prog, sym.name)) is not None:
+            text = _python_agent_tool_markdown(sym.name, binding)
         else:
             text = (
                 f"**Agent tool** `> use: {sym.name}`\n\n"
-                f"No procedure named `{sym.name}` is available in the current module or its imports."
+                f"No procedure or Python function named `{sym.name}` is defined in this "
+                "module, its Python blocks, or its imports."
             )
     elif sym.kind == "procedure":
         target = _procedure_for_declaration(prog, sym.declaration_span) or proc_by_name.get(
@@ -312,6 +317,8 @@ def compute_hover(
         profile_def = _merged_profile_defs(prog, imported_surface).get(sym.name)
         if profile_def is not None:
             text = _profile_signature_markdown(profile_def)
+        elif (binding := _python_block_definition(prog, sym.name)) is not None:
+            text = _python_agent_tool_markdown(sym.name, binding)
         else:
             text = _missing_agent_profile_hover(sym.name, imported_surface)
     else:
@@ -1011,4 +1018,7 @@ def _missing_agent_profile_hover(name: str, imported_surface: ImportedSurface) -
             f"**Agent profile** `{name}` — not found. "
             f"`{name}` is an imported module with no exported agent profiles."
         )
-    return f"**Agent profile** `{name}` — referenced by `> use:`; definition not found."
+    return (
+        f"`> use: {name}` — no procedure, profile, capability or Python function named "
+        f"`{name}` is defined in this module, its Python blocks, or its imports."
+    )

@@ -567,11 +567,13 @@ def test_codemode_restarts_when_montys_driver_gives_up() -> None:
         try:
             assert (
                 await session.execute_code(
-                    code="kept = 41\npending = math_double(value=4)", invoke=invoke
+                    # Stored through a subscript, which the check before running allows.
+                    code="kept = 41\nbox = {}\nbox['pending'] = math_double(value=4)",
+                    invoke=invoke,
                 )
                 is None
             )
-            given_up = await session.execute_code(code="await pending", invoke=invoke)
+            given_up = await session.execute_code(code="await box['pending']", invoke=invoke)
             assert given_up["error"].startswith("RuntimeError: ")
             assert given_up["error"].endswith(
                 "The sandbox restarted, so the variables of earlier cells are gone."
@@ -811,6 +813,11 @@ def test_codemode_tools_named_like_builtins_keep_both_reachable() -> None:
         ("if lookup(value=1):\n    pass", 1),
         ("lookup(value=1) + 1", 1),
         ("f'{lookup(value=1)}'", 1),
+        # Kept only in names the cell never reads: no later cell can await it (#359).
+        ("pending = lookup(value=1)", 1),
+        ("x = 1\npending: int = lookup(value=1)", 2),
+        ("first, *rest = [lookup(value=1)]", 1),
+        ("rows = [lookup(value=v) for v in [1, 2]]", 1),
     ],
 )
 def test_codemode_rejects_unawaited_tool_calls_before_dispatch(code: str, line: int) -> None:
@@ -2069,3 +2076,55 @@ def test_codemode_telemetry_is_payload_free() -> None:
         "kedi.codemode.operations",
         "kedi.codemode.duration",
     }
+
+
+@pytest.mark.parametrize(
+    "code",
+    [
+        "pending = lookup(value=1)\nawait pending",
+        "box = {}\nbox['pending'] = lookup(value=1)",
+        "(pending := lookup(value=1))",
+        "x: [lookup(value=1)] = 1",
+        "box = {}\nbox['a'], kept = lookup(value=1), lookup(value=1)",
+        "import asyncio\nawait asyncio.gather(*[lookup(value=1)])",
+    ],
+)
+def test_codemode_check_allows_coroutines_the_cell_may_still_await(code: str) -> None:
+    session = CodeModeSession()
+    session.update_tools([_integer_tool("lookup")])
+    _, unawaited = session._scan_tool_calls(code)
+    assert unawaited == []
+
+
+def test_a_call_still_running_when_the_cell_ends_is_cancelled() -> None:
+    """Monty starts a call the code never awaits; Kedi stops it and fails the cell (#359)."""
+
+    async def run() -> None:
+        session = CodeModeSession()
+        session.update_tools([_integer_tool("lookup")])
+        session.get_tool_schema(tool_names=["lookup"])
+        log: list[str] = []
+
+        async def invoke(_name: str, arguments: dict[str, Any]) -> Any:
+            log.append("start")
+            try:
+                await asyncio.sleep(5)
+            except asyncio.CancelledError:
+                log.append("cancelled")
+                raise
+            return arguments["value"]
+
+        try:
+            result = await session.execute_code(
+                code="box = {}\nbox['pending'] = lookup(value=1)\n1", invoke=invoke
+            )
+            assert result["error"] == (
+                "These tool calls were not awaited and had not returned when the cell ended, so "
+                "Kedi cancelled them: lookup. Await each call in the cell that makes it."
+            )
+            assert log == ["start", "cancelled"]
+            assert not session._active_host_tasks
+        finally:
+            await session.close()
+
+    asyncio.run(run())
