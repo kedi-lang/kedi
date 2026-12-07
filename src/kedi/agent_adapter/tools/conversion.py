@@ -258,11 +258,12 @@ def _procedure_tool_risk_resolver(
 
 def _is_builtin_filesystem_procedure(proc: ProcedureDef) -> bool:
     source_path = proc.loc.source_path if proc.loc is not None else None
-    bundled_path = internal_module_path("filesystem")
-    if source_path is None or bundled_path is None:
+    if source_path is None:
         return False
     try:
-        return Path(source_path).resolve() == bundled_path.resolve()
+        # Finding the bundled module resolves a path too, so it fails closed with the rest.
+        bundled_path = internal_module_path("filesystem")
+        return bundled_path is not None and Path(source_path).resolve() == bundled_path.resolve()
     except OSError:
         return False
 

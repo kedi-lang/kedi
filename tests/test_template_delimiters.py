@@ -183,6 +183,16 @@ ARROWS = [
     "<output> => <output>",
     "an escaped -\\> stays",
     "a -> b # a comment > here",
+    # The `>` of a substitution closes it, even before `=`; a call's arguments are text again.
+    "<output>=<output>",
+    "<output>>=3",
+    "<output>=>done",
+    "<f(a >= b, c -> d)> and more",
+    # An arrow that starts a statement's text is text.
+    "=> first",
+    "-> first",
+    "<- first",
+    "<= first",
     # Still errors: a `>` after an arrow, and the typos `<-name>` and `<=name>`.
     "a ->> b",
     "<-output>",
@@ -208,7 +218,34 @@ def test_arrows_parse_exactly_when_the_delimiter_scan_finds_nothing(
         assert found is None
 
 
+def test_a_reference_closes_with_both_angles() -> None:
+    # `<<name>>` takes both `>`, so a comparison may follow; after `<name>` the grammar reads
+    # `>>`, so the second `>` closes nothing.
+    source = PRELUDE + ">> <<output>>>=3 [s]\n"
+    parse_program(source)
+    assert unpaired_delimiter(source.splitlines(), 1) is None
+    assert unpaired_delimiter([">> <output>>=3"], 0) == (">", 12, False)
+
+
 def test_an_arrow_at_the_start_of_a_continuation_is_not_plain() -> None:
     # There `=` starts a return, as it does without the arrow.
     assert unpaired_delimiter([">> Steps", "   => first"], 1) == (">", 5, False)
     assert unpaired_delimiter([">> Steps", "   -> first"], 1) is None
+
+
+@pytest.mark.parametrize(
+    "continuation", ["-> first", "<- first", "<= first", "=> first", "<output>=<output>"]
+)
+def test_continuation_lines_parse_exactly_when_the_delimiter_scan_finds_nothing(
+    continuation: str,
+) -> None:
+    source = PRELUDE + ">> Steps [s]\n   " + continuation + "\n"
+    found = unpaired_delimiter(source.splitlines(), 2)
+    try:
+        parse_program(source)
+    except KediParseError as error:
+        assert found is not None, error.diagnostics[0].message
+        char, column, _ = found
+        assert error.diagnostics[0].message.startswith(f"'{char}' at column {column} ")
+    else:
+        assert found is None
