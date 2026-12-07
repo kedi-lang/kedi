@@ -65,8 +65,8 @@ Advanced users can still configure `lsp.kedi-lsp.binary.path` and `arguments`
 for a custom server; specify `settings.python_path` as well when that server
 is a wrapper whose Python interpreter cannot be inferred.
 
-The managed installer pins `kedi==0.1.9`, `tree-sitter-kedi==0.4.12`, and
-`kedi-debugger==0.1.2`. The parser pin follows the published Kedi wheel's
+The managed installer pins `kedi==0.2.0`, `tree-sitter-kedi==0.4.14`, and
+`kedi-debugger==0.1.3`. The parser pin follows the published Kedi wheel's
 dependencies, independently of the development grammar. Use a project interpreter
 for unreleased Kedi features. Existing managed environments gain the debugger on their
 next setup check. Host environments still require explicit debugger installation.
