@@ -331,6 +331,11 @@ def _call_selection(ctx: click.Context, adapter: str, agent: str | None) -> tupl
     return adapter, "direct"
 
 
+DIRECT_ADAPTER_CHOICES = tuple(
+    name for name in ADAPTER_CHOICES if adapter_factory(name).kind == "agent-framework"
+)
+
+
 @click.command(context_settings=context_settings, help="Run a .kedi program with KediRuntime")
 @click.argument("source", required=False)
 @click.option("-h", "--help", "show_help", is_flag=True, help="Show this message and exit.")
@@ -342,7 +347,10 @@ def _call_selection(ctx: click.Context, adapter: str, agent: str | None) -> tupl
 )
 @click.option(
     "--adapter",
+    # Every name passes the choice, so a harness reaches the error that points to --agent; the
+    # help lists only the frameworks, the names --adapter accepts.
     type=click.Choice(ADAPTER_CHOICES),
+    metavar="[" + "|".join(DIRECT_ADAPTER_CHOICES) + "]",
     envvar="KEDI_ADAPTER",
     default="pydantic",
     help="Framework that makes each model call as one request (direct mode)",

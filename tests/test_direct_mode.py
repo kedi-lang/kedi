@@ -262,6 +262,10 @@ def test_the_cli_selects_direct_or_agent_mode(monkeypatch: pytest.MonkeyPatch) -
     assert seen == [("pydantic", "direct"), ("claude", "agent")]
     refused = runner.invoke(cli_module.main, ["--adapter", "claude", "-c", ">> Hi [x]."])
     assert refused.exit_code != 0 and "Use --agent claude" in refused.output
+    # The help offers --adapter only the frameworks, and --agent every name.
+    help_text = " ".join(runner.invoke(cli_module.main, ["--help"]).output.split())
+    assert "--adapter [pydantic|langchain] " in help_text
+    assert "--agent [pydantic|langchain|claude|codex|acp]" in help_text
     both = runner.invoke(
         cli_module.main, ["--adapter", "langchain", "--agent", "pydantic", "-c", ">> Hi [x]."]
     )

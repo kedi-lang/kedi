@@ -5,14 +5,17 @@ partner is almost always a typo (``<field`` for ``<field>``), so it stays an err
 names the character, its column and the escape that writes it literally.
 
 Arrows and comparisons are plain text, as the grammar's text scanner reads them: ``->``, ``=>``,
-``<-``, ``<->``, ``<=``, ``<=>`` and ``>=``. A ``=>`` at the start of a line's text is not one:
-there ``=`` starts a return.
+``<-``, ``<->``, ``<=``, ``<=>`` and ``>=``. They are text only where text is read: not in the
+name of a substitution, where ``>`` closes it (``<key>=<value>``), but again inside a call's
+parentheses (``<f(a >= b)>``). A ``=>`` that starts a continuation line is not one: there ``=``
+starts a return.
 """
 
 from __future__ import annotations
 
 import re
 from collections.abc import Sequence
+from typing import Any
 
 _OPENERS = {">": "<", "]": "["}
 # Longest first, so `<->` is not read as `<-` and a `>` that closes nothing.
@@ -33,7 +36,13 @@ def unpaired_delimiter(lines: Sequence[str], row: int) -> tuple[str, int, bool] 
     start = _text_start(lines, row)
     if start is None:
         return None
-    stack: list[tuple[str, int]] = []
+    continuation = _statement_text_start(line) is None
+    # Each opener: its character, its column, the parentheses open inside it (for `<`), and
+    # whether it is half of a `<<name>>` reference.
+    stack: list[list[Any]] = []
+    # Where a `<name>` substitution last closed. The grammar reads a `>` right after it as `>>`,
+    # so that `>` starts no comparison (`<name>>=3` is an error, `<<name>>>=3` is not).
+    closed_single = -2
     index = start
     while index < len(line):
         char = line[index]
@@ -42,8 +51,11 @@ def unpaired_delimiter(lines: Sequence[str], row: int) -> tuple[str, int, bool] 
             continue
         if char == "#":
             break
-        plain = next((seq for seq in PLAIN_ANGLES if line.startswith(seq, index)), None)
-        if plain is not None and not (plain == "=>" and index == start):
+        in_name = bool(stack) and stack[-1][0] == "<" and stack[-1][2] == 0
+        plain = None
+        if not in_name and not (char == ">" and index == closed_single + 1):
+            plain = next((s for s in PLAIN_ANGLES if line.startswith(s, index)), None)
+        if plain is not None and not (plain == "=>" and continuation and index == start):
             index += len(plain)
             continue
         if char == "`":
@@ -52,15 +64,22 @@ def unpaired_delimiter(lines: Sequence[str], row: int) -> tuple[str, int, bool] 
                 return "`", index + 1, True
             index = close + 1
             continue
+        if stack and stack[-1][0] == "<" and char in "()":
+            stack[-1][2] = max(0, stack[-1][2] + (1 if char == "(" else -1))
         if char in "<[":
-            stack.append((char, index))
+            double = char == "<" and (
+                line.startswith("<<", index) or (bool(stack) and stack[-1][:2] == ["<", index - 1])
+            )
+            stack.append([char, index, 0, double])
         elif char in _OPENERS:
             if not stack or stack[-1][0] != _OPENERS[char]:
                 return char, index + 1, False
-            stack.pop()
+            opener = stack.pop()
+            if opener[0] == "<" and not opener[3]:
+                closed_single = index
         index += 1
     if stack:
-        char, position = stack[0]
+        char, position = stack[0][:2]
         return char, position + 1, True
     return None
 
