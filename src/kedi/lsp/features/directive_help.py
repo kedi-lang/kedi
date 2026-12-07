@@ -70,7 +70,13 @@ def _agent_tool_markdown(name: str, proc: ProcedureDef) -> str:
 
 
 def _python_agent_tool_markdown(name: str, stmt: _py_ast.stmt) -> str:
-    """Hover for a `> use:` target bound in a Python block."""
+    """Hover for a `> use:` target bound in a Python block. A class is not a tool."""
+
+    if isinstance(stmt, _py_ast.ClassDef):
+        return (
+            f"`> use: {name}`\n\n`{name}` is a Python class defined in a Python block, not a "
+            "tool: `> use:` takes Kedi procedures and Python functions."
+        )
 
     if isinstance(stmt, (_py_ast.FunctionDef, _py_ast.AsyncFunctionDef)):
         prefix = "async def" if isinstance(stmt, _py_ast.AsyncFunctionDef) else "def"
@@ -81,8 +87,6 @@ def _python_agent_tool_markdown(name: str, stmt: _py_ast.stmt) -> str:
         )
         if docstring := _py_ast.get_docstring(stmt):
             detail += f"\n\n{docstring}"
-    elif isinstance(stmt, _py_ast.ClassDef):
-        detail = f"Python class `{name}` defined in a Python block."
     elif isinstance(stmt, (_py_ast.Import, _py_ast.ImportFrom)):
         detail = f"Imported in a Python block: `{_py_ast.unparse(stmt)}`."
     else:

@@ -1,6 +1,6 @@
 # Tools and `> use:`
 
-`> use:` exposes a callable as a tool, applies a profile, or composes a
+`> use:` exposes a procedure or a Python function as a tool, applies a profile, or composes a
 [capability](capabilities.md). Its block form resolves each listed target in order.
 Profiles override configuration; capabilities add owned tools and instructions.
 
@@ -90,10 +90,12 @@ an exception name later does not change an existing procedure's policy.
 For `> use: name`, Kedi resolves in this order:
 
 1. a visible Kedi procedure;
-2. a visible Python callable;
+2. a visible Python function or callable object;
 3. a profile.
 
-A procedure or callable therefore wins over a profile with the same name.
+A procedure or function therefore wins over a profile with the same name. A class
+is callable but is not a tool: `> use:` refuses one by name. Write a function that
+uses the class instead.
 Avoid collisions even though the resolution is deterministic.
 
 Backtick names are accepted for syntax symmetry:
@@ -114,7 +116,7 @@ The block form always lists tools and never applies profiles:
     current_time
 ```
 
-Every entry must resolve to a Kedi procedure or Python callable. Use this form
+Every entry must resolve to a Kedi procedure or Python function. Use this form
 when a scope intentionally exposes several tools.
 
 ## Python Callables

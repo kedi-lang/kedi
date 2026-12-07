@@ -97,6 +97,10 @@ class Capability:
         for tool in self.tools:
             if isinstance(tool, ToolSpec):
                 spec = tool
+            elif isinstance(tool, type):
+                raise TypeError(
+                    f"capability tool {tool.__name__!r} is a class, not a tool; pass a function"
+                )
             elif callable(tool):
                 name = getattr(
                     tool, "__kedi_tool_name__", getattr(tool, "__name__", type(tool).__name__)
