@@ -35,6 +35,7 @@ from kedi.lang.ast import (
     AwaitStmt,
     BacktickLineStmt,
     CallSegment,
+    CloseStmt,
     ConditionalLoopStmt,
     FormProducer,
     GroupStmt,
@@ -54,6 +55,7 @@ from kedi.lang.ast import (
     ReturnStmt,
     Segment,
     SendStmt,
+    SessionStmt,
     ShowStmt,
     Stmt,
     TaskGroupStmt,
@@ -450,9 +452,9 @@ def _bound(statements: Sequence[Any]) -> dict[str, str | None]:
             bound.update(_bound(statement.body))
         elif isinstance(statement, (RawInvokeStmt, VariableInitStmt, VariableInitBlockStmt)):
             bound[statement.name] = statement.type_annotation
-        elif isinstance(statement, TaskStmt):
+        elif isinstance(statement, (TaskStmt, SessionStmt)):
             bound[statement.binder] = None
-        elif isinstance(statement, AwaitStmt) and statement.binder:
+        elif isinstance(statement, (AwaitStmt, CloseStmt)) and statement.binder:
             bound[statement.binder] = None
         elif isinstance(statement, ProcDefStmt) and statement.proc is not None:
             bound[statement.proc.name] = None
@@ -496,7 +498,7 @@ def _own_reads(statement: Any) -> set[str]:
     names = _segment_reads(_all_segments(statement))
     for code in _python_code(statement):
         names |= _python_names(code)
-    if isinstance(statement, (AwaitStmt, SendStmt)):
+    if isinstance(statement, (AwaitStmt, SendStmt, CloseStmt)):
         names.add(statement.handle)
     if isinstance(statement, TaskGroupStmt):
         names |= {arm.wait.handle for arm in statement.arms}
@@ -560,7 +562,7 @@ def _all_segments(statement: Any) -> Iterator[Segment]:
 def _expressions(statement: Any) -> list[Sequence[Segment]]:
     if isinstance(statement, TemplateBlock):
         return [line.segments for line in statement.lines]
-    if isinstance(statement, (TaskStmt, SendStmt)):
+    if isinstance(statement, (TaskStmt, SendStmt, SessionStmt)):
         return [line.segments for line in statement.template.lines]
     if isinstance(statement, (RawInvokeStmt, ShowStmt, ReturnStmt)):
         return [statement.segments]

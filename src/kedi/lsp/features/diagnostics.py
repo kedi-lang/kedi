@@ -8,13 +8,18 @@ from lsprotocol import types as lsp
 from kedi.lang.ast import (
     AssignmentBlockStmt,
     AssignmentStmt,
+    CallReference,
     CodeModeDirectiveStmt,
+    InputReference,
     OutputSegment,
     ProcedureDef,
     Program,
     ProgramWithValidation,
     RawInvokeStmt,
+    SendStmt,
+    SessionStmt,
     Span,
+    TaskStmt,
     TypeApply,
     TypeExpr,
     TypeLiteral,
@@ -23,6 +28,7 @@ from kedi.lang.ast import (
     VariableInitBlockStmt,
     VariableInitStmt,
     iter_profile_bodies,
+    reference_span,
 )
 from kedi.lang.compiler.environment import CLI_ARGS_IDENTIFIER
 from kedi.lang.compiler.type_system import UNSUPPORTED_KEDI_TYPE_NAMES
@@ -77,6 +83,7 @@ def compute_diagnostics(
         out.extend(_annotated_type_diagnostics(prog))
         out.extend(_dict_output_diagnostics(prog))
         out.extend(_stream_type_diagnostics(prog))
+        out.extend(_task_send_reference_diagnostics(prog))
         out.extend(_assignment_diagnostics(prog))
         out.extend(substitution_type_diagnostics(prog))
         out.extend(_diag_to_lsp(error) for error in text_initialization_errors(prog))
@@ -189,6 +196,37 @@ def _dict_output_diagnostics(
             for segment in _segments_of(stmt):
                 if isinstance(segment, OutputSegment):
                     _collect_dict_output_diagnostics(segment.type_expr, out)
+    return out
+
+
+def _task_send_reference_diagnostics(
+    prog: Program | ProgramWithValidation,
+) -> list[lsp.Diagnostic]:
+    """A reference attaches media to a session's turn; `> send` to a subagent task takes text
+    (#248). The runtime knows the handle only when it runs; the editor knows its binding."""
+
+    out: list[lsp.Diagnostic] = []
+    for statements in (prog.toplevel_body, *(proc.body for proc in _all_procedures(prog))):
+        bound = list(_iter_control_statements(statements))
+        tasks = {stmt.binder for stmt in bound if isinstance(stmt, TaskStmt)}
+        tasks -= {stmt.binder for stmt in bound if isinstance(stmt, SessionStmt)}
+        for stmt in bound:
+            if not (isinstance(stmt, SendStmt) and stmt.handle in tasks):
+                continue
+            for line in stmt.template.lines:
+                for segment in line.segments:
+                    if isinstance(segment, (InputReference, CallReference)):
+                        span = reference_span(segment)
+                        assert span is not None  # A parsed reference has its span.
+                        out.append(
+                            _error(
+                                span,
+                                "K-REFERENCE-CONTEXT",
+                                f"References (<<{segment.name}>>) are not allowed in > send to a "
+                                "subagent task: a task's input is text. A reference attaches "
+                                "media to a > task prompt or a session's turn.",
+                            )
+                        )
     return out
 
 

@@ -718,6 +718,13 @@ def _setting_adapter_label(name: str) -> str:
             "a call that needs only a finished field starts before the rest of the answer. "
             "Not sent to the model provider."
         )
+    if name == "realtime":
+        return (
+            "Kedi session setting for Pydantic AI; enabled or disabled. enabled makes a > session "
+            "with this profile a realtime session, for a realtime model Kedi does not know by "
+            "name; disabled makes it a text session. Unset, a model Pydantic AI knows as realtime "
+            "(openai/gpt-realtime, ...) makes a realtime session. Not sent to the model provider."
+        )
     if name == "media_limit":
         return (
             "Kedi media setting for Pydantic AI and LangChain: the largest media value a request "

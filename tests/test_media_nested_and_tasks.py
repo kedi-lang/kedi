@@ -313,8 +313,8 @@ def test_agent_input_still_refuses_references() -> None:
         for diagnostic in diagnostics_for(source, "/tmp/task.kedi")
         if str(diagnostic.code) == "K-REFERENCE-CONTEXT"
     ]
-    assert "not allowed in > send and > interrupt input" in diagnostic.message
-    assert "> task prompts" in diagnostic.message
+    assert "not allowed in > send to a subagent task" in diagnostic.message
+    assert "> task prompt or a session's turn" in diagnostic.message
 
 
 def test_dataclasses_cycles_and_unwritable_parts_of_values_holding_media() -> None:

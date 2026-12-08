@@ -209,6 +209,7 @@ class PydanticAdapter(HookRegistrationMixin, Agent[AgentDepsT, OutputDataT]):
         supports_text_deltas=True,
         supports_audio_deltas=True,
         supports_partial_outputs=True,
+        supports_sessions=True,
         supports_request_budget=True,
         supports_tool_attempt_budget=True,
         supports_token_usage=True,
@@ -700,6 +701,14 @@ class PydanticAdapter(HookRegistrationMixin, Agent[AgentDepsT, OutputDataT]):
             or bool(self.active_profile.mcp_servers)
             or self._history_archive is not None
         )
+
+    def open_realtime_session(self, *, voice: str | None) -> AbstractAsyncContextManager[Any]:
+        """``> session`` with a realtime model (#248): a Pydantic AI realtime session with the
+        active profile's tools and instructions, and the usage it accumulates."""
+
+        from .realtime import open_realtime_session
+
+        return open_realtime_session(self, voice=voice)
 
     async def _speak(self, agent: Agent[Any, Any], prompt: str, kwargs: Mapping[str, Any]) -> Any:
         """``[speech: Audio] << Read this aloud.``: one realtime session speaks the reply."""

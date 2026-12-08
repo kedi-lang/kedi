@@ -9,6 +9,7 @@ from kedi.lang.ast import (
     AssignmentStmt,
     AwaitStmt,
     CallSegment,
+    CloseStmt,
     InputSegment,
     LoopStmt,
     OutputSegment,
@@ -18,6 +19,7 @@ from kedi.lang.ast import (
     ProgramWithValidation,
     RawInvokeStmt,
     SendStmt,
+    SessionStmt,
     TaskGroupStmt,
     TaskStmt,
     TypeApply,
@@ -453,7 +455,10 @@ def _resolve_in_stmt(
             scope_proc=proc,
             cursor_span=stmt.binder_loc,
         )
-    if isinstance(stmt, (TaskStmt, AwaitStmt)) and stmt.binder_loc is not None:
+    if (
+        isinstance(stmt, (TaskStmt, AwaitStmt, SessionStmt, CloseStmt))
+        and stmt.binder_loc is not None
+    ):
         if _position_inside(pos, stmt.binder_loc):
             return SymbolRef(
                 kind="local" if proc is not None else "module_value",
@@ -462,19 +467,24 @@ def _resolve_in_stmt(
                 scope_proc=proc,
                 cursor_span=stmt.binder_loc,
             )
-    if isinstance(stmt, TaskStmt) and stmt.subagent_loc is not None:
-        if _position_inside(pos, stmt.subagent_loc):
-            profile = _merged_profile_defs(prog, imported_surface_for_program(prog)).get(
-                stmt.subagent
-            )
-            return SymbolRef(
-                kind="agent_profile",
-                name=stmt.subagent,
-                declaration_span=profile.loc if profile is not None else None,
-                scope_proc=proc,
-                cursor_span=stmt.subagent_loc,
-            )
-    if isinstance(stmt, (AwaitStmt, SendStmt)) and stmt.handle_loc is not None:
+    # A task's subagent, or a session's profile: an agent profile's name.
+    name, span = (
+        (stmt.subagent, stmt.subagent_loc)
+        if isinstance(stmt, TaskStmt)
+        else (stmt.profile, stmt.profile_loc)
+        if isinstance(stmt, SessionStmt)
+        else ("", None)
+    )
+    if span is not None and _position_inside(pos, span):
+        profile = _merged_profile_defs(prog, imported_surface_for_program(prog)).get(name)
+        return SymbolRef(
+            kind="agent_profile",
+            name=name,
+            declaration_span=profile.loc if profile is not None else None,
+            scope_proc=proc,
+            cursor_span=span,
+        )
+    if isinstance(stmt, (AwaitStmt, SendStmt, CloseStmt)) and stmt.handle_loc is not None:
         if _position_inside(pos, stmt.handle_loc):
             declaration = _resolve_value_declaration(
                 prog, proc, ancestor_procs, stmt.handle, stmt.handle_loc

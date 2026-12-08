@@ -41,6 +41,7 @@ from kedi.lang.ast import (
     RequiresDirectiveStmt,
     ReturnStmt,
     Segment,
+    SessionStmt,
     SettingsDirectiveStmt,
     SettingsField,
     SkillsDirectiveStmt,
@@ -86,6 +87,7 @@ from kedi.lsp.features.symbols import (
     _use_tool_entry_spans,
 )
 from kedi.package_adapters import PackageAdapterTable, program_package_adapters
+from kedi.sessions import session_is_realtime
 
 _NO_MEDIA = MediaNames()
 
@@ -526,6 +528,41 @@ def _scan_capability_scope(
                         child,
                         [seg for line in stmt.template.lines for seg in line.segments],
                         media_names,
+                    )
+                )
+            continue
+        if isinstance(stmt, SessionStmt):
+            # The runtime's rule: a realtime model's session needs `sessions`; a text session's
+            # turns are a conversation on its profile's adapter.
+            definition = profile_defs.get(stmt.profile)
+            models = [m.plain_value for m in definition.model_members] if definition else []
+            chosen = [
+                field.plain_value
+                for entry in (definition.settings_members if definition else [])
+                for field in entry.fields
+                if field.name == "realtime"
+            ]
+            realtime = session_is_realtime(
+                models[-1] if models else None,
+                {"enabled": True, "disabled": False}.get(chosen[-1] or "") if chosen else None,
+            )
+            diagnostics.extend(
+                _unsupported_capability_diagnostics(
+                    profile_states.get(stmt.profile, active),
+                    "sessions" if realtime else "stateful_history",
+                    [stmt.profile_loc],
+                    "realtime sessions" if realtime else "sessions (stateful history)",
+                    severity=lsp.DiagnosticSeverity.Error,
+                )
+            )
+            if stmt.profile not in profile_defs and stmt.profile_loc is not None:
+                diagnostics.append(
+                    lsp.Diagnostic(
+                        range=_span_to_range(stmt.profile_loc),
+                        severity=lsp.DiagnosticSeverity.Error,
+                        code="K-SESSION-PROFILE",
+                        source="kedi",
+                        message=f"Unknown profile {stmt.profile!r}.",
                     )
                 )
             continue

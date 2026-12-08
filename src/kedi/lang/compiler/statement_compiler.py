@@ -50,6 +50,7 @@ from ..ast import (
     AwaitStmt,
     BacktickLineStmt,
     BudgetDirectiveStmt,
+    CloseStmt,
     CodeModeDirectiveStmt,
     ConditionalLoopStmt,
     EffortDirectiveStmt,
@@ -70,6 +71,7 @@ from ..ast import (
     ReturnBlockStmt,
     ReturnStmt,
     SendStmt,
+    SessionStmt,
     SettingsDirectiveStmt,
     ShowStmt,
     SkillsDirectiveStmt,
@@ -313,18 +315,82 @@ class StatementCompiler:
             if stmt.binder is not None:
                 self._declare_value(stmt.binder, result, env, source=stmt.loc)
 
+    def execute_session(self, stmt: SessionStmt, env: dict[str, Any]) -> None:
+        """``> session [call]: profile:``: open a session with its opening input (#248)."""
+
+        from kedi.sessions import KediSession, SessionLog, open_session_backend
+
+        from .evaluation import merge_template_block_lines, render_session_input
+
+        with self.rt.trace_frame(KediTraceFrame(kind="session", label=stmt.profile, span=stmt.loc)):
+            definition = self.rt._profile_registry.get(stmt.profile)
+            if definition is None:
+                raise NameError(f"> session names no profile {stmt.profile!r}")
+            # As a task's child profile: the definition alone, on the program's adapter.
+            profile = self.rt._evaluate_profile_definition(definition)
+            owner = self.rt._session_owner.get()
+            assert owner is not None  # Every statement runs in an invocation, which owns one.
+            merged = merge_template_block_lines(stmt.template.lines, loc=stmt.template.loc)
+            opening = render_session_input(self.rt, merged.segments, env)
+            log = SessionLog()
+            backend = open_session_backend(
+                self.rt, stmt.binder, profile, log, self.rt._resolve_adapter(profile)
+            )
+            session = KediSession(stmt.binder, log, backend)
+            owner.add(session)
+            self._declare_value(stmt.binder, session, env, source=stmt.loc)
+            session.send(opening)
+
+    def execute_close(self, stmt: CloseStmt, env: dict[str, Any]) -> None:
+        """``> close [result]: call``: end a session and bind its result (#248)."""
+
+        from kedi.sessions import KediSession
+
+        from .environment import raw_lookup_value
+
+        with self.rt.trace_frame(KediTraceFrame(kind="close", label=stmt.handle, span=stmt.loc)):
+            session = raw_lookup_value(self.rt, stmt.handle, env)
+            if not isinstance(session, KediSession):
+                raise TypeError(f"> close expects a session, got {type(session).__name__}")
+            result = session.close()
+            session.raise_failure()
+            if stmt.binder is not None:
+                self._declare_value(stmt.binder, result, env, source=stmt.loc)
+
     def execute_send(self, stmt: SendStmt, env: ValueEnv) -> None:
         from kedi.agent_adapter.subagents.native import SubagentTask
+        from kedi.sessions import KediSession
 
-        from .evaluation import lookup_value, merge_template_block_lines
+        from .environment import raw_lookup_value
+        from .evaluation import (
+            has_references,
+            lookup_value,
+            merge_template_block_lines,
+            render_session_input,
+        )
 
+        target = raw_lookup_value(self.rt, stmt.handle, env)
+        merged = merge_template_block_lines(stmt.template.lines, loc=stmt.template.loc)
+        if isinstance(target, KediSession):
+            # The session's next turn; `> interrupt` cuts the running turn short first.
+            with self.rt.trace_frame(KediTraceFrame(kind="send", label=stmt.handle, span=stmt.loc)):
+                target.send(
+                    render_session_input(self.rt, merged.segments, env), interrupt=stmt.interrupt
+                )
+            return
+        if has_references(merged.segments):
+            raise TypeError(
+                "> send to a subagent task takes text: references (<<x>>) attach media to a "
+                "session's turn"
+            )
         job = lookup_value(self.rt, stmt.handle, env)
         if not isinstance(job, SubagentTask):
-            raise TypeError(f"> send/interrupt expects a subagent task, got {type(job).__name__}")
+            raise TypeError(
+                f"> send/interrupt expects a subagent task or a session, got {type(job).__name__}"
+            )
         owner = self.rt._native_subagent_owner.get()
         if owner is None or job._owner is not owner:
             raise RuntimeError("Agent input requires the task's active invocation")
-        merged = merge_template_block_lines(stmt.template.lines, loc=stmt.template.loc)
         with self.rt.trace_frame(KediTraceFrame(kind="send", label=stmt.handle, span=stmt.loc)):
             message = render_expression(self.rt, merged.segments, env, context="send")
             receipt = owner._run_sync(lambda: job.send(message, interrupt=stmt.interrupt))
@@ -870,6 +936,12 @@ class StatementExecutor:
             return _NO_RETURN
         if isinstance(stmt, SendStmt):
             self.compiler.execute_send(stmt, closure_env)
+            return _NO_RETURN
+        if isinstance(stmt, SessionStmt):
+            self.compiler.execute_session(stmt, closure_env)
+            return _NO_RETURN
+        if isinstance(stmt, CloseStmt):
+            self.compiler.execute_close(stmt, closure_env)
             return _NO_RETURN
 
         if isinstance(stmt, TemplateBlock):

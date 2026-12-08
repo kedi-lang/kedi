@@ -9,7 +9,15 @@ SettingValue = Any
 SettingsMap = Mapping[str, SettingValue]
 
 KEDI_RUNTIME_SETTING_KEYS: Final[frozenset[str]] = frozenset(
-    {"tool_reason", "media_limit", "context_limit", "request_retries", "voice", "early_fields"}
+    {
+        "tool_reason",
+        "media_limit",
+        "context_limit",
+        "request_retries",
+        "voice",
+        "early_fields",
+        "realtime",
+    }
 )
 
 PYDANTIC_MODEL_SETTING_KEYS: Final[frozenset[str]] = frozenset(
@@ -142,6 +150,18 @@ def early_fields_enabled(settings: SettingsMap) -> bool:
     if not isinstance(value, bool):
         raise TypeError(
             "early_fields must be enabled or disabled; Python expressions must return True or False"
+        )
+    return value
+
+
+def realtime_setting(settings: SettingsMap) -> bool | None:
+    """``realtime: enabled``: a session with the profile is a realtime session, whatever its
+    model's name; ``disabled`` makes it a text session. Unset, Kedi decides from the model."""
+
+    value = settings.get("realtime")
+    if value is not None and not isinstance(value, bool):
+        raise TypeError(
+            "realtime must be enabled or disabled; Python expressions must return True or False"
         )
     return value
 

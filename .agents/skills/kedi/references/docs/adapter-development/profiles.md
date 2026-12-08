@@ -99,6 +99,7 @@ Five settings belong to Kedi and may appear in any profile
 | `context_limit` | Kedi's request-size check | none |
 | `early_fields` | a template's fields resolve as their values close | none: an adapter with `partial_outputs` streams the fields, as for `Stream[Report]` |
 | `media_limit` | Kedi's media check | none |
+| `realtime` | whether a `> session` with the profile is a realtime session | an adapter without `sessions` refuses a realtime session |
 | `request_retries` | the adapter's request retries | read it with `request_retry_limit(settings, default)` |
 | `tool_reason` | approval reasons | only adapters that list `tool_reason` in `capabilities.settings` may receive it; Kedi refuses it for the others |
 | `voice` | speech output | an adapter with `supports_audio_output` reads it with `speech_voice(settings)` |

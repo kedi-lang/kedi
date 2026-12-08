@@ -43,6 +43,12 @@ class PydanticHistoryProcessingCapability(AbstractCapability[Any]):
     def __init__(self, runner: HistoryProcessorRunner[ModelMessage]) -> None:
         self.runner = runner
 
+    async def for_run(self, ctx: RunContext[Any]) -> AbstractCapability[Any]:
+        from pydantic_ai.realtime import RealtimeModel
+
+        # A realtime session keeps no history to process (#248).
+        return _NO_HISTORY_PROCESSING if isinstance(ctx.model, RealtimeModel) else self
+
     async def before_model_request(
         self,
         ctx: RunContext[Any],
@@ -111,3 +117,10 @@ def _model_id(request_context: ModelRequestContext) -> str | None:
         if isinstance(value, str):
             return value
     return None
+
+
+class _NoHistoryProcessing(AbstractCapability[Any]):
+    """The history processing of a run with no history to process: a realtime session's."""
+
+
+_NO_HISTORY_PROCESSING = _NoHistoryProcessing()

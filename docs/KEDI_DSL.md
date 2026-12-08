@@ -662,6 +662,115 @@ streams, and only a raw capture streams: a type without fields (`Stream[int]`), 
 field, a procedure return or a nested type (`list[Stream[Commentary]]`) cannot, and Kedi and the
 editor refuse them.
 
+### Sessions
+
+A session is an open-ended exchange with a model: it takes input as it goes and says things back,
+until the program closes it. `> session [call]: profile:` opens one with its first input, a single
+`>>` template; `> send` gives it more input; a `> loop` over the handle reads what happens, one
+`SessionEvent` at a time; and `> close [result]: call` ends it and binds its `SessionResult`:
+
+```kedi
+> profile: helper:
+  > instructions: Be brief.
+> session [chat]: helper:
+  >> Greet the user.
+> loop [event]: `chat`:
+  > if: `event.kind == "turn_complete" and done()`:
+    > close: chat
+  > if: `event.kind == "turn_complete" and not done()`:
+    > send: chat:
+      >> <next_line()>
+> close [result]: chat
+= `result.text`
+```
+
+Each input is one turn. A text session runs a turn as an ordinary call with the profile (its model,
+tools, budget, usage and hooks), in a conversation of the session's own: the model sees the
+session's earlier turns, whatever `> history:` says, and the program's own calls never see them.
+The profile's adapter must keep a conversation (stateful history, as `> history: enabled` needs);
+on one that does not, `> session` fails.
+
+- **Events.** `event.kind` is `text` (the model's text for a turn, in `event.text`),
+  `turn_complete`, `interrupted` (a turn cut short) or `error` (a turn failed, in `event.error`;
+  the session stays open). Each event is read once: a later `> loop` continues where the last one
+  stopped.
+- **The loop ends when the session ends.** Close it from the loop, on a `turn_complete`, or the
+  loop waits for more. A name bound inside a loop body does not outlive the loop, so close it
+  there with `> close: chat` and bind the result after the loop; closing a closed session again
+  only binds its result.
+- **`> interrupt: chat:`** cuts the running turn short and gives its input as the next turn;
+  input waiting behind the running turn is dropped. `> close` cuts a running turn short too. A
+  turn cut short or failed stays in the result's transcript, but not in the session's
+  conversation.
+- **The result.** `result.transcript` lists each `SessionTurn` (`speaker`, `user` or `model`, and
+  `text`), and `result.text` is the model's last text. A realtime session's transcript comes from
+  the session's history as it closed: what each side said, in order, cut replies included.
+- **A session belongs to its invocation,** as a task does. One the program never closed is closed
+  when the invocation ends, and the invocation fails. Interrupting the program, as Kedi Notebook's
+  interrupt does, ends its sessions.
+- **Session input** takes no output captures. A reference (`<<photo>>`, `<<clip>>`) attaches a
+  value to the turn, as in a model prompt: a text session's model gets it as an attachment.
+  `> send` to a subagent task takes text only.
+- With `KEDI_PARALLEL=0`, each turn runs where its input is given, and its events wait for the
+  loop.
+
+**Realtime sessions.** When the profile's `> model:` is a realtime model Pydantic AI knows
+(`openai/gpt-realtime`, `google/gemini-3.1-flash-live-preview`, `xai/grok-voice-latest`, …), the
+session holds one realtime connection from `> session` to `> close`, and the model speaks. For a
+realtime model Kedi does not know by name, `realtime: enabled` in `> settings:` makes the session
+realtime; `realtime: disabled` makes it a text session whatever the model:
+
+```kedi
+> profile: voice:
+  > model: openai/gpt-realtime
+  > use: weather
+  > settings:
+      voice: marin
+> session [call]: voice:
+  >> What is the weather in Paris?
+> loop [event]: `call`:
+  > if: `event.audio is not None`:
+    `speaker.play(event.audio)`
+  > if: `event.kind == "turn_complete"`:
+    > close: call
+> close [result]: call
+= `result.text`
+```
+
+- `speech` events carry the model's voice as it speaks: an `AudioChunk` in `event.audio` (PCM16
+  at the model's rate, as `Stream[Audio]` chunks are), or its next words in `event.transcript`.
+  `text` carries what the model said in the reply, whole. `turn_complete` follows once the model
+  has answered everything given so far: input sent while it answers is answered in the same
+  turn.
+  `transcript` carries what the user said, heard from audio input, when the model transcribes
+  it.
+- The model calls the profile's tools during the exchange (a `tool_call` event names each), with
+  the approvals and hooks an agent run applies; each turn's input goes through the adapter's
+  `user_prompt_submit` hooks, as a call's prompt does. Each model response is a request for
+  `> budget:`: one the program's input asks for is admitted before the input goes out; the others
+  (after a tool's result, to speech, or started by the model itself) are counted when the turn
+  ends, and a refusal ends the session with the budget's error. Each reply's usage is reported,
+  and Kedi traces it as an agent call (`run_agent`); usage the provider reports as the session
+  ends counts too.
+- `> interrupt` cuts the reply the model is giving; what the model had said when it stopped stays
+  in the transcript. While no reply is being given (a tool runs, or an earlier cut has not
+  settled), it gives its input as `> send` does. It needs a model that supports interruption;
+  otherwise it fails, and `> send` queues the input instead. Input given while a live stream is
+  still being heard waits for the stream's end, and `> interrupt` drops what waits. When the user speaks over the model, its reply is cut the same way,
+  with an `interrupted` event.
+- Realtime sessions need an adapter with the `sessions` capability (Pydantic AI); any other
+  adapter fails at `> session`, and the editor reports it. A realtime model answers turns without
+  Pydantic AI's agent graph, so a profile with `> output:`, `> codemode:` or `> fallback:` fails at
+  `> session`, and no history processing runs.
+- **Audio input.** A turn with a referenced `Audio` value (`>> <<clip>>`, 16-bit PCM WAV of any
+  rate and channel count) is a spoken turn: Kedi sends it at the model's rate, and a second of
+  silence after it lets the model's voice activity detection end the turn. A referenced
+  `Stream[Audio]` is heard live, as its chunks arrive (PCM16 chunks only). The turn's text and
+  images go first, as context, and a referenced text value goes as a note (`city: Paris`). A
+  realtime session takes text, audio and images, by content; an image needs words or audio
+  beside it, and a value holding media is refused.
+- The connection runs on the invocation's event loop.
+
 ### Substitutions (R-values)
 
 Substitutions insert text into templates using `<...>`:
@@ -2396,6 +2505,7 @@ This language rename does not change the Python `system=` configuration API.
   | `text_deltas` | streams raw visible text; `[x: Stream[str]] << ...` streams it | Pydantic AI, LangChain, Claude Agent SDK, Codex |
   | `audio_deltas` | streams speech; `[x: Stream[Audio]] << ...` streams it, from a model with a `kedi_speech_stream` method | Pydantic AI, LangChain; JSON-RPC bridges that negotiate `audioDeltas` |
   | `partial_outputs` | streams the fields of a typed output as they finish; `[x: Stream[Report]] << ...` streams them, and `early_fields: enabled` resolves a template's fields early | Pydantic AI |
+  | `sessions` | `> session` with a realtime model: one live connection, spoken replies, audio input | Pydantic AI |
 - `> model: name` — set the active model for subsequent procedure captures (plain
   name or `` `expression` ``). With the Pydantic adapter, `codex/<model>` selects
   a Codex-authenticated Responses model on Python 3.11+ through the optional
@@ -2958,7 +3068,7 @@ This language rename does not change the Python `system=` configuration API.
 
   | Adapter | Settings |
   |---|---|
-  | Kedi (every adapter) | `context_limit`, `early_fields`, `media_limit`, `request_retries`, `tool_reason`, `voice` |
+  | Kedi (every adapter) | `context_limit`, `early_fields`, `media_limit`, `realtime`, `request_retries`, `tool_reason`, `voice` |
   | Pydantic AI | `decision_boolean_threshold`, `decision_tool_call_threshold`, `extra_body`, `extra_headers`, `frequency_penalty`, `logit_bias`, `max_tokens`, `parallel_tool_calls`, `presence_penalty`, `response_cache`, `response_cache_ttl`, `seed`, `service_tier`, `stop_sequences`, `temperature`, `thinking`, `timeout`, `tool_choice`, `top_p` |
   | LangChain | `api_key`, `base_url`, `callbacks`, `configurable_fields`, `configurable_prefix`, `decision_boolean_threshold`, `decision_tool_call_threshold`, `disable_streaming`, `extra_body`, `extra_headers`, `frequency_penalty`, `logit_bias`, `max_retries`, `max_tokens`, `metadata`, `model_kwargs`, `organization`, `parallel_tool_calls`, `presence_penalty`, `rate_limiter`, `reasoning`, `reasoning_effort`, `response_cache`, `response_cache_ttl`, `seed`, `stop`, `stop_sequences`, `stream_usage`, `streaming`, `tags`, `temperature`, `timeout`, `tool_choice`, `top_p` |
   | Claude | `allowed_tools`, `cwd`, `disallowed_tools`, `env`, `fallback_model`, `max_budget_usd`, `max_turns`, `permission_mode`, `tools` |

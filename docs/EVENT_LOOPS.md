@@ -38,6 +38,7 @@ So: **all synchronous Kedi work that overlaps in time must run on one loop.**
 | A direct `run_sync` call outside an operation (`adapter.invoke_sync()`, `produce_sync()`, hooks, approvals) | The shared loop, held for the call |
 | Codex App Server tool awaitables (synchronous turns) | The shared loop. The client holds it from its first tool call until `close()`, so background delegations outlive the tool that started them. |
 | Native subagents | The operation's loop (`_shared_execution_loop()`) |
+| Realtime sessions (`> session` with a realtime model) | The operation's loop (`_shared_execution_loop()`). One task owns the connection from `> session` to `> close`; a session never outlives its invocation, which closes it before its drain, so it needs no hold of its own. |
 | Synchronous Kedi code called from a coroutine running on the loop it would use (for example an async tool calling `runtime.run_main()`) | A separate loop: a nested `run_sync` gets its own loop in a worker thread; an operation gets a private `_SharedLoop` |
 | A synchronous Codex turn started from a coroutine | The client's private tool loop |
 
@@ -152,6 +153,8 @@ releases it.
   - decision-client cleanup,
   - inline sync calls in async tools,
   - interrupts, fork, and the last release on the loop itself.
+- `tests/test_realtime_sessions.py` covers a realtime session and the program's
+  other calls sharing the invocation's loop, which closes with it.
 - Timing-dependent tests must run repeatedly. Run the file at least 20 times;
   HTTP tests run under a deadline instead of hanging the suite.
 - `make prod` must pass with 100% coverage.

@@ -12,6 +12,7 @@ from kedi.lang.ast import (
     AwaitStmt,
     CallArg,
     CallSegment,
+    CloseStmt,
     ConditionalLoopStmt,
     IfStmt,
     InputSegment,
@@ -21,6 +22,7 @@ from kedi.lang.ast import (
     Program,
     ProgramWithValidation,
     SendStmt,
+    SessionStmt,
     Span,
     TaskGroupStmt,
     TaskStmt,
@@ -183,15 +185,18 @@ def _find_all_references(
                 target_span = _use_single_target_span(prog, stmt)
                 if target_span is not None:
                     out.append(target_span)
-        for stmt in _iter_control_statements(prog.toplevel_body):
-            if isinstance(stmt, TaskStmt) and stmt.subagent == sym.name:
-                if stmt.subagent_loc is not None:
-                    out.append(stmt.subagent_loc)
-        for procedure in _all_procedures(prog):
-            for stmt in _iter_control_statements(procedure.body):
+        for statements in (prog.toplevel_body, *(p.body for p in _all_procedures(prog))):
+            for stmt in _iter_control_statements(statements):
+                # A task's subagent, or a session's profile.
                 if isinstance(stmt, TaskStmt) and stmt.subagent == sym.name:
                     if stmt.subagent_loc is not None:
                         out.append(stmt.subagent_loc)
+                if (
+                    isinstance(stmt, SessionStmt)
+                    and stmt.profile == sym.name
+                    and stmt.profile_loc is not None
+                ):
+                    out.append(stmt.profile_loc)
         out.extend(_export_name_spans(prog, sym.name))
     elif sym.kind in {
         "parameter",
@@ -352,7 +357,7 @@ def _collect_value_reference_candidates(
     out: List[Span],
 ) -> None:
     for stmt in _iter_control_statements(statements):
-        if isinstance(stmt, (AwaitStmt, SendStmt)) and stmt.handle == name:
+        if isinstance(stmt, (AwaitStmt, SendStmt, CloseStmt)) and stmt.handle == name:
             if stmt.handle_loc is not None:
                 out.append(stmt.handle_loc)
         if isinstance(stmt, (AssignmentStmt, AssignmentBlockStmt)) and stmt.name == name:

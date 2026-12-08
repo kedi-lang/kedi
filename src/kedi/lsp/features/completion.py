@@ -9,12 +9,14 @@ from kedi.agent_profile import CODEMODE_SETTING_FIELDS
 from kedi.agent_profile.capabilities import CAPABILITY_DIRECTIVES
 from kedi.lang.ast import (
     AwaitStmt,
+    CloseStmt,
     LoopStmt,
     OutputSegment,
     ProcDefStmt,
     ProcedureDef,
     PythonBlock,
     RawInvokeStmt,
+    SessionStmt,
     TaskStmt,
     TypeDefStmt,
     UseDirectiveStmt,
@@ -42,12 +44,17 @@ from kedi.lsp.features.symbols import _merged_profile_defs
 from kedi.lsp.module_surface import imported_surface_for_program
 from kedi.lsp.parsing import parse_program
 
+# Directives whose binder comes first: the completion inserts a placeholder name.
+_DIRECTIVE_INSERTS = {"task": "> task [job]: ", "session": "> session [call]: "}
+
 _DIRECTIVE_COMPLETIONS = {
     "adapter": "Direct mode: one request per model call on a framework",
     "agent": "Agent mode: an agent run per model call, on a framework or a harness",
     "await": "Wait for a subagent task and bind its result",
-    "send": "Send context to a running subagent task",
-    "interrupt": "Redirect a running subagent task with updated input",
+    "send": "Send context to a running subagent task or session",
+    "interrupt": "Redirect a running subagent task or session with updated input",
+    "session": "Open a session with a profile and bind its handle",
+    "close": "Close a session and bind its result",
     "approval": "Control permission for tool execution",
     "artifacts": "Keep large tool results outside model context",
     "auto": "Generate a procedure implementation from its specification",
@@ -202,9 +209,14 @@ def compute_completion(
             for name in _TOOL_SETTING_FIELDS
         ]
     if re.fullmatch(r"\s*>\s*task\s+\[\w+\]\s*:\s*\w+", before_cursor):
-        return _native_task_completions(source, source_path, pos, child=True)
-    if re.fullmatch(r"\s*>\s*(?:await(?:\s+\[\w+\])?|send|interrupt)\s*:\s*\w+", before_cursor):
-        return _native_task_completions(source, source_path, pos, child=False)
+        return _native_task_completions(source, source_path, pos, target="subagent")
+    if re.fullmatch(r"\s*>\s*session\s+\[\w+\]\s*:\s*\w+", before_cursor):
+        return _native_task_completions(source, source_path, pos, target="profile")
+    handle = re.fullmatch(
+        r"\s*>\s*(await|send|interrupt|close)(?:\s+\[\w+\])?\s*:\s*\w+", before_cursor
+    )
+    if handle:
+        return _native_task_completions(source, source_path, pos, target=handle[1])
     directive_prefix = re.fullmatch(r"\s*(>\s*)[A-Za-z_]*", before_cursor)
     header = _enclosing_header(source, pos)
     if directive_prefix and header is not None and re.fullmatch(r">\s*tools\s*:", header):
@@ -241,7 +253,7 @@ def compute_completion(
                 kind=lsp.CompletionItemKind.Keyword,
                 text_edit=lsp.TextEdit(
                     range=edit_range,
-                    new_text="> task [job]: " if name == "task" else f"> {name}: ",
+                    new_text=_DIRECTIVE_INSERTS.get(name, f"> {name}: "),
                 ),
                 detail=description,
                 filter_text=f"{directive_prefix[1]}{name}",
@@ -369,8 +381,14 @@ def compute_completion(
             add(statement.binder, lsp.CompletionItemKind.Variable, "subagent task")
         if isinstance(statement, AwaitStmt) and statement.binder:
             add(statement.binder, lsp.CompletionItemKind.Variable, "subagent result")
+        if isinstance(statement, SessionStmt):
+            add(statement.binder, lsp.CompletionItemKind.Variable, "session")
+        if isinstance(statement, CloseStmt) and statement.binder:
+            add(statement.binder, lsp.CompletionItemKind.Variable, "session result")
         for segment in _segments_of(statement):
-            if isinstance(segment, OutputSegment) and not isinstance(statement, TaskStmt):
+            if isinstance(segment, OutputSegment) and not isinstance(
+                statement, (TaskStmt, SessionStmt)
+            ):
                 add(segment.name, lsp.CompletionItemKind.Variable, "template output")
 
     if use_target:
@@ -384,8 +402,10 @@ def compute_completion(
 
 
 def _native_task_completions(
-    source: str, source_path: Optional[str], pos: lsp.Position, *, child: bool
+    source: str, source_path: Optional[str], pos: lsp.Position, *, target: str
 ) -> List[lsp.CompletionItem]:
+    """Names for a task's subagent, a session's profile, or the handle a verb takes."""
+
     try:
         program = parse_program(source, source_path=source_path)
     except KediParseError:
@@ -410,7 +430,12 @@ def _native_task_completions(
         and proc.loc.end_line >= pos.line
     ]
     current_procedure = procedures[-1] if procedures else None
-    if child:
+    profiles = _merged_profile_defs(program, imported_surface_for_program(program))
+    if target == "profile":
+        # A session names any profile.
+        names = iter(profiles)
+        kind = lsp.CompletionItemKind.Struct
+    elif target == "subagent":
         selected = [
             stmt.name
             for stmt in program.ordered_toplevel
@@ -428,18 +453,21 @@ def _native_task_completions(
                 and stmt.loc is not None
                 and stmt.loc.start_line - 1 < pos.line
             )
-        profiles = _merged_profile_defs(program, imported_surface_for_program(program))
         parent = profiles.get(selected[-1]) if selected else None
         names = (member.name for member in parent.subagent_members) if parent else ()
         kind = lsp.CompletionItemKind.Struct
     else:
+        # `> await` takes a task, `> close` a session, `> send` and `> interrupt` either.
         statements = list(program.toplevel_body)
         if current_procedure is not None:
             statements.extend(current_procedure.body)
         names = (
             stmt.binder
             for stmt in _visible_control_statements(statements, pos)
-            if isinstance(stmt, TaskStmt)
+            if (
+                (isinstance(stmt, TaskStmt) and target != "close")
+                or (isinstance(stmt, SessionStmt) and target != "await")
+            )
             and stmt.loc is not None
             and stmt.loc.start_line - 1 < pos.line
         )
