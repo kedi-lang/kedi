@@ -6,12 +6,13 @@ import contextlib
 import io
 import itertools
 from dataclasses import dataclass, replace
-from typing import Any, NotRequired, TypedDict
+from typing import Any
 
 import pytest
 from pydantic import BaseModel, Field
 from pydantic_ai.messages import ModelMessage, ModelResponse, ToolCallPart
 from pydantic_ai.models.function import AgentInfo, DeltaToolCall, FunctionModel
+from typing_extensions import NotRequired, TypedDict  # Pydantic needs these before 3.12.
 
 from kedi.agent_adapter.adapters import PydanticAdapter
 from kedi.errors import KediExecutionError

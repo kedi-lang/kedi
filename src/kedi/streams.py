@@ -184,6 +184,7 @@ def output_fields(output_type: Any) -> dict[str, tuple[str, Any]]:
 
     import dataclasses
 
+    import typing_extensions
     from pydantic import BaseModel, TypeAdapter
 
     if isinstance(output_type, type) and issubclass(output_type, BaseModel):
@@ -194,7 +195,7 @@ def output_fields(output_type: Any) -> dict[str, tuple[str, Any]]:
             fields[key or info.alias or name] = (name, TypeAdapter(info.rebuild_annotation()))
         return fields
     if (isinstance(output_type, type) and dataclasses.is_dataclass(output_type)) or (
-        typing.is_typeddict(output_type)
+        typing_extensions.is_typeddict(output_type)
     ):
         hints = typing.get_type_hints(output_type, include_extras=True)
         names = (
@@ -210,7 +211,9 @@ def _field_type(hint: Any) -> Any:
     """A ``TypedDict`` key's type without ``Required`` or ``NotRequired``, which only say
     whether the key may be left out."""
 
-    while typing.get_origin(hint) in (typing.Required, typing.NotRequired):
+    import typing_extensions
+
+    while typing.get_origin(hint) in (typing_extensions.Required, typing_extensions.NotRequired):
         hint = typing.get_args(hint)[0]
     return hint
 
