@@ -70,8 +70,10 @@ Earlier cells are not automatically replayed to satisfy dependencies. A cell
 number represents the cell's current
 position in the notebook, not its execution count. Rerunning a cell leaves that
 number unchanged; adding, moving, or deleting cells recomputes affected
-positions. A successful cell keeps its source editor and displays its output
-directly below the source. It can be edited and run again; each rerun is a new
+positions. A cell displays its output directly below the source as it prints
+it: each `> show:` line, and each chunk of a shown stream, appears while the
+cell runs; a Python block's output appears when the block ends. A successful
+cell keeps its source editor. It can be edited and run again; each rerun is a new
 incremental execution against the current runtime state. The notebook does not
 append an empty cell after execution. New cells are created only with an Add
 cell control. Markdown cells render locally and never enter the Kedi runtime.

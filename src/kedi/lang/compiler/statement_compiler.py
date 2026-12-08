@@ -241,8 +241,17 @@ class StatementCompiler:
         with self.rt.trace_frame(KediTraceFrame(kind="show", label="show", span=stmt.loc)):
             stream = shown_stream(self.rt, stmt.segments, env)
             native: Any = NO_NATIVE_VALUE
-            if stream is not None and stream.kind != "audio":
-                # A stream shows its chunks as they arrive; `<answer>` reads its value.
+            if stream is not None and stream.kind == "text":
+                # Raw text arrives in pieces of one text, so they continue one line. The line
+                # ends with the stream, as showing the value would end it, also on a failure.
+                try:
+                    for chunk in stream.chunks():
+                        self._print(str(chunk), end="")
+                finally:
+                    self._print("")
+                return
+            if stream is not None and stream.kind == "commentary":
+                # Each message shows as it arrives; `<answer>` reads the value.
                 for chunk in stream.chunks():
                     self._print(str(chunk))
                 return
@@ -259,12 +268,12 @@ class StatementCompiler:
                 text = render_expression(self.rt, stmt.segments, env, context="show")
             self._print(text)
 
-    def _print(self, text: str) -> None:
+    def _print(self, text: str, *, end: str = "\n") -> None:
         """Print through the executor, where the program's own output goes."""
         self.rt.executor.evaluate_inline(
             self.rt,
-            "__builtins__['print'](__kedi_display_text, flush=True)",
-            {"__kedi_display_text": text},
+            "__builtins__['print'](__kedi_display_text, end=__kedi_display_end, flush=True)",
+            {"__kedi_display_text": text, "__kedi_display_end": end},
         )
 
     def execute_task(self, stmt: TaskStmt, env: dict[str, Any], active: AgentProfile) -> None:

@@ -266,7 +266,11 @@ def test_show_uses_worker_builtin_print_without_serializing_a_host_callable():
     class DisplayBridge:
         def request(self, payload: Mapping[str, Any], *, timeout: float) -> Mapping[str, Any]:
             assert payload["action"] == "evaluate_inline"
-            assert payload["env"] == {"print": 42, "__kedi_display_text": "ready"}
+            assert payload["env"] == {
+                "print": 42,
+                "__kedi_display_text": "ready",
+                "__kedi_display_end": "\n",
+            }
             env = {"__builtins__": builtins.__dict__, **payload["env"]}
             output = io.StringIO()
             with contextlib.redirect_stdout(output):
