@@ -138,8 +138,8 @@ LangChain, Claude Agent SDK and Codex. Claude Agent SDK asks for partial message
 only for such a call. Other adapters fail before the call, and the editor reports
 them.
 
-A `Stream[Audio]` capture needs the `audio_deltas` capability: Pydantic AI and
-LangChain. Its speech request counts once, whether it ends, fails or is
+A `Stream[Audio]` capture needs the `audio_deltas` capability: Pydantic AI,
+LangChain, and JSON-RPC bridges that negotiate `audioDeltas`. Its speech request counts once, whether it ends, fails or is
 cancelled, and ending early closes the model's stream.
 
 Kedi runs independent calls concurrently, so `> show:` prints the chunks while

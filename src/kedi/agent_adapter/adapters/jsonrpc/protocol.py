@@ -154,6 +154,7 @@ CAPABILITIES: Final = {
     "modelFallback": "supports_model_fallback",
     "imageOutput": "supports_image_output",
     "audioOutput": "supports_audio_output",
+    "audioDeltas": "supports_audio_deltas",
 }
 """Capabilities a bridge may advertise in protocol version 1, and the Kedi flags they set.
 

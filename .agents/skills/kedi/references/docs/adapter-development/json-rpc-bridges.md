@@ -97,6 +97,7 @@ backend name is refused, and the process is stopped.
 | `modelFallback` | the bridge tries `fallbackModels` in order when a model request fails; enables `> fallback:` |
 | `imageOutput` | the bridge's model draws images for `[img: Image] << ...`; see [Media Output](#media-output) |
 | `audioOutput` | the bridge's model speaks for `[speech: Audio] << ...` |
+| `audioDeltas` | the bridge streams its model's speech for `[speech: Stream[Audio]] << ...`; needs `audioOutput`; see [Media Output](#media-output) |
 
 `initialize` may also return `compaction: {threshold}`: the backend compacts
 its session natively, as a harness does when its context fills up. It needs
@@ -196,6 +197,24 @@ no media. Answer with `content` holding one `audio` part, for example
 `{"type": "media", "kind": "audio", "mediaType": "audio/wav", "data":
 "<base64>"}`. Kedi fails a run whose `content` holds no part of the kind asked
 for, or more than one.
+
+With `audioDeltas` too, `[speech: Stream[Audio]] <<` asks for streamed speech
+with `output` `{"media": "audio", "voice": ..., "stream": true}`. The bridge
+does two things:
+
+- **It sends the speech as it arrives.** Each piece is a `run/event`
+  `{"type": "audio.delta", "data": "<base64>", "sampleRate": 24000, "format":
+  "pcm16"}`. Pieces may be any size, and `format` stays the same for the whole
+  run.
+- **It answers with `content: []`.** Kedi joins the pieces into the call's value
+  and re-frames PCM at sample boundaries.
+
+`format` is `pcm16` (signed 16-bit little-endian mono PCM, no header; ask the
+backend for it where it can) or `mp3` (a slice of an MP3 stream). The SDKs send
+a piece with `run.audioDelta(data, sampleRate, format)` (TypeScript) and
+`run.audio_delta(data, sample_rate, format)` (Python). A malformed piece fails
+the call. Without `audioDeltas`, Kedi refuses `[speech: Stream[Audio]] <<`
+before the run.
 
 Without the capability, Kedi has the model name a request image for
 `[img: Image] <<`, as for any adapter that cannot draw, and refuses

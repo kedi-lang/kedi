@@ -84,6 +84,8 @@ def handshake() -> dict[str, Any]:
             "audioOutput": True,
         }
         result["mediaKinds"] = ["image"]
+    elif SCENARIO == "speaking":
+        result["capabilities"] = {**CAPABILITIES, "audioOutput": True, "audioDeltas": True}
     elif SCENARIO.startswith("media"):
         result["capabilities"] = {**CAPABILITIES, "mediaInput": True}
         result["mediaKinds"] = {"media": ["image"], "media-bad-kinds": ["smell"]}.get(SCENARIO, [])
@@ -335,6 +337,38 @@ def drawing(request_id: int, params: dict[str, Any]) -> None:
     send({"id": request_id, "result": answers.get(user, {"content": made})})
 
 
+def speaking(request_id: int, params: dict[str, Any]) -> None:
+    """The model speaks; asked to stream, it sends its speech as audio.delta in odd sizes."""
+
+    output, user, run_id = params["output"] or {}, params["user"], params["runId"]
+
+    def delta(data: str, **fields: Any) -> None:
+        params = {"runId": run_id, "type": "audio.delta", "data": data, **fields}
+        send({"method": "run/event", "params": params})
+
+    if not output.get("stream"):
+        # A delta nobody asked for is ignored: the run's audio is its answer.
+        delta(base64.b64encode(b"\x09\x09").decode(), sampleRate=24000, format="pcm16")
+        sound = {"type": "media", "kind": "audio", "mediaType": "audio/wav", "data": WAV}
+        send({"id": request_id, "result": {"content": [sound]}})
+        return
+
+    pieces = [b"\x01\x02\x03", b"\x04", b"\x05\x06\x07"]
+    if user == "Garble it.":
+        delta("not base64!", sampleRate=24000, format="pcm16")
+    elif user == "Leave out the rate.":
+        delta(base64.b64encode(pieces[0]).decode(), format="pcm16")
+    elif user == "Fail midway.":
+        delta(base64.b64encode(pieces[0]).decode(), sampleRate=24000, format="pcm16")
+        error = {"code": -32002, "message": "the speech service dropped the stream"}
+        send({"id": request_id, "error": error})
+        return
+    else:
+        for piece in pieces:
+            delta(base64.b64encode(piece).decode(), sampleRate=24000, format="pcm16")
+    send({"id": request_id, "result": {"content": []}})
+
+
 HARNESS = {
     "type": "ProviderError",
     "message": "429 rate limited",
@@ -486,6 +520,9 @@ def run(request_id: int, params: dict[str, Any]) -> None:
         return
     if SCENARIO == "drawing":
         drawing(request_id, params)
+        return
+    if SCENARIO == "speaking":
+        speaking(request_id, params)
         return
     if SCENARIO == "hooked":
         hooked(request_id, params)
