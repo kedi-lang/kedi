@@ -378,7 +378,7 @@ class _KediOutputFieldCapability(AbstractCapability[Any]):
                 return  # Arguments that arrive as an object settle when the call ends.
             if event.index == self._output:
                 self.sink.feed_output(delta)
-            else:  # A part's start always comes before its deltas.
+            elif event.index in self._calls:  # Not a provider's own tool call.
                 call_id, args = self._calls[event.index]
                 self._calls[event.index] = (call_id, args + delta)
         elif isinstance(event, FinalResultEvent) and event.tool_call_id is not None:

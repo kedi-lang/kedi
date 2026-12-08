@@ -180,6 +180,7 @@ def test_the_output_call_is_the_one_final_result_names() -> None:
 
     from pydantic_ai.messages import (
         FinalResultEvent,
+        NativeToolCallPart,
         PartDeltaEvent,
         PartStartEvent,
         ToolCallPartDelta,
@@ -195,6 +196,9 @@ def test_the_output_call_is_the_one_final_result_names() -> None:
     sink = FieldSink(buffer, set(), REPORT_MODEL)
     capability = _KediOutputFieldCapability(Resolver(), sink)  # type: ignore[arg-type]
     events = [
+        # A provider's own tool call (web search, say) streams deltas the output never reads.
+        PartStartEvent(index=2, part=NativeToolCallPart("web_search", "{", tool_call_id="w")),
+        PartDeltaEvent(index=2, delta=ToolCallPartDelta(args_delta='"q": 1}', tool_call_id="w")),
         PartStartEvent(index=0, part=ToolCallPart("inspect", '{"path"', tool_call_id="a")),
         PartStartEvent(index=1, part=ToolCallPart("final_result", '{"title"', tool_call_id="b")),
         PartDeltaEvent(index=0, delta=ToolCallPartDelta(args_delta=': "x"}', tool_call_id="a")),
@@ -260,7 +264,7 @@ def test_the_last_snapshot_holds_every_field_even_one_the_model_left_to_its_defa
 
 
 def test_a_streamed_report_matches_the_unstreamed_call() -> None:
-    """The same model gives the same value, history and requests, with a tool call first."""
+    """The same model gives the same value and requests, with a tool call first."""
 
     def model(calls: dict[str, int]) -> PydanticAdapter:
         args = '{"title": "Parser", "count": 12, "tags": []}'
