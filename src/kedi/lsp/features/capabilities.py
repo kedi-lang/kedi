@@ -87,6 +87,7 @@ from kedi.lsp.features.symbols import (
     _use_tool_entry_spans,
 )
 from kedi.package_adapters import PackageAdapterTable, program_package_adapters
+from kedi.sessions import session_is_realtime
 
 _NO_MEDIA = MediaNames()
 
@@ -531,13 +532,19 @@ def _scan_capability_scope(
                 )
             continue
         if isinstance(stmt, SessionStmt):
-            # A session's turns are a conversation on its profile's adapter.
+            # The runtime's rule: a realtime model's session needs `sessions`; a text session's
+            # turns are a conversation on its profile's adapter.
+            definition = profile_defs.get(stmt.profile)
+            models = definition.model_members if definition is not None else []
+            realtime = any(
+                session_is_realtime(model.plain_value) for model in models if model.plain_value
+            )
             diagnostics.extend(
                 _unsupported_capability_diagnostics(
                     profile_states.get(stmt.profile, active),
-                    "stateful_history",
+                    "sessions" if realtime else "stateful_history",
                     [stmt.profile_loc],
-                    "sessions (stateful history)",
+                    "realtime sessions" if realtime else "sessions (stateful history)",
                     severity=lsp.DiagnosticSeverity.Error,
                 )
             )

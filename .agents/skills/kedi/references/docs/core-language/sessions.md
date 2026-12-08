@@ -67,5 +67,47 @@ Session input is text, like `> send` input: no output captures and no
 references (`<<x>>`). With `KEDI_PARALLEL=0`, each turn runs where its input is
 given, and its events wait for the loop.
 
-Realtime speech sessions, with audio input, barge-in and tools during the
-exchange, are coming next (kedi-lang/kedi#248).
+## Realtime Sessions
+
+When the profile's `> model:` is a realtime model Pydantic AI knows
+(`openai/gpt-realtime`, `google/gemini-3.1-flash-live-preview`,
+`xai/grok-voice-latest`, …), the session holds one realtime connection from
+`> session` to `> close`, and the model speaks:
+
+```kedi
+> profile: voice:
+  > model: openai/gpt-realtime
+  > use: weather
+  > settings:
+      voice: marin
+> session [call]: voice:
+  >> What is the weather in Paris?
+> loop [event]: `call`:
+  > if: `event.audio is not None`:
+    `speaker.play(event.audio)`
+  > if: `event.kind == "turn_complete"`:
+    > close: call
+> close [result]: call
+= `result.text`
+```
+
+| `event.kind` | Meaning |
+| --- | --- |
+| `speech` | the model's voice as it speaks: an `AudioChunk` in `event.audio` (PCM16, as `Stream[Audio]` chunks are), or its next words in `event.transcript` |
+| `text` | what the model said in the reply, whole |
+| `tool_call` | the model called the tool in `event.tool` |
+| `turn_complete`, `interrupted`, `error` | as in a text session |
+
+- **Tools.** The model calls the profile's tools during the exchange, with the
+  approvals and hooks an agent run applies.
+- **Budget and usage.** Each reply counts as one model request for `> budget:`,
+  and its usage is reported when the reply ends.
+- **Interrupting.** `> interrupt` cuts the spoken reply off; what the model said
+  of it so far stays in the transcript.
+- **Adapters.** Realtime sessions need an adapter with the `sessions` capability
+  (Pydantic AI). Any other adapter fails at `> session`, and the editor reports
+  it.
+- **What a session leaves out.** A realtime model answers turns without Pydantic
+  AI's agent graph, so a realtime session takes no typed `> output:`, code
+  mode, history processing or model fallback.
+- **Input.** Input is text for now; the model speaks.

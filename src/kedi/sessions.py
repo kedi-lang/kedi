@@ -14,6 +14,7 @@ the last one stopped. The loop ends when the session ends.
 from __future__ import annotations
 
 import contextvars
+import copy
 import queue
 import threading
 from collections.abc import Iterator
@@ -36,9 +37,7 @@ __all__ = [
     "TextTurns",
 ]
 
-SessionEventKind = Literal[
-    "speech", "text", "transcript", "tool_call", "turn_complete", "interrupted", "error"
-]
+SessionEventKind = Literal["speech", "text", "tool_call", "turn_complete", "interrupted", "error"]
 
 
 @dataclass(frozen=True, slots=True)
@@ -47,8 +46,9 @@ class SessionEvent:
 
     ``text`` carries the model's text for a turn; ``turn_complete`` ends a turn;
     ``interrupted`` says a turn was cut short; ``error`` carries what went wrong in a turn,
-    after which the session stays open. Realtime sessions add ``speech`` (``audio`` and the
-    words so far in ``transcript``), ``transcript`` (what the user said) and ``tool_call``.
+    after which the session stays open. Realtime sessions add ``speech`` (an ``audio`` chunk of
+    the model's voice, or the next words of what it says in ``transcript``) and ``tool_call``
+    (the model called ``tool``).
     """
 
     kind: SessionEventKind
@@ -59,7 +59,7 @@ class SessionEvent:
     error: str | None = None
 
     def __str__(self) -> str:
-        detail = self.text or self.transcript or self.tool or self.error
+        detail = self.text or self.transcript or self.tool or self.error or self.audio
         return f"{self.kind}: {detail}" if detail else self.kind
 
 
@@ -271,11 +271,16 @@ class TextTurns:
             self._take_turn(text)
 
     def _take_turn(self, text: str) -> None:
-        from .agent_adapter.cancellation import RunCancellation, RunCancelled, use_run_cancellation
+        from .agent_adapter.cancellation import (
+            RunCancellation,
+            current_run_cancellations,
+            use_run_cancellation,
+        )
         from .agent_profile import block_agent_profile_scope
         from .core.conversation import session_conversation
         from .promise import KediPromise
 
+        program = current_run_cancellations()  # The program's own: an interruption of it.
         cancellation = RunCancellation()
         with self._log.lock:
             if self._log.closed:
@@ -292,13 +297,13 @@ class TextTurns:
                 view = self._rt._invoke_text_parts([text], [], {}, capture_key=_TURN_KEY)[_TURN_KEY]
                 answer = view.resolve() if isinstance(view, KediPromise) else view
         except BaseException as exc:  # noqa: BLE001 - a turn's failure is the session's event.
-            if cancellation.cancelled:
-                # Cut short by `> interrupt` or `> close`.
-                self._log.emit(SessionEvent("interrupted"))
-            elif _caused_by(exc, RunCancelled):
+            if any(owner.cancelled for owner in program):
                 # The program was interrupted: the session ends, and the program sees why.
                 self._log.fail(exc)
                 self._inputs.put(_CLOSE)
+            elif cancellation.cancelled:
+                # Cut short by `> interrupt` or `> close`.
+                self._log.emit(SessionEvent("interrupted"))
             else:
                 # What went wrong, without the Kedi stack trace the call wraps it in.
                 original = getattr(exc, "original", None)
@@ -316,6 +321,224 @@ class TextTurns:
                 self._turn = None
 
 
+class RealtimeTurns:
+    """A realtime session's backend: one realtime connection for the session's life, on the
+    invocation's event loop (docs/EVENT_LOOPS.md).
+
+    One task owns the connection: it enters and leaves the adapter's realtime session, reads
+    its events from the start, and takes the program's input as commands. Text input is a turn
+    the model answers as speech; the model's tools run as in an agent run of the profile.
+    """
+
+    def __init__(
+        self, rt: KediRuntime, name: str, profile: AgentProfile, log: SessionLog, adapter: Any
+    ) -> None:
+        import asyncio
+        from concurrent.futures import Future
+
+        from .agent_adapter.execution import _resolve_deadline, _shared_execution_loop
+
+        loop = _shared_execution_loop()
+        # Every statement runs in an invocation, and Kedi code on a loop's own thread gets a
+        # loop of its own (docs/EVENT_LOOPS.md), so this loop runs and is never blocked here.
+        assert loop is not None
+        self._loop = loop
+        self._log = log
+        self._profile = profile
+        self._adapter = adapter
+        self._tools = rt._resolve_agent_tool_specs(profile, adapter)
+        self._commands: asyncio.Queue[Any] = asyncio.Queue()
+        self._turn_running = False
+        self._cut = False  # The running turn was cut short; its turn end is not reported.
+        self._said: list[str] = []  # What the model has said in the running reply.
+        opened: Future[None] = Future()
+        # The caller's context (profile, budget, cancellation) reaches the task.
+        self._owner = asyncio.run_coroutine_threadsafe(_resolve_deadline(self._own(opened)), loop)
+        opened.result()
+
+    # ------------------------------------------------------------------ the program's side
+
+    def send(self, text: str, *, interrupt: bool) -> None:
+        self._command((text, interrupt))
+
+    def stop(self) -> None:
+        self._command(_CLOSE)
+
+    def join(self) -> None:
+        from concurrent.futures import CancelledError, wait
+
+        wait([self._owner])
+        try:
+            self._owner.result()
+        except (CancelledError, Exception):  # noqa: BLE001 - recorded in the log by _own.
+            pass
+
+    def _command(self, item: Any) -> None:
+        self._loop.call_soon_threadsafe(self._commands.put_nowait, item)
+
+    # ------------------------------------------------------------------ the owner task
+
+    async def _own(self, opened: Any) -> None:
+        import asyncio
+        from contextlib import ExitStack
+
+        from .agent_adapter.cancellation import RunCancelled, current_run_cancellations
+        from .agent_profile import block_agent_profile_scope
+        from .agent_profile.settings import speech_voice
+
+        adapter = self._adapter  # Pydantic AI's: the adapter with sessions.
+        try:
+            with ExitStack() as scopes:
+                scopes.enter_context(block_agent_profile_scope(self._profile))
+                scopes.enter_context(adapter.profile_override(self._profile))
+                scopes.enter_context(adapter.tool_scope())
+                for spec in self._tools:
+                    adapter.register_tool(spec)
+                voice = speech_voice(self._profile.settings)
+                async with adapter.open_realtime_session(voice=voice) as (session, usage):
+                    reader = asyncio.create_task(self._read(session, usage))
+                    opened.set_result(None)
+                    try:
+                        while (command := await self._commands.get()) is not _CLOSE:
+                            await self._take(session, *command)
+                    finally:
+                        if self._turn_running:
+                            # Closed while the model was answering.
+                            self._cut_reply()
+                        reader.cancel()
+                        await asyncio.gather(reader, return_exceptions=True)
+                        _report_usage(usage, self._reported)
+        except BaseException as exc:
+            if not opened.done():
+                opened.set_exception(exc)
+            elif any(owner.cancelled for owner in current_run_cancellations()):
+                # The program was interrupted: the session ends, and the program sees why.
+                self._log.fail(RunCancelled("adapter execution was interrupted"))
+            else:
+                self._log.fail(exc)
+            raise
+
+    _reported: Any = None
+
+    async def _take(self, session: Any, text: str, interrupt: bool) -> None:
+        from .run_budget import admit_run_operation
+
+        if interrupt and self._turn_running:
+            # Cut before the interruption: what the cut reply still sends is not reported.
+            self._cut_reply()
+            await session.interrupt()
+        # The reply is one model request for the run budget.
+        admit_run_operation("request")
+        self._log.say("user", text)
+        self._turn_running = True
+        await session.send(text)
+
+    def _cut_reply(self) -> None:
+        """The running reply is cut short: what the model said of it so far stays in the
+        transcript, and nothing more of it is reported."""
+
+        if self._said:
+            self._log.say("model", "".join(self._said))
+        self._said.clear()
+        self._cut = True
+        self._log.emit(SessionEvent("interrupted"))
+
+    async def _read(self, session: Any, usage: Any) -> None:
+        from pydantic_ai.messages import (
+            FunctionToolCallEvent,
+            PartDeltaEvent,
+            PartEndEvent,
+            RealtimeSessionErrorEvent,
+            RealtimeTurnCompleteEvent,
+            SpeechPart,
+            SpeechPartDelta,
+            TextPart,
+        )
+
+        from .streams import AudioChunk
+
+        rate = session.audio_output_sample_rate
+        async for event in session:
+            if isinstance(event, PartDeltaEvent) and isinstance(event.delta, SpeechPartDelta):
+                delta = event.delta
+                if self._cut:
+                    continue
+                if delta.transcript_delta:
+                    self._said.append(delta.transcript_delta)
+                    self._log.emit(SessionEvent("speech", transcript=delta.transcript_delta))
+                if delta.audio_chunk:
+                    chunk = AudioChunk(delta.audio_chunk, rate, "pcm16")
+                    self._log.emit(SessionEvent("speech", audio=chunk))
+            elif isinstance(event, PartEndEvent) and isinstance(event.part, (SpeechPart, TextPart)):
+                said = (
+                    event.part.transcript
+                    if isinstance(event.part, SpeechPart)
+                    else event.part.content
+                )
+                if said and not self._cut:
+                    self._said.clear()
+                    self._log.say("model", said)
+                    self._log.emit(SessionEvent("text", text=said))
+            elif isinstance(event, FunctionToolCallEvent):
+                self._log.emit(SessionEvent("tool_call", tool=event.part.tool_name))
+            elif isinstance(event, RealtimeTurnCompleteEvent):
+                if not self._cut:
+                    self._log.emit(SessionEvent("turn_complete"))
+                self._cut = False
+                self._turn_running = False
+                self._reported = _report_usage(usage, self._reported)
+            elif isinstance(event, RealtimeSessionErrorEvent):
+                self._log.emit(SessionEvent("error", error=event.message))
+
+
+def _report_usage(usage: Any, reported: Any) -> Any:
+    """Report what ``usage`` gained since ``reported`` (a copy of it), and return a new copy."""
+
+    from .agent_adapter.invocation import InvocationUsage, report_invocation
+
+    previous = reported if reported is not None else type(usage)()
+    report_invocation(
+        InvocationUsage(
+            requests=usage.requests - previous.requests,
+            tool_calls=usage.tool_calls - previous.tool_calls,
+            input_tokens=usage.input_tokens - previous.input_tokens,
+            cache_read_tokens=usage.cache_read_tokens - previous.cache_read_tokens,
+            cache_write_tokens=usage.cache_write_tokens - previous.cache_write_tokens,
+            output_tokens=usage.output_tokens - previous.output_tokens,
+            total_tokens=usage.total_tokens - previous.total_tokens,
+        )
+    )
+    return copy.copy(usage)
+
+
+def open_session_backend(
+    rt: KediRuntime, name: str, profile: AgentProfile, log: SessionLog, adapter: Any
+) -> SessionBackend:
+    """The backend for a session with ``profile`` on ``adapter``: realtime when the profile's
+    model is a realtime model, text turns otherwise. There is no fallback between them."""
+
+    from .errors import KediExecutionError
+
+    if session_is_realtime(profile.model):
+        if not adapter.capabilities.supports("sessions"):
+            raise KediExecutionError(
+                f"Adapter {adapter.shortname!r} cannot hold a realtime session with "
+                f"{profile.model}: realtime sessions run on Pydantic AI"
+            )
+        return RealtimeTurns(rt, name, profile, log, adapter)
+    require_session_support(adapter)
+    return TextTurns(rt, name, profile, log, parallel=bool(getattr(rt._engine, "parallel", False)))
+
+
+def session_is_realtime(model: str | None) -> bool:
+    """Whether a session with a profile whose ``> model:`` is ``model`` is a realtime session:
+    the model is one Pydantic AI knows as a realtime model."""
+
+    from .agent_adapter.adapters.pydantic.realtime import is_realtime_model
+
+    return model is not None and is_realtime_model(model)
+
+
 def _drain(inputs: queue.Queue[Any]) -> None:
     """Drop the inputs waiting in ``inputs``. An open session's queue never holds its close:
     the session is marked closed, under the same lock, before the close is queued."""
@@ -325,17 +548,6 @@ def _drain(inputs: queue.Queue[Any]) -> None:
             inputs.get_nowait()
         except queue.Empty:
             return
-
-
-def _caused_by(exc: BaseException, kind: type[BaseException]) -> bool:
-    seen: set[int] = set()
-    current: BaseException | None = exc
-    while current is not None and id(current) not in seen:
-        if isinstance(current, kind):
-            return True
-        seen.add(id(current))
-        current = current.__cause__ or current.__context__
-    return False
 
 
 def require_session_support(adapter: Any) -> None:
