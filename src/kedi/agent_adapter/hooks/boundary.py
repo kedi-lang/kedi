@@ -148,6 +148,35 @@ async def prepared_agent_hook_run_async(
 
 
 @asynccontextmanager
+async def session_hook_run(
+    adapter: HookRegistrationMixin,
+) -> AsyncGenerator[Callable[[str], Awaitable[str]], None]:
+    """Bind hooks for a session's life (#248): its tool calls see them, and each turn's input,
+    passed through the yielded function, goes through ``user_prompt_submit`` as a run's prompt
+    does."""
+
+    dispatcher, identity = _dispatcher_for(adapter)
+    if dispatcher is None:
+
+        async def unchanged(prompt: str) -> str:
+            return prompt
+
+        yield unchanged
+        return
+
+    async def submitted(prompt: str) -> str:
+        return await _dispatch_prompt(adapter, dispatcher, identity, prompt)
+
+    with (
+        bind_agent_run(
+            identity.run_id, parent_run_id=identity.parent_run_id, agent_name=identity.agent_name
+        ),
+        bind_hook_dispatcher(dispatcher),
+    ):
+        yield submitted
+
+
+@asynccontextmanager
 async def native_agent_hook_run(
     adapter: HookRegistrationMixin,
     prompt: Any,

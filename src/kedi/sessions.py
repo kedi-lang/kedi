@@ -351,6 +351,7 @@ class RealtimeTurns:
         self._turn_running = False
         self._cut = False  # The running turn was cut short; its turn end is not reported.
         self._said: list[str] = []  # What the model has said in the running reply.
+        self._prompt_chars = 0
         opened: Future[None] = Future()
         # The caller's context (profile, budget, cancellation) reaches the task.
         self._owner = asyncio.run_coroutine_threadsafe(_resolve_deadline(self._own(opened)), loop)
@@ -395,7 +396,12 @@ class RealtimeTurns:
                 for spec in self._tools:
                     adapter.register_tool(spec)
                 voice = speech_voice(self._profile.settings)
-                async with adapter.open_realtime_session(voice=voice) as (session, usage):
+                async with adapter.open_realtime_session(voice=voice) as (
+                    session,
+                    usage,
+                    submitted,
+                ):
+                    self._submitted = submitted
                     reader = asyncio.create_task(self._read(session, usage))
                     opened.set_result(None)
                     try:
@@ -429,7 +435,9 @@ class RealtimeTurns:
             await session.interrupt()
         # The reply is one model request for the run budget.
         admit_run_operation("request")
+        text = await self._submitted(text)
         self._log.say("user", text)
+        self._prompt_chars = len(text)
         self._turn_running = True
         await session.send(text)
 
@@ -444,6 +452,47 @@ class RealtimeTurns:
         self._log.emit(SessionEvent("interrupted"))
 
     async def _read(self, session: Any, usage: Any) -> None:
+        from contextlib import ExitStack
+
+        from pydantic_ai.messages import RealtimeTurnCompleteEvent
+
+        rate = session.audio_output_sample_rate
+        with ExitStack() as reply_span:
+            reply: Any = None
+            async for event in session:
+                if reply is None and self._turn_running:
+                    # Kedi traces each reply itself: it runs outside an agent run, where no
+                    # native instrumentor sees it.
+                    reply = reply_span.enter_context(self._reply_span())
+                self._on_event(event, rate)
+                if isinstance(event, RealtimeTurnCompleteEvent):
+                    self._turn_running = False
+                    gained, self._reported = _report_usage(usage, self._reported)
+                    if reply is not None:
+                        reply.observe(gained)
+                        reply_span.close()
+                        reply = None
+
+    def _reply_span(self) -> Any:
+        from .agent_adapter.telemetry import agent_call_span
+
+        profile = self._profile
+        return agent_call_span(
+            self._adapter,
+            profile_name=profile.name,
+            call_kind="invoke",
+            prompt_chars=self._prompt_chars,
+            output_field_count=0,
+            tool_count=len(self._tools),
+            mcp_server_count=len(profile.mcp_servers),
+            artifacts_enabled=bool(profile.artifacts and profile.artifacts.enabled),
+            configured_model=profile.model,
+            native=False,
+        )
+
+    def _on_event(self, event: Any, rate: int) -> None:
+        """Report one event of the session as a SessionEvent."""
+
         from pydantic_ai.messages import (
             FunctionToolCallEvent,
             PartDeltaEvent,
@@ -457,58 +506,53 @@ class RealtimeTurns:
 
         from .streams import AudioChunk
 
-        rate = session.audio_output_sample_rate
-        async for event in session:
-            if isinstance(event, PartDeltaEvent) and isinstance(event.delta, SpeechPartDelta):
-                delta = event.delta
-                if self._cut:
-                    continue
-                if delta.transcript_delta:
-                    self._said.append(delta.transcript_delta)
-                    self._log.emit(SessionEvent("speech", transcript=delta.transcript_delta))
-                if delta.audio_chunk:
-                    chunk = AudioChunk(delta.audio_chunk, rate, "pcm16")
-                    self._log.emit(SessionEvent("speech", audio=chunk))
-            elif isinstance(event, PartEndEvent) and isinstance(event.part, (SpeechPart, TextPart)):
-                said = (
-                    event.part.transcript
-                    if isinstance(event.part, SpeechPart)
-                    else event.part.content
+        if isinstance(event, PartDeltaEvent) and isinstance(event.delta, SpeechPartDelta):
+            if self._cut:
+                return
+            delta = event.delta
+            if delta.transcript_delta:
+                self._said.append(delta.transcript_delta)
+                self._log.emit(SessionEvent("speech", transcript=delta.transcript_delta))
+            if delta.audio_chunk:
+                self._log.emit(
+                    SessionEvent("speech", audio=AudioChunk(delta.audio_chunk, rate, "pcm16"))
                 )
-                if said and not self._cut:
-                    self._said.clear()
-                    self._log.say("model", said)
-                    self._log.emit(SessionEvent("text", text=said))
-            elif isinstance(event, FunctionToolCallEvent):
-                self._log.emit(SessionEvent("tool_call", tool=event.part.tool_name))
-            elif isinstance(event, RealtimeTurnCompleteEvent):
-                if not self._cut:
-                    self._log.emit(SessionEvent("turn_complete"))
-                self._cut = False
-                self._turn_running = False
-                self._reported = _report_usage(usage, self._reported)
-            elif isinstance(event, RealtimeSessionErrorEvent):
-                self._log.emit(SessionEvent("error", error=event.message))
+        elif isinstance(event, PartEndEvent) and isinstance(event.part, (SpeechPart, TextPart)):
+            said = (
+                event.part.transcript if isinstance(event.part, SpeechPart) else event.part.content
+            )
+            if said and not self._cut:
+                self._said.clear()
+                self._log.say("model", said)
+                self._log.emit(SessionEvent("text", text=said))
+        elif isinstance(event, FunctionToolCallEvent):
+            self._log.emit(SessionEvent("tool_call", tool=event.part.tool_name))
+        elif isinstance(event, RealtimeTurnCompleteEvent):
+            if not self._cut:
+                self._log.emit(SessionEvent("turn_complete"))
+            self._cut = False
+        elif isinstance(event, RealtimeSessionErrorEvent):
+            self._log.emit(SessionEvent("error", error=event.message))
 
 
-def _report_usage(usage: Any, reported: Any) -> Any:
-    """Report what ``usage`` gained since ``reported`` (a copy of it), and return a new copy."""
+def _report_usage(usage: Any, reported: Any) -> tuple[Any, Any]:
+    """Report what ``usage`` gained since ``reported`` (a copy of it); return what it gained and
+    a new copy."""
 
     from .agent_adapter.invocation import InvocationUsage, report_invocation
 
     previous = reported if reported is not None else type(usage)()
-    report_invocation(
-        InvocationUsage(
-            requests=usage.requests - previous.requests,
-            tool_calls=usage.tool_calls - previous.tool_calls,
-            input_tokens=usage.input_tokens - previous.input_tokens,
-            cache_read_tokens=usage.cache_read_tokens - previous.cache_read_tokens,
-            cache_write_tokens=usage.cache_write_tokens - previous.cache_write_tokens,
-            output_tokens=usage.output_tokens - previous.output_tokens,
-            total_tokens=usage.total_tokens - previous.total_tokens,
-        )
+    gained = InvocationUsage(
+        requests=usage.requests - previous.requests,
+        tool_calls=usage.tool_calls - previous.tool_calls,
+        input_tokens=usage.input_tokens - previous.input_tokens,
+        cache_read_tokens=usage.cache_read_tokens - previous.cache_read_tokens,
+        cache_write_tokens=usage.cache_write_tokens - previous.cache_write_tokens,
+        output_tokens=usage.output_tokens - previous.output_tokens,
+        total_tokens=usage.total_tokens - previous.total_tokens,
     )
-    return copy.copy(usage)
+    report_invocation(gained)
+    return gained, copy.copy(usage)
 
 
 def open_session_backend(

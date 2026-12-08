@@ -98,10 +98,12 @@ When the profile's `> model:` is a realtime model Pydantic AI knows
 | `tool_call` | the model called the tool in `event.tool` |
 | `turn_complete`, `interrupted`, `error` | as in a text session |
 
-- **Tools.** The model calls the profile's tools during the exchange, with the
-  approvals and hooks an agent run applies.
-- **Budget and usage.** Each reply counts as one model request for `> budget:`,
-  and its usage is reported when the reply ends.
+- **Tools and hooks.** The model calls the profile's tools during the exchange,
+  with the approvals and hooks an agent run applies. Each turn's input goes
+  through the adapter's `user_prompt_submit` hooks, as a call's prompt does.
+- **Budget, usage and tracing.** Each reply counts as one model request for
+  `> budget:`. When the reply ends, its usage is reported and Kedi traces it as
+  an agent call (`run_agent`).
 - **Interrupting.** `> interrupt` cuts the spoken reply off; what the model said
   of it so far stays in the transcript.
 - **Adapters.** Realtime sessions need an adapter with the `sessions` capability

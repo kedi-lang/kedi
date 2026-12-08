@@ -10,7 +10,7 @@ are not part of a session.
 
 from __future__ import annotations
 
-from collections.abc import AsyncGenerator
+from collections.abc import AsyncGenerator, Awaitable, Callable
 from contextlib import asynccontextmanager
 from typing import TYPE_CHECKING, Any, cast, get_args
 
@@ -34,12 +34,14 @@ def is_realtime_model(name: str) -> bool:
 @asynccontextmanager
 async def open_realtime_session(
     adapter: PydanticAdapter[Any, Any], *, voice: str | None
-) -> AsyncGenerator[tuple[RealtimeSession, RunUsage]]:
-    """Open a realtime session with the active profile, and the usage it accumulates."""
+) -> AsyncGenerator[tuple[RealtimeSession, RunUsage, Callable[[str], Awaitable[str]]]]:
+    """Open a realtime session with the active profile. It comes with the usage it accumulates
+    and the function each turn's input goes through: the ``user_prompt_submit`` hooks."""
 
     from pydantic_ai import Agent
     from pydantic_ai.usage import RunUsage
 
+    from kedi.agent_adapter.hooks.boundary import session_hook_run
     from kedi.agent_adapter.request.context import tool_media_scope
     from kedi.agent_adapter.subagents.attempts import delegation_scope
 
@@ -84,5 +86,5 @@ async def open_realtime_session(
             usage=usage,
             usage_limits=cast("Any", run_kwargs.get("usage_limits")),
         )
-        async with bound.session() as session:
-            yield session, usage
+        async with session_hook_run(adapter) as submitted, bound.session() as session:
+            yield session, usage, submitted

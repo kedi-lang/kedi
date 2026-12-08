@@ -21,10 +21,12 @@ from pydantic_ai.realtime.codec import (
     OutputTranscript,
     RealtimeConnection,
     ResponseDone,
+    SessionUsage,
     ToolCall,
     ToolResult,
 )
 from pydantic_ai.realtime.lifecycle import InferredLifecycle
+from pydantic_ai.usage import RequestUsage
 
 from kedi.agent_adapter.adapters import PydanticAdapter
 from kedi.engine import SequentialEngine
@@ -67,6 +69,9 @@ class FakeConnection(RealtimeConnection):
                     self.queue.put_nowait(OutputTranscript("Hello "))
                     self.queue.put_nowait(AudioDelta(SILENCE))
                     self.queue.put_nowait(OutputTranscript("there.", is_final=True))
+                    self.queue.put_nowait(
+                        SessionUsage(RequestUsage(input_tokens=5, output_tokens=7))
+                    )
                     self.queue.put_nowait(ResponseDone())
             elif isinstance(content, ToolResult):
                 self.queue.put_nowait(OutputTranscript(f"It is {content.output}.", is_final=True))
@@ -460,3 +465,50 @@ def test_the_editor_checks_a_realtime_sessions_adapter(adapter: str, message: st
         assert found == []
     else:
         assert len(found) == 1 and message in found[0]
+
+
+def test_a_sessions_hooks_see_each_turn_and_tool_call(voice: FakeRealtimeModel) -> None:
+    from kedi import UserPromptSubmitDecision
+
+    hooks: list[tuple[str, str]] = []
+    adapter = PydanticAdapter(FunctionModel(TextModel().respond))
+    adapter.on("pre_tool_use")(lambda event: hooks.append(("pre", event.tool_name)))
+    adapter.on("post_tool_use")(lambda event: hooks.append(("post", str(event.result))))
+
+    @adapter.on("user_prompt_submit")
+    def ask_plainly(event: Any) -> Any:
+        hooks.append(("prompt", event.content))
+        return UserPromptSubmitDecision.edit(event.content.replace("What is", "Tell me"))
+
+    program = compile_program(
+        parse_program(WEATHER), agent=adapter, runtime_globals={"seen": [], "calls": []}
+    )
+    assert program.run_main() == "It is sunny."
+    assert hooks == [("prompt", "What is the weather?"), ("pre", "weather"), ("post", "sunny")]
+    assert voice.sent[0] == "Tell me the weather?"
+
+
+def test_kedi_traces_each_reply_with_its_usage(voice: FakeRealtimeModel) -> None:
+    from tests.telemetry_helpers import RecordingTelemetryBackend, installed_recording_backend
+
+    source = """> session [call]: voice:
+  >> Hi
+> loop [event]: `call`:
+  > if: `event.kind == "turn_complete"`:
+    `seen.append("turn")`
+    > if: `len(seen) == 1`:
+      > send: call:
+        >> Hi again
+    > if: `len(seen) == 2`:
+      > close: call
+= done
+"""
+    backend = RecordingTelemetryBackend(
+        native_span_owners={"pydantic": frozenset({"run_agent", "chat", "call_tool"})}
+    )
+    with installed_recording_backend(backend):
+        assert _run(source) == "done"
+    replies = [span for span in backend.finished_spans if span.operation == "run_agent"]
+    assert len(replies) == 2
+    assert all(span.attributes["gen_ai.agent.name"] == "voice" for span in replies)
+    assert all(span.attributes["gen_ai.usage.output_tokens"] == 7 for span in replies)
