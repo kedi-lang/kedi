@@ -383,6 +383,17 @@ var Run = class {
     this.#checkLive("run/event");
     if (this.#capabilities.events) this.#peer.notify("run/event", { runId: this.id, type, ...fields });
   }
+  /**
+   * A `run/event` `audio.delta`: a piece of the model's speech, as it arrives, with
+   * `audioDeltas`, for a run whose `output.stream` asks for it. Any size; keep one format.
+   */
+  audioDelta(data, sampleRate, format) {
+    this.#checkLive("run/event");
+    if (this.#capabilities.audioDeltas) {
+      const base64 = Buffer.from(data).toString("base64");
+      this.#peer.notify("run/event", { runId: this.id, type: "audio.delta", data: base64, sampleRate, format });
+    }
+  }
   // The connection's side.
   input(items) {
     return new Promise((answer) => {
@@ -592,6 +603,7 @@ var KNOWN_CAPABILITIES = /* @__PURE__ */ new Set([
   "modelFallback",
   "imageOutput",
   "audioOutput",
+  "audioDeltas",
   "testModel"
 ]);
 var KEDI_SETTINGS = /* @__PURE__ */ new Set(["context_limit", "media_limit", "request_retries", "tool_reason", "voice"]);
@@ -628,6 +640,7 @@ function checkHandshake(handshake) {
   requires("KB001", "subagents", "governed", "Kedi admits each of a child's requests against its limits");
   requires("KB002", "liveInput", "subagents", "run/input reaches a running child");
   requires("KB003", "interrupt", "liveInput", "an interrupt comes with the input that caused it");
+  requires("KB014", "audioDeltas", "audioOutput", "audio.delta streams the speech the model produces");
   if (handshake.mcp?.transports.length && !has.nativeTools) {
     found.push({
       code: "KB007",
