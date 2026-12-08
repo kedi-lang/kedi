@@ -19,6 +19,7 @@ import queue
 import threading
 from collections.abc import AsyncIterator, Iterator
 from dataclasses import dataclass
+from functools import partial
 from typing import TYPE_CHECKING, Any, Literal, Protocol
 
 if TYPE_CHECKING:
@@ -537,7 +538,7 @@ class RealtimeTurns:
         self._notes.update(notes)
         self._inputs += 1
         self._busy = True
-        deliver = self._deliver(session, text, notes, images, speech, streams, rate)
+        deliver = partial(self._deliver, session, text, notes, images, speech, streams, rate)
         lane = self._lane
         if streams or (lane is not None and not lane.done()):
             # Spoken input goes in one lane, beside the session's commands: a live stream is
@@ -547,19 +548,15 @@ class RealtimeTurns:
             self._hearing.add(self._lane)
             self._lane.add_done_callback(self._hearing.discard)
         else:
-            await deliver
+            await deliver()
 
     async def _after(self, lane: Any, deliver: Any) -> None:
         import asyncio
 
+        if lane is not None:
+            await asyncio.gather(lane, return_exceptions=True)
         try:
-            if lane is not None:
-                await asyncio.gather(lane, return_exceptions=True)
-        except asyncio.CancelledError:
-            deliver.close()  # Cut before it began.
-            raise
-        try:
-            await deliver
+            await deliver()
         except Exception as exc:  # noqa: BLE001 - beside the commands; ends the session.
             self._log.fail(exc)
             self._commands.put_nowait(_CLOSE)

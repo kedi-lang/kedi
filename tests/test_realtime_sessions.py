@@ -1536,3 +1536,29 @@ def test_a_note_and_words_without_audio(voice: FakeRealtimeModel) -> None:
     result = _run(SPOKEN.format(opening="What is it like in <<city>>?"), globals={"city": "Paris"})
     assert [item.text for item in voice.sent[:1]] == ["city: Paris"]
     assert result == [("user", "What is it like in ?"), ("model", "Hello there.")]
+
+
+def test_closing_before_queued_input_goes_out_leaves_nothing_unawaited(
+    voice: FakeRealtimeModel,
+) -> None:
+    import warnings
+
+    mic, (buffer, ended) = _live_mic()
+    source = """> session [call]: voice:
+  >> <<mic>>
+> send: call:
+  >> This waits behind the stream.
+> close: call
+= done
+"""
+    try:
+        with warnings.catch_warnings():
+            warnings.simplefilter("error", RuntimeWarning)
+            assert _run(source, globals={"mic": mic}) == "done"
+            import gc
+
+            gc.collect()
+    finally:
+        buffer.end()
+        ended.set_result(None)
+    assert "This waits behind the stream." not in voice.sent

@@ -117,7 +117,7 @@ realtime; `realtime: disabled` makes it a text session whatever the model:
   model had said when it stopped stays in the transcript. While no reply is
   being given (a tool runs, or an earlier cut has not settled), it gives its
   input as `> send` does. Input given while a live stream is still being heard
-  waits for the stream's end. It needs a model that supports
+  waits for the stream's end, and `> interrupt` drops what waits. It needs a model that supports
   interruption; otherwise it fails, and `> send` queues the input instead. When
   the user speaks over the model, its reply is cut the same way.
 - **Adapters.** Realtime sessions need an adapter with the `sessions` capability
