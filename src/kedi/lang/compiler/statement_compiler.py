@@ -318,7 +318,7 @@ class StatementCompiler:
     def execute_session(self, stmt: SessionStmt, env: dict[str, Any]) -> None:
         """``> session [call]: profile:``: open a session with its opening input (#248)."""
 
-        from kedi.sessions import KediSession, require_session_support
+        from kedi.sessions import KediSession, SessionLog, TextTurns, require_session_support
 
         from .evaluation import merge_template_block_lines
 
@@ -333,12 +333,15 @@ class StatementCompiler:
             assert owner is not None  # Every statement runs in an invocation, which owns one.
             merged = merge_template_block_lines(stmt.template.lines, loc=stmt.template.loc)
             opening = render_expression(self.rt, merged.segments, env, context="send")
-            session = KediSession(
+            log = SessionLog()
+            turns = TextTurns(
                 self.rt,
                 stmt.binder,
                 profile,
+                log,
                 parallel=bool(getattr(self.rt._engine, "parallel", False)),
             )
+            session = KediSession(stmt.binder, log, turns)
             owner.add(session)
             self._declare_value(stmt.binder, session, env, source=stmt.loc)
             session.send(opening)
