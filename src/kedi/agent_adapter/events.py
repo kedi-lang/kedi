@@ -12,7 +12,7 @@ from typing import TYPE_CHECKING, Literal, Protocol, TypeAlias, cast
 from uuid import uuid4
 
 if TYPE_CHECKING:
-    from kedi.streams import TextDeltaSink
+    from kedi.streams import DeltaSink
 
 AgentMessagePhase: TypeAlias = Literal["commentary", "final"]
 AgentRunState: TypeAlias = Literal["started", "completed", "failed", "cancelled"]
@@ -293,7 +293,7 @@ class AgentMessageResolver:
         self._terminal = False
         self._active_token: Token[AgentRunIdentity | None] | None = None
         self._lock = RLock()
-        self._text_sink: TextDeltaSink | None = None
+        self._text_sink: DeltaSink | None = None
 
     @property
     def run_id(self) -> str:

@@ -16,7 +16,7 @@ from kedi.decisions import capture_decision_evidence
 from kedi.effort import pydantic_effort_value
 
 if TYPE_CHECKING:
-    from kedi.streams import TextDeltaSink
+    from kedi.streams import DeltaSink
 
 
 def _langchain_uses_explicit_cache_blocks(model: Any | None) -> bool:
@@ -122,7 +122,7 @@ def _langchain_event_handler(resolver: AgentMessageResolver) -> Any:
     return KediAgentEventHandler()
 
 
-def _langchain_text_delta_handler(resolver: AgentMessageResolver, sink: TextDeltaSink) -> Any:
+def _langchain_text_delta_handler(resolver: AgentMessageResolver, sink: DeltaSink) -> Any:
     """Publish a ``Stream[str]`` run's raw visible text as the chat model streams it."""
     from langchain_core.callbacks import AsyncCallbackHandler
 

@@ -1183,6 +1183,11 @@ def _template_line_capability_diagnostics(
     )
 
 
+_STREAM_CAPABILITIES: dict[str | None, tuple[AdapterCapability, str]] = {
+    "str": ("text_deltas", "streamed raw text"),
+    "Audio": ("audio_deltas", "streamed speech"),
+}
+
 _MEDIA_OUTPUTS: dict[str, tuple[AdapterCapability, str]] = {
     "Image": ("image_output", "image output"),
     "Audio": ("audio_output", "speech output"),
@@ -1200,14 +1205,13 @@ def _raw_invoke_capability_diagnostics(
     span = stmt.type_expr.loc if stmt.type_expr is not None else stmt.loc
     if isinstance(stmt.type_expr, TypeApply) and stmt.type_expr.name == "Stream":
         # A stream is a text call whose agent publishes its commentary, or its raw text, while
-        # it works.
-        raw_text = [getattr(arg, "name", None) for arg in stmt.type_expr.args] == ["str"]
+        # it works; or a speech call whose audio streams while the model speaks.
+        chunk = [getattr(arg, "name", None) for arg in stmt.type_expr.args]
+        capability, description = _STREAM_CAPABILITIES.get(
+            chunk[0] if len(chunk) == 1 else None, ("stream_events", "streamed commentary")
+        )
         return _unsupported_capability_diagnostics(
-            state,
-            "text_deltas" if raw_text else "stream_events",
-            [span],
-            "streamed raw text" if raw_text else "streamed commentary",
-            severity=lsp.DiagnosticSeverity.Error,
+            state, capability, [span], description, severity=lsp.DiagnosticSeverity.Error
         )
     output = _MEDIA_OUTPUTS.get(stmt.type_annotation.strip())
     # With attachments, the model names one: ``[best: Image] << Pick the sharpest of

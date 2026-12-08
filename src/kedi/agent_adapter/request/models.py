@@ -186,6 +186,9 @@ class RunMetadata:
     # One direct request (``> adapter:``), not an agent run: no native agent or model span
     # exists for it, so Kedi traces it itself.
     direct: bool = False
+    # Whether the adapter's framework runs the request, so a native instrumentor may trace it.
+    # False for a request the adapter sends itself, such as Pydantic AI's speech: Kedi traces it.
+    native: bool = True
 
 
 @dataclass(frozen=True, slots=True, kw_only=True)

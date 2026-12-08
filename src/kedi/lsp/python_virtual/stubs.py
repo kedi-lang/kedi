@@ -34,6 +34,7 @@ from kedi.lsp.python_virtual.scope import (
 def _emit_runtime_args_stub(builder: VirtualBuilder) -> None:
     builder.add("from typing import Any, Generic, Iterable, TypeAlias, TypeVar, Union, cast")
     builder.add("from kedi.agent_adapter import SubagentResult, SubagentTask")
+    builder.add("from kedi.streams import AudioChunk as __kedi_AudioChunk")
     builder.add("from kedi.streams import Commentary as __kedi_Commentary")
     builder.add("def __kedi_await(task: SubagentTask) -> SubagentResult: ...")
     builder.add("def __kedi_send(task: SubagentTask) -> None: ...")

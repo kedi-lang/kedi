@@ -358,6 +358,12 @@ A custom backend tells Kedi which spans a native instrumentor emits through
 - A backend that does not know an operation answers `False`, and Kedi records
   the span.
 
+A request the adapter sends outside its framework is always Kedi's, whatever a
+backend claims. Pydantic AI speaks (`[x: Audio] <<`) through a realtime session
+or one model request, outside any agent run. A `Stream[Audio]` call streams
+through the model's own method on either adapter. Kedi traces both itself, so
+each is recorded once.
+
 Kedi deliberately keeps tracing optional: without an installed backend, span,
 event, and metric calls remain no-ops and do not require OpenTelemetry at
 runtime.

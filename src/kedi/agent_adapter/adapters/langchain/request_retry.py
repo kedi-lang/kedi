@@ -13,7 +13,7 @@ from kedi.agent_adapter.adapters.langchain.fallback import (
     retain_fallback_continuation_reset,
 )
 from kedi.agent_adapter.request_retry import wait_for_request_retry
-from kedi.streams import text_stream_started
+from kedi.streams import stream_started
 
 
 @dataclass
@@ -63,7 +63,7 @@ class RequestRetryMiddleware(AgentMiddleware):
                 try:
                     return await handler(request)
                 except Exception as error:
-                    if response_started() or text_stream_started():
+                    if response_started() or stream_started():
                         raise
                     if not await wait_for_request_retry(
                         error, attempt=attempt, retries=self.retries
