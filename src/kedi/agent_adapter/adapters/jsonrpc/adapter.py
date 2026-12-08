@@ -10,11 +10,20 @@ from __future__ import annotations
 
 import asyncio
 import base64
+import binascii
 import contextvars
 import copy
 import inspect
 import shlex
-from collections.abc import Awaitable, Callable, Coroutine, Generator, Mapping, Sequence
+from collections.abc import (
+    AsyncIterator,
+    Awaitable,
+    Callable,
+    Coroutine,
+    Generator,
+    Mapping,
+    Sequence,
+)
 from contextlib import contextmanager
 from contextvars import ContextVar
 from dataclasses import dataclass, field, fields, replace
@@ -34,8 +43,9 @@ from ....agent_profile.compaction import CompactionSettingsError
 from ....agent_profile.settings import KEDI_RUNTIME_SETTING_KEYS, speech_voice
 from ....effort import EFFORT_VALUES
 from ....errors import KediExecutionError
-from ....media import Media, MediaError
+from ....media import Audio, Media, MediaError
 from ....run_budget import BudgetDimension, RunBudgetExceeded, admit_run_operation
+from ....streams import AudioChunk, audio_delta_sink, publish_speech
 from ...approvals.policy import (
     ApprovalDecision,
     ApprovalPolicy,
@@ -80,6 +90,7 @@ from ...request.media import (
 )
 from ...request.models import RenderedRequest
 from ...request.prompts import output_correction, protocol_correction
+from ...speech_stream import speech_streams
 from ...subagents import SubagentExecutionRequest, SubagentUsageLimits, accept_subagent_output
 from ...subagents.context import current_subagent_execution
 from ...subagents.control import AgentInput, LiveInput, controlled_attempt, current_live_input
@@ -135,6 +146,9 @@ class _Run:
     events: AgentMessageResolver | None = None
     media: OutputMediaKind | None = None
     """The media the run's model produces: ``[img: Image] <<`` or ``[speech: Audio] <<``."""
+    speech: asyncio.Queue[AudioChunk | JsonRpcError | None] | None = None
+    """A streamed speech run's ``audio.delta`` pieces (or what was wrong with one), then ``None``:
+    ``[x: Stream[Audio]] <<``."""
     live: LiveInput | None = None
     """The live input of the Kedi call; the run's prompt may carry some of it."""
     prompt: str = ""
@@ -187,6 +201,7 @@ class JsonRpcAdapter(HookRegistrationMixin):
         supports_token_usage=None,
         supports_image_output=None,
         supports_audio_output=None,
+        supports_audio_deltas=None,
         negotiated_capabilities=frozenset(
             {
                 "structured_output",
@@ -208,6 +223,7 @@ class JsonRpcAdapter(HookRegistrationMixin):
                 "settings",
                 "image_output",
                 "audio_output",
+                "audio_deltas",
                 "mcp",
                 "native_artifacts",
             }
@@ -617,6 +633,8 @@ class JsonRpcAdapter(HookRegistrationMixin):
                 prompt=rendered.user,
                 media=media,
                 model=self.active_profile.model or self._model,
+                # The bridge streams speech only when asked, for a Stream[Audio] call.
+                speech=asyncio.Queue() if media == "audio" and speech_streams() else None,
             )
             required = required_groups(tools)
             params: JsonObject = {
@@ -638,7 +656,7 @@ class JsonRpcAdapter(HookRegistrationMixin):
                 ],
                 "user": rendered.user,
                 "userContent": user_content,
-                "output": self._output(rendered, media, attachments, tools),
+                "output": self._output(rendered, media, attachments, tools, run.speech is not None),
                 "tools": [
                     {
                         "name": tool.name,
@@ -701,6 +719,8 @@ class JsonRpcAdapter(HookRegistrationMixin):
             try:
                 with self._quoting_bridge(), agent_event_run(self.shortname) as run.events:
                     attempt = self._attempts(run, params, validator, required, accept, commit)
+                    if run.speech is not None:
+                        return await self._streamed_speech(run, attempt)
                     control = current_live_input()
                     if control is None or not self.capabilities.supports_live_subagent_input:
                         answer = await attempt
@@ -721,6 +741,30 @@ class JsonRpcAdapter(HookRegistrationMixin):
                 self._runs.pop(run_id, None)
                 for task in run.tasks:
                     task.cancel()
+
+    async def _streamed_speech(self, run: _Run, attempt: Coroutine[Any, Any, Any]) -> Audio:
+        """Publish a streamed speech run's ``audio.delta`` pieces while it runs, and join them:
+        the call's value. The run's answer holds no audio of its own."""
+
+        assert run.speech is not None and run.events is not None
+        sink = audio_delta_sink(run.events.run_id)
+        assert sink is not None, "a Stream[Audio] call taps its events"
+        queue = run.speech
+
+        async def pieces() -> AsyncIterator[AudioChunk]:
+            while (piece := await queue.get()) is not None:
+                if isinstance(piece, JsonRpcError):
+                    raise piece
+                yield piece
+
+        speech = asyncio.ensure_future(publish_speech(pieces(), sink, run.events.run_id))
+        try:
+            await attempt
+        except BaseException:
+            speech.cancel()
+            raise
+        queue.put_nowait(None)
+        return await speech
 
     async def _attempts(
         self,
@@ -842,6 +886,7 @@ class JsonRpcAdapter(HookRegistrationMixin):
         media: OutputMediaKind | None,
         attachments: Sequence[MediaAttachment],
         tools: Sequence[ToolSpec],
+        streamed: bool = False,
     ) -> JsonObject | None:
         """The run's ``output``: text, data, or the media its model produces."""
 
@@ -851,7 +896,8 @@ class JsonRpcAdapter(HookRegistrationMixin):
             else {"schema": rendered.output_json_schema, "toolName": rendered.output_tool_name}
         )
         if media == "audio":
-            return {"media": "audio", "voice": speech_voice(self.active_profile.settings)}
+            voice = speech_voice(self.active_profile.settings)
+            return {"media": "audio", "voice": voice, **({"stream": True} if streamed else {})}
         if media == "image":
             # The model draws, or names an image the request or a tool result holds.
             may_name = tools_may_return_media(tools) or any(
@@ -1163,6 +1209,9 @@ class JsonRpcAdapter(HookRegistrationMixin):
                 governed = bool(self.capabilities.supports_request_budget)
                 self._schedule_usage(run, _request_usage(params, requests_counted=governed))
             return
+        if method == "run/event" and params.get("type") == "audio.delta":
+            self._take_audio(params)
+            return
         if method != "run/event" or not self.capabilities.supports_stream_events:
             return
         run_id = params.get("runId")
@@ -1180,6 +1229,37 @@ class JsonRpcAdapter(HookRegistrationMixin):
             events.complete_message(
                 message_id, text if isinstance(text, str) else None, explicit_phase=phase
             )
+
+    def _take_audio(self, params: JsonObject) -> None:
+        """One ``audio.delta`` of a streamed speech run, handed to the run's loop."""
+
+        run_id = params.get("runId")
+        run = self._runs.get(run_id) if isinstance(run_id, str) else None
+        if run is None or run.speech is None:
+            return  # no streamed speech run asked for it, or the run is over
+        data, rate, audio_format = (
+            params.get("data"),
+            params.get("sampleRate"),
+            params.get("format"),
+        )
+        piece: AudioChunk | JsonRpcError
+        try:
+            if not (
+                isinstance(data, str)
+                and type(rate) is int
+                and rate > 0
+                and audio_format in ("pcm16", "mp3")
+            ):
+                raise ValueError
+            piece = AudioChunk(base64.b64decode(data, validate=True), rate, audio_format)
+        except (ValueError, binascii.Error):
+            # The call fails with this; the connection keeps serving others.
+            piece = JsonRpcError(
+                INVALID_PARAMS,
+                "an audio.delta needs base64 'data', a positive 'sampleRate' and a 'format' "
+                "(pcm16 or mp3)",
+            )
+        run.loop.call_soon_threadsafe(run.speech.put_nowait, piece)
 
     async def _call_tool(
         self, request_id: int | str, run: _Run, name: str, arguments: JsonObject, call_id: str
@@ -1522,6 +1602,10 @@ def _negotiate(handshake: JsonObject) -> _Peer:
     for unmet, problem in (
         (subagents and not governed, "subagents need governed: Kedi admits each child request"),
         (live_input and not subagents, "liveInput needs subagents"),
+        (
+            flags["supports_audio_deltas"] and not flags["supports_audio_output"],
+            "audioDeltas needs audioOutput: audio.delta streams the speech the model produces",
+        ),
         (interrupt and not live_input, "interrupt needs liveInput"),
         (
             compaction is not None and not flags["supports_stateful_history"],
@@ -1571,6 +1655,7 @@ def _negotiate(handshake: JsonObject) -> _Peer:
         supports_model_fallback=flags["supports_model_fallback"],
         supports_image_output=flags["supports_image_output"],
         supports_audio_output=flags["supports_audio_output"],
+        supports_audio_deltas=flags["supports_audio_deltas"],
         hooks=HookCapabilities.full(
             tool_bridge="native" if origins else "kedi",
             tool_origins=frozenset({"kedi", *origins}),
@@ -1762,6 +1847,8 @@ def _check_answer(
     correction = required_correction(required, returned=run.called, attempted=run.attempted)
     if correction is not None:
         return None, correction
+    if run.speech is not None and "content" in result:
+        return None, None  # the speech came as audio.delta; Kedi joins it
     if run.media is not None and "content" in result:
         return _produced(result["content"], run.media), None
     if validator is None and accept is None:

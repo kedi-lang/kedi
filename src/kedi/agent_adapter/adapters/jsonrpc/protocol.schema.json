@@ -142,7 +142,7 @@
         {"type": "null"},
         {"type": "object", "required": ["schema", "toolName"], "not": {"required": ["media"]}, "properties": {"schema": {"type": "object"}, "toolName": {"type": "string"}}},
         {"type": "object", "required": ["media"], "properties": {"media": {"const": "image"}, "schema": {"type": "object"}, "toolName": {"type": "string"}}},
-        {"type": "object", "required": ["media", "voice"], "properties": {"media": {"const": "audio"}, "voice": {"type": ["string", "null"]}}}
+        {"type": "object", "required": ["media", "voice"], "properties": {"media": {"const": "audio"}, "voice": {"type": ["string", "null"]}, "stream": {"type": "boolean", "description": "With audioDeltas: stream the speech as run/event audio.delta and answer with content: []."}}}
       ]
     },
     "Session": {
@@ -228,6 +228,7 @@
         "modelFallback": {"type": "boolean"},
         "imageOutput": {"type": "boolean"},
         "audioOutput": {"type": "boolean"},
+        "audioDeltas": {"type": "boolean"},
         "testModel": {"type": "boolean"}
       }
     },
@@ -424,10 +425,13 @@
       "required": ["runId", "type"],
       "properties": {
         "runId": {"$ref": "#/$defs/RunId"},
-        "type": {"enum": ["message.delta", "message.completed", "tool.boundary"]},
+        "type": {"enum": ["message.delta", "message.completed", "tool.boundary", "audio.delta"]},
         "messageId": {"type": "string"},
         "text": {"type": "string"},
-        "phase": {"enum": ["commentary", "final"]}
+        "phase": {"enum": ["commentary", "final"]},
+        "data": {"type": "string", "contentEncoding": "base64", "description": "audio.delta: a piece of the speech."},
+        "sampleRate": {"type": "integer", "minimum": 1},
+        "format": {"enum": ["pcm16", "mp3"], "description": "pcm16: signed 16-bit little-endian mono PCM, no header; mp3: a slice of an MP3 stream."}
       }
     }
   }

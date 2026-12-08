@@ -234,6 +234,20 @@
       },
       "refuses": null,
       "kediSays": null
+    },
+    {
+      "name": "audio-deltas-need-audio-output",
+      "handshake": {
+        "backend": {
+          "name": "probe"
+        },
+        "kind": "agent-framework",
+        "capabilities": {
+          "audioDeltas": true
+        }
+      },
+      "refuses": "KB014",
+      "kediSays": "audioDeltas needs audioOutput"
     }
   ]
 }

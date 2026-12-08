@@ -2351,3 +2351,54 @@ def test_the_stderr_reader_takes_a_bounded_part_of_a_flood_per_lock_hold(
         assert reader._take_stderr(chunks=1) is False
     finally:
         os.close(read_fd)
+
+
+SPEECH_STREAM = (
+    "> import: media\n[speech: Stream[Audio]] << {prompt}\n"
+    "> loop [chunk]: `speech`:\n  `heard.append(chunk)`\n= `speech`\n"
+)
+
+
+def test_a_bridge_streams_speech_as_audio_deltas(adapters: list) -> None:
+    import io
+    import wave
+
+    from kedi.media import Audio
+
+    adapter = peer("speaking")
+    adapters.append(adapter)
+    assert adapter.capabilities.supports_audio_deltas
+    heard: list[Any] = []
+    speech = run(SPEECH_STREAM.format(prompt="Read this aloud."), adapter, heard=heard)
+    # Kedi re-frames the bridge's odd-sized deltas at sample boundaries.
+    assert [chunk.data for chunk in heard] == [b"\x01\x02", b"\x03\x04", b"\x05\x06"]
+    assert isinstance(speech, Audio) and speech.media_type == "audio/wav"
+    with wave.open(io.BytesIO(speech.data or b"")) as reader:
+        assert reader.readframes(reader.getnframes()) == b"\x01\x02\x03\x04\x05\x06"
+    # A plain speech capture asks for no stream, and takes the run's audio.
+    plain = run("> import: media\n[speech: Audio] << Read this aloud.\n= `speech`\n", adapter)
+    assert isinstance(plain, Audio) and plain.data is not None and plain.data.startswith(b"RIFF")
+
+
+def test_a_bad_audio_delta_or_a_failure_ends_the_speech_stream(adapters: list) -> None:
+    adapter = peer("speaking")
+    adapters.append(adapter)
+    for prompt in ("Garble it.", "Leave out the rate."):
+        error = failure(SPEECH_STREAM.format(prompt=prompt), adapter)
+        assert "an audio.delta needs base64 'data'" in str(error)
+    heard: list[Any] = []
+    with pytest.raises(KediExecutionError, match="dropped the stream"):
+        run(SPEECH_STREAM.format(prompt="Fail midway."), adapter, heard=heard)
+    # The connection still serves the next call.
+    assert run(SPEECH_STREAM.format(prompt="Read this aloud."), adapter, heard=[])
+
+
+def test_a_bridge_without_audio_deltas_cannot_stream_speech(adapters: list) -> None:
+    adapter = peer("drawing")
+    adapters.append(adapter)
+    assert (
+        adapter.capabilities.supports_audio_output
+        and not adapter.capabilities.supports_audio_deltas
+    )
+    error = failure(SPEECH_STREAM.format(prompt="Say hello."), adapter)
+    assert "does not stream speech" in str(error)
