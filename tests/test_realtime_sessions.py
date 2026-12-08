@@ -1284,7 +1284,7 @@ def test_interrupt_stops_live_audio_that_is_still_streaming(voice: FakeRealtimeM
     seen: list[str] = []
     source = """> session [call]: voice:
   >> <<mic>>
-`__import__("time").sleep(0.2)`
+`heard_once()`
 > interrupt: call:
   >> Hi
 > loop [event]: `call`:
@@ -1294,7 +1294,10 @@ def test_interrupt_stops_live_audio_that_is_still_streaming(voice: FakeRealtimeM
 = done
 """
     try:
-        assert _run(source, seen=seen, globals={"mic": mic}) == "done"
+        assert (
+            _run(source, seen=seen, globals={"mic": mic, "heard_once": _heard_once(voice)})
+            == "done"
+        )
     finally:
         buffer.end()
         ended.set_result(None)
@@ -1363,9 +1366,8 @@ def test_a_live_stream_that_fails_is_an_error_event(voice: FakeRealtimeModel) ->
 
 def test_interrupt_while_a_tool_runs_gives_its_input_as_send(voice: FakeRealtimeModel) -> None:
     seen: list[str] = []
-    source = WEATHER.replace(
-        "  `calls.append(city)`\n", "  `calls.append(city)`\n  `time.sleep(0.3)`\n"
-    )
+    # The tool runs until the interrupt's input has gone out.
+    source = WEATHER.replace("  `calls.append(city)`\n", "  `calls.append(city)`\n  `wait()`\n")
     source = source.replace(
         """  > if: `event.kind == "turn_complete"`:
     > close: call""",
@@ -1377,10 +1379,15 @@ def test_interrupt_while_a_tool_runs_gives_its_input_as_send(voice: FakeRealtime
     )
     import time
 
+    def wait() -> None:
+        deadline = time.monotonic() + 10
+        while "Hi" not in voice.sent and time.monotonic() < deadline:  # pragma: no branch
+            time.sleep(0.01)
+
     program = compile_program(
         parse_program(source),
         agent=PydanticAdapter(FunctionModel(TextModel().respond)),
-        runtime_globals={"seen": seen, "calls": [], "time": time},
+        runtime_globals={"seen": seen, "calls": [], "wait": wait},
     )
     program.run_main()
     assert "interrupted" not in seen
@@ -1390,6 +1397,8 @@ def test_interrupt_while_a_tool_runs_gives_its_input_as_send(voice: FakeRealtime
 def test_a_second_interrupt_before_the_cut_settles_queues_its_input(
     voice: FakeRealtimeModel,
 ) -> None:
+    # The cut reply's end comes after the first interrupt's input, which asks for nothing
+    # yet: the cut has not settled, and no new reply starts, when the second interrupt comes.
     voice.late_cancel = True
     seen: list[str] = []
     source = """> session [call]: voice:
@@ -1398,15 +1407,16 @@ def test_a_second_interrupt_before_the_cut_settles_queues_its_input(
   `seen.append(str(event))`
   > if: `event.audio is not None and "interrupted" not in seen`:
     > interrupt: call:
-      >> Hi
+      >> pause
     > interrupt: call:
-      >> Hello again
+      >> Hi
   > if: `event.kind == "turn_complete"`:
     > close: call
 = done
 """
     assert _run(source, seen=seen) == "done"
     assert seen.count("interrupted") == 1
+    assert seen[-2:] == ["text: Hello there.", "turn_complete"]
     assert [type(item).__name__ for item in voice.sent].count("CancelResponse") == 1
 
 
@@ -1453,6 +1463,19 @@ def test_an_empty_turn_is_refused(voice: FakeRealtimeModel) -> None:
         _run(source)
 
 
+def _heard_once(voice: FakeRealtimeModel) -> Any:
+    """Waits until the model has heard some audio."""
+
+    import time
+
+    def wait() -> None:
+        deadline = time.monotonic() + 10
+        while not voice.heard and time.monotonic() < deadline:  # pragma: no branch
+            time.sleep(0.01)
+
+    return wait
+
+
 def _live_mic() -> tuple[Any, Any]:
     from concurrent.futures import Future
 
@@ -1471,7 +1494,7 @@ def test_interrupt_drops_input_still_waiting_behind_live_audio(voice: FakeRealti
   >> <<mic>>
 > send: call:
   >> This waits behind the stream.
-`__import__("time").sleep(0.2)`
+`heard_once()`
 > interrupt: call:
   >> Hi
 > loop [event]: `call`:
@@ -1481,7 +1504,10 @@ def test_interrupt_drops_input_still_waiting_behind_live_audio(voice: FakeRealti
 = done
 """
     try:
-        assert _run(source, seen=seen, globals={"mic": mic}) == "done"
+        assert (
+            _run(source, seen=seen, globals={"mic": mic, "heard_once": _heard_once(voice)})
+            == "done"
+        )
     finally:
         buffer.end()
         ended.set_result(None)
