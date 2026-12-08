@@ -60,7 +60,10 @@ def direct_sync(
 and the adapter reads the answer with `read_answer(output, data, answer=...)`,
 which validates it and returns the value and the tool calls it asks for; the
 adapter runs those with `run_tool_calls` after validation. A text request of a
-`Stream[str]` call publishes its deltas to `output.stream`. On a failed
+`Stream[str]` call publishes its deltas to `output.stream`; a typed request of a
+`Stream[Report]` call feeds its output's JSON to the `FieldSink` there
+(`begin_output()` for each output, then `feed_output(text)`), on an adapter with
+`partial_outputs`. On a failed
 validation the adapter sends the error back at most `retries` times, then raises
 `DirectRetriesExhausted`. The Pydantic AI and LangChain adapters are the
 reference implementations (`adapters/pydantic/direct.py`,

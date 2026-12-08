@@ -194,9 +194,9 @@ def test_a_failure_before_the_first_chunk_keeps_its_own_error() -> None:
     [
         (
             "[answer: Stream[int]] << Go.\n= <answer>\n",
-            "Stream[int] is not available yet",
+            "Stream[int] is not a stream",
         ),
-        ("[answer: Stream] << Go.\n= <answer>\n", "Stream[...] is not available yet"),
+        ("[answer: Stream] << Go.\n= <answer>\n", "Stream[...] is not a stream"),
         (
             ">> Answer as [answer: Stream[Commentary]].\n= <answer>\n",
             "Template field 'answer' cannot stream yet",

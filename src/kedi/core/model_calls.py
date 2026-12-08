@@ -389,6 +389,7 @@ def _invoke_text_parts(
     _check_capture_tools(captures, captured_tool_specs)
     self._assert_profile_override_supported(block_profile, adapter)
     from kedi.streams import (
+        FieldSink,
         KediStream,
         StreamBuffer,
         capture_stream_kind,
@@ -399,7 +400,8 @@ def _invoke_text_parts(
 
     # ``[x: Stream[Commentary]] <<`` and ``[x: Stream[str]] <<`` are text calls whose commentary,
     # or raw text, streams before their value; ``[x: Stream[Audio]] <<`` is a speech call whose
-    # audio streams while the model speaks.
+    # audio streams while the model speaks; ``[x: Stream[Report]] <<`` is a typed call whose
+    # fields stream as they finish.
     stream_kind = capture_stream_kind(output_type)
     stream = StreamBuffer() if stream_kind is not None else None
     submit_outputs = _submits_outputs(block_profile)
@@ -415,8 +417,9 @@ def _invoke_text_parts(
                 "A Stream capture cannot run where CodeMode submit_outputs is enabled: code "
                 "submits typed values, while a stream publishes text as the model writes it"
             )
-        require_stream_capability(adapter, stream_kind)
-        output_type = stream_chunk_type(output_type) if stream_kind == "audio" else None
+        chunk = stream_chunk_type(output_type)
+        require_stream_capability(adapter, stream_kind, chunk)
+        output_type = chunk if stream_kind in ("audio", "fields") else None
     from kedi.agent_adapter.request.media import (
         NamedAudio,
         output_media_kind,
@@ -525,7 +528,9 @@ def _invoke_text_parts(
                     direct=lowered_directly,
                     profile=profile,
                     tools=call_tools,
-                    stream=stream if stream_kind == "text" else None,
+                    # A direct request publishes a Stream[str]'s text, or a Stream[Report]'s
+                    # fields, itself.
+                    stream=stream if stream_kind == "text" else field_sink,
                     captures=captures,
                 )
 
@@ -541,10 +546,17 @@ def _invoke_text_parts(
                 validate_required_tool_calls()
                 return calls.result(capture_tools)
 
+            # Set once the stream is published, below: the sink of a Stream[Report] call.
+            field_sink: FieldSink | None = None
+
             def produce_request(request: AgentRunRequest) -> Any:
                 # A capture is the program's value, never an artifact: artifacts are what an
                 # agent session creates for its own tool results.
-                return self._validate_adapter_output(send(request), output_type, explicit_type=True)
+                value = self._validate_adapter_output(
+                    send(request), output_type, explicit_type=True
+                )
+                # A Stream[Report]'s value keeps every field as it streamed.
+                return value if field_sink is None else field_sink.settle(value)
 
             def submitted_request(request: AgentRunRequest) -> Any:
                 assert submissions is not None and capture_key is not None
@@ -568,13 +580,14 @@ def _invoke_text_parts(
             streaming = (
                 nullcontext()
                 if stream is None or stream_kind is None
-                else publish_stream(stream, stream_kind)
+                else publish_stream(stream, stream_kind, output_type)
             )
             with (
                 override_ctx,
-                streaming,
+                streaming as sink,
                 nullcontext() if submitted is None else submitted.no_rerun_after_acceptance(),
             ):
+                field_sink = sink if isinstance(sink, FieldSink) else None
                 return self._run_conversation_call(
                     adapter,
                     RawPromptBuilder(content=prompt).build().with_media(attachments),

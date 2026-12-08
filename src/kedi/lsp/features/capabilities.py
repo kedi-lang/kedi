@@ -1184,6 +1184,7 @@ def _template_line_capability_diagnostics(
 
 
 _STREAM_CAPABILITIES: dict[str | None, tuple[AdapterCapability, str]] = {
+    "Commentary": ("stream_events", "streamed commentary"),
     "str": ("text_deltas", "streamed raw text"),
     "Audio": ("audio_deltas", "streamed speech"),
 }
@@ -1205,10 +1206,11 @@ def _raw_invoke_capability_diagnostics(
     span = stmt.type_expr.loc if stmt.type_expr is not None else stmt.loc
     if isinstance(stmt.type_expr, TypeApply) and stmt.type_expr.name == "Stream":
         # A stream is a text call whose agent publishes its commentary, or its raw text, while
-        # it works; or a speech call whose audio streams while the model speaks.
+        # it works; a speech call whose audio streams while the model speaks; or a typed call
+        # whose output fields stream as they finish.
         chunk = [getattr(arg, "name", None) for arg in stmt.type_expr.args]
         capability, description = _STREAM_CAPABILITIES.get(
-            chunk[0] if len(chunk) == 1 else None, ("stream_events", "streamed commentary")
+            chunk[0] if len(chunk) == 1 else None, ("partial_outputs", "streamed output fields")
         )
         return _unsupported_capability_diagnostics(
             state, capability, [span], description, severity=lsp.DiagnosticSeverity.Error

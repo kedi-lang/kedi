@@ -29,7 +29,7 @@ if TYPE_CHECKING:
     from kedi.agent_adapter.request import AgentRunRequest
     from kedi.agent_adapter.tools.specs import ToolSpec
     from kedi.agent_profile import AgentProfile
-    from kedi.streams import StreamBuffer
+    from kedi.streams import FieldSink, StreamBuffer
 
 # The output object's key for the calls of uncaptured tools.
 TOOL_CALLS_KEY = "kedi_tool_calls"
@@ -75,9 +75,10 @@ class DirectOutput:
     tools: tuple[ToolSpec, ...]
     # A template's fields, by name, when the output is a template's object.
     fields: Mapping[str, Any] | None = None
-    # The buffer a ``Stream[str]`` call publishes this text request's deltas to: passed by the
-    # capturing call, so a nested call never writes into another call's stream.
-    stream: StreamBuffer | None = None
+    # The buffer a ``Stream[str]`` call publishes this text request's deltas to, or the sink a
+    # ``Stream[Report]`` call's fields settle in: passed by the capturing call, so a nested call
+    # never writes into another call's stream.
+    stream: StreamBuffer | FieldSink | None = None
     # `@` captures (#172): each field, with the tools whose call fills it. The answer holds the
     # call's arguments; the field holds the call's result.
     captures: tuple[tuple[str, tuple[ToolSpec, ...]], ...] = ()
@@ -126,12 +127,13 @@ def lower_direct_request_sync(
     *,
     tools: Sequence[ToolSpec] = (),
     retries: int = 0,
-    stream: StreamBuffer | None = None,
+    stream: StreamBuffer | FieldSink | None = None,
     captures: Mapping[str, Sequence[str]] | None = None,
 ) -> Any:
     """Make ``request`` one direct request (plus ``retries`` corrections). A text request of a
-    ``Stream[str]`` call publishes its deltas to ``stream``; ``captures`` names the tools of a
-    template's `@` captures."""
+    ``Stream[str]`` call publishes its deltas to ``stream``, and a typed request of a
+    ``Stream[Report]`` call its fields; ``captures`` names the tools of a template's `@`
+    captures."""
 
     from kedi.agent_adapter.approvals.reason import TOOL_REASON_INSTRUCTIONS, accepts_tool_reason
     from kedi.agent_adapter.request import (
@@ -175,7 +177,9 @@ def lower_direct_request_sync(
     else:
         # CodeMode's submitted outputs belong to agent mode, refused before any request.
         assert isinstance(contract, TypedOutput)
-        output = direct_output(contract.output_type, tools, tool_reason=reason)
+        output = replace(
+            direct_output(contract.output_type, tools, tool_reason=reason), stream=stream
+        )
     instructions = request.instruction_text
     offered = [
         *output.tools,
@@ -437,7 +441,7 @@ async def send_with_fallback(
     candidates: Sequence[Callable[[], Awaitable[T]]],
     *,
     retries: int,
-    stream: StreamBuffer | None,
+    stream: StreamBuffer | FieldSink | None,
 ) -> T:
     """The response of the first candidate request that succeeds: the primary model's, then each
     ``> fallback:`` model's, in order, as in agent mode.

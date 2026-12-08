@@ -39,7 +39,7 @@ if TYPE_CHECKING:
     from pydantic_ai.models import Model, ModelRequestParameters
     from pydantic_ai.models.instrumented import InstrumentationSettings
 
-    from kedi.streams import StreamBuffer
+    from kedi.streams import FieldSink, StreamBuffer
 
     from .adapter import PydanticAdapter
 
@@ -252,7 +252,7 @@ async def _request(
     messages: list[ModelMessage],
     settings: Mapping[str, Any] | None,
     parameters: ModelRequestParameters,
-    stream: StreamBuffer | None,
+    stream: StreamBuffer | FieldSink | None,
     instrument: InstrumentationSettings | bool | None,
 ) -> ModelResponse:
     """One request; ``instrument`` comes from :func:`_instrumentation`."""
@@ -308,13 +308,31 @@ async def _streamed_request(
     messages: list[ModelMessage],
     settings: Mapping[str, Any] | None,
     parameters: ModelRequestParameters,
-    stream: StreamBuffer,
+    stream: StreamBuffer | FieldSink,
     instrument: InstrumentationSettings | bool | None,
 ) -> ModelResponse:
-    """A ``Stream[str]`` call's request: its text deltas go to the stream as they arrive."""
-    from pydantic_ai.direct import model_request_stream
-    from pydantic_ai.messages import PartDeltaEvent, PartStartEvent, TextPart, TextPartDelta
+    """A ``Stream[str]`` call's request: its text deltas go to the stream as they arrive.
 
+    A ``Stream[Report]`` call's request feeds its output to the call's :class:`FieldSink`: the
+    output tool's arguments, or the text of a native or prompted output.
+    """
+    from pydantic_ai.direct import model_request_stream
+    from pydantic_ai.messages import (
+        PartDeltaEvent,
+        PartStartEvent,
+        TextPart,
+        TextPartDelta,
+        ToolCallPart,
+        ToolCallPartDelta,
+    )
+
+    from kedi.streams import FieldSink, StreamBuffer
+
+    fields = stream if isinstance(stream, FieldSink) else None
+    buffer = stream if isinstance(stream, StreamBuffer) else None
+    if fields is not None:
+        fields.begin_output()
+    output: int | None = None  # The output tool call's part.
     async with model_request_stream(
         model,
         messages,
@@ -323,14 +341,33 @@ async def _streamed_request(
         instrument=instrument,
     ) as streamed:
         async for event in streamed:
+            text = ""
             if isinstance(event, PartStartEvent) and isinstance(event.part, TextPart):
                 text = event.part.content
             elif isinstance(event, PartDeltaEvent) and isinstance(event.delta, TextPartDelta):
                 text = event.delta.content_delta
-            else:
-                text = ""
-            if text:
-                stream.publish(text)
+            elif fields is not None:
+                if isinstance(event, PartStartEvent) and isinstance(event.part, ToolCallPart):
+                    if event.part.tool_name == OUTPUT_NAME:
+                        output = event.index
+                        fields.begin_output()
+                        text = event.part.args if isinstance(event.part.args, str) else ""
+                elif (
+                    isinstance(event, PartDeltaEvent)
+                    and isinstance(event.delta, ToolCallPartDelta)
+                    and event.index == output
+                    and isinstance(event.delta.args_delta, str)
+                ):
+                    text = event.delta.args_delta
+                if text:
+                    fields.feed_output(text)
+                continue
+            if not text:
+                continue
+            if buffer is not None:
+                buffer.publish(text)
+            elif fields is not None and output is None:
+                fields.feed_output(text)  # A native or prompted output writes its JSON as text.
         return streamed.get()
 
 

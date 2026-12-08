@@ -20,6 +20,7 @@ from pydantic_ai.exceptions import (
     ModelRetry,
 )
 from pydantic_ai.messages import (
+    FinalResultEvent,
     ModelMessage,
     ModelRequest,
     ModelResponse,
@@ -28,6 +29,7 @@ from pydantic_ai.messages import (
     TextPart,
     TextPartDelta,
     ToolCallPart,
+    ToolCallPartDelta,
     ToolReturn,
     ToolReturnPart,
 )
@@ -70,7 +72,7 @@ if TYPE_CHECKING:
 
     from kedi.agent_adapter.adapters.pydantic.adapter import PydanticAdapter
     from kedi.agent_adapter.codemode.submissions import SubmittedFields
-    from kedi.streams import DeltaSink
+    from kedi.streams import DeltaSink, FieldSink
 
 
 class _SubagentOutputValidation(AbstractCapability[Any]):
@@ -336,16 +338,70 @@ class _KediTextDeltaCapability(AbstractCapability[Any]):
             self.sink.publish(self.resolver.run_id, event.delta.content_delta)
 
 
-def agent_event_capabilities(resolver: AgentMessageResolver) -> list[AbstractCapability[Any]]:
-    """The capabilities that publish one run's agent events, and its raw text when a
-    ``Stream[str]`` call owns the run."""
+class _KediOutputFieldCapability(AbstractCapability[Any]):
+    """Publish a ``Stream[Report]`` call's output fields as the model writes its output call.
 
-    from kedi.streams import text_delta_sink
+    Overriding ``on_event`` puts the run in Pydantic AI's streaming mode, so this capability is
+    added only for a run a ``Stream[Report]`` call owns. The output call is the tool call that
+    ``FinalResultEvent`` names: its arguments so far are read when it is named, then each delta.
+    A model that writes its output as text (native or prompted output) publishes its fields
+    when the call ends.
+    """
+
+    def __init__(self, resolver: AgentMessageResolver, sink: FieldSink) -> None:
+        self.resolver = resolver
+        self.sink = sink
+        # Each tool call part of the response, by index: its call id and its arguments so far.
+        self._calls: dict[int, tuple[str | None, str]] = {}
+        self._output: int | None = None
+
+    async def before_model_request(
+        self, ctx: RunContext[Any], request_context: ModelRequestContext
+    ) -> ModelRequestContext:
+        del ctx
+        # Each response numbers its parts from zero.
+        self._calls.clear()
+        self._output = None
+        return request_context
+
+    async def on_event(self, ctx: RunContext[Any], *, event: Any) -> None:
+        del ctx
+        if isinstance(event, PartStartEvent) and isinstance(event.part, ToolCallPart):
+            args = event.part.args
+            self._calls[event.index] = (
+                event.part.tool_call_id,
+                args if isinstance(args, str) else "",
+            )
+        elif isinstance(event, PartDeltaEvent) and isinstance(event.delta, ToolCallPartDelta):
+            delta = event.delta.args_delta
+            if not isinstance(delta, str):
+                return  # Arguments that arrive as an object settle when the call ends.
+            if event.index == self._output:
+                self.sink.feed_output(delta)
+            else:  # A part's start always comes before its deltas.
+                call_id, args = self._calls[event.index]
+                self._calls[event.index] = (call_id, args + delta)
+        elif isinstance(event, FinalResultEvent) and event.tool_call_id is not None:
+            for index, (call_id, args) in self._calls.items():
+                if call_id == event.tool_call_id:
+                    self._output = index
+                    self.sink.begin_output()
+                    self.sink.feed_output(args)
+
+
+def agent_event_capabilities(resolver: AgentMessageResolver) -> list[AbstractCapability[Any]]:
+    """The capabilities that publish one run's agent events, its raw text when a ``Stream[str]``
+    call owns the run, and its output fields when a ``Stream[Report]`` call does."""
+
+    from kedi.streams import fields_delta_sink, text_delta_sink
 
     capabilities: list[AbstractCapability[Any]] = [_KediAgentEventCapability(resolver)]
     sink = text_delta_sink(resolver.run_id)
     if sink is not None:
         capabilities.append(_KediTextDeltaCapability(resolver, sink))
+    fields = fields_delta_sink(resolver.run_id)
+    if fields is not None:
+        capabilities.append(_KediOutputFieldCapability(resolver, fields))
     return capabilities
 
 

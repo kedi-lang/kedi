@@ -109,9 +109,42 @@ from `> import: media`.
   that returns audio, the model names an audio instead of speaking, so Kedi
   refuses the stream.
 
+## Typed Output: `Stream[Report]`
+
+A `Stream[Report]` capture, for a type with fields, streams its output's fields
+as the model writes them.
+
+```kedi
+~Report(title, risks: list[str], score: int)
+[report: Stream[Report]] << Review <<diff>>.
+> loop [snap]: `report`:
+  `print(snap.ready_fields())`
+= `report.score`
+```
+
+- **Chunks are `StreamSnapshot` values,** one each time fields finish. A field
+  finishes when its value has closed in the model's output (the next field or
+  the end of the object follows it) and validates against the field's type. Only
+  top-level fields stream: a list or a nested object finishes when it closes.
+- **A snapshot reads finished fields.** `snap.title` gives the value the field
+  has in the `Report`. A field still streaming raises `FieldNotStreamed`, a
+  `LookupError`; a name the type does not have raises `AttributeError`.
+  `snap.is_ready("title")` and `snap.ready_fields()` tell which have finished.
+- **`> show:` prints each field once,** as it finishes: `str(snap)` gives the
+  fields that snapshot added, one `name: value` line each.
+- **The value is the `Report`,** exactly what `[report: Report] <<` gives. The
+  last snapshot holds every field, also one the model left to its default.
+- **A field that streamed stays.** When the output fails validation and the
+  model corrects it, the correction fills the fields that had not streamed; a
+  field that had streamed keeps the value readers saw, and the `Report` is
+  validated again with it.
+- **Fields stream from the output call.** A model that writes its output as
+  text (native or prompted output) streams it the same way in direct mode; in
+  agent mode, its fields arrive with the last snapshot.
+
 ## Accounting and Errors
 
-The call is an ordinary text call:
+The call is an ordinary text call, or a typed one for `Stream[Report]`:
 
 - history records its value;
 - `> budget:` counts its model requests as for any call, and its usage is reported
@@ -127,8 +160,8 @@ before it, and when the value is read.
 
 ## Adapters
 
-A stream needs an adapter that publishes its commentary, the `stream_events`
-capability:
+A `Stream[Commentary]` capture needs an adapter that publishes its commentary,
+the `stream_events` capability:
 
 - Pydantic AI, LangChain, the Claude Agent SDK, Codex, ACP and A2A;
 - JSON-RPC bridges that negotiate `events`.
@@ -144,6 +177,9 @@ A `Stream[Audio]` capture needs the `audio_deltas` capability: Pydantic AI,
 LangChain, and JSON-RPC bridges that negotiate `audioDeltas`. Its speech request counts once, whether it ends, fails or is
 cancelled, and ending early closes the model's stream.
 
+A `Stream[Report]` capture needs the `partial_outputs` capability: Pydantic AI,
+in direct and agent mode. No request is retried after the first snapshot.
+
 Kedi runs independent calls concurrently, so `> show:` prints the chunks while
 the call runs. With `KEDI_PARALLEL=0`, calls run one at a time, and a stream's
 chunks are read after its call has ended.
@@ -156,7 +192,8 @@ stream shown in the cell that makes its call appears as it arrives.
 
 ## Limits
 
-`Stream[Commentary]`, `Stream[str]` and `Stream[Audio]` are, for now, the only
-streams, and only a raw capture streams. A template field, a procedure return or a nested type
+`Stream[Commentary]`, `Stream[str]`, `Stream[Audio]` and `Stream[Report]` are,
+for now, the only streams, and only a raw capture streams. A type without fields
+(`Stream[int]`), a template field, a procedure return or a nested type
 (`list[Stream[Commentary]]`) cannot stream, and Kedi and the editor refuse
 them.
