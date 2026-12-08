@@ -122,7 +122,12 @@ class TelemetryBackend(Protocol):
         attributes: Attributes | None,
     ) -> None: ...
 
-    def owns_native_spans(self, adapter_shortname: str, operation: str) -> bool: ...
+    def owns_native_spans(self, adapter_shortname: str, operation: str) -> bool:
+        """Whether a native instrumentor emits ``operation``'s span for this adapter, so Kedi
+        opens none: ``run_agent``, ``chat`` and ``call_tool`` inside an agent run, and
+        ``direct_chat`` for the model request of a direct call (``> adapter:``), which runs no
+        agent. A backend that does not know an operation answers False."""
+        ...
 
     def capture_enabled(self, kind: CaptureKind) -> bool: ...
 

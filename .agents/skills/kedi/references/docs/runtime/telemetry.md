@@ -34,6 +34,44 @@ instrumentor uses three instrumentation scope names:
 Importing Kedi or the instrumentor does not configure an exporter and does not
 start telemetry by itself.
 
+### One call per axis
+
+A Kedi program can be traced on three axes: Kedi's runtime, Pydantic AI and
+LangChain. Each of these functions turns on its axis:
+
+```python
+from opentelemetry.instrumentation.kedi import instrument_all
+
+instrument_all()  # or instrument_kedi(), instrument_pydantic_ai(), instrument_langchain()
+```
+
+- **They combine.** Each call adds its axis to those already on. The order does
+  not matter, and a repeated call changes nothing.
+- **Exactly once.** Every model request is recorded once: by Pydantic AI or
+  LangChain where their instrumentation sees it, otherwise by Kedi.
+- **LangChain is optional.** `instrument_all()` turns LangChain on only when
+  `opentelemetry-instrumentation-kedi[langchain]` is installed.
+- **Content capture.** Each function takes one argument, `capture_content`
+  (default `False`), which applies to every axis.
+- **Where spans go.** They use the global tracer provider: Logfire's, or one the
+  application set up. Without one, `OTEL_EXPORTER_OTLP_ENDPOINT` (or
+  `OTEL_EXPORTER_OTLP_TRACES_ENDPOINT`) gives an OTLP/HTTP exporter for traces
+  and metrics; install `opentelemetry-instrumentation-kedi[otlp]` for it.
+- **Nothing set up.** With neither a provider nor an endpoint, the call fails
+  and says what to set.
+
+In a Kedi program, the registry's
+[otel package](https://registry.kedi-lang.org/package/otel) gives the same
+functions:
+
+```kedi
+> import: logfire
+> import: otel
+
+`configure_logfire()`
+`instrument_all()`
+```
+
 ## Logfire
 
 For Pydantic AI tracing from a Kedi program, the registry's
@@ -116,6 +154,7 @@ KediInstrumentor().instrument(
     capture_exception_stacktraces=False,
     max_metric_instruments=128,
     instrument_pydantic_ai=True,
+    instrument_langchain=False,
     instrument_httpx=False,
     tracer_provider=tracer_provider,
     meter_provider=meter_provider,
@@ -134,6 +173,12 @@ follows:
 - `agent_enabled=False` disables the complete agent surface, including model
   and tool calls, MCP, approvals, subagents, and dynamic workflows.
 - `artifacts_enabled=False` disables artifact spans, events, and metrics.
+
+`instrument_langchain=True` installs OpenLLMetry's LangChain instrumentation
+(`pip install "opentelemetry-instrumentation-kedi[langchain]"`). Its model spans
+stand for Kedi's `chat` spans, in agent and direct mode alike. They record
+prompts and answers only when `capture_content=True`. Kedi's agent and tool spans
+stay Kedi's.
 
 `max_metric_instruments` bounds the number of metric instruments the backend
 may create. This prevents unbounded instrument growth if an extension supplies
@@ -299,6 +344,16 @@ setting. Newer application-owned configuration is never overwritten.
 If one teardown step fails, Kedi attempts the remaining cleanup steps and then
 raises `KediInstrumentationCleanupError` with every cause. If setup fails, the
 setup exception remains primary and rollback failure is chained beneath it.
+
+A custom backend tells Kedi which spans a native instrumentor emits through
+`owns_native_spans(adapter, operation)`:
+
+- `run_agent`, `chat` and `call_tool` concern spans inside an agent run.
+- `direct_chat` concerns the model request of a direct call (`> adapter:`),
+  which runs no agent. Only an instrumentor that hooks the model itself sees
+  that request, as LangChain's callbacks do.
+- A backend that does not know an operation answers `False`, and Kedi records
+  the span.
 
 Kedi deliberately keeps tracing optional: without an installed backend, span,
 event, and metric calls remain no-ops and do not require OpenTelemetry at
