@@ -132,8 +132,8 @@ def lower_direct_request_sync(
 ) -> Any:
     """Make ``request`` one direct request (plus ``retries`` corrections). A text request of a
     ``Stream[str]`` call publishes its deltas to ``stream``, and a typed request of a
-    ``Stream[Report]`` call its fields; ``captures`` names the tools of a template's `@`
-    captures."""
+    ``Stream[Report]`` call, or a template's under ``early_fields``, its fields; ``captures``
+    names the tools of a template's `@` captures."""
 
     from kedi.agent_adapter.approvals.reason import TOOL_REASON_INSTRUCTIONS, accepts_tool_reason
     from kedi.agent_adapter.request import (
@@ -173,7 +173,9 @@ def lower_direct_request_sync(
         plain = {key: value for key, value in fields.items() if key not in (captures or {})}
         # A template whose fields are all `@` captures asks for their calls only.
         model = build_output_model(plain) if plain else create_model("KediCaptures")
-        output = replace(direct_output(model, tools, captured, tool_reason=reason), fields=fields)
+        output = replace(
+            direct_output(model, tools, captured, tool_reason=reason), fields=fields, stream=stream
+        )
     else:
         # CodeMode's submitted outputs belong to agent mode, refused before any request.
         assert isinstance(contract, TypedOutput)

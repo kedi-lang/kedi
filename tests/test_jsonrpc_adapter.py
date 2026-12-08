@@ -1236,6 +1236,7 @@ CONFIGURED = (
 > settings:
     temperature: 0.2
     context_limit: 40000
+    early_fields: enabled
 """
     + ECHO
 )
@@ -1247,7 +1248,8 @@ def test_settings_effort_and_fallbacks_reach_the_bridge_that_named_them(adapters
     assert adapter.capabilities.settings == frozenset({"temperature", "reasoning_budget"})
     assert adapter.capabilities.supports_effort and adapter.capabilities.supports_model_fallback
     sent = json.loads(run(CONFIGURED, adapter))
-    # Kedi applies its own settings (context_limit); the bridge gets the names it listed.
+    # Kedi applies its own settings (context_limit, early_fields); the bridge gets the names it
+    # listed.
     assert sent == {
         "model": "primary",
         "fallbackModels": ["backup-1", "backup-2"],

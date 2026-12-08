@@ -711,6 +711,13 @@ def _setting_adapter_label(name: str) -> str:
             "Adds an optional reason to tools that may require approval. "
             "Overrides the adapter constructor in this scope; not sent to the model provider."
         )
+    if name == "early_fields":
+        return (
+            "Kedi streaming setting for Pydantic AI; enabled or disabled (default disabled). "
+            "A template's fields resolve as soon as each value closes in the model's output, so "
+            "a call that needs only a finished field starts before the rest of the answer. "
+            "Not sent to the model provider."
+        )
     if name == "media_limit":
         return (
             "Kedi media setting for Pydantic AI and LangChain: the largest media value a request "

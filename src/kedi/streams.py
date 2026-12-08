@@ -18,7 +18,7 @@ import io
 import threading
 import typing
 import wave
-from collections.abc import AsyncIterator, Generator, Iterator
+from collections.abc import AsyncIterator, Callable, Generator, Iterator
 from concurrent.futures import Future
 from contextlib import contextmanager
 from contextvars import ContextVar
@@ -56,6 +56,7 @@ __all__ = [
     "shown_stream",
     "stream_chunk_type",
     "stream_started",
+    "streams",
     "text_delta_sink",
 ]
 
@@ -154,15 +155,22 @@ def capture_stream_kind(output_type: Any) -> StreamKind | None:
     )
 
 
-def require_stream_capability(adapter: Any, kind: StreamKind, chunk: Any) -> None:
-    """Refuse, before any model request, an adapter that cannot publish this kind of stream."""
+def streams(adapter: Any, kind: StreamKind) -> bool:
+    """Whether ``adapter`` can publish this kind of stream."""
 
     from .agent_adapter.meta import AdapterCapabilities
 
-    capability, published = _STREAM_CAPABILITIES[kind]
+    capability, _ = _STREAM_CAPABILITIES[kind]
     capabilities = getattr(adapter, "capabilities", None)
-    if isinstance(capabilities, AdapterCapabilities) and capabilities.supports(capability):
+    return isinstance(capabilities, AdapterCapabilities) and capabilities.supports(capability)
+
+
+def require_stream_capability(adapter: Any, kind: StreamKind, chunk: Any) -> None:
+    """Refuse, before any model request, an adapter that cannot publish this kind of stream."""
+
+    if streams(adapter, kind):
         return
+    _, published = _STREAM_CAPABILITIES[kind]
     shortname = getattr(adapter, "shortname", type(adapter).__name__)
     raise ValueError(
         f"Adapter {shortname!r} does not stream {published}, so it cannot run a "
@@ -396,10 +404,20 @@ class FieldSink(DeltaSink):
     output call, starts a new object but never changes a settled field.
     """
 
-    def __init__(self, buffer: StreamBuffer, own: set[str], output_type: Any) -> None:
+    def __init__(
+        self,
+        buffer: StreamBuffer,
+        own: set[str],
+        output_type: Any,
+        *,
+        fields: dict[str, tuple[str, Any]] | None = None,
+        on_settle: Callable[[str, Any], None] | None = None,
+    ) -> None:
         super().__init__(buffer, own, "fields")
         self._output_type = output_type
-        self._fields = output_fields(output_type)
+        self._fields = output_fields(output_type) if fields is None else fields
+        # Told each field as it settles, outside the sink's lock (``early_fields``).
+        self._on_settle = on_settle
         self._names = tuple(name for name, _ in self._fields.values())
         self._settled: dict[str, Any] = {}
         self._object: _ClosedFields | None = None
@@ -439,6 +457,16 @@ class FieldSink(DeltaSink):
                 added.append(name)
             if added:
                 self._publish(dict(self._settled), tuple(added))
+            settled = [(name, self._settled[name]) for name in added]
+        if self._on_settle is not None:
+            for name, value in settled:
+                self._on_settle(name, value)
+
+    def streamed(self) -> dict[str, Any]:
+        """The fields that have settled, with their values."""
+
+        with self._lock:
+            return dict(self._settled)
 
     def settle(self, value: Any) -> Any:
         """The call's value: ``value``, with every field that streamed as it streamed.
@@ -582,7 +610,12 @@ async def publish_speech(chunks: AsyncIterator[AudioChunk], sink: DeltaSink, run
 
 @contextmanager
 def publish_stream(
-    buffer: StreamBuffer, kind: StreamKind, chunk: Any = None
+    buffer: StreamBuffer,
+    kind: StreamKind,
+    chunk: Any = None,
+    *,
+    fields: dict[str, tuple[str, Any]] | None = None,
+    on_settle: Callable[[str, Any], None] | None = None,
 ) -> Generator[DeltaSink | None, None, None]:
     """Publish the stream of the call made in this scope to ``buffer``: its own runs' (a retry
     starts another), never its children's. ``commentary`` publishes completed messages;
@@ -590,7 +623,9 @@ def publish_stream(
 
     ``audio`` publishes speech through :func:`audio_delta_sink` and :func:`publish_speech`.
     ``fields`` publishes the fields of ``chunk``, the typed output, through
-    :func:`fields_delta_sink`; the sink it yields settles the call's value.
+    :func:`fields_delta_sink`; the sink it yields settles the call's value. ``fields`` and
+    ``on_settle`` give a template's own fields and resolve each as it settles
+    (``early_fields``).
 
     After the first chunk, a failure Kedi would retry becomes :class:`StreamInterrupted`, which
     it does not; any other failure keeps its own type.
@@ -612,7 +647,7 @@ def publish_stream(
     sink = (
         None
         if kind == "commentary"
-        else FieldSink(buffer, own, chunk)
+        else FieldSink(buffer, own, chunk, fields=fields, on_settle=on_settle)
         if kind == "fields"
         else DeltaSink(buffer, own, kind)
     )
