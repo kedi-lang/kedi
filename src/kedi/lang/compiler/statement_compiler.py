@@ -318,7 +318,7 @@ class StatementCompiler:
     def execute_session(self, stmt: SessionStmt, env: dict[str, Any]) -> None:
         """``> session [call]: profile:``: open a session with its opening input (#248)."""
 
-        from kedi.sessions import KediSession
+        from kedi.sessions import KediSession, require_session_support
 
         from .evaluation import merge_template_block_lines
 
@@ -328,6 +328,7 @@ class StatementCompiler:
                 raise NameError(f"> session names no profile {stmt.profile!r}")
             # As a task's child profile: the definition alone, on the program's adapter.
             profile = self.rt._evaluate_profile_definition(definition)
+            require_session_support(self.rt._resolve_adapter(profile))
             owner = self.rt._session_owner.get()
             assert owner is not None  # Every statement runs in an invocation, which owns one.
             merged = merge_template_block_lines(stmt.template.lines, loc=stmt.template.loc)

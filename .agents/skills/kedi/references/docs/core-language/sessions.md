@@ -31,6 +31,8 @@ Each input is one turn. A text session runs a turn as an ordinary call with
 the profile: its model, tools, budget, usage and hooks apply. The turns form a
 conversation of the session's own, so the model sees the session's earlier
 turns whatever `> history:` says, and the program's other calls never see them.
+The profile's adapter must keep a conversation (stateful history, as
+`> history: enabled` needs); on one that does not, `> session` fails.
 
 ## Events
 

@@ -285,6 +285,23 @@ def _caused_by(exc: BaseException, kind: type[BaseException]) -> bool:
     return False
 
 
+def require_session_support(adapter: Any) -> None:
+    """A text session's turns form a conversation, so its adapter must keep one, as
+    ``> history: enabled`` needs."""
+
+    from .agent_adapter.conversation import SupportsConversationState
+    from .errors import KediExecutionError
+
+    if not (
+        adapter.capabilities.supports("stateful_history")
+        and isinstance(adapter, SupportsConversationState)
+    ):
+        raise KediExecutionError(
+            f"Adapter {adapter.shortname!r} cannot hold a session: a session's turns are a "
+            "conversation, and the adapter does not support stateful history"
+        )
+
+
 class SessionOwner:
     """The sessions one invocation opened. When the invocation ends, a session the program did
     not close is closed (its running turn cut short) and the invocation fails, as an unawaited

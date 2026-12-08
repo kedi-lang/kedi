@@ -531,6 +531,16 @@ def _scan_capability_scope(
                 )
             continue
         if isinstance(stmt, SessionStmt):
+            # A session's turns are a conversation on its profile's adapter.
+            diagnostics.extend(
+                _unsupported_capability_diagnostics(
+                    profile_states.get(stmt.profile, active),
+                    "stateful_history",
+                    [stmt.profile_loc],
+                    "sessions (stateful history)",
+                    severity=lsp.DiagnosticSeverity.Error,
+                )
+            )
             if stmt.profile not in profile_defs and stmt.profile_loc is not None:
                 diagnostics.append(
                     lsp.Diagnostic(

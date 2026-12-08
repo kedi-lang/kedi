@@ -404,3 +404,72 @@ def test_the_editor_completes_and_checks_sessions() -> None:
     assert [(d.code, d.message) for d in diagnostics] == [
         ("K-SESSION-PROFILE", "Unknown profile 'nobody'.")
     ]
+
+
+def test_a_session_opens_with_an_imported_profile(tmp_path: Any) -> None:
+    from kedi.lsp.features import diagnostics as lsp_diagnostics
+
+    (tmp_path / "helper.kedi").write_text(PROFILE + "> export:\n  helper\n", encoding="utf-8")
+    main = tmp_path / "main.kedi"
+    source = "> import: helper\n> session [chat]: helper:\n  >> Hello.\n"
+    source += '> loop [event]: `chat`:\n  > if: `event.kind == "turn_complete"`:\n'
+    source += "    > close: chat\n> close [result]: chat\n= `result.text`\n"
+    main.write_text(source, encoding="utf-8")
+    assert lsp_diagnostics.compute_diagnostics(source, str(main)) == []
+    program = compile_program(parse_program(source, source_path=str(main)), agent=Model().adapter())
+    assert program.run_main() == "reply 1 to Hello."
+
+
+def test_a_session_runs_on_langchain() -> None:
+    from langchain_core.language_models.fake_chat_models import FakeMessagesListChatModel
+    from langchain_core.messages import AIMessage
+
+    from kedi.agent_adapter.adapters import LangChainAdapter
+
+    seen_turns: list[int] = []
+
+    class ChatModel(FakeMessagesListChatModel):
+        def bind_tools(self, tools: Any, **kwargs: Any) -> Any:
+            return self
+
+        def _generate(self, messages: Any, *args: Any, **kwargs: Any) -> Any:
+            seen_turns.append(sum(message.type == "human" for message in messages))
+            return super()._generate(messages, *args, **kwargs)
+
+    model = ChatModel(responses=[AIMessage("first"), AIMessage("second")])
+    program = compile_program(
+        parse_program(PROFILE + CONVERSATION),
+        agent=LangChainAdapter(model),
+        runtime_globals={"seen": []},
+    )
+    assert program.run_main() == [
+        ("user", "Greet the user."),
+        ("model", "first"),
+        ("user", "Say more."),
+        ("model", "second"),
+    ]
+    # The second turn carried the first.
+    assert seen_turns == [1, 2]
+
+
+def test_an_adapter_without_conversations_cannot_hold_a_session() -> None:
+    import dataclasses
+
+    from kedi.lsp.features import diagnostics as lsp_diagnostics
+
+    class Stateless(PydanticAdapter):
+        capabilities = dataclasses.replace(
+            PydanticAdapter.capabilities, supports_stateful_history=False
+        )
+
+    source = PROFILE + "> session [chat]: helper:\n  >> Hi.\n> close: chat\n= done\n"
+    program = compile_program(
+        parse_program(source), agent=Stateless(FunctionModel(Model().respond))
+    )
+    with pytest.raises(KediExecutionError, match="cannot hold a session"):
+        program.run_main()
+
+    remote = "> profile: remote:\n  > agent: acp\n> session [chat]: remote:\n  >> Hi.\n"
+    remote += "> close: chat\n= done\n"
+    codes = [d.code for d in lsp_diagnostics.compute_diagnostics(remote, "s.kedi")]
+    assert "K-ADAPTER-CAPABILITY" in codes
