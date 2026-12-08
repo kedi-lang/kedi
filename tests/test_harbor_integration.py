@@ -2435,6 +2435,19 @@ def test_runner_classifies_setup_failure_and_enforces_local_timeout(
 
         return decorate
 
+    def fast_bind(**_: Any) -> Any:
+        return lambda _: lambda _: "done"
+
+    # A first trial warms the imports, so the timed one spends its budget in the agent phase.
+    monkeypatch.setattr(runner.kedi, "bind", fast_bind)
+    runner.run_trial(
+        instruction="warm",
+        model="openai/test",
+        adapter="pydantic",
+        workspace=tmp_path,
+        result_path=tmp_path / "warm" / "result.json",
+        trial_id="warm",
+    )
     monkeypatch.setattr(runner.kedi, "bind", slow_bind)
     timed_out = runner.run_trial(
         instruction="wait",
@@ -2443,11 +2456,11 @@ def test_runner_classifies_setup_failure_and_enforces_local_timeout(
         workspace=tmp_path,
         result_path=tmp_path / "timeout" / "result.json",
         trial_id="timeout",
-        trial_timeout_seconds=0.05,
+        trial_timeout_seconds=0.5,
     )
     assert timed_out.state == "timed_out"
     assert timed_out.failure_phase == "agent"
-    assert timed_out.policy["finalization_reserve_seconds"] == pytest.approx(0.005)
+    assert timed_out.policy["finalization_reserve_seconds"] == pytest.approx(0.05)
 
 
 @pytest.mark.parametrize("expired", [True, False])

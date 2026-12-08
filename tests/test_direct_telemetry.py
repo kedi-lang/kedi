@@ -18,7 +18,7 @@ from pydantic_ai.models.function import AgentInfo, FunctionModel
 from kedi.agent_adapter import PydanticAdapter
 from kedi.lang import compile_program, parse_program
 from tests.telemetry_helpers import RecordingTelemetryBackend, installed_recording_backend
-from tests.test_streams import STORY, STORY_SOURCE, _pydantic_story
+from tests.test_streams import STORY, STORY_SOURCE, _langchain_story, _pydantic_story
 
 PYDANTIC_NATIVE = {"pydantic": frozenset({"run_agent", "chat", "call_tool"})}
 
@@ -110,3 +110,44 @@ def test_without_a_kedi_backend_the_adapters_instrumentation_traces_direct_reque
     _run(STORY_SOURCE, adapter, runtime_globals={"pieces": []})
     assert calls == {"stream": 1, "plain": 1}
     assert len(_native_chats(native_exporter)) == (2 if instrument else 0)
+
+
+def test_a_direct_chat_span_says_its_mode() -> None:
+    backend = RecordingTelemetryBackend()
+    with installed_recording_backend(backend):
+        _run(">> Fill [x].\n= <x>\n", PydanticAdapter(FunctionModel(_answer)))
+    (chat,) = _kedi_spans(backend, "chat")
+    (agent,) = _kedi_spans(backend, "run_agent")
+    assert chat.attributes["kedi.agent.call.mode"] == agent.attributes["kedi.agent.call.mode"]
+    assert chat.attributes["kedi.agent.call.mode"] == "direct"
+
+
+@pytest.mark.parametrize(
+    ("owned", "kedi_chats"),
+    [
+        # An instrumentor that hooks the model sees direct requests too: Kedi opens no chat span.
+        (frozenset({"chat", "direct_chat"}), 0),
+        # A backend that does not know `direct_chat` (kedi-otel 0.1.3) keeps Kedi's chat span.
+        (frozenset({"chat"}), 2),
+    ],
+)
+def test_a_direct_langchain_request_asks_whether_its_model_span_is_native(
+    owned: frozenset[str], kedi_chats: int
+) -> None:
+    backend = RecordingTelemetryBackend(native_span_owners={"langchain": owned})
+    calls: dict[str, int] = {}
+    with installed_recording_backend(backend):
+        _run(STORY_SOURCE, _langchain_story(calls), runtime_globals={"pieces": []})
+    assert calls == {"stream": 1, "plain": 1}
+    assert len(_kedi_spans(backend, "chat")) == kedi_chats
+    # No agent runs in direct mode, so Kedi's agent span stays.
+    assert len(_kedi_spans(backend, "run_agent")) == 2
+
+
+def test_a_pydantic_direct_request_stays_kedis_even_if_claimed() -> None:
+    # Pydantic AI's instrumentation (and Autobench's) only sees agent runs.
+    owners = {"pydantic": frozenset({"run_agent", "chat", "call_tool", "direct_chat"})}
+    backend = RecordingTelemetryBackend(native_span_owners=owners)
+    with installed_recording_backend(backend):
+        _run(">> Fill [x].\n= <x>\n", PydanticAdapter(FunctionModel(_answer)))
+    assert len(_kedi_spans(backend, "chat")) == 1

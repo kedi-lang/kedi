@@ -423,6 +423,7 @@ def agent_call_span(
         "kedi.adapter.name": adapter_name,
         "kedi.adapter.kind": kind_name,
         "kedi.agent.call.kind": call_kind,
+        "kedi.agent.call.mode": "direct" if direct else "agent",
         "kedi.agent.profile": profile_name or "kedi",
         "kedi.template.kind": "structured" if call_kind == "produce" else "raw",
         "kedi.output.field_count": output_field_count,
@@ -694,7 +695,10 @@ def model_call_span(
     request makes no agent run, so no native instrumentor sees it: Kedi traces it."""
 
     adapter_name = adapter_shortname(adapter)
-    native_owned = not direct and adapter_owns_native_span(adapter, "chat")
+    # A direct request has its own question: an instrumentor that only sees agent runs
+    # (Pydantic AI's, Autobench's) does not see it, one that hooks the model (LangChain
+    # callbacks) does.
+    native_owned = adapter_owns_native_span(adapter, "direct_chat" if direct else "chat")
     display_model = configured_model or adapter_name
     span_context = (
         nullcontext(None)
@@ -707,6 +711,7 @@ def model_call_span(
             attributes={
                 "kedi.adapter.name": adapter_name,
                 "kedi.agent.call.kind": call_kind,
+                "kedi.agent.call.mode": "direct" if direct else "agent",
                 **(
                     {"gen_ai.request.model": configured_model}
                     if configured_model is not None
