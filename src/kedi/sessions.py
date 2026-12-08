@@ -298,13 +298,15 @@ class TextTurns:
                 return
             self._turn = cancellation
         self._log.say("user", input_text(parts))
-        # A text session attaches a referenced stream's value, once it has ended.
-        turn = [
-            binding_reference(part._key or "stream", part) if isinstance(part, KediStream) else part
-            for part in parts
-        ]
         token = self._rt._processing_scope.set(self._scope)
         try:
+            # A text session attaches a referenced stream's value, once it has ended.
+            turn = [
+                binding_reference(part._key or "stream", part)
+                if isinstance(part, KediStream)
+                else part
+                for part in parts
+            ]
             with (
                 block_agent_profile_scope(self._profile),
                 session_conversation(self._conversation),
@@ -389,7 +391,10 @@ class RealtimeTurns:
         self._busy = False  # The model owes an answer, or is giving one.
         self._cutting = False  # A reply was cut short; its rest is not reported.
         self._closing = False
-        self._hearing: set[asyncio.Task[None]] = set()  # Tasks sending live audio.
+        self._hearing: set[asyncio.Task[None]] = set()  # Tasks sending spoken input.
+        self._lane: asyncio.Task[None] | None = None  # The last of them.
+        self._tools_running = 0
+        self._notes: set[str] = set()  # Referenced text values sent as notes, not words.
         self._interruptible = False
         self._image_needs_reply = False
         self._prompt_chars = 0
@@ -474,7 +479,7 @@ class RealtimeTurns:
                 # The session has closed: what the provider reports as it ends counts too, and
                 # its history holds what was said in order, cut replies settled.
                 _report_usage(usage, self._reported)
-                self._log.keep_transcript(_spoken_transcript(session.all_messages()))
+                self._log.keep_transcript(_spoken_transcript(session.all_messages(), self._notes))
         except BaseException as exc:
             if not opened.done():
                 opened.set_exception(exc)
@@ -487,11 +492,14 @@ class RealtimeTurns:
 
     async def _take(self, session: Any, parts: list[Any], interrupt: bool) -> None:
         """Give the model one turn: its text, then its media. A turn with audio is a spoken
-        turn: its text and images go first as context, and voice activity detection ends it."""
+        turn: its text and images go first as context, and voice activity detection ends it.
+
+        `> interrupt` cuts the reply the model is giving. While no reply is being given (a tool
+        runs, or an earlier cut has not settled), it gives its input as `> send` does.
+        """
 
         import asyncio
 
-        from .agent_adapter.adapters.pydantic.realtime import silence
         from .media import MediaError
         from .run_budget import admit_run_operation
         from .streams import KediStream
@@ -510,50 +518,88 @@ class RealtimeTurns:
                 f"Model {self._profile.model} takes an image only to answer it: one image per "
                 "turn, and not with audio"
             )
-        if images and not text and not spoken and not self._image_needs_reply:
+        if images and not (text or notes or spoken or self._image_needs_reply):
             raise MediaError("A realtime turn needs words or audio beside its images to answer")
-        if interrupt:
-            if self._busy and not self._cutting:
-                # Cut before the interruption: what the cut reply still sends is not reported.
-                self._cut_reply()
-                await session.interrupt()
+        if not (text or notes or images or spoken):
+            raise ValueError(f"Session {self._name!r} was given an empty turn")
+        if interrupt and self._busy and not self._cutting and not self._tools_running:
+            # Cut before the interruption: what the cut reply still sends is not reported.
+            self._cut_reply()
             for task in self._hearing:
                 task.cancel()  # Live audio for the cut turn stops too.
+            await session.interrupt()
         # The reply is a model request for the run budget, admitted before its input.
         admit_run_operation("request")
-        self._inputs += 1
         if text:
             text = await self._submitted(text)
             self._log.say("user", text)
         self._prompt_chars = len(text)
+        self._notes.update(notes)
+        self._inputs += 1
         self._busy = True
-        for note in notes:
-            await session.send(note, respond=False)
-        if not spoken:
+        deliver = self._deliver(session, text, notes, images, speech, streams, rate)
+        lane = self._lane
+        if streams or (lane is not None and not lane.done()):
+            # Spoken input goes in one lane, beside the session's commands: a live stream is
+            # heard to its end before the next input, and `> interrupt` and `> close` do not
+            # wait behind it.
+            self._lane = asyncio.create_task(self._after(lane, deliver))
+            self._hearing.add(self._lane)
+            self._lane.add_done_callback(self._hearing.discard)
+        else:
+            await deliver
+
+    async def _after(self, lane: Any, deliver: Any) -> None:
+        import asyncio
+
+        try:
+            if lane is not None:
+                await asyncio.gather(lane, return_exceptions=True)
+        except asyncio.CancelledError:
+            deliver.close()  # Cut before it began.
+            raise
+        try:
+            await deliver
+        except Exception as exc:  # noqa: BLE001 - beside the commands; ends the session.
+            self._log.fail(exc)
+            self._commands.put_nowait(_CLOSE)
+
+    async def _deliver(
+        self,
+        session: Any,
+        text: str,
+        notes: list[str],
+        images: list[Any],
+        speech: list[bytes],
+        streams: list[Any],
+        rate: int,
+    ) -> None:
+        from .agent_adapter.adapters.pydantic.realtime import silence
+
+        words = [*notes, text] if text else notes  # Notes first; the last asks for the reply.
+        if not (speech or streams):
             if self._image_needs_reply and images:
                 # This model takes an image only to answer it: the image ends the turn.
-                if text:
-                    await session.send(text, respond=False)
+                for item in words:
+                    await session.send(item, respond=False)
                 await session.send(images[0], respond=True)
                 return
             for image in images:
                 await session.send(image, respond=False)
-            await session.send(text)
+            for item in words[:-1]:
+                await session.send(item, respond=False)
+            await session.send(words[-1])
             return
-        if text:
-            await session.send(text, respond=False)
+        for item in words:
+            await session.send(item, respond=False)
         for image in images:
             await session.send(image, respond=False)
         for pcm in speech:
             await session.send_audio(pcm)
-        if not streams:
+        if streams:
+            await self._hear(session, streams, rate)
+        else:
             await session.send_audio(silence(rate=rate))
-            return
-        # Heard as they stream, beside the session's commands: `> interrupt` and `> close`
-        # do not wait behind them.
-        hearing = asyncio.create_task(self._hear(session, streams, rate))
-        self._hearing.add(hearing)
-        hearing.add_done_callback(self._hearing.discard)
 
     async def _hear(self, session: Any, streams: list[Any], rate: int) -> None:
         from .agent_adapter.adapters.pydantic.realtime import resample_pcm16, silence
@@ -646,7 +692,8 @@ class RealtimeTurns:
 
         responses = sum(isinstance(message, ModelResponse) for message in session.all_messages())
         extra = responses - self._responses - self._inputs
-        self._responses, self._inputs = responses, 0
+        # An input whose response is not in the history yet keeps its credit for the next turn.
+        self._responses, self._inputs = responses, max(0, -extra)
         for _ in range(extra):
             admit_run_operation("request")
 
@@ -672,6 +719,7 @@ class RealtimeTurns:
 
         from pydantic_ai.messages import (
             FunctionToolCallEvent,
+            FunctionToolResultEvent,
             PartDeltaEvent,
             PartEndEvent,
             RealtimeResponseInterruptedEvent,
@@ -710,7 +758,10 @@ class RealtimeTurns:
                 self._log.say("model", said)
                 self._log.emit(SessionEvent("text", text=said))
         elif isinstance(event, FunctionToolCallEvent):
+            self._tools_running += 1
             self._log.emit(SessionEvent("tool_call", tool=event.part.tool_name))
+        elif isinstance(event, FunctionToolResultEvent):
+            self._tools_running = max(0, self._tools_running - 1)
         elif (
             isinstance(event, RealtimeResponseInterruptedEvent) and self._busy and not self._cutting
         ):
@@ -742,26 +793,46 @@ def _turn_input(parts: list[Any], rate: int) -> tuple[list[Any], list[bytes]]:
 
 
 async def _live_chunks(stream: Any) -> AsyncIterator[Any]:
-    """A stream's chunks as they arrive, read on a thread of their own: a cut turn stops
-    listening at once, and the thread, a daemon, never holds up the loop's end."""
+    """A stream's chunks as they arrive, read on a thread of their own, a daemon that never
+    holds up the loop's end. A failure of the stream is raised here; when the listener stops
+    (a cut turn, a closed session), the thread posts nothing more."""
 
     import asyncio
 
     loop = asyncio.get_running_loop()
     chunks: asyncio.Queue[Any] = asyncio.Queue()
+    stopped = threading.Event()
+
+    def post(item: Any) -> None:
+        if not stopped.is_set():
+            loop.call_soon_threadsafe(chunks.put_nowait, item)
 
     def read() -> None:
-        for chunk in stream.chunks():
-            loop.call_soon_threadsafe(chunks.put_nowait, chunk)
-        loop.call_soon_threadsafe(chunks.put_nowait, _END)
+        try:
+            for chunk in stream.chunks():
+                post(chunk)
+        except BaseException as exc:  # noqa: BLE001 - raised by the listener.
+            post(_Failed(exc))
+        post(_END)
 
     threading.Thread(target=read, name="kedi-session-stream", daemon=True).start()
-    while (chunk := await chunks.get()) is not _END:
-        yield chunk
+    try:
+        while (item := await chunks.get()) is not _END:
+            if isinstance(item, _Failed):
+                raise item.error
+            yield item
+    finally:
+        stopped.set()
 
 
-def _spoken_transcript(messages: list[Any]) -> list[SessionTurn]:
-    """What was said in a realtime session, in order, from its history."""
+@dataclass(frozen=True, slots=True)
+class _Failed:
+    error: BaseException
+
+
+def _spoken_transcript(messages: list[Any], notes: set[str]) -> list[SessionTurn]:
+    """What was said in a realtime session, in order, from its history. ``notes`` are the
+    referenced text values Kedi sent as context: they are not anyone's words."""
 
     from pydantic_ai.messages import ModelResponse, SpeechPart, TextPart, UserPromptPart
 
@@ -771,7 +842,7 @@ def _spoken_transcript(messages: list[Any]) -> list[SessionTurn]:
             if isinstance(part, UserPromptPart):
                 text = part.content if isinstance(part.content, str) else ""
                 text = text or "".join(item for item in part.content if isinstance(item, str))
-                if text.strip():
+                if text.strip() and text not in notes:
                     turns.append(SessionTurn("user", text))
             elif isinstance(part, SpeechPart) and part.transcript:
                 turns.append(SessionTurn("model" if _from_model(part) else "user", part.transcript))

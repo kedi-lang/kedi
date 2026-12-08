@@ -59,6 +59,8 @@ class FakeConnection(RealtimeConnection):
 
     async def send(self, content: Any) -> Any:
         self.model.sent.append(content)
+        if content == "explode":
+            raise RuntimeError("the connection broke")
         with self.lifecycle.sending(content):
             if isinstance(content, str) and self.deferred is not None:
                 # A cancel's end that reaches Kedi only after the next input went out.
@@ -1299,3 +1301,212 @@ def test_interrupt_stops_live_audio_that_is_still_streaming(voice: FakeRealtimeM
     assert seen[0] == "interrupted" and seen[-2:] == ["text: Hello there.", "turn_complete"]
     # The stream was heard until the interrupt; its closing silence never went out.
     assert voice.heard == [4800]
+
+
+# ---------------------------------------------------------------- second review round
+
+
+def test_an_interrupted_reply_and_its_successor_fit_two_requests(voice: FakeRealtimeModel) -> None:
+    seen: list[str] = []
+    source = """> budget:
+    request_limit: 2
+> session [call]: voice:
+  >> Go slow
+> loop [event]: `call`:
+  `seen.append(str(event))`
+  > if: `event.audio is not None and "interrupted" not in seen`:
+    > interrupt: call:
+      >> Hi
+  > if: `event.kind == "turn_complete"`:
+    > close: call
+= done
+"""
+    assert _run(source, seen=seen) == "done"
+
+
+def test_a_late_transcript_keeps_its_turns_credit(voice: FakeRealtimeModel) -> None:
+    from kedi.media import Audio
+
+    voice.transcripts_lag = True
+    clip = Audio.from_bytes(_wav(0.25), "audio/wav")
+    source = "> budget:\n    request_limit: 1\n" + SPOKEN.format(opening="<<clip>>")
+    assert _run(source, globals={"clip": clip})[-1] == ("model", "Hello there.")
+
+
+def _failing_mic(error: BaseException) -> Any:
+    from concurrent.futures import Future
+
+    from kedi.streams import AudioChunk, KediStream, StreamBuffer
+
+    buffer = StreamBuffer()
+    buffer.publish(AudioChunk(b"\x10\x00" * 2400, 24000, "pcm16"))
+    buffer.end()
+    ended: Future[Any] = Future()
+    ended.set_exception(error)
+    return KediStream(ended, "mic", buffer, "audio")
+
+
+def test_a_live_stream_that_fails_is_an_error_event(voice: FakeRealtimeModel) -> None:
+    seen: list[str] = []
+    source = """> session [call]: voice:
+  >> <<mic>>
+> loop [event]: `call`:
+  `seen.append(str(event))`
+  > if: `event.kind == "error"`:
+    > close: call
+= done
+"""
+    mic = _failing_mic(OSError("microphone unplugged"))
+    assert _run(source, seen=seen, globals={"mic": mic}) == "done"
+    assert seen == ["error: OSError: microphone unplugged"]
+
+
+def test_interrupt_while_a_tool_runs_gives_its_input_as_send(voice: FakeRealtimeModel) -> None:
+    seen: list[str] = []
+    source = WEATHER.replace(
+        "  `calls.append(city)`\n", "  `calls.append(city)`\n  `time.sleep(0.3)`\n"
+    )
+    source = source.replace(
+        """  > if: `event.kind == "turn_complete"`:
+    > close: call""",
+        """  > if: `event.kind == "tool_call"`:
+    > interrupt: call:
+      >> Hi
+  > if: `event.kind == "turn_complete" and "text: Hello there." in seen`:
+    > close: call""",
+    )
+    import time
+
+    program = compile_program(
+        parse_program(source),
+        agent=PydanticAdapter(FunctionModel(TextModel().respond)),
+        runtime_globals={"seen": seen, "calls": [], "time": time},
+    )
+    program.run_main()
+    assert "interrupted" not in seen
+    assert "text: It is sunny." in seen and "text: Hello there." in seen
+
+
+def test_a_second_interrupt_before_the_cut_settles_queues_its_input(
+    voice: FakeRealtimeModel,
+) -> None:
+    voice.late_cancel = True
+    seen: list[str] = []
+    source = """> session [call]: voice:
+  >> Go slow
+> loop [event]: `call`:
+  `seen.append(str(event))`
+  > if: `event.audio is not None and "interrupted" not in seen`:
+    > interrupt: call:
+      >> Hi
+    > interrupt: call:
+      >> Hello again
+  > if: `event.kind == "turn_complete"`:
+    > close: call
+= done
+"""
+    assert _run(source, seen=seen) == "done"
+    assert seen.count("interrupted") == 1
+    assert [type(item).__name__ for item in voice.sent].count("CancelResponse") == 1
+
+
+def test_a_text_value_is_a_note_not_a_turn(voice: FakeRealtimeModel) -> None:
+    result = _run(SPOKEN.format(opening="<<city>>"), globals={"city": "Paris"})
+    # The note asked for the reply, and is no one's words in the transcript.
+    assert result == [("model", "Hello there.")]
+    assert "" not in [item for item in voice.sent if isinstance(item, str)]
+
+
+def test_input_after_a_live_stream_waits_for_it(voice: FakeRealtimeModel) -> None:
+    from kedi.streams import AudioChunk
+
+    mic = _mic(*(AudioChunk(b"\x10\x00" * 2400, 24000, "pcm16") for _ in range(2)))
+    source = """> session [call]: voice:
+  >> <<mic>>
+> send: call:
+  >> Hi
+> loop [event]: `call`:
+  `seen.append(event.kind)`
+  > if: `seen.count("turn_complete") == 1 and len(sent) > 3`:
+    > close: call
+= done
+"""
+    _run(source, globals={"mic": mic, "sent": voice.sent})
+    kinds = [type(item).__name__ for item in voice.sent]
+    # The stream's audio and its closing silence, then the text.
+    assert kinds[:4] == ["BinaryAudio", "BinaryAudio", "BinaryAudio", "str"]
+
+
+def test_a_wav_without_a_rate_is_refused() -> None:
+    from kedi.agent_adapter.adapters.pydantic.realtime import pcm16_from_wav
+    from kedi.media import MediaError
+
+    broken = bytearray(_wav(0.01))
+    broken[24:28] = (0).to_bytes(4, "little")  # The sample rate.
+    with pytest.raises(MediaError, match="has no rate"):
+        pcm16_from_wav(bytes(broken), rate=24000)
+
+
+def test_an_empty_turn_is_refused(voice: FakeRealtimeModel) -> None:
+    source = "> session [call]: voice:\n  >> Hi\n`call.send([' '])`\n> close: call\n= done\n"
+    with pytest.raises(KediExecutionError, match="empty turn"):
+        _run(source)
+
+
+def _live_mic() -> tuple[Any, Any]:
+    from concurrent.futures import Future
+
+    from kedi.streams import AudioChunk, KediStream, StreamBuffer
+
+    buffer = StreamBuffer()
+    buffer.publish(AudioChunk(b"\x10\x00" * 2400, 24000, "pcm16"))
+    ended: Future[Any] = Future()
+    return KediStream(ended, "mic", buffer, "audio"), (buffer, ended)
+
+
+def test_interrupt_drops_input_still_waiting_behind_live_audio(voice: FakeRealtimeModel) -> None:
+    mic, (buffer, ended) = _live_mic()
+    seen: list[str] = []
+    source = """> session [call]: voice:
+  >> <<mic>>
+> send: call:
+  >> This waits behind the stream.
+`__import__("time").sleep(0.2)`
+> interrupt: call:
+  >> Hi
+> loop [event]: `call`:
+  `seen.append(str(event))`
+  > if: `event.kind == "turn_complete"`:
+    > close: call
+= done
+"""
+    try:
+        assert _run(source, seen=seen, globals={"mic": mic}) == "done"
+    finally:
+        buffer.end()
+        ended.set_result(None)
+    assert "This waits behind the stream." not in voice.sent
+    assert seen[-2:] == ["text: Hello there.", "turn_complete"]
+
+
+def test_input_that_fails_behind_live_audio_ends_the_session(voice: FakeRealtimeModel) -> None:
+    from kedi.streams import AudioChunk
+
+    mic = _mic(AudioChunk(b"\x10\x00" * 2400, 24000, "pcm16"))
+    source = """> session [call]: voice:
+  >> <<mic>>
+> send: call:
+  >> explode
+> loop [event]: `call`:
+  `seen.append(event.kind)`
+> close: call
+= done
+"""
+    with pytest.raises(KediExecutionError, match="the connection broke"):
+        _run(source, globals={"mic": mic})
+
+
+def test_a_note_and_words_without_audio(voice: FakeRealtimeModel) -> None:
+    result = _run(SPOKEN.format(opening="What is it like in <<city>>?"), globals={"city": "Paris"})
+    assert [item.text for item in voice.sent[:1]] == ["city: Paris"]
+    assert result == [("user", "What is it like in ?"), ("model", "Hello there.")]

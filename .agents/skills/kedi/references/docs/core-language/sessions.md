@@ -113,8 +113,11 @@ realtime; `realtime: disabled` makes it a text session whatever the model:
   model) are counted when the turn ends, and a refusal ends the session. Each
   reply's usage is reported and Kedi traces it as an agent call (`run_agent`);
   usage the provider reports as the session ends counts too.
-- **Interrupting.** `> interrupt` cuts the spoken reply off; what the model had
-  said when it stopped stays in the transcript. It needs a model that supports
+- **Interrupting.** `> interrupt` cuts the reply the model is giving; what the
+  model had said when it stopped stays in the transcript. While no reply is
+  being given (a tool runs, or an earlier cut has not settled), it gives its
+  input as `> send` does. Input given while a live stream is still being heard
+  waits for the stream's end. It needs a model that supports
   interruption; otherwise it fails, and `> send` queues the input instead. When
   the user speaks over the model, its reply is cut the same way.
 - **Adapters.** Realtime sessions need an adapter with the `sessions` capability

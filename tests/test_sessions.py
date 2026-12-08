@@ -543,3 +543,25 @@ def test_renaming_a_session_reaches_its_close() -> None:
         for ref in references_at(EDITOR, "file:///s.kedi", "s.kedi", "chat", True)
     }
     assert lines == {3, 5, 7, 8}
+
+
+def test_a_text_sessions_failed_stream_is_an_error_event() -> None:
+    from concurrent.futures import Future
+
+    from kedi.streams import KediStream, StreamBuffer
+
+    buffer = StreamBuffer()
+    buffer.end()
+    ended: Future[Any] = Future()
+    ended.set_exception(OSError("recording failed"))
+    picture = KediStream(ended, "picture", buffer, "audio")
+    seen: list[str] = []
+    source = PROFILE + "> session [chat]: helper:\n  >> See <<picture>>.\n"
+    source += "> loop [event]: `chat`:\n  `seen.append(str(event))`\n  > close: chat\n= done\n"
+    program = compile_program(
+        parse_program(source),
+        agent=Model().adapter(),
+        runtime_globals={"picture": picture, "seen": seen},
+    )
+    assert program.run_main() == "done"
+    assert seen[0].startswith("error:") and "recording failed" in seen[0]

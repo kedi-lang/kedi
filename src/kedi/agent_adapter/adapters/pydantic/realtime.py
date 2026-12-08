@@ -150,6 +150,8 @@ def pcm16_from_wav(data: bytes, *, rate: int) -> bytes:
             frames = reader.readframes(reader.getnframes())
     except (EOFError, wave.Error) as exc:
         raise MediaError("A realtime session hears 16-bit PCM WAV audio; this is not WAV") from exc
+    if source <= 0 or channels <= 0:
+        raise MediaError("A realtime session hears 16-bit PCM WAV audio; this WAV has no rate")
     if width != 2 or compressed:
         raise MediaError(
             f"A realtime session hears 16-bit PCM WAV audio, not {width * 8}-bit samples"
