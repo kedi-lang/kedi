@@ -208,6 +208,7 @@ class PydanticAdapter(HookRegistrationMixin, Agent[AgentDepsT, OutputDataT]):
         supports_stream_events=True,
         supports_text_deltas=True,
         supports_audio_deltas=True,
+        supports_partial_outputs=True,
         supports_request_budget=True,
         supports_tool_attempt_budget=True,
         supports_token_usage=True,

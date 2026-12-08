@@ -72,6 +72,7 @@ AdapterCapability = Literal[
     "stream_events",
     "text_deltas",
     "audio_deltas",
+    "partial_outputs",
     "request_budget",
     "tool_attempt_budget",
     "token_usage",
@@ -184,6 +185,7 @@ class AdapterCapabilities:
     supports_stream_events: bool | None = None
     supports_text_deltas: bool | None = None
     supports_audio_deltas: bool | None = None
+    supports_partial_outputs: bool | None = None
     supports_request_budget: bool | None = None
     supports_tool_attempt_budget: bool | None = None
     supports_token_usage: bool | None = None
@@ -240,6 +242,7 @@ class AdapterCapabilities:
             "stream_events": self.supports_stream_events,
             "text_deltas": self.supports_text_deltas,
             "audio_deltas": self.supports_audio_deltas,
+            "partial_outputs": self.supports_partial_outputs,
             "request_budget": self.supports_request_budget,
             "tool_attempt_budget": self.supports_tool_attempt_budget,
             "token_usage": self.supports_token_usage,

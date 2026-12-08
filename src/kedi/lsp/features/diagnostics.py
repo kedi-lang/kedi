@@ -193,8 +193,8 @@ def _dict_output_diagnostics(
 
 
 def _stream_type_diagnostics(prog: Program | ProgramWithValidation) -> list[lsp.Diagnostic]:
-    """``Stream[Commentary]``, ``Stream[str]`` and ``Stream[Audio]`` are, for now, a raw
-    capture's type and the only streams."""
+    """A stream is, for now, only a raw capture's type: ``Stream[Commentary]``, ``Stream[str]``,
+    ``Stream[Audio]``, or ``Stream[Report]`` for a type with fields."""
     if any(typedef.name == "Stream" for typedef in prog.type_defs):
         return []
     misplaced = [stream for expr in _iter_type_exprs(prog) for stream in _stream_types(expr)]
@@ -206,7 +206,7 @@ def _stream_type_diagnostics(prog: Program | ProgramWithValidation) -> list[lsp.
             for stream in _stream_types(stmt.type_expr):
                 if stream is not stmt.type_expr:
                     misplaced.append(stream)
-                elif _stream_chunk_name(stream) not in _AVAILABLE_STREAMS:
+                elif _stream_chunk_name(stream) in _NOT_STREAMS:
                     unavailable.append(stream)
     return [
         _error(
@@ -220,16 +220,36 @@ def _stream_type_diagnostics(prog: Program | ProgramWithValidation) -> list[lsp.
         _error(
             stream.loc,
             "K-STREAM-CHUNK",
-            "Stream[Commentary], Stream[str] and Stream[Audio] are the only streams available "
-            "yet: they stream what an agent says while it works, the raw text it sends, and the "
-            "speech a model produces.",
+            "A stream's chunks are Commentary, str, Audio, or the fields of a type with fields, "
+            "as in Stream[Report]: what an agent says while it works, the raw text it sends, "
+            "the speech a model produces, or each field of its output as it finishes.",
         )
         for stream in unavailable
         if stream.loc is not None
     ]
 
 
-_AVAILABLE_STREAMS = frozenset({"Commentary", "str", "Audio"})
+# Types without fields, which cannot stream: a nested type such as ``list[str]`` has no name.
+_NOT_STREAMS = frozenset(
+    {
+        None,
+        "Any",
+        "Image",
+        "None",
+        "bool",
+        "bytes",
+        "date",
+        "datetime",
+        "dict",
+        "float",
+        "int",
+        "list",
+        "object",
+        "set",
+        "time",
+        "tuple",
+    }
+)
 
 
 def _stream_chunk_name(stream: TypeRef | TypeApply) -> str | None:

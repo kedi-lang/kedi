@@ -7,6 +7,9 @@ many readers there are. A stream has exactly one end: the call's value, or its e
 
 ``[speech: Stream[Audio]] <<`` streams speech as :class:`AudioChunk` values while the model speaks
 (#356); its value is the joined :class:`~kedi.media.Audio`.
+
+``[report: Stream[Report]] <<``, for a type with fields, streams a :class:`StreamSnapshot` each
+time fields of the output finish (#250); its value is the ``Report``.
 """
 
 from __future__ import annotations
@@ -33,14 +36,19 @@ __all__ = [
     "AudioFormat",
     "Commentary",
     "DeltaSink",
+    "FieldNotStreamed",
+    "FieldSink",
     "KediStream",
     "Stream",
     "StreamBuffer",
     "StreamInterrupted",
+    "StreamSnapshot",
     "audio_delta_sink",
     "audio_stream_requested",
     "capture_stream_kind",
+    "fields_delta_sink",
     "named_stream",
+    "output_fields",
     "publish_speech",
     "publish_stream",
     "require_stream_capability",
@@ -55,11 +63,13 @@ T = TypeVar("T")
 
 
 class Stream(Generic[T]):
-    """``Stream[T]`` as a capture type: the call publishes chunks of ``T`` before its value.
+    """``Stream[T]`` as a capture type: the call publishes chunks before its value.
 
     ``Stream[Commentary]`` streams what an agent says while it works; ``Stream[str]`` streams the
     raw visible text the provider sends. Either way the value is the final answer, a ``str``.
     ``Stream[Audio]`` streams speech as :class:`AudioChunk` values; its value is the ``Audio``.
+    ``Stream[Report]``, for a type with fields, streams :class:`StreamSnapshot` values; its
+    value is the ``Report``.
     """
 
 
@@ -109,20 +119,20 @@ def is_stream_type(output_type: Any) -> bool:
     return output_type is Stream or stream_chunk_type(output_type) is not None
 
 
-StreamKind = typing.Literal["commentary", "text", "audio"]
+StreamKind = typing.Literal["commentary", "text", "audio", "fields"]
 
-# Each stream kind: the adapter capability it needs, what that capability publishes, and the
-# capture type's argument.
-_STREAM_CAPABILITIES: dict[str, tuple[AdapterCapability, str, str]] = {
-    "commentary": ("stream_events", "its commentary", "Commentary"),
-    "text": ("text_deltas", "raw text", "str"),
-    "audio": ("audio_deltas", "speech", "Audio"),
+# Each stream kind: the adapter capability it needs, and what that capability publishes.
+_STREAM_CAPABILITIES: dict[str, tuple[AdapterCapability, str]] = {
+    "commentary": ("stream_events", "its commentary"),
+    "text": ("text_deltas", "raw text"),
+    "audio": ("audio_deltas", "speech"),
+    "fields": ("partial_outputs", "the fields of a typed output"),
 }
 
 
 def capture_stream_kind(output_type: Any) -> StreamKind | None:
-    """What a capture type streams: ``Stream[Commentary]``, ``Stream[str]`` or ``Stream[Audio]``;
-    ``None`` for a type that is not a stream. Structured streams come later."""
+    """What a capture type streams: ``Stream[Commentary]``, ``Stream[str]``, ``Stream[Audio]``,
+    or ``Stream[Report]`` for a type with fields; ``None`` for a type that is not a stream."""
 
     from .media import Audio
 
@@ -135,27 +145,77 @@ def capture_stream_kind(output_type: Any) -> StreamKind | None:
         return "text"
     if chunk is Audio:
         return "audio"
+    if chunk is not None and output_fields(chunk):
+        return "fields"
     raise TypeError(
-        f"Stream[{getattr(chunk, '__name__', chunk or '...')}] is not available yet: "
-        "Stream[Commentary] streams what an agent says while it works, Stream[str] the raw "
-        "text it sends, and Stream[Audio] the speech a model produces"
+        f"Stream[{_type_name(chunk)}] is not a stream: Stream[Commentary] streams what an agent "
+        "says while it works, Stream[str] the raw text it sends, Stream[Audio] the speech a "
+        "model produces, and Stream[Report] the fields of a type with fields as they finish"
     )
 
 
-def require_stream_capability(adapter: Any, kind: StreamKind) -> None:
+def require_stream_capability(adapter: Any, kind: StreamKind, chunk: Any) -> None:
     """Refuse, before any model request, an adapter that cannot publish this kind of stream."""
 
     from .agent_adapter.meta import AdapterCapabilities
 
-    capability, published, chunk = _STREAM_CAPABILITIES[kind]
+    capability, published = _STREAM_CAPABILITIES[kind]
     capabilities = getattr(adapter, "capabilities", None)
     if isinstance(capabilities, AdapterCapabilities) and capabilities.supports(capability):
         return
     shortname = getattr(adapter, "shortname", type(adapter).__name__)
     raise ValueError(
         f"Adapter {shortname!r} does not stream {published}, so it cannot run a "
-        f"Stream[{chunk}] capture"
+        f"Stream[{_type_name(chunk)}] capture"
     )
+
+
+def _type_name(chunk: Any) -> str:
+    return getattr(chunk, "__name__", None) or str(chunk or "...")
+
+
+def output_fields(output_type: Any) -> dict[str, tuple[str, Any]]:
+    """A typed output's top-level fields, each by the name its JSON uses: the attribute that
+    holds it, and what validates it. Empty for a type without fields, such as ``int``.
+
+    A Pydantic model's field validates with its annotation and constraints; a dataclass's or a
+    ``TypedDict``'s with its annotation. Validators of the whole model run on the value.
+    """
+
+    import dataclasses
+
+    import typing_extensions
+    from pydantic import BaseModel, TypeAdapter
+
+    if isinstance(output_type, type) and issubclass(output_type, BaseModel):
+        fields: dict[str, tuple[str, Any]] = {}
+        for name, info in output_type.model_fields.items():
+            key = info.validation_alias if isinstance(info.validation_alias, str) else None
+            # The annotation with its constraints, such as ``max_length``.
+            fields[key or info.alias or name] = (name, TypeAdapter(info.rebuild_annotation()))
+        return fields
+    if (isinstance(output_type, type) and dataclasses.is_dataclass(output_type)) or (
+        typing_extensions.is_typeddict(output_type)
+    ):
+        hints = typing.get_type_hints(output_type, include_extras=True)
+        names = (
+            [field.name for field in dataclasses.fields(output_type)]
+            if dataclasses.is_dataclass(output_type)
+            else list(hints)
+        )
+        return {name: (name, TypeAdapter(_field_type(hints[name]))) for name in names}
+    return {}
+
+
+def _field_type(hint: Any) -> Any:
+    """A ``TypedDict`` key's type without ``Required`` or ``NotRequired``, which only say
+    whether the key may be left out."""
+
+    import typing_extensions
+
+    while typing.get_origin(hint) in (typing_extensions.Required, typing_extensions.NotRequired):
+        hint = typing.get_args(hint)[0]
+    return hint
 
 
 class StreamInterrupted(RuntimeError):
@@ -184,6 +244,251 @@ class DeltaSink:
     @property
     def started(self) -> bool:
         return self._buffer.started
+
+
+class FieldNotStreamed(LookupError):
+    """A field a ``Stream[Report]`` snapshot names, but that has not finished streaming yet."""
+
+
+class StreamSnapshot:
+    """The fields of a ``Stream[Report]`` call's output that have finished streaming so far.
+
+    A finished field reads as an attribute, with the value it has in the call's value. A field
+    still streaming raises :class:`FieldNotStreamed`; a name the type does not have raises
+    ``AttributeError``. ``str()`` gives the fields this snapshot added, one ``name: value`` line
+    each, so ``> show:`` prints every field once, as it finishes.
+    """
+
+    __slots__ = ("_added", "_names", "_type", "_values")
+
+    def __init__(
+        self, type_name: str, names: tuple[str, ...], values: dict[str, Any], added: tuple[str, ...]
+    ) -> None:
+        self._type = type_name
+        self._names = names
+        self._values = values
+        self._added = added
+
+    def __getattr__(self, name: str) -> Any:
+        if name in self._values:
+            return self._values[name]
+        self._check(name)
+        raise FieldNotStreamed(f"{self._type}.{name} has not finished streaming yet")
+
+    def is_ready(self, name: str) -> bool:
+        """Whether ``name`` has finished streaming."""
+
+        self._check(name)
+        return name in self._values
+
+    def ready_fields(self) -> tuple[str, ...]:
+        """The fields that have finished, in the order they finished."""
+
+        return tuple(self._values)
+
+    def _check(self, name: str) -> None:
+        if name not in self._names:
+            raise AttributeError(f"{self._type} has no field {name!r}")
+
+    def __str__(self) -> str:
+        return "\n".join(f"{name}: {self._values[name]}" for name in self._added)
+
+    def __repr__(self) -> str:
+        ready = ", ".join(f"{name}={value!r}" for name, value in self._values.items())
+        return f"StreamSnapshot({self._type}: {ready})"
+
+
+_WHITESPACE = " \t\r\n"
+
+
+class _ClosedFields:
+    """The top-level fields of a JSON object whose values have closed, as its text arrives.
+
+    A value closes when a ``,`` or the object's ``}`` follows it outside any string or nested
+    value, so a trailing number such as ``{"n": 12`` has not closed yet. Each closed field is
+    reported once, its value decoded from JSON; a value that does not decode is skipped.
+    """
+
+    def __init__(self) -> None:
+        self._text = ""
+        self._at = 0
+        self._state = "start"
+        self._key_start = 0
+        self._key = ""
+        self._value_start = 0
+        self._depth = 0
+        self._in_string = False
+        self._escaped = False
+
+    def feed(self, text: str) -> list[tuple[str, Any]]:
+        """Read more of the object; return the fields that closed in it, in order."""
+
+        import json
+
+        self._text += text
+        closed: list[tuple[str, Any]] = []
+        while self._at < len(self._text) and self._state not in ("done", "invalid"):
+            char = self._text[self._at]
+            state = self._state
+            if state == "start":
+                if char == "{":
+                    self._state = "key"
+                elif char not in _WHITESPACE:
+                    self._state = "invalid"
+            elif state == "key":
+                if char == '"':
+                    self._state, self._key_start = "in_key", self._at
+                    self._in_string, self._escaped = True, False
+                elif char == "}":
+                    self._state = "done"
+                elif char not in _WHITESPACE + ",":
+                    self._state = "invalid"
+            elif state == "in_key":
+                if self._closes_string(char):
+                    self._key = json.loads(self._text[self._key_start : self._at + 1])
+                    self._state = "colon"
+            elif state == "colon":
+                if char == ":":
+                    self._state = "value"
+                elif char not in _WHITESPACE:
+                    self._state = "invalid"
+            elif state == "value":
+                if char not in _WHITESPACE:
+                    self._state, self._value_start, self._depth = "in_value", self._at, 0
+                    self._in_string = False
+                    continue  # Read this character again, as the value's first.
+            elif self._in_string:
+                self._closes_string(char)
+            elif char == '"':
+                self._in_string, self._escaped = True, False
+            elif char in "[{":
+                self._depth += 1
+            elif char in "]}" and self._depth > 0:
+                self._depth -= 1
+            elif char in ",}" and self._depth == 0:
+                try:
+                    closed.append((self._key, json.loads(self._text[self._value_start : self._at])))
+                except ValueError:
+                    pass
+                self._state = "key" if char == "," else "done"
+            self._at += 1
+        return closed
+
+    def _closes_string(self, char: str) -> bool:
+        """Read one character inside a string; return whether it closed the string."""
+
+        if self._escaped:
+            self._escaped = False
+        elif char == "\\":
+            self._escaped = True
+        elif char == '"':
+            self._in_string = False
+            return True
+        return False
+
+
+class FieldSink(DeltaSink):
+    """Where an adapter publishes a ``Stream[Report]`` call's output as the model writes it.
+
+    The adapter feeds the output's JSON text; each top-level field whose value has closed and
+    validates against its type settles, and a :class:`StreamSnapshot` with the newly settled
+    fields is published. The first settlement of a field wins: an output correction, a second
+    output call, starts a new object but never changes a settled field.
+    """
+
+    def __init__(self, buffer: StreamBuffer, own: set[str], output_type: Any) -> None:
+        super().__init__(buffer, own, "fields")
+        self._output_type = output_type
+        self._fields = output_fields(output_type)
+        self._names = tuple(name for name, _ in self._fields.values())
+        self._settled: dict[str, Any] = {}
+        self._object: _ClosedFields | None = None
+        self._lock = threading.Lock()
+
+    def begin_output(self) -> None:
+        """An output call starts: its arguments, or its JSON text, are read from the start.
+
+        Only the call's own requests feed the sink: an agent run's capability exists only for
+        the call's own runs (:func:`fields_delta_sink`), and a direct request is the call's.
+        """
+
+        with self._lock:
+            self._object = _ClosedFields()
+
+    def feed_output(self, text: str) -> None:
+        """Read more of the current output call's JSON text."""
+
+        from pydantic import ValidationError
+
+        if not text:
+            return
+        with self._lock:
+            if self._object is None:
+                return
+            added: list[str] = []
+            for key, raw in self._object.feed(text):
+                if key not in self._fields:
+                    continue
+                name, validator = self._fields[key]
+                if name in self._settled:
+                    continue
+                try:
+                    self._settled[name] = validator.validate_python(raw)
+                except ValidationError:
+                    continue  # The whole output's validation reports it.
+                added.append(name)
+            if added:
+                self._publish(dict(self._settled), tuple(added))
+
+    def settle(self, value: Any) -> Any:
+        """The call's value: ``value``, with every field that streamed as it streamed.
+
+        Then the last snapshot, with every field, is published, so a reader always ends with
+        the value's fields.
+        """
+
+        with self._lock:
+            if any(_field_value(value, name) != v for name, v in self._settled.items()):
+                value = self._with_streamed(value)
+            values = dict(self._settled)  # The order the fields finished in.
+            for name in self._names:
+                if (field := _field_value(value, name)) is not _MISSING:
+                    values[name] = field
+            added = tuple(name for name in values if name not in self._settled)
+            self._settled = values
+            if added:
+                self._publish(dict(values), added)
+        return value
+
+    def _with_streamed(self, value: Any) -> Any:
+        """``value`` with each settled field put back, validated whole again."""
+
+        from pydantic import BaseModel, TypeAdapter
+
+        streamed = {
+            key: self._fields[key][1].dump_python(self._settled[name], mode="json")
+            for key, (name, _) in self._fields.items()
+            if name in self._settled
+        }
+        if isinstance(value, BaseModel):
+            dumped = value.model_dump(mode="json", by_alias=True)
+            return type(value).model_validate({**dumped, **streamed})
+        adapter = TypeAdapter(self._output_type)
+        return adapter.validate_python({**adapter.dump_python(value, mode="json"), **streamed})
+
+    def _publish(self, values: dict[str, Any], added: tuple[str, ...]) -> None:
+        self._buffer.publish(
+            StreamSnapshot(_type_name(self._output_type), self._names, values, added)
+        )
+
+
+_MISSING = object()
+
+
+def _field_value(value: Any, name: str) -> Any:
+    if isinstance(value, dict):
+        return value.get(name, _MISSING)
+    return getattr(value, name, _MISSING)
 
 
 _DELTA_SINK: ContextVar[DeltaSink | None] = ContextVar("kedi_delta_sink", default=None)
@@ -218,6 +523,13 @@ def audio_delta_sink(run_id: str | None) -> DeltaSink | None:
     """The sink for ``run_id``'s speech, when a ``Stream[Audio]`` call owns that run."""
 
     return _owning_sink(run_id, "audio")
+
+
+def fields_delta_sink(run_id: str | None) -> FieldSink | None:
+    """The sink for ``run_id``'s output fields, when a ``Stream[Report]`` call owns that run."""
+
+    sink = _owning_sink(run_id, "fields")
+    return sink if isinstance(sink, FieldSink) else None
 
 
 def _owning_sink(run_id: str | None, kind: StreamKind) -> DeltaSink | None:
@@ -269,12 +581,16 @@ async def publish_speech(chunks: AsyncIterator[AudioChunk], sink: DeltaSink, run
 
 
 @contextmanager
-def publish_stream(buffer: StreamBuffer, kind: StreamKind) -> Generator[None, None, None]:
+def publish_stream(
+    buffer: StreamBuffer, kind: StreamKind, chunk: Any = None
+) -> Generator[DeltaSink | None, None, None]:
     """Publish the stream of the call made in this scope to ``buffer``: its own runs' (a retry
     starts another), never its children's. ``commentary`` publishes completed messages;
     ``text`` publishes raw visible text deltas, through :func:`text_delta_sink`.
 
     ``audio`` publishes speech through :func:`audio_delta_sink` and :func:`publish_speech`.
+    ``fields`` publishes the fields of ``chunk``, the typed output, through
+    :func:`fields_delta_sink`; the sink it yields settles the call's value.
 
     After the first chunk, a failure Kedi would retry becomes :class:`StreamInterrupted`, which
     it does not; any other failure keeps its own type.
@@ -293,11 +609,18 @@ def publish_stream(buffer: StreamBuffer, kind: StreamKind) -> Generator[None, No
         elif kind == "commentary" and event.phase == "commentary" and event.run_id in own:
             buffer.publish(Commentary(event.content))
 
-    token = _DELTA_SINK.set(None if kind == "commentary" else DeltaSink(buffer, own, kind))
+    sink = (
+        None
+        if kind == "commentary"
+        else FieldSink(buffer, own, chunk)
+        if kind == "fields"
+        else DeltaSink(buffer, own, kind)
+    )
+    token = _DELTA_SINK.set(sink)
     try:
         with tap_agent_events(take):
             try:
-                yield
+                yield sink
             except Exception as exc:
                 if not buffer.started or not RetryPolicy().is_retryable(exc):
                     raise

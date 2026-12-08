@@ -42,7 +42,8 @@ claim is one request:
 - **History.** With `> history: enabled`, each call adds its prompt and the answer's text to the
   conversation.
 - **Media and streams.** Images, audio, video and documents go with the request as in agent
-  mode. `[x: Stream[str]] <<` streams the request's text. Speech and drawn images come from the
+  mode. `[x: Stream[str]] <<` streams the request's text, and `[x: Stream[Report]] <<` its
+  output's fields on Pydantic AI. Speech and drawn images come from the
   model's own media output in both modes.
 
 ### Tools in direct mode

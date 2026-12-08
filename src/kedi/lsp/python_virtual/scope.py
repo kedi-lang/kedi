@@ -282,6 +282,7 @@ def output_type(segment: OutputSegment, procedures: Mapping[str, ProcedureDef]) 
 # A stream's value and chunk types, by its argument; ``Audio`` is in scope through
 # ``> import: media``, which ``Stream[Audio]`` needs.
 _STREAM_PYTHON_TYPES: dict[str | None, tuple[str, str]] = {
+    "Commentary": ("str", "__kedi_Commentary"),
     "str": ("str", "str"),
     "Audio": ("Audio", "__kedi_AudioChunk"),
 }
@@ -290,16 +291,21 @@ _STREAM_PYTHON_TYPES: dict[str | None, tuple[str, str]] = {
 def _raw_capture_scope_name(
     stmt: RawInvokeStmt, procedures: Mapping[str, ProcedureDef]
 ) -> ScopeName:
-    """A raw capture as Python reads it. Python reads a stream's value, the final answer; a
-    ``> loop`` over the stream reads its chunks. An `@` capture holds its procedure's result."""
+    """A raw capture as Python reads it. Python reads a stream's value, the final answer or
+    the ``Report``; a ``> loop`` over the stream reads its chunks. An `@` capture holds its
+    procedure's result."""
     source_range = _raw_invoke_name_range(stmt)
     if stmt.tools:
         return ScopeName(typ=capture_type(stmt.tools, procedures), source_range=source_range)
     if isinstance(stmt.type_expr, TypeApply) and stmt.type_expr.name == "Stream":
-        chunk = [getattr(arg, "name", None) for arg in stmt.type_expr.args]
-        value, chunks = _STREAM_PYTHON_TYPES.get(
-            chunk[0] if len(chunk) == 1 else None, ("str", "__kedi_Commentary")
-        )
+        args = stmt.type_expr.args
+        name = getattr(args[0], "name", None) if len(args) == 1 else None
+        if name in _STREAM_PYTHON_TYPES:
+            value, chunks = _STREAM_PYTHON_TYPES[name]
+        else:
+            # ``Stream[Report]``: its value is the Report; its chunks are snapshots of its fields.
+            value = _type_to_python(args[0], name) if args else "str"
+            chunks = "__kedi_StreamSnapshot"
         return ScopeName(typ=value, source_range=source_range, chunks=chunks)
     return ScopeName(
         typ=_type_to_python(stmt.type_expr, stmt.type_annotation), source_range=source_range

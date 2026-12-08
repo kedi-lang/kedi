@@ -250,8 +250,9 @@ class StatementCompiler:
                 finally:
                     self._print("")
                 return
-            if stream is not None and stream.kind == "commentary":
-                # Each message shows as it arrives; `<answer>` reads the value.
+            if stream is not None and stream.kind in ("commentary", "fields"):
+                # Each message shows as it arrives, and each field of a Stream[Report] as it
+                # finishes; `<answer>` reads the value.
                 for chunk in stream.chunks():
                     self._print(str(chunk))
                 return
