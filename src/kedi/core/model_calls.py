@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import threading
 from concurrent.futures import CancelledError, Future, InvalidStateError
 from contextlib import contextmanager, nullcontext
 from dataclasses import dataclass, replace
@@ -359,7 +360,15 @@ class _EarlyFields:
         self.futures: Dict[str, Future[Any]] = {key: Future() for key in fields}
 
     def resolve(self, name: str, value: Any) -> None:
-        _settle_future(self.futures[name], {name: value})
+        # The adapter reports a field from its event loop. Resolving the promise runs its
+        # done-callbacks, which may run user Python or wait for Kedi work, so it happens on a
+        # thread of its own, never on the loop (docs/EVENT_LOOPS.md, invariant 2).
+        threading.Thread(
+            target=_settle_future,
+            args=(self.futures[name], {name: value}),
+            name=f"kedi-early-field-{name}",
+            daemon=True,
+        ).start()
 
     def views(self, job: Future[Any]) -> Dict[str, KediPromise]:
         job.add_done_callback(lambda done: _settle_fields(self.futures, done))

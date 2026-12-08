@@ -182,3 +182,50 @@ def test_the_setting_is_enabled_or_disabled() -> None:
         _run(_settings("`3`") + PROGRAM, Story(wait=False))
     with pytest.raises(TypeError, match="early_fields must be enabled or disabled"):
         AgentProfile(settings={"early_fields": 3})
+
+
+def test_python_that_reads_an_early_field_runs_in_an_interactive_session() -> None:
+    """An interactive session derives Python values from promises; the early field resolves
+    off the adapter's event loop, so the Python block reading it runs and the dependent starts
+    before the answer ends."""
+
+    import kedi
+
+    story = Story()
+    session = kedi.interactive(agent=story.adapter())
+    try:
+        session.execute(
+            _settings("enabled")
+            + PRODUCER
+            + "[upper] = `a.upper()`\n"
+            + ">> Summarize <upper> as [s: str].\n"
+        )
+        assert (session.value("upper"), session.value("b"), session.value("s")) == (
+            "PARSERS",
+            2,
+            "ok",
+        )
+    finally:
+        session.close()
+
+
+def test_an_at_capture_never_resolves_early_in_direct_mode() -> None:
+    """In direct mode the answer holds the captured call's arguments; the field holds the
+    call's result, which only the end of the call gives."""
+
+    async def stream(messages: list[ModelMessage], info: AgentInfo):
+        name = info.output_tools[0].name
+        yield {0: DeltaToolCall(name=name, json_args='{"r": {"path": "parser.py"}, ')}
+        yield {0: DeltaToolCall(json_args='"note": "checked"}')}
+
+    def respond(messages: list[ModelMessage], info: AgentInfo) -> ModelResponse:
+        raise AssertionError("streams")
+
+    source = (
+        "@inspect(path: str) -> str:\n    = It drops comments.\n> approval: allow\n> use: inspect\n"
+        + _settings("enabled")
+        + ">> Inspect the parser: [r @inspect], and say [note: str].\n= `(r, note)`\n"
+    )
+    adapter = PydanticAdapter(FunctionModel(respond, stream_function=stream))
+    result = compile_program(parse_program(source), adapter=adapter).run_main()
+    assert result == ("It drops comments.", "checked")
