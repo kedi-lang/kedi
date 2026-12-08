@@ -193,8 +193,8 @@ def _dict_output_diagnostics(
 
 
 def _stream_type_diagnostics(prog: Program | ProgramWithValidation) -> list[lsp.Diagnostic]:
-    """``Stream[Commentary]`` and ``Stream[str]`` are, for now, a raw capture's type and the
-    only streams."""
+    """``Stream[Commentary]``, ``Stream[str]`` and ``Stream[Audio]`` are, for now, a raw
+    capture's type and the only streams."""
     if any(typedef.name == "Stream" for typedef in prog.type_defs):
         return []
     misplaced = [stream for expr in _iter_type_exprs(prog) for stream in _stream_types(expr)]
@@ -220,15 +220,16 @@ def _stream_type_diagnostics(prog: Program | ProgramWithValidation) -> list[lsp.
         _error(
             stream.loc,
             "K-STREAM-CHUNK",
-            "Stream[Commentary] and Stream[str] are the only streams available yet: they "
-            "stream what an agent says while it works, and the raw text it sends.",
+            "Stream[Commentary], Stream[str] and Stream[Audio] are the only streams available "
+            "yet: they stream what an agent says while it works, the raw text it sends, and the "
+            "speech a model produces.",
         )
         for stream in unavailable
         if stream.loc is not None
     ]
 
 
-_AVAILABLE_STREAMS = frozenset({"Commentary", "str"})
+_AVAILABLE_STREAMS = frozenset({"Commentary", "str", "Audio"})
 
 
 def _stream_chunk_name(stream: TypeRef | TypeApply) -> str | None:

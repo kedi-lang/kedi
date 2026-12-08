@@ -394,10 +394,12 @@ def _invoke_text_parts(
         capture_stream_kind,
         publish_stream,
         require_stream_capability,
+        stream_chunk_type,
     )
 
     # ``[x: Stream[Commentary]] <<`` and ``[x: Stream[str]] <<`` are text calls whose commentary,
-    # or raw text, streams before their value.
+    # or raw text, streams before their value; ``[x: Stream[Audio]] <<`` is a speech call whose
+    # audio streams while the model speaks.
     stream_kind = capture_stream_kind(output_type)
     stream = StreamBuffer() if stream_kind is not None else None
     submit_outputs = _submits_outputs(block_profile)
@@ -414,7 +416,7 @@ def _invoke_text_parts(
                 "submits typed values, while a stream publishes text as the model writes it"
             )
         require_stream_capability(adapter, stream_kind)
-        output_type = None
+        output_type = stream_chunk_type(output_type) if stream_kind == "audio" else None
     from kedi.agent_adapter.request.media import (
         NamedAudio,
         output_media_kind,
@@ -422,6 +424,7 @@ def _invoke_text_parts(
         require_media_output,
         tools_return,
     )
+    from kedi.agent_adapter.telemetry import speech_runs_natively
 
     output_media = output_media_kind(output_type)
     # A speech request sends text only and takes no tools. With attachments, or a tool that
@@ -430,6 +433,12 @@ def _invoke_text_parts(
         attaches or tools_return(captured_tool_specs, "audio")
     )
     if names_audio:
+        if stream_kind == "audio":
+            raise ValueError(
+                "A Stream[Audio] capture streams the speech a model produces. With attachments, "
+                "or a tool that returns audio, this call has the model name an audio instead, "
+                "which does not stream: capture it as [x: Audio]"
+            )
         output_type, output_media = NamedAudio, None
     if submit_outputs and (output_media is not None or names_audio):
         raise ValueError(
@@ -578,6 +587,9 @@ def _invoke_text_parts(
                     else submitted_request,
                     instructions=instruction_parts,
                     direct=lowered_directly,
+                    # Speech may run outside the adapter's framework; Kedi then traces it.
+                    native=output_media != "audio"
+                    or speech_runs_natively(adapter, streamed=stream_kind == "audio"),
                     tools=call_tools,
                     profile=profile,
                     call_kind="invoke" if output_type is None else "produce",
@@ -602,11 +614,11 @@ def _invoke_text_parts(
             raise
         if capture_key is None:
             return {}
-        if stream is not None:
+        if stream is not None and stream_kind is not None:
             # Inline, the call has ended: its chunks replay to every reader.
             ended: Future[Any] = Future()
             ended.set_result({capture_key: response})
-            response = KediStream(ended, capture_key, stream)
+            response = KediStream(ended, capture_key, stream, stream_kind)
         _declare_capture(env, capture_key, response, binding_contract)
         return {capture_key: response}
 
@@ -642,8 +654,8 @@ def _invoke_text_parts(
     if capture_key is None:
         return {}
     view = (
-        KediStream(future, capture_key, stream)
-        if stream is not None
+        KediStream(future, capture_key, stream, stream_kind)
+        if stream is not None and stream_kind is not None
         else submitted.views(future)[capture_key]
         if submitted is not None
         else KediPromise(future, capture_key)

@@ -94,6 +94,36 @@ A capture's type decides what the model must return.
 A model that takes no tools says so in its profile (`supports_tools=False` on
 Pydantic AI, `"tool_calling": False` on LangChain); Kedi then offers it none.
 
+A model that can stream its speech, for `[x: Stream[Audio]] <<`, has one more
+method, the same on either framework:
+
+```python
+from collections.abc import AsyncGenerator, Mapping
+from typing import Any
+
+from kedi.streams import AudioChunk
+
+
+async def kedi_speech_stream(
+    self, prompt: str, *, instructions: str | None, settings: Mapping[str, Any]
+) -> AsyncGenerator[AudioChunk, None]:
+    async for data in your_service.stream(prompt, voice=settings.get("voice")):
+        yield AudioChunk(data, sample_rate=24000, format="pcm16")
+```
+
+The method follows these rules:
+
+- **Chunk size.** Yield chunks as they arrive, in any size. Kedi re-frames `pcm16`
+  at sample boundaries and joins the chunks into the call's value.
+- **Format.** Ask the service for PCM where it offers it. `mp3` chunks stream as
+  opaque slices.
+- **Settings.** `settings` holds `voice` when the program sets one; on Pydantic
+  AI it also holds the profile's model settings.
+- **Ending early.** Kedi closes the generator when the call ends early, so close
+  the service's stream in a `finally`.
+- **What it unlocks.** Having the method is what lets the model run a
+  `Stream[Audio]` capture.
+
 The request text the model reads is Kedi's rendered request
 ([Rendered Request](rendered-request.md)): attachments come as framework media
 parts, beside a text part that names them. A model that sends only a prompt,

@@ -240,12 +240,17 @@ class StatementCompiler:
 
         with self.rt.trace_frame(KediTraceFrame(kind="show", label="show", span=stmt.loc)):
             stream = shown_stream(self.rt, stmt.segments, env)
-            if stream is not None:
+            native: Any = NO_NATIVE_VALUE
+            if stream is not None and stream.kind != "audio":
                 # A stream shows its chunks as they arrive; `<answer>` reads its value.
                 for chunk in stream.chunks():
                     self._print(str(chunk))
                 return
-            native, _ = evaluate_binding_rhs(self.rt, stmt.segments, env, render=False)
+            if stream is not None:
+                # Speech is shown as `[x: Audio]` is: its value, once the stream ends.
+                native = stream.resolve()
+            else:
+                native, _ = evaluate_binding_rhs(self.rt, stmt.segments, env, render=False)
             if native is not NO_NATIVE_VALUE:
                 if display(native):
                     return

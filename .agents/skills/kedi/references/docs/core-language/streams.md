@@ -77,6 +77,36 @@ provider sends, as it sends it.
   is retried or sent to a fallback model, since readers have already seen its
   text.
 
+## Speech: `Stream[Audio]`
+
+A `Stream[Audio]` capture streams speech while the model speaks. `Audio` comes
+from `> import: media`.
+
+```kedi
+> import: media
+[speech: Stream[Audio]] << Read the release notes aloud.
+> loop [chunk]: `speech`:
+  `player.write(chunk.data)`
+```
+
+- **Chunks are `AudioChunk` values,** with `data` (bytes), `sample_rate` (an
+  int) and `format`, `"pcm16"` or `"mp3"`.
+- **`pcm16` plays as it arrives.** It is signed 16-bit little-endian mono PCM
+  with no header. Each chunk holds whole samples, so chunks join by
+  concatenation; Kedi re-frames what the provider sends at sample boundaries.
+- **`mp3` chunks are opaque slices** of an MP3 stream.
+- **The value is the speech,** exactly what `[speech: Audio] <<` gives: WAV for
+  `pcm16`, MP3 for `mp3`. `> show:` shows that value once the stream ends, not
+  each chunk.
+- **Only models that stream speech can run it.** Such a model has a
+  `kedi_speech_stream` method, as a package's text-to-speech model can (see
+  [Publishing Models](../adapter-development/publishing-models.md)). Realtime
+  models, and LangChain's Gemini and OpenAI audio models, are refused before
+  any request; capture their speech as `[x: Audio]`.
+- **A call that names an audio does not stream.** With attachments, or a tool
+  that returns audio, the model names an audio instead of speaking, so Kedi
+  refuses the stream.
+
 ## Accounting and Errors
 
 The call is an ordinary text call:
@@ -108,6 +138,10 @@ LangChain, Claude Agent SDK and Codex. Claude Agent SDK asks for partial message
 only for such a call. Other adapters fail before the call, and the editor reports
 them.
 
+A `Stream[Audio]` capture needs the `audio_deltas` capability: Pydantic AI and
+LangChain. Its speech request counts once, whether it ends, fails or is
+cancelled, and ending early closes the model's stream.
+
 Kedi runs independent calls concurrently, so `> show:` prints the chunks while
 the call runs. With `KEDI_PARALLEL=0`, calls run one at a time, and a stream's
 chunks are read after its call has ended.
@@ -119,7 +153,7 @@ Notebook shows a cell's output when the cell finishes.
 
 ## Limits
 
-`Stream[Commentary]` and `Stream[str]` are, for now, the only streams, and only
-a raw capture streams. A template field, a procedure return or a nested type
+`Stream[Commentary]`, `Stream[str]` and `Stream[Audio]` are, for now, the only
+streams, and only a raw capture streams. A template field, a procedure return or a nested type
 (`list[Stream[Commentary]]`) cannot stream, and Kedi and the editor refuse
 them.

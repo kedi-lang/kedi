@@ -279,6 +279,14 @@ def output_type(segment: OutputSegment, procedures: Mapping[str, ProcedureDef]) 
     return _type_to_python(segment.type_expr, segment.type_annotation)
 
 
+# A stream's value and chunk types, by its argument; ``Audio`` is in scope through
+# ``> import: media``, which ``Stream[Audio]`` needs.
+_STREAM_PYTHON_TYPES: dict[str | None, tuple[str, str]] = {
+    "str": ("str", "str"),
+    "Audio": ("Audio", "__kedi_AudioChunk"),
+}
+
+
 def _raw_capture_scope_name(
     stmt: RawInvokeStmt, procedures: Mapping[str, ProcedureDef]
 ) -> ScopeName:
@@ -288,9 +296,11 @@ def _raw_capture_scope_name(
     if stmt.tools:
         return ScopeName(typ=capture_type(stmt.tools, procedures), source_range=source_range)
     if isinstance(stmt.type_expr, TypeApply) and stmt.type_expr.name == "Stream":
-        raw_text = [getattr(arg, "name", None) for arg in stmt.type_expr.args] == ["str"]
-        chunks = "str" if raw_text else "__kedi_Commentary"
-        return ScopeName(typ="str", source_range=source_range, chunks=chunks)
+        chunk = [getattr(arg, "name", None) for arg in stmt.type_expr.args]
+        value, chunks = _STREAM_PYTHON_TYPES.get(
+            chunk[0] if len(chunk) == 1 else None, ("str", "__kedi_Commentary")
+        )
+        return ScopeName(typ=value, source_range=source_range, chunks=chunks)
     return ScopeName(
         typ=_type_to_python(stmt.type_expr, stmt.type_annotation), source_range=source_range
     )

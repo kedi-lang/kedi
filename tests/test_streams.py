@@ -324,7 +324,7 @@ def test_a_stream_is_a_promise_of_its_value() -> None:
     from concurrent.futures import Future
 
     future: Future[Any] = Future()
-    stream = KediStream(future, "answer", StreamBuffer())
+    stream = KediStream(future, "answer", StreamBuffer(), "commentary")
     assert repr(stream) == "<KediStream key='answer' streaming>"
     future.set_result({"answer": "done"})
     assert repr(stream) == "<KediStream key='answer' ended>"
@@ -510,10 +510,10 @@ def test_raw_text_includes_commentary_before_a_tool_and_the_value_is_the_answer(
 
 
 def test_raw_text_sink_ignores_runs_the_call_does_not_own() -> None:
-    from kedi.streams import TextDeltaSink
+    from kedi.streams import DeltaSink
 
     buffer = StreamBuffer()
-    sink = TextDeltaSink(buffer, {"own"})
+    sink = DeltaSink(buffer, {"own"}, "text")
     sink.publish("child", "not mine")
     sink.publish("own", "")
     assert not sink.started

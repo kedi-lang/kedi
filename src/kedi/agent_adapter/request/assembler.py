@@ -46,6 +46,7 @@ class RunRequestAssembler:
         call_kind: CallKind,
         protocol: Iterable[str] = (),
         direct: bool = False,
+        native: bool = True,
     ) -> AgentRunRequest:
         """``protocol`` names the protocol parts the adapter's backend needs; see
         :func:`kedi.agent_adapter.request.protocol.request_protocol`."""
@@ -78,6 +79,7 @@ class RunRequestAssembler:
                 prompt_kind=prompt.kind,
                 call_kind=call_kind,
                 direct=direct,
+                native=native,
             ),
         )
 

@@ -70,7 +70,7 @@ if TYPE_CHECKING:
 
     from kedi.agent_adapter.adapters.pydantic.adapter import PydanticAdapter
     from kedi.agent_adapter.codemode.submissions import SubmittedFields
-    from kedi.streams import TextDeltaSink
+    from kedi.streams import DeltaSink
 
 
 class _SubagentOutputValidation(AbstractCapability[Any]):
@@ -324,7 +324,7 @@ class _KediTextDeltaCapability(AbstractCapability[Any]):
     text parts and never reach the stream.
     """
 
-    def __init__(self, resolver: AgentMessageResolver, sink: TextDeltaSink) -> None:
+    def __init__(self, resolver: AgentMessageResolver, sink: DeltaSink) -> None:
         self.resolver = resolver
         self.sink = sink
 

@@ -6,7 +6,8 @@ reply's audio and transcript, and closes the session. The session takes no tools
 
 A request model whose class sets ``kedi_speech = True``, a text-to-speech model a package
 publishes for example, speaks through one ordinary request instead and answers with an audio
-``FilePart``.
+``FilePart``. ``[speech: Stream[Audio]] <<`` streams through the model's own method instead
+(:mod:`kedi.agent_adapter.speech_stream`).
 """
 
 from __future__ import annotations
@@ -55,8 +56,20 @@ async def speak(
     through a request gets them, with ``voice``.
     """
 
+    from kedi.agent_adapter.speech_stream import speak_streamed, speech_streams
+
+    settings = {**(model_settings or {}), **({"voice": voice} if voice else {})}
+    if speech_streams():
+        label = model if isinstance(model, str) else f"{model.system}:{model.model_name}"
+        return await speak_streamed(
+            model,
+            prompt,
+            instructions=instructions,
+            settings=settings,
+            label=label,
+            adapter="pydantic",
+        )
     if getattr(model, "kedi_speech", False) is True:
-        settings = {**(model_settings or {}), **({"voice": voice} if voice else {})}
         return await _speak_by_request(
             prompt, model=cast("Model", model), instructions=instructions, settings=settings
         )

@@ -339,6 +339,15 @@ def adapter_owns_native_span(adapter: object, operation: str) -> bool:
     return True
 
 
+def speech_runs_natively(adapter: object, *, streamed: bool) -> bool:
+    """Whether the adapter's framework runs a speech call (``[x: Audio] <<``), so a native
+    instrumentor may trace it. An adapter that speaks outside its framework says so through
+    ``speech_runs_natively(streamed=...)``; Kedi then traces the call itself."""
+
+    method = getattr(adapter, "speech_runs_natively", None)
+    return True if method is None else bool(method(streamed=streamed))
+
+
 @contextmanager
 def native_agent_span_scope(active: bool) -> Generator[None, None, None]:
     """Mark the concrete adapter invocation as natively instrumented."""
@@ -410,13 +419,15 @@ def agent_call_span(
     cache_epoch: int | None = None,
     turn_sequence: int | None = None,
     direct: bool = False,
+    native: bool = True,
 ) -> Generator[AgentCallTelemetry, None, None]:
     """Trace one semantic Kedi agent call unless its adapter owns a native span. A ``direct``
-    call is one request with no agent run, so no native span exists for it."""
+    call is one request with no agent run, so no native span exists for it; nor does one for a
+    request the adapter sends outside its framework (``native=False``)."""
 
     adapter_name = adapter_shortname(adapter)
     kind_name = adapter_kind_name(adapter_kind(adapter))
-    native_owned = not direct and adapter_owns_native_span(adapter, "run_agent")
+    native_owned = native and not direct and adapter_owns_native_span(adapter, "run_agent")
     attributes: dict[str, bool | str | int] = {
         "gen_ai.agent.name": profile_name or "kedi",
         "gen_ai.output.type": "json" if call_kind == "produce" else "text",
@@ -690,15 +701,16 @@ def model_call_span(
     call_kind: AgentCallKind,
     configured_model: str | None,
     direct: bool = False,
+    native: bool = True,
 ) -> Generator[ModelCallTelemetry, None, None]:
-    """Trace one adapter model boundary when no native instrumentor owns it. A ``direct``
-    request makes no agent run, so no native instrumentor sees it: Kedi traces it."""
+    """Trace one adapter model boundary when no native instrumentor owns it. A request the
+    adapter sends outside its framework (``native=False``) is always Kedi's."""
 
     adapter_name = adapter_shortname(adapter)
     # A direct request has its own question: an instrumentor that only sees agent runs
     # (Pydantic AI's, Autobench's) does not see it, one that hooks the model (LangChain
     # callbacks) does.
-    native_owned = adapter_owns_native_span(adapter, "direct_chat" if direct else "chat")
+    native_owned = native and adapter_owns_native_span(adapter, "direct_chat" if direct else "chat")
     display_model = configured_model or adapter_name
     span_context = (
         nullcontext(None)

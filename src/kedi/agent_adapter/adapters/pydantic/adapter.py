@@ -207,6 +207,7 @@ class PydanticAdapter(HookRegistrationMixin, Agent[AgentDepsT, OutputDataT]):
         supports_native_compaction=True,
         supports_stream_events=True,
         supports_text_deltas=True,
+        supports_audio_deltas=True,
         supports_request_budget=True,
         supports_tool_attempt_budget=True,
         supports_token_usage=True,
@@ -224,6 +225,12 @@ class PydanticAdapter(HookRegistrationMixin, Agent[AgentDepsT, OutputDataT]):
         """Report per-agent native ownership without relying on process-global state."""
 
         return operation in {"run_agent", "chat", "call_tool"} and self.instrument is not False
+
+    def speech_runs_natively(self, *, streamed: bool) -> bool:
+        """Never: speech runs in a realtime session or one model request, outside any agent run,
+        so Pydantic AI's instrumentation does not see it."""
+
+        return False
 
     def supports_artifact_contract(self, profile: AgentProfile) -> bool:
         """Return whether the active model can receive artifact management tools.

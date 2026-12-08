@@ -202,6 +202,7 @@ class LangChainAdapter(HookRegistrationMixin):
         supports_native_compaction=True,
         supports_stream_events=True,
         supports_text_deltas=True,
+        supports_audio_deltas=True,
         supports_request_budget=True,
         supports_tool_attempt_budget=True,
         supports_token_usage=True,
@@ -556,17 +557,33 @@ class LangChainAdapter(HookRegistrationMixin):
         )
         return _final_text(result, submissions)
 
+    def speech_runs_natively(self, *, streamed: bool) -> bool:
+        """Speech runs in a LangChain agent, where callbacks see it; streamed speech runs through
+        the model's own method instead, outside LangChain."""
+
+        return not streamed
+
     async def _speak(self, prompt: str, kwargs: dict[str, Any]) -> Audio:
         """``[speech: Audio] << Read this aloud.``: an audio model speaks, without tools."""
+
+        from kedi.agent_adapter.speech_stream import speak_streamed, speech_streams
 
         from .speech import reads_aloud, speech_model, speech_response
 
         selected = _chat_model_instance(self._chat_model_for_run())
         label = _model_label(selected)
-        model = speech_model(
-            selected, voice=speech_voice(self.active_profile.settings), label=label
-        )
+        voice = speech_voice(self.active_profile.settings)
         instructions = self.active_profile.call_instructions(kwargs.pop("instructions", None))
+        if speech_streams():
+            return await speak_streamed(
+                selected,
+                prompt,
+                instructions=instructions,
+                settings={"voice": voice} if voice else {},
+                label=label,
+                adapter=self.shortname,
+            )
+        model = speech_model(selected, voice=voice, label=label)
         agent = self._create_agent(
             model=model,
             tools=[],

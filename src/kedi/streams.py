@@ -4,13 +4,18 @@
 promise of the call's value: ``<answer>`` and every other ordinary read wait for that value.
 ``> show:`` and ``> loop`` read its chunks instead, as they arrive and from the first one, however
 many readers there are. A stream has exactly one end: the call's value, or its error.
+
+``[speech: Stream[Audio]] <<`` streams speech as :class:`AudioChunk` values while the model speaks
+(#356); its value is the joined :class:`~kedi.media.Audio`.
 """
 
 from __future__ import annotations
 
+import io
 import threading
 import typing
-from collections.abc import Generator, Iterator
+import wave
+from collections.abc import AsyncIterator, Generator, Iterator
 from concurrent.futures import Future
 from contextlib import contextmanager
 from contextvars import ContextVar
@@ -21,21 +26,28 @@ from .promise import KediPromise
 
 if typing.TYPE_CHECKING:
     from .agent_adapter.meta import AdapterCapability
+    from .media import Audio
 
 __all__ = [
+    "AudioChunk",
+    "AudioFormat",
     "Commentary",
+    "DeltaSink",
     "KediStream",
     "Stream",
     "StreamBuffer",
     "StreamInterrupted",
-    "TextDeltaSink",
+    "audio_delta_sink",
+    "audio_stream_requested",
     "capture_stream_kind",
     "named_stream",
+    "publish_speech",
     "publish_stream",
     "require_stream_capability",
     "is_stream_type",
     "shown_stream",
     "stream_chunk_type",
+    "stream_started",
     "text_delta_sink",
 ]
 
@@ -47,6 +59,7 @@ class Stream(Generic[T]):
 
     ``Stream[Commentary]`` streams what an agent says while it works; ``Stream[str]`` streams the
     raw visible text the provider sends. Either way the value is the final answer, a ``str``.
+    ``Stream[Audio]`` streams speech as :class:`AudioChunk` values; its value is the ``Audio``.
     """
 
 
@@ -58,6 +71,30 @@ class Commentary:
 
     def __str__(self) -> str:
         return self.text
+
+
+AudioFormat = typing.Literal["pcm16", "mp3"]
+"""``pcm16``: signed 16-bit little-endian mono PCM, no header. ``mp3``: a slice of an MP3 stream."""
+
+_SAMPLE_WIDTH = {"pcm16": 2}
+
+
+@dataclass(frozen=True, slots=True)
+class AudioChunk:
+    """A piece of the speech a ``Stream[Audio]`` call streams while the model speaks.
+
+    ``pcm16`` data holds whole samples at ``sample_rate``, with no WAV header, so chunks play as
+    they arrive and join by concatenation. ``mp3`` data is an opaque slice of an MP3 stream.
+    """
+
+    data: bytes
+    sample_rate: int
+    format: AudioFormat
+
+    def __repr__(self) -> str:
+        return f"AudioChunk({len(self.data)} bytes, {self.format}, {self.sample_rate} Hz)"
+
+    __str__ = __repr__
 
 
 def stream_chunk_type(output_type: Any) -> Any | None:
@@ -72,18 +109,22 @@ def is_stream_type(output_type: Any) -> bool:
     return output_type is Stream or stream_chunk_type(output_type) is not None
 
 
-StreamKind = typing.Literal["commentary", "text"]
+StreamKind = typing.Literal["commentary", "text", "audio"]
 
-# Each stream kind, the adapter capability it needs and what that capability publishes.
-_STREAM_CAPABILITIES: dict[str, tuple[AdapterCapability, str]] = {
-    "commentary": ("stream_events", "its commentary"),
-    "text": ("text_deltas", "raw text"),
+# Each stream kind: the adapter capability it needs, what that capability publishes, and the
+# capture type's argument.
+_STREAM_CAPABILITIES: dict[str, tuple[AdapterCapability, str, str]] = {
+    "commentary": ("stream_events", "its commentary", "Commentary"),
+    "text": ("text_deltas", "raw text", "str"),
+    "audio": ("audio_deltas", "speech", "Audio"),
 }
 
 
 def capture_stream_kind(output_type: Any) -> StreamKind | None:
-    """What a capture type streams: ``Stream[Commentary]`` or ``Stream[str]``; ``None`` for a
-    type that is not a stream. Structured streams come later."""
+    """What a capture type streams: ``Stream[Commentary]``, ``Stream[str]`` or ``Stream[Audio]``;
+    ``None`` for a type that is not a stream. Structured streams come later."""
+
+    from .media import Audio
 
     if not is_stream_type(output_type):
         return None
@@ -92,10 +133,12 @@ def capture_stream_kind(output_type: Any) -> StreamKind | None:
         return "commentary"
     if chunk is str:
         return "text"
+    if chunk is Audio:
+        return "audio"
     raise TypeError(
         f"Stream[{getattr(chunk, '__name__', chunk or '...')}] is not available yet: "
-        "Stream[Commentary] streams what an agent says while it works, and Stream[str] the "
-        "raw text it sends"
+        "Stream[Commentary] streams what an agent says while it works, Stream[str] the raw "
+        "text it sends, and Stream[Audio] the speech a model produces"
     )
 
 
@@ -104,12 +147,11 @@ def require_stream_capability(adapter: Any, kind: StreamKind) -> None:
 
     from .agent_adapter.meta import AdapterCapabilities
 
-    capability, published = _STREAM_CAPABILITIES[kind]
+    capability, published, chunk = _STREAM_CAPABILITIES[kind]
     capabilities = getattr(adapter, "capabilities", None)
     if isinstance(capabilities, AdapterCapabilities) and capabilities.supports(capability):
         return
     shortname = getattr(adapter, "shortname", type(adapter).__name__)
-    chunk = "Commentary" if kind == "commentary" else "str"
     raise ValueError(
         f"Adapter {shortname!r} does not stream {published}, so it cannot run a "
         f"Stream[{chunk}] capture"
@@ -121,49 +163,109 @@ class StreamInterrupted(RuntimeError):
     does not restart such a call, since its readers have already seen that chunk."""
 
 
-class TextDeltaSink:
-    """Where an adapter publishes the raw visible text of a ``Stream[str]`` call's own runs."""
+class DeltaSink:
+    """Where an adapter publishes the deltas of a ``Stream[str]`` or ``Stream[Audio]`` call's own
+    runs: raw visible text, or :class:`AudioChunk` values through :func:`publish_speech`."""
 
-    def __init__(self, buffer: StreamBuffer, own: set[str]) -> None:
+    def __init__(self, buffer: StreamBuffer, own: set[str], kind: StreamKind) -> None:
         self._buffer = buffer
         self._own = own
+        self.kind = kind
 
     def owns(self, run_id: str) -> bool:
         """Whether ``run_id`` is one of the call's own runs, rather than a child's."""
 
         return run_id in self._own
 
-    def publish(self, run_id: str, text: str) -> None:
-        if text and run_id in self._own:
-            self._buffer.publish(text)
+    def publish(self, run_id: str, delta: str | AudioChunk) -> None:
+        if delta and run_id in self._own:
+            self._buffer.publish(delta)
 
     @property
     def started(self) -> bool:
         return self._buffer.started
 
 
-_TEXT_SINK: ContextVar[TextDeltaSink | None] = ContextVar("kedi_text_delta_sink", default=None)
+_DELTA_SINK: ContextVar[DeltaSink | None] = ContextVar("kedi_delta_sink", default=None)
 
 
-def text_stream_started() -> bool:
-    """Whether the ``Stream[str]`` call owning the current run has published a chunk: the model
-    request can no longer be retried, since readers have already seen its text."""
+def stream_started() -> bool:
+    """Whether the ``Stream[str]`` or ``Stream[Audio]`` call owning the current run has published
+    a chunk: the model request can no longer be retried, since readers have already seen it."""
 
     from .agent_adapter.events import current_agent_run_identity
 
     identity = current_agent_run_identity()
-    sink = text_delta_sink(None if identity is None else identity.run_id)
-    return sink is not None and sink.started
+    sink = _DELTA_SINK.get()
+    return sink is not None and identity is not None and sink.owns(identity.run_id) and sink.started
 
 
-def text_delta_sink(run_id: str | None) -> TextDeltaSink | None:
+def audio_stream_requested() -> bool:
+    """Whether the call in progress is a ``Stream[Audio]`` call, so its speech streams."""
+
+    sink = _DELTA_SINK.get()
+    return sink is not None and sink.kind == "audio"
+
+
+def text_delta_sink(run_id: str | None) -> DeltaSink | None:
     """The sink for ``run_id``'s raw text, when a ``Stream[str]`` call owns that run. An adapter
     streams its model requests only then; every other call keeps its ordinary requests."""
 
-    sink = _TEXT_SINK.get()
-    if sink is None or run_id is None or not sink.owns(run_id):
+    return _owning_sink(run_id, "text")
+
+
+def audio_delta_sink(run_id: str | None) -> DeltaSink | None:
+    """The sink for ``run_id``'s speech, when a ``Stream[Audio]`` call owns that run."""
+
+    return _owning_sink(run_id, "audio")
+
+
+def _owning_sink(run_id: str | None, kind: StreamKind) -> DeltaSink | None:
+    sink = _DELTA_SINK.get()
+    if sink is None or sink.kind != kind or run_id is None or not sink.owns(run_id):
         return None
     return sink
+
+
+async def publish_speech(chunks: AsyncIterator[AudioChunk], sink: DeltaSink, run_id: str) -> Audio:
+    """Publish speech as it streams and return it joined.
+
+    Chunks may come in any size; PCM is published in whole samples, the remainder carried to the
+    next chunk, so each published chunk plays on its own. A partial sample at the end is
+    dropped. The format and sample rate must stay the same throughout.
+    """
+
+    from .media import Audio, MediaError
+
+    published: list[bytes] = []
+    first: AudioChunk | None = None
+    remainder = b""
+    async for chunk in chunks:
+        if first is None:
+            first = chunk
+        elif (chunk.format, chunk.sample_rate) != (first.format, first.sample_rate):
+            raise MediaError(
+                f"The speech changed from {first.format} at {first.sample_rate} Hz to "
+                f"{chunk.format} at {chunk.sample_rate} Hz while it streamed"
+            )
+        data = remainder + chunk.data
+        width = _SAMPLE_WIDTH.get(chunk.format, 1)
+        cut = len(data) - len(data) % width
+        data, remainder = data[:cut], data[cut:]
+        if data:
+            published.append(data)
+            sink.publish(run_id, AudioChunk(data, chunk.sample_rate, chunk.format))
+    if first is None or not published:
+        raise MediaError("The model streamed no speech")
+    if first.format == "mp3":
+        return Audio.from_bytes(b"".join(published), "audio/mpeg")
+    output = io.BytesIO()
+    with wave.open(output, "wb") as writer:
+        writer.setnchannels(1)
+        writer.setsampwidth(_SAMPLE_WIDTH[first.format])
+        writer.setframerate(first.sample_rate)
+        writer.writeframes(b"".join(published))
+    return Audio.from_bytes(output.getvalue(), "audio/wav")
 
 
 @contextmanager
@@ -171,6 +273,8 @@ def publish_stream(buffer: StreamBuffer, kind: StreamKind) -> Generator[None, No
     """Publish the stream of the call made in this scope to ``buffer``: its own runs' (a retry
     starts another), never its children's. ``commentary`` publishes completed messages;
     ``text`` publishes raw visible text deltas, through :func:`text_delta_sink`.
+
+    ``audio`` publishes speech through :func:`audio_delta_sink` and :func:`publish_speech`.
 
     After the first chunk, a failure Kedi would retry becomes :class:`StreamInterrupted`, which
     it does not; any other failure keeps its own type.
@@ -189,7 +293,7 @@ def publish_stream(buffer: StreamBuffer, kind: StreamKind) -> Generator[None, No
         elif kind == "commentary" and event.phase == "commentary" and event.run_id in own:
             buffer.publish(Commentary(event.content))
 
-    token = _TEXT_SINK.set(TextDeltaSink(buffer, own) if kind == "text" else None)
+    token = _DELTA_SINK.set(None if kind == "commentary" else DeltaSink(buffer, own, kind))
     try:
         with tap_agent_events(take):
             try:
@@ -199,7 +303,7 @@ def publish_stream(buffer: StreamBuffer, kind: StreamKind) -> Generator[None, No
                     raise
                 raise StreamInterrupted(f"The stream failed after its first chunk: {exc}") from exc
     finally:
-        _TEXT_SINK.reset(token)
+        _DELTA_SINK.reset(token)
 
 
 def named_stream(rt: Any, code: str, env: dict[str, Any]) -> KediStream | None:
@@ -280,11 +384,14 @@ class KediStream(KediPromise):
     capture does. The stream ends when the call's ``Future`` does.
     """
 
-    __slots__ = ("_buffer",)
+    __slots__ = ("_buffer", "kind")
 
-    def __init__(self, future: Future, key: str | None, buffer: StreamBuffer) -> None:
+    def __init__(
+        self, future: Future, key: str | None, buffer: StreamBuffer, kind: StreamKind
+    ) -> None:
         super().__init__(future, key)
         self._buffer = buffer
+        self.kind = kind
         future.add_done_callback(lambda _: buffer.end())
 
     def chunks(self) -> Iterator[Any]:
