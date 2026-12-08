@@ -535,9 +535,16 @@ def _scan_capability_scope(
             # The runtime's rule: a realtime model's session needs `sessions`; a text session's
             # turns are a conversation on its profile's adapter.
             definition = profile_defs.get(stmt.profile)
-            models = definition.model_members if definition is not None else []
-            realtime = any(
-                session_is_realtime(model.plain_value) for model in models if model.plain_value
+            models = [m.plain_value for m in definition.model_members] if definition else []
+            chosen = [
+                field.plain_value
+                for entry in (definition.settings_members if definition else [])
+                for field in entry.fields
+                if field.name == "realtime"
+            ]
+            realtime = session_is_realtime(
+                models[-1] if models else None,
+                {"enabled": True, "disabled": False}.get(chosen[-1] or "") if chosen else None,
             )
             diagnostics.extend(
                 _unsupported_capability_diagnostics(

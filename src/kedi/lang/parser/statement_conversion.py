@@ -1072,11 +1072,8 @@ def _walk_task_or_await(
     template = self._walk_template_block_stmt(template_node)
     self._validate_template_block_scope(template.lines)
     if node.type in ("send_stmt", "session_stmt"):
-        # A task prompt is a model prompt and takes references; agent and session input is
-        # text only.
-        where = "> session input" if node.type == "session_stmt" else "> send and > interrupt input"
-        for line in template.lines:
-            self._reject_references(line.segments, template_node, where)
+        # Input takes no captures. References (<<clip>>) attach media to a session's turn; a
+        # subagent task's `> send`, known only when it runs, refuses them then (#248).
         if any(contains_output_captures(line.segments) for line in template.lines):
             self._error(
                 node, "Agent input cannot declare output captures", code="kedi.send_capture"

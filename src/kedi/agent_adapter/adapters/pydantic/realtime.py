@@ -10,6 +10,8 @@ are not part of a session.
 
 from __future__ import annotations
 
+import sys
+from array import array
 from collections.abc import AsyncGenerator, Awaitable, Callable
 from contextlib import asynccontextmanager
 from typing import TYPE_CHECKING, Any, cast, get_args
@@ -92,3 +94,90 @@ async def open_realtime_session(
         )
         async with session_hook_run(adapter) as submitted, bound.session() as session:
             yield session, usage, submitted
+
+
+def turn_media(item: Any, *, rate: int) -> Any:
+    """What a realtime session gets for one medium of a turn's input (``<<clip>>``): mono PCM16
+    at the session's ``rate`` for audio, a ``BinaryImage`` for an image."""
+
+    from pydantic_ai.messages import BinaryImage
+
+    from kedi.media import Audio, Image, MediaError
+
+    if isinstance(item, (Audio, Image)) and (item.data is None or item.media_type is None):
+        # A URL or a provider file id: a realtime connection takes the bytes themselves.
+        raise MediaError(f"A realtime session takes media by content: {item.label} has none")
+    if isinstance(item, Audio):
+        if item.media_type not in ("audio/wav", "audio/x-wav", "audio/wave"):
+            raise MediaError(
+                f"A realtime session hears 16-bit PCM WAV audio, not {item.media_type}"
+            )
+        return pcm16_from_wav(cast("bytes", item.data), rate=rate)
+    if isinstance(item, Image):
+        return BinaryImage(data=cast("bytes", item.data), media_type=cast("str", item.media_type))
+    raise MediaError(f"A realtime session takes text, audio and images, not {type(item).__name__}")
+
+
+def pcm16_from_wav(data: bytes, *, rate: int) -> bytes:
+    """Mono 16-bit PCM at ``rate`` from 16-bit PCM WAV ``data``, of any rate and channel count."""
+
+    import io
+    import wave
+
+    from kedi.media import MediaError
+
+    try:
+        with wave.open(io.BytesIO(data)) as reader:
+            channels, width = reader.getnchannels(), reader.getsampwidth()
+            source, compressed = reader.getframerate(), reader.getcomptype() != "NONE"
+            frames = reader.readframes(reader.getnframes())
+    except (EOFError, wave.Error) as exc:
+        raise MediaError("A realtime session hears 16-bit PCM WAV audio; this is not WAV") from exc
+    if width != 2 or compressed:
+        raise MediaError(
+            f"A realtime session hears 16-bit PCM WAV audio, not {width * 8}-bit samples"
+        )
+    samples = _samples(frames)
+    if channels > 1:
+        samples = array(
+            "h",
+            (sum(samples[i : i + channels]) // channels for i in range(0, len(samples), channels)),
+        )
+    return resample_pcm16(_pcm(samples), source=source, target=rate)
+
+
+def resample_pcm16(pcm: bytes, *, source: int, target: int) -> bytes:
+    """Mono PCM16 at ``source`` Hz, resampled to ``target`` Hz by linear interpolation."""
+
+    if source == target:
+        return pcm
+    samples = _samples(pcm)
+    count = len(samples) * target // source
+    out = array("h", bytes(2 * count))
+    last = len(samples) - 1
+    for index in range(count):
+        position = index * source / target
+        left = int(position)
+        right = min(left + 1, last)
+        out[index] = int(samples[left] + (samples[right] - samples[left]) * (position - left))
+    return _pcm(out)
+
+
+def silence(*, rate: int, seconds: float = 1.0) -> bytes:
+    """Mono PCM16 silence: after a recorded turn, it lets voice activity detection end it."""
+
+    return bytes(2 * int(rate * seconds))
+
+
+def _samples(pcm: bytes) -> array[int]:
+    samples = array("h")
+    samples.frombytes(pcm)
+    if sys.byteorder == "big":  # pragma: no cover - PCM16 is little-endian; hosts are too.
+        samples.byteswap()
+    return samples
+
+
+def _pcm(samples: array[int]) -> bytes:
+    if sys.byteorder == "big":  # pragma: no cover - see _samples.
+        samples.byteswap()
+    return samples.tobytes()

@@ -235,16 +235,10 @@ def test_an_interrupted_program_ends_its_session(running: bool) -> None:
     assert "interrupted" in str(outcome["error"])
 
 
-@pytest.mark.parametrize(
-    ("source", "message"),
-    [
-        ("> session [chat]: helper:\n  >> Hi <<x>>.\n= done\n", "> session input"),
-        ("> session [chat]: helper:\n  >> Hi [name].\n= done\n", "cannot declare output captures"),
-    ],
-)
-def test_session_input_is_text(source: str, message: str) -> None:
-    with pytest.raises(KediParseError, match=message):
-        parse_program("[x] = a\n" + source)
+def test_session_input_takes_references_but_no_captures() -> None:
+    parse_program("[x] = a\n> session [chat]: helper:\n  >> Hi <<x>>.\n> close: chat\n")
+    with pytest.raises(KediParseError, match="cannot declare output captures"):
+        parse_program("[x] = a\n> session [chat]: helper:\n  >> Hi [name].\n= done\n")
 
 
 def test_session_and_close_stay_usable_as_names() -> None:
@@ -473,3 +467,69 @@ def test_an_adapter_without_conversations_cannot_hold_a_session() -> None:
     remote += "> close: chat\n= done\n"
     codes = [d.code for d in lsp_diagnostics.compute_diagnostics(remote, "s.kedi")]
     assert "K-ADAPTER-CAPABILITY" in codes
+
+
+def test_a_text_session_attaches_referenced_media_to_its_turn() -> None:
+    from pydantic_ai.messages import BinaryContent, UserPromptPart
+
+    from kedi.media import Image
+
+    attached: list[str] = []
+
+    def respond(messages: list[ModelMessage], info: AgentInfo) -> ModelResponse:
+        for message in messages:
+            for part in message.parts:
+                if isinstance(part, UserPromptPart) and not isinstance(part.content, str):
+                    attached.extend(
+                        item.media_type for item in part.content if isinstance(item, BinaryContent)
+                    )
+        return ModelResponse(parts=[TextPart("A small square.")])
+
+    photo = Image.from_bytes(b"\x89PNG\r\n\x1a\n" + b"\0" * 16, "image/png")
+    source = (
+        PROFILE
+        + """> session [chat]: helper:
+  >> Describe <<photo>>.
+> loop [event]: `chat`:
+  > if: `event.kind == "turn_complete"`:
+    > close: chat
+> close [result]: chat
+= `[(turn.speaker, turn.text) for turn in result.transcript]`
+"""
+    )
+    program = compile_program(
+        parse_program(source),
+        agent=PydanticAdapter(FunctionModel(respond)),
+        runtime_globals={"photo": photo},
+    )
+    assert program.run_main() == [("user", "Describe <<photo>>."), ("model", "A small square.")]
+    assert attached == ["image/png"]
+
+
+def test_a_subagent_tasks_send_takes_no_references() -> None:
+    source = "[x] = a\n[job] = text\n> send: job:\n  >> Look at <<x>>.\n= done\n"
+    with pytest.raises(KediExecutionError, match="subagent task takes text"):
+        _run(source, Model())
+
+
+def test_a_text_session_attaches_a_streams_value() -> None:
+    from concurrent.futures import Future
+
+    from kedi.media import Image
+    from kedi.streams import KediStream, StreamBuffer
+
+    buffer = StreamBuffer()
+    buffer.end()
+    ended: Future[Any] = Future()
+    ended.set_result({"picture": Image.from_bytes(b"\x89PNG\r\n\x1a\n" + b"\0" * 16, "image/png")})
+    picture = KediStream(ended, "picture", buffer, "audio")
+    source = PROFILE + "> session [chat]: helper:\n  >> See <<picture>>.\n"
+    source += "> loop [event]: `chat`:\n  > close: chat\n"
+    source += "> close [result]: chat\n= `[turn.text for turn in result.transcript]`\n"
+    program = compile_program(
+        parse_program(source), agent=Model().adapter(), runtime_globals={"picture": picture}
+    )
+    said, answer = program.run_main()
+    assert said == "See <<picture>>."
+    # The stream's value went to the model as an attachment.
+    assert "BinaryImage" in answer and "See picture." in answer

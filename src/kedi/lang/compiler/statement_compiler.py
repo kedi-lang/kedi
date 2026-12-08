@@ -320,7 +320,7 @@ class StatementCompiler:
 
         from kedi.sessions import KediSession, SessionLog, open_session_backend
 
-        from .evaluation import merge_template_block_lines
+        from .evaluation import merge_template_block_lines, render_session_input
 
         with self.rt.trace_frame(KediTraceFrame(kind="session", label=stmt.profile, span=stmt.loc)):
             definition = self.rt._profile_registry.get(stmt.profile)
@@ -331,7 +331,7 @@ class StatementCompiler:
             owner = self.rt._session_owner.get()
             assert owner is not None  # Every statement runs in an invocation, which owns one.
             merged = merge_template_block_lines(stmt.template.lines, loc=stmt.template.loc)
-            opening = render_expression(self.rt, merged.segments, env, context="send")
+            opening = render_session_input(self.rt, merged.segments, env)
             log = SessionLog()
             backend = open_session_backend(
                 self.rt, stmt.binder, profile, log, self.rt._resolve_adapter(profile)
@@ -362,16 +362,27 @@ class StatementCompiler:
         from kedi.sessions import KediSession
 
         from .environment import raw_lookup_value
-        from .evaluation import lookup_value, merge_template_block_lines
+        from .evaluation import (
+            has_references,
+            lookup_value,
+            merge_template_block_lines,
+            render_session_input,
+        )
 
         target = raw_lookup_value(self.rt, stmt.handle, env)
+        merged = merge_template_block_lines(stmt.template.lines, loc=stmt.template.loc)
         if isinstance(target, KediSession):
-            # A session takes text input as its next turn; `> interrupt` cuts the running turn.
-            merged = merge_template_block_lines(stmt.template.lines, loc=stmt.template.loc)
+            # The session's next turn; `> interrupt` cuts the running turn short first.
             with self.rt.trace_frame(KediTraceFrame(kind="send", label=stmt.handle, span=stmt.loc)):
-                message = render_expression(self.rt, merged.segments, env, context="send")
-                target.send(message, interrupt=stmt.interrupt)
+                target.send(
+                    render_session_input(self.rt, merged.segments, env), interrupt=stmt.interrupt
+                )
             return
+        if has_references(merged.segments):
+            raise TypeError(
+                "> send to a subagent task takes text: references (<<x>>) attach media to a "
+                "session's turn"
+            )
         job = lookup_value(self.rt, stmt.handle, env)
         if not isinstance(job, SubagentTask):
             raise TypeError(
@@ -380,7 +391,6 @@ class StatementCompiler:
         owner = self.rt._native_subagent_owner.get()
         if owner is None or job._owner is not owner:
             raise RuntimeError("Agent input requires the task's active invocation")
-        merged = merge_template_block_lines(stmt.template.lines, loc=stmt.template.loc)
         with self.rt.trace_frame(KediTraceFrame(kind="send", label=stmt.handle, span=stmt.loc)):
             message = render_expression(self.rt, merged.segments, env, context="send")
             receipt = owner._run_sync(lambda: job.send(message, interrupt=stmt.interrupt))

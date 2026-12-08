@@ -19,7 +19,7 @@ from .history import HistoryProcessingSettings
 from .hooks import HookSettings, normalize_hook_settings
 from .instructions import CapabilityInstruction, merge_capability_instructions
 from .mcp import McpServerSpec
-from .settings import early_fields_enabled, tool_reason_enabled
+from .settings import early_fields_enabled, realtime_setting, tool_reason_enabled
 from .skills import SkillsSettings, skills_settings
 
 if TYPE_CHECKING:
@@ -100,6 +100,7 @@ class AgentProfile:
             )
         tool_reason_enabled(self.settings)
         early_fields_enabled(self.settings)
+        realtime_setting(self.settings)
         object.__setattr__(self, "skills", skills_settings(self.skills))
         object.__setattr__(self, "codemode", normalize_codemode_settings(self.codemode))
         normalized_requirements = normalize_adapter_requirements(list(self.requirements))

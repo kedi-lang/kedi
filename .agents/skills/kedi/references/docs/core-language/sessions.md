@@ -63,16 +63,20 @@ Each event is read once: a later `> loop` continues where the last one stopped.
   closed is closed when the invocation ends, and the invocation fails.
   Interrupting the program, as Kedi Notebook's interrupt does, ends its sessions.
 
-Session input is text, like `> send` input: no output captures and no
-references (`<<x>>`). With `KEDI_PARALLEL=0`, each turn runs where its input is
-given, and its events wait for the loop.
+Session input takes no output captures. A reference (`<<photo>>`, `<<clip>>`)
+attaches a value to the turn, as in a model prompt: a text session's model gets
+it as an attachment. `> send` to a subagent task takes text only. With
+`KEDI_PARALLEL=0`, each turn runs where its input is given, and its events wait
+for the loop.
 
 ## Realtime Sessions
 
 When the profile's `> model:` is a realtime model Pydantic AI knows
 (`openai/gpt-realtime`, `google/gemini-3.1-flash-live-preview`,
 `xai/grok-voice-latest`, …), the session holds one realtime connection from
-`> session` to `> close`, and the model speaks:
+`> session` to `> close`, and the model speaks. For a realtime model Kedi does
+not know by name, `realtime: enabled` in `> settings:` makes the session
+realtime; `realtime: disabled` makes it a text session whatever the model:
 
 ```kedi
 > profile: voice:
@@ -95,6 +99,7 @@ When the profile's `> model:` is a realtime model Pydantic AI knows
 | --- | --- |
 | `speech` | the model's voice as it speaks: an `AudioChunk` in `event.audio` (PCM16, as `Stream[Audio]` chunks are), or its next words in `event.transcript` |
 | `text` | what the model said in the reply, whole |
+| `transcript` | what the user said, heard from audio input, when the model transcribes it |
 | `tool_call` | the model called the tool in `event.tool` |
 | `turn_complete`, `interrupted`, `error` | as in a text session |
 
@@ -107,11 +112,16 @@ When the profile's `> model:` is a realtime model Pydantic AI knows
   reported and Kedi traces it as an agent call (`run_agent`).
 - **Interrupting.** `> interrupt` cuts the spoken reply off; what the model said
   of it so far stays in the transcript. It needs a model that supports
-  interruption; otherwise it fails, and `> send` queues the input instead.
+  interruption; otherwise it fails, and `> send` queues the input instead. When
+  the user speaks over the model, its reply is cut the same way.
 - **Adapters.** Realtime sessions need an adapter with the `sessions` capability
   (Pydantic AI). Any other adapter fails at `> session`, and the editor reports
   it.
 - **What a session leaves out.** A realtime model answers turns without Pydantic
   AI's agent graph, so a profile with `> output:`, `> codemode:` or
   `> fallback:` fails at `> session`, and no history processing runs.
-- **Input.** Input is text for now; the model speaks.
+- **Audio input.** A turn with a referenced `Audio` value (`>> <<clip>>`,
+  16-bit PCM WAV of any rate and channel count) is a spoken turn: Kedi sends it
+  at the model's rate, and a second of silence after it lets the model's voice
+  activity detection end the turn. A referenced `Stream[Audio]` is heard live,
+  as its chunks arrive. The turn's text and images go first, as context.

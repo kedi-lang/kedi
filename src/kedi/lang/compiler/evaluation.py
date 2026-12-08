@@ -9,7 +9,7 @@ from ...core.expressions import ComputedExpr, ReferenceExpr, binding_reference
 from ...errors import KediTraceFrame
 from ...media import Reference, reference
 from ...promise import force
-from ...streams import is_stream_type
+from ...streams import KediStream, is_stream_type
 from ..ast import (
     CallArg,
     CallReference,
@@ -245,6 +245,18 @@ def render_prompt_parts(
     return _segment_parts(rt, segments, kwargs, context="condition", prompt=True)
 
 
+def render_session_input(
+    rt: KediRuntime, segments: list[Segment], kwargs: dict[str, Any]
+) -> list[Any]:
+    """Render a session's input (#248): text parts and references, which attach media to the
+    turn. A referenced ``Stream[Audio]`` stays a stream, so a realtime session hears it live."""
+    return _segment_parts(rt, segments, kwargs, context="session", prompt=True)
+
+
+def has_references(segments: list[Segment]) -> bool:
+    return any(isinstance(seg, (InputReference, CallReference)) for seg in segments)
+
+
 def render_expression(
     rt: KediRuntime, segments: list[Segment], kwargs: dict[str, Any], *, context: str
 ) -> str:
@@ -357,7 +369,11 @@ def _segment_parts(
             # The parser accepts references only in model prompts.
             assert prompt, "a reference outside a model prompt"
             if isinstance(seg, InputReference):
-                parts.append(binding_reference(seg.name, raw_lookup_value(rt, seg.name, kwargs)))
+                value = raw_lookup_value(rt, seg.name, kwargs)
+                live = (
+                    context == "session" and isinstance(value, KediStream) and value.kind == "audio"
+                )
+                parts.append(value if live else binding_reference(seg.name, value))
             else:
                 value = force(evaluate_call(rt, seg, kwargs, cache=call_cache))
                 parts.append(_call_reference(seg, value))

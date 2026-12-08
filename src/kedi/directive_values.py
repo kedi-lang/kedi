@@ -237,6 +237,7 @@ FIELD_RULES: dict[str, dict[str, ValueRule]] = {
     "settings": {
         "tool_reason": ACTIVATION,
         "early_fields": ACTIVATION,
+        "realtime": ACTIVATION,
         "request_retries": ValueRule(
             "Additional attempts for transient model request errors", kind="int", minimum=0
         ),

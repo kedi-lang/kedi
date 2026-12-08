@@ -12,12 +12,20 @@ from contextlib import asynccontextmanager
 from typing import Any
 
 import pytest
-from pydantic_ai.messages import ModelMessage, ModelResponse, RealtimeSessionErrorEvent, TextPart
+from pydantic_ai.messages import (
+    BinaryContent,
+    ModelMessage,
+    ModelResponse,
+    RealtimeResponseInterruptedEvent,
+    RealtimeSessionErrorEvent,
+    TextPart,
+)
 from pydantic_ai.models.function import AgentInfo, FunctionModel
 from pydantic_ai.realtime import RealtimeError, RealtimeModel
 from pydantic_ai.realtime.codec import (
     AudioDelta,
     CancelResponse,
+    InputTranscript,
     OutputTranscript,
     RealtimeConnection,
     ResponseDone,
@@ -41,7 +49,7 @@ class FakeConnection(RealtimeConnection):
     result; "slow" speaks one word and waits to be cut off."""
 
     def __init__(self, model: FakeRealtimeModel) -> None:
-        self.lifecycle = InferredLifecycle(transcribes=False)
+        self.lifecycle = InferredLifecycle(transcribes=True)
         self.queue: asyncio.Queue[Any] = asyncio.Queue()
         self.model = model
 
@@ -62,6 +70,11 @@ class FakeConnection(RealtimeConnection):
                     self.queue.put_nowait(RealtimeSessionErrorEvent("the provider hiccuped"))
                 elif "pause" in content:
                     pass
+                elif "barge" in content:
+                    # The user starts speaking over the reply.
+                    self.queue.put_nowait(OutputTranscript("Well "))
+                    self.queue.put_nowait(RealtimeResponseInterruptedEvent())
+                    self.queue.put_nowait(ResponseDone(interrupted=True))
                 elif "slow" in content:
                     self.queue.put_nowait(OutputTranscript("Well "))
                     self.queue.put_nowait(AudioDelta(SILENCE))
@@ -73,6 +86,15 @@ class FakeConnection(RealtimeConnection):
                         SessionUsage(RequestUsage(input_tokens=5, output_tokens=7))
                     )
                     self.queue.put_nowait(ResponseDone())
+            elif isinstance(content, BinaryContent) and content.media_type == "audio/pcm":
+                self.model.heard.append(len(content.data))
+                if not any(content.data):
+                    # Silence: voice activity detection ends the spoken turn.
+                    self.queue.put_nowait(InputTranscript("What is the weather?", is_final=True))
+                    self.queue.put_nowait(OutputTranscript("Hello there.", is_final=True))
+                    self.queue.put_nowait(ResponseDone())
+            elif isinstance(content, BinaryContent) and content.is_image:
+                self.model.images += 1
             elif isinstance(content, ToolResult):
                 self.queue.put_nowait(OutputTranscript(f"It is {content.output}.", is_final=True))
                 self.queue.put_nowait(ResponseDone())
@@ -92,7 +114,15 @@ class FakeConnection(RealtimeConnection):
 
 class FakeRealtimeModel(RealtimeModel):
     def __init__(self) -> None:
-        super().__init__(profile={"supports_interruption": True, "responses_are_requests": True})
+        super().__init__(
+            profile={
+                "supports_interruption": True,
+                "responses_are_requests": True,
+                "supports_image_input": True,
+            }
+        )
+        self.heard: list[int] = []
+        self.images = 0
         self.sent: list[Any] = []
         self.tools: list[str] = []
         self.instructions: list[str] = []
@@ -150,13 +180,18 @@ VOICE = "> profile: voice:\n  > model: openai/gpt-realtime\n  > instructions: Be
 
 
 def _run(
-    source: str, *, seen: list[str] | None = None, text: TextModel | None = None, **options: Any
+    source: str,
+    *,
+    seen: list[str] | None = None,
+    text: TextModel | None = None,
+    globals: dict[str, Any] | None = None,
+    **options: Any,
 ) -> Any:
     model = text or TextModel()
     return compile_program(
         parse_program(VOICE + source),
         agent=PydanticAdapter(FunctionModel(model.respond)),
-        runtime_globals={"seen": seen if seen is not None else []},
+        runtime_globals={"seen": seen if seen is not None else [], **(globals or {})},
         **options,
     ).run_main()
 
@@ -703,3 +738,231 @@ def test_a_known_realtime_model_makes_a_realtime_session(model: str, realtime: b
     from kedi.sessions import session_is_realtime
 
     assert session_is_realtime(model) is realtime
+
+
+def _wav(seconds: float, *, rate: int = 16000, channels: int = 1, width: int = 2) -> bytes:
+    import io
+    import wave
+
+    out = io.BytesIO()
+    with wave.open(out, "wb") as writer:
+        writer.setnchannels(channels)
+        writer.setsampwidth(width)
+        writer.setframerate(rate)
+        writer.writeframes(b"\x10\x00" * int(rate * seconds) * channels * (width // 2 or 1))
+    return out.getvalue()
+
+
+SPOKEN = """> session [call]: voice:
+  >> {opening}
+> loop [event]: `call`:
+  `seen.append(str(event))`
+  > if: `event.kind == "turn_complete"`:
+    > close: call
+> close [result]: call
+= `[(turn.speaker, turn.text) for turn in result.transcript]`
+"""
+
+
+def test_a_clip_is_a_spoken_turn(voice: FakeRealtimeModel) -> None:
+    from kedi.media import Audio
+
+    seen: list[str] = []
+    clip = Audio.from_bytes(_wav(0.5), "audio/wav")
+    result = _run(SPOKEN.format(opening="<<clip>>"), seen=seen, globals={"clip": clip})
+    # The 16 kHz clip reaches the 24 kHz model resampled, then a second of silence ends it.
+    assert voice.heard == [24000, 48000]
+    assert seen[0] == "transcript: What is the weather?"
+    assert seen[-2:] == ["text: Hello there.", "turn_complete"]
+    assert result == [("user", "What is the weather?"), ("model", "Hello there.")]
+
+
+def test_text_and_images_go_first_as_context_for_a_spoken_turn(voice: FakeRealtimeModel) -> None:
+    from kedi.media import Audio, Image
+
+    photo = Image.from_bytes(b"\x89PNG\r\n\x1a\n" + b"\0" * 16, "image/png")
+    clip = Audio.from_bytes(_wav(0.25, rate=24000, channels=2), "audio/wav")
+    result = _run(
+        SPOKEN.format(opening="Look at <<photo>> while I ask: <<clip>>"),
+        globals={"clip": clip, "photo": photo},
+    )
+    assert voice.images == 1
+    assert voice.heard == [12000, 48000]  # Stereo became mono; the rate was already right.
+    assert type(voice.sent[0]).__name__ == "TextContext"
+    assert result[0] == ("user", "Look at  while I ask:")
+
+
+def test_a_streamed_audio_value_is_heard_live(voice: FakeRealtimeModel) -> None:
+    from concurrent.futures import Future
+
+    from kedi.streams import AudioChunk, KediStream, StreamBuffer
+
+    buffer = StreamBuffer()
+    for _ in range(2):
+        buffer.publish(AudioChunk(b"\x10\x00" * 8000, 16000, "pcm16"))
+    buffer.end()
+    ended: Future[Any] = Future()
+    ended.set_result(None)
+    mic = KediStream(ended, "mic", buffer, "audio")
+    seen: list[str] = []
+    _run(SPOKEN.format(opening="<<mic>>"), seen=seen, globals={"mic": mic})
+    assert voice.heard == [24000, 24000, 48000]
+    assert seen[-2:] == ["text: Hello there.", "turn_complete"]
+
+
+@pytest.mark.parametrize(
+    ("value", "message"),
+    [
+        ("mp3", "hears 16-bit PCM WAV audio, not audio/mpeg"),
+        ("eight_bit", "not 8-bit samples"),
+        ("broken", "this is not WAV"),
+        ("document", "takes text, audio and images, not Document"),
+    ],
+)
+def test_a_realtime_session_refuses_media_it_cannot_send(
+    voice: FakeRealtimeModel, value: str, message: str
+) -> None:
+    from kedi.media import Audio, Document
+
+    values = {
+        "mp3": Audio.from_bytes(b"ID3" + b"\0" * 32, "audio/mpeg"),
+        "eight_bit": Audio.from_bytes(_wav(0.1, width=1), "audio/wav"),
+        "broken": Audio.from_bytes(b"RIFF....WAVEjunk", "audio/wav"),
+        "document": Document.from_bytes(b"%PDF-1.4", "application/pdf"),
+    }
+    with pytest.raises(KediExecutionError, match=message):
+        _run(SPOKEN.format(opening="<<value>>"), globals={"value": values[value]})
+
+
+def test_a_user_speaking_over_the_model_cuts_its_reply(voice: FakeRealtimeModel) -> None:
+    seen: list[str] = []
+    source = """> session [call]: voice:
+  >> barge
+> loop [event]: `call`:
+  `seen.append(str(event))`
+  > if: `event.kind == "interrupted"`:
+    > send: call:
+      >> Hi
+  > if: `event.kind == "turn_complete"`:
+    > close: call
+> close [result]: call
+= `[(turn.speaker, turn.text) for turn in result.transcript]`
+"""
+    result = _run(source, seen=seen)
+    assert "interrupted" in seen and seen[-2:] == ["text: Hello there.", "turn_complete"]
+    assert result == [
+        ("user", "barge"),
+        ("model", "Well "),
+        ("user", "Hi"),
+        ("model", "Hello there."),
+    ]
+
+
+def test_the_realtime_setting_decides_whatever_the_model(voice: FakeRealtimeModel) -> None:
+    from kedi.lsp.features import diagnostics as lsp_diagnostics
+    from kedi.sessions import session_is_realtime
+
+    assert session_is_realtime("openai/gpt-5", True) and not session_is_realtime(
+        "openai/gpt-realtime", False
+    )
+    profile = (
+        "> profile: voice:\n  > model: openai/gpt-5-voice\n  > settings:\n      realtime: enabled\n"
+    )
+    seen: list[str] = []
+    source = profile + ONE_TURN
+    program = compile_program(
+        parse_program(source),
+        agent=PydanticAdapter(FunctionModel(TextModel().respond)),
+        runtime_globals={"seen": seen},
+    )
+    assert program.run_main() == [("user", "Hi"), ("model", "Hello there.")]
+    remote = profile.replace("> model:", "> adapter: langchain\n  > model:")
+    remote += "> session [call]: voice:\n  >> Hi\n> close: call\n= done\n"
+    found = [d.message for d in lsp_diagnostics.compute_diagnostics(remote, "voice.kedi")]
+    assert len(found) == 1 and "does not support realtime sessions" in found[0]
+
+
+def _mic(*chunks: Any, value: Any = None) -> Any:
+    from concurrent.futures import Future
+
+    from kedi.streams import KediStream, StreamBuffer
+
+    buffer = StreamBuffer()
+    for chunk in chunks:
+        buffer.publish(chunk)
+    buffer.end()
+    ended: Future[Any] = Future()
+    ended.set_result(value)
+    return KediStream(ended, "mic", buffer, "audio")
+
+
+def test_a_stream_that_is_not_pcm_is_an_error_event(voice: FakeRealtimeModel) -> None:
+    from kedi.streams import AudioChunk
+
+    seen: list[str] = []
+    source = """> session [call]: voice:
+  >> <<mic>>
+> loop [event]: `call`:
+  `seen.append(str(event))`
+  > if: `event.kind == "error"`:
+    > close: call
+= done
+"""
+    mic = _mic(AudioChunk(b"\xff\xfb" * 8, 24000, "mp3"))
+    assert _run(source, seen=seen, globals={"mic": mic}) == "done"
+    assert seen == ["error: MediaError: A realtime session hears PCM16 audio, not mp3"]
+
+
+def test_interrupt_after_a_streamed_turn_and_images_without_speech(
+    voice: FakeRealtimeModel,
+) -> None:
+    from kedi.media import Image
+    from kedi.streams import AudioChunk
+
+    photo = Image.from_bytes(b"\x89PNG\r\n\x1a\n" + b"\0" * 16, "image/png")
+    seen: list[str] = []
+    source = """> session [call]: voice:
+  >> <<mic>>
+> loop [event]: `call`:
+  `seen.append(event.kind)`
+  > if: `event.kind == "turn_complete" and seen.count("turn_complete") == 1`:
+    > interrupt: call:
+      >> Look at <<photo>>
+  > if: `event.kind == "turn_complete" and seen.count("turn_complete") == 2`:
+    > close: call
+= done
+"""
+    mic = _mic(AudioChunk(b"\x10\x00" * 2400, 24000, "pcm16"))
+    assert _run(source, seen=seen, globals={"mic": mic, "photo": photo}) == "done"
+    assert voice.images == 1 and seen.count("turn_complete") == 2
+
+
+def test_media_by_url_cannot_go_to_a_realtime_session(voice: FakeRealtimeModel) -> None:
+    from kedi.media import Audio
+
+    clip = Audio.from_url("https://example.com/question.wav")
+    with pytest.raises(KediExecutionError, match="takes media by content"):
+        _run(SPOKEN.format(opening="<<clip>>"), globals={"clip": clip})
+
+
+def test_the_realtime_setting_must_be_a_boolean() -> None:
+    from kedi.agent_profile import AgentProfile
+
+    with pytest.raises(TypeError, match="realtime must be enabled or disabled"):
+        AgentProfile(settings={"realtime": "yes"})
+    source = "> profile: voice:\n  > settings:\n      realtime: `'yes'`\n"
+    source += "> session [call]: voice:\n  >> Hi\n> close: call\n= done\n"
+    with pytest.raises(KediExecutionError, match="settings.realtime: expected a boolean"):
+        compile_program(
+            parse_program(source), agent=PydanticAdapter(FunctionModel(TextModel().respond))
+        ).run_main()
+
+
+def test_the_editor_explains_the_realtime_setting_and_task_send_references() -> None:
+    import kedi.lsp.features.directive_help as directive_help
+    from kedi.lsp.features import diagnostics as lsp_diagnostics
+
+    assert "realtime session" in directive_help._setting_adapter_label("realtime")
+    source = VOICE + "[x] = a\n> session [call]: voice:\n  >> Hi <<x>>.\n"
+    source += "> send: call:\n  >> More <<x>>.\n> close: call\n= done\n"
+    assert lsp_diagnostics.compute_diagnostics(source, "voice.kedi") == []
