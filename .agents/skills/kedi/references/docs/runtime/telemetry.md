@@ -52,7 +52,10 @@ instrument_all()  # or instrument_kedi(), instrument_pydantic_ai(), instrument_l
 - **LangChain is optional.** `instrument_all()` turns LangChain on only when
   `opentelemetry-instrumentation-kedi[langchain]` is installed.
 - **Content capture.** Each function takes one argument, `capture_content`
-  (default `False`), which applies to every axis.
+  (default `False`). Once a call turns it on, it stays on. Prompts and answers
+  are recorded on Pydantic AI's and LangChain's spans. Kedi's own spans, such
+  as a Pydantic AI direct call's model request, record sizes and usage, not
+  text.
 - **Where spans go.** They use the global tracer provider: Logfire's, or one the
   application set up. Without one, `OTEL_EXPORTER_OTLP_ENDPOINT` (or
   `OTEL_EXPORTER_OTLP_TRACES_ENDPOINT`) gives an OTLP/HTTP exporter for traces
