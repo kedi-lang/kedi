@@ -97,6 +97,7 @@ Five settings belong to Kedi and may appear in any profile
 | Setting | Owner | Adapter's job |
 |---|---|---|
 | `context_limit` | Kedi's request-size check | none |
+| `early_fields` | a template's fields resolve as their values close | none: an adapter with `partial_outputs` streams the fields, as for `Stream[Report]` |
 | `media_limit` | Kedi's media check | none |
 | `request_retries` | the adapter's request retries | read it with `request_retry_limit(settings, default)` |
 | `tool_reason` | approval reasons | only adapters that list `tool_reason` in `capabilities.settings` may receive it; Kedi refuses it for the others |

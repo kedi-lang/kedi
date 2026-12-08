@@ -9,7 +9,7 @@ SettingValue = Any
 SettingsMap = Mapping[str, SettingValue]
 
 KEDI_RUNTIME_SETTING_KEYS: Final[frozenset[str]] = frozenset(
-    {"tool_reason", "media_limit", "context_limit", "request_retries", "voice"}
+    {"tool_reason", "media_limit", "context_limit", "request_retries", "voice", "early_fields"}
 )
 
 PYDANTIC_MODEL_SETTING_KEYS: Final[frozenset[str]] = frozenset(
@@ -131,6 +131,17 @@ def tool_reason_enabled(settings: SettingsMap, *, default: bool = False) -> bool
     if not isinstance(value, bool):
         raise TypeError(
             "tool_reason must be a boolean; Python expressions must return True or False"
+        )
+    return value
+
+
+def early_fields_enabled(settings: SettingsMap) -> bool:
+    """``early_fields: enabled``: a template's fields resolve as their values close (opt-in)."""
+
+    value = settings.get("early_fields", False)
+    if not isinstance(value, bool):
+        raise TypeError(
+            "early_fields must be enabled or disabled; Python expressions must return True or False"
         )
     return value
 

@@ -142,7 +142,31 @@ as the model writes them.
   text (native or prompted output) streams it the same way in direct mode; in
   agent mode, its fields arrive with the last snapshot.
 
-## Accounting and Errors
+## Early Template Fields: `early_fields`
+
+A template's fields can resolve the same way, each as soon as its value
+closes, with `early_fields: enabled` in `> settings:` (default disabled).
+
+```kedi
+> settings:
+  early_fields: enabled
+>> The topic of <<ticket>> is [topic] and its priority is [priority: int].
+>> Draft a reply about <topic>.
+```
+
+The second template needs only `topic`, so it starts as soon as `topic` has
+closed in the first answer, before `priority` is written.
+
+- **Disabled changes nothing.** Without the setting no request streams, and each
+  template resolves its fields when its call ends.
+- **Only where it can help:** in the parallel engine, outside a conversation, on
+  an adapter with `partial_outputs`, and for fields the model writes (not an `@`
+  capture, a media field or a field CodeMode code submits). Elsewhere the setting
+  is ignored.
+- **A field that resolved stays.** An output correction cannot change it.
+- **No retry after the first early field.** The call's other fields fail with
+  its error instead.
+
 
 The call is an ordinary text call, or a typed one for `Stream[Report]`:
 

@@ -16,7 +16,7 @@ from typing import (
     cast,
 )
 
-from pydantic import Field
+from pydantic import Field, TypeAdapter
 
 from kedi.agent_adapter.tools.capture_results import ToolResults, procedure_name, recorded_tools
 from kedi.agent_adapter.tools.scope import validate_required_tool_calls
@@ -325,15 +325,85 @@ class _SubmittedCall:
         """Resolve the fields code never submitted (optional ones) or fail the unresolved."""
 
         assert self.futures is not None
-        try:
-            error = job.exception()
-        except CancelledError as cancelled:
-            error = cancelled
-        for name, future in self.futures.items():
-            if error is not None:
-                _settle_future(future, error=error)
-            else:
-                _settle_future(future, {name: job.result()[name]})
+        _settle_fields(self.futures, job)
+
+
+def _settle_fields(futures: Dict[str, Future[Any]], job: Future[Any]) -> None:
+    """Resolve each field's promise that has not resolved yet with the call's value, or fail it
+    with the call's error."""
+
+    try:
+        error = job.exception()
+    except CancelledError as cancelled:
+        error = cancelled
+    for name, future in futures.items():
+        if error is not None:
+            _settle_future(future, error=error)
+        else:
+            _settle_future(future, {name: job.result()[name]})
+
+
+class _EarlyFields:
+    """``early_fields: enabled``: a template's fields that resolve as soon as their values close.
+
+    Each field gets a promise of its own. A field resolves when its JSON value has closed in
+    the model's output and validates, converted as the call's value converts it; the rest
+    resolve, or fail, when the call ends. The first settlement of a field wins: the call's value
+    keeps it, also after an output correction.
+    """
+
+    def __init__(self, rt: KediRuntime, fields: Dict[str, Any], explicit: set[str]) -> None:
+        self.fields = {
+            key: (key, _FieldValue(rt, kind, key in explicit)) for key, kind in fields.items()
+        }
+        self.futures: Dict[str, Future[Any]] = {key: Future() for key in fields}
+
+    def resolve(self, name: str, value: Any) -> None:
+        _settle_future(self.futures[name], {name: value})
+
+    def views(self, job: Future[Any]) -> Dict[str, KediPromise]:
+        job.add_done_callback(lambda done: _settle_fields(self.futures, done))
+        return {name: KediPromise(future, name) for name, future in self.futures.items()}
+
+
+def _early_fields(
+    rt: KediRuntime,
+    profile: Any,
+    adapter: Any,
+    fields: Dict[str, Any],
+    explicit: set[str],
+    *,
+    parallel: bool,
+    conversation: bool,
+    submitted: bool,
+) -> _EarlyFields | None:
+    """The fields of a template that resolve early, when ``early_fields: enabled`` asks for it
+    and it can help: in the parallel engine, outside a conversation, with fields the model
+    writes itself, on an adapter that streams them. Otherwise ``None``: the call is exactly what
+    it is without the setting."""
+
+    from kedi.agent_profile.settings import early_fields_enabled
+    from kedi.streams import streams
+
+    if not (early_fields_enabled(profile.settings) and parallel and fields):
+        return None
+    if conversation or submitted or not streams(adapter, "fields"):
+        return None
+    return _EarlyFields(rt, fields, explicit)
+
+
+class _FieldValue:
+    """A template field's value from its JSON, converted as the call's value converts it."""
+
+    def __init__(self, rt: KediRuntime, kind: Any, explicit: bool) -> None:
+        self._rt = rt
+        self._adapter = TypeAdapter(kind)
+        self._kind = kind
+        self._explicit = explicit
+
+    def validate_python(self, raw: Any) -> Any:
+        value = self._adapter.validate_python(raw)
+        return self._rt._validate_adapter_output(value, self._kind, explicit_type=self._explicit)
 
 
 def _settle_future(
@@ -915,6 +985,26 @@ def _kedi_run(
     conversation_state, conversation_ticket, lane_identity = self._reserve_conversation_turn(
         block_profile, adapter, captured_tool_specs
     )
+    from kedi.agent_adapter.request.media import output_media_kind
+    from kedi.streams import FieldSink, StreamBuffer, publish_stream
+
+    early = _early_fields(
+        self,
+        block_profile,
+        adapter,
+        # Only the fields the model writes: an `@` capture holds its call's result, and media
+        # the model names converts with the whole answer.
+        {
+            key: kind
+            for key, kind in asked_fields.items()
+            if key not in capture_procedures and output_media_kind(kind) is None
+        },
+        explicit_typed_fields,
+        parallel=parallel,
+        # In a conversation the next turn waits for this one anyway.
+        conversation=conversation_state is not None,
+        submitted=submitted is not None,
+    )
 
     def _produce() -> Dict[str, Any]:
         # Resolve any promise prompt parts (already complete by the time this job runs in the
@@ -965,6 +1055,8 @@ def _kedi_run(
             if submitted is not None
             else None
         )
+        # Set once the fields stream, below: where an early field settles (``early_fields``).
+        early_sink: FieldSink | None = None
 
         def produce_and_validate(request: AgentRunRequest) -> Dict[str, Any]:
             with collect_decision_evidence() as evidence:
@@ -975,6 +1067,7 @@ def _kedi_run(
                     direct=direct,
                     profile=profile,
                     tools=call_tools,
+                    stream=early_sink,
                     captures=capture_procedures,
                 )
             captured_evidence.extend(evidence)
@@ -1004,6 +1097,9 @@ def _kedi_run(
                     typed_fields[key],
                     explicit_type=key in explicit_typed_fields,
                 )
+            if early_sink is not None:
+                # A field that resolved early keeps that value, also after a correction.
+                out_map.update(early_sink.streamed())
             return out_map
 
         with tool_ctx:
@@ -1040,7 +1136,13 @@ def _kedi_run(
             with (
                 override_ctx,
                 nullcontext() if submitted is None else submitted.no_rerun_after_acceptance(),
+                nullcontext()
+                if early is None
+                else publish_stream(
+                    StreamBuffer(), "fields", fields=early.fields, on_settle=early.resolve
+                ) as sink,
             ):
+                early_sink = sink if isinstance(sink, FieldSink) else None
                 result_map = self._run_conversation_call(
                     adapter,
                     prompt,
@@ -1163,6 +1265,8 @@ def _kedi_run(
     views: Dict[str, Any] = {key: KediPromise(future, key) for key in required}
     if submitted is not None:
         views.update(submitted.views(future))
+    if early is not None:
+        views.update(early.views(future))
     for key in required:
         declare_output(key, views[key])
     return dict(views)
