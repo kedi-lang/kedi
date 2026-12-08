@@ -10,6 +10,7 @@ from lsprotocol import types as lsp
 from kedi.lang.ast import (
     AssignmentStmt,
     AwaitStmt,
+    CloseStmt,
     ConditionalLoopStmt,
     IfStmt,
     LoopStmt,
@@ -22,6 +23,7 @@ from kedi.lang.ast import (
     RawInvokeStmt,
     ReturnStmt,
     SendStmt,
+    SessionStmt,
     ShowStmt,
     Span,
     TaskGroupStmt,
@@ -54,7 +56,7 @@ def _segments_of(stmt) -> list:
         for line in stmt.lines:
             segs.extend(line.segments)
         return segs
-    if isinstance(stmt, (TaskStmt, SendStmt)):
+    if isinstance(stmt, (TaskStmt, SendStmt, SessionStmt)):
         return _segments_of(stmt.template)
     if isinstance(stmt, TemplateLine):
         return list(stmt.segments)
@@ -286,7 +288,7 @@ def _direct_statement_declarations(
                     scope_proc=proc,
                 )
             )
-    if isinstance(stmt, (TaskStmt, AwaitStmt)) and stmt.binder == name:
+    if isinstance(stmt, (TaskStmt, AwaitStmt, SessionStmt, CloseStmt)) and stmt.binder == name:
         span = stmt.binder_loc
         if span is not None:
             declarations.append(

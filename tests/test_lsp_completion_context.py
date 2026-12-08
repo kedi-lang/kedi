@@ -175,6 +175,6 @@ def test_native_task_completions_tolerate_eof_empty_line() -> None:
 
     source = "@p() -> str:\n  = <broken(\n"
     items = _native_task_completions(
-        source, "/tmp/x.kedi", lsp.Position(line=2, character=0), child=True
+        source, "/tmp/x.kedi", lsp.Position(line=2, character=0), target="subagent"
     )
     assert isinstance(items, list)

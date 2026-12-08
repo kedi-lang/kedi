@@ -227,6 +227,8 @@ def test_an_interrupted_program_ends_its_session(running: bool) -> None:
                 break
             deadline.wait(0.05)
         assert seen == ["text", "turn_complete"]
+        # The loop waits on the idle session for a while before the interruption.
+        deadline.wait(0.3)
     cancellation.cancel()
     worker.join(DEADLINE)
     assert not worker.is_alive()
@@ -323,3 +325,82 @@ def test_a_procedure_opens_and_closes_its_own_session() -> None:
 = <talk()>
 """
     assert _run(source, Model()) == "reply 1 to Hello."
+
+
+# ---------------------------------------------------------------- the editor
+
+EDITOR = (
+    PROFILE
+    + "@talk() -> str:\n"
+    + "  > session [chat]: helper:\n    >> Hello.\n"
+    + "  > loop [event]: `chat`:\n    `print(event.kind)`\n    > close: chat\n"
+    + "  > close [result]: chat\n  = `result.text`\n"
+    + "> session [talk_now]: helper:\n  >> Hi.\n> close [ended]: talk_now\n= <talk()>\n"
+)
+
+
+def test_python_reads_a_session_its_events_and_its_result() -> None:
+    from kedi.lsp.python_virtual.document import compute_python_virtual_document
+
+    document = compute_python_virtual_document(EDITOR, "session.kedi")
+    text = document["text"] if isinstance(document, dict) else document.text
+    assert "chat: __kedi_Session = cast(__kedi_Session, _kedi_placeholder())" in text
+    assert "cast(Iterable[__kedi_SessionEvent], (" in text
+    assert "result: __kedi_SessionResult = __kedi_close(chat)" in text
+    assert "    __kedi_close(chat)" in text
+    assert "talk_now: __kedi_Session" in text
+    assert "ended: __kedi_SessionResult = __kedi_close(talk_now)" in text
+
+
+def test_the_editor_resolves_a_sessions_names() -> None:
+    from lsprotocol import types as lsp
+
+    from kedi.lsp.features import diagnostics as lsp_diagnostics
+    from kedi.lsp.features.navigation import compute_definition
+    from tests.lsp_helpers import position_of, references_at
+
+    assert lsp_diagnostics.compute_diagnostics(EDITOR, "session.kedi") == []
+    uri = "file:///session.kedi"
+    # The profile a session names and the sessions `> close` names; names inside backticks
+    # are Python's, which pyright resolves.
+    for needle, occurrence, line in (("helper", 2, 0), ("chat", 3, 3), ("talk_now", 2, 10)):
+        location = compute_definition(
+            EDITOR, uri, "session.kedi", position_of(EDITOR, needle, occurrence=occurrence)
+        )
+        assert isinstance(location, lsp.Location)
+        assert location.range.start.line == line, needle
+    # The profile's references include the sessions that name it.
+    lines = {
+        ref.range.start.line for ref in references_at(EDITOR, uri, "session.kedi", "helper", True)
+    }
+    assert lines == {0, 3, 10}
+
+
+def test_the_editor_completes_and_checks_sessions() -> None:
+    from kedi.lsp.features import diagnostics as lsp_diagnostics
+    from kedi.lsp.features.completion import compute_completion
+    from tests.lsp_helpers import position_of
+
+    def labels(source: str, needle: str) -> set[str]:
+        position = position_of(source, needle)
+        position.character += len(needle)
+        items = compute_completion(source, "s.kedi", position, explicit=True)
+        return {item.label for item in items}
+
+    head = PROFILE + "> profile: other:\n  > instructions: Be terse.\n"
+    head += "> task [job]: helper:\n  >> Work.\n> session [chat]: helper:\n  >> Hi.\n"
+    assert labels(head + "> session [b]: oth\n", "> session [b]: oth") == {"helper", "other"}
+    assert labels(head + "> close: c\n", "> close: c") == {"chat"}
+    assert labels(head + "> await: j\n", "> await: j") == {"job"}
+    assert labels(head + "> send: c\n", "> send: c") == {"chat", "job"}
+    assert labels(head + "> interrupt: c\n", "> interrupt: c") == {"chat", "job"}
+    assert {"session", "close"} <= labels(head + "> s\n", "> s")
+    assert {"chat", "job"} <= labels(head + "= <ch\n", "= <ch")
+    assert "res" in labels(head + "> close [res]: chat\n= <re\n", "= <re")
+
+    diagnostics = lsp_diagnostics.compute_diagnostics(
+        "> session [chat]: nobody:\n  >> Hi.\n> close: chat\n= done\n", "s.kedi"
+    )
+    assert [(d.code, d.message) for d in diagnostics] == [
+        ("K-SESSION-PROFILE", "Unknown profile 'nobody'.")
+    ]

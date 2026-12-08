@@ -8,6 +8,7 @@ from kedi.lang.ast import (
     AwaitStmt,
     BacktickLineStmt,
     CallSegment,
+    CloseStmt,
     ConditionalLoopStmt,
     EvalDataset,
     EvalMetric,
@@ -27,6 +28,7 @@ from kedi.lang.ast import (
     ReturnBlockStmt,
     ReturnStmt,
     SendStmt,
+    SessionStmt,
     ShowStmt,
     Span,
     Stmt,
@@ -228,6 +230,42 @@ def _emit_statements(
                     virtual_range=_line_range(line, len(indent), stmt.binder),
                 )
                 scope[stmt.binder] = ScopeName(typ="SubagentResult", source_range=source_range)
+        elif isinstance(stmt, SessionStmt):
+            # A session's handle; a `> loop` over it reads SessionEvent values (#248).
+            _emit_segments(builder, cursor, stmt, scope, indent, emit_outputs=False)
+            line = builder.add(
+                f"{indent}{stmt.binder}: __kedi_Session = cast(__kedi_Session, _kedi_placeholder())"
+            )
+            source_range = _span_range(stmt.binder_loc) if stmt.binder_loc else None
+            builder.add_symbol(
+                kind="local",
+                name=stmt.binder,
+                source_range=source_range,
+                virtual_range=_line_range(line, len(indent), stmt.binder),
+            )
+            scope[stmt.binder] = ScopeName(
+                typ="__kedi_Session", source_range=source_range, chunks="__kedi_SessionEvent"
+            )
+        elif isinstance(stmt, CloseStmt):
+            prefix = f"{indent}{stmt.binder}: __kedi_SessionResult = " if stmt.binder else indent
+            line = builder.add(f"{prefix}__kedi_close({stmt.handle})")
+            builder.add_symbol(
+                kind="reference",
+                name=stmt.handle,
+                source_range=_span_range(stmt.handle_loc) if stmt.handle_loc else None,
+                virtual_range=_line_range(line, len(prefix) + len("__kedi_close("), stmt.handle),
+            )
+            if stmt.binder:
+                source_range = _span_range(stmt.binder_loc) if stmt.binder_loc else None
+                builder.add_symbol(
+                    kind="local",
+                    name=stmt.binder,
+                    source_range=source_range,
+                    virtual_range=_line_range(line, len(indent), stmt.binder),
+                )
+                scope[stmt.binder] = ScopeName(
+                    typ="__kedi_SessionResult", source_range=source_range
+                )
         elif isinstance(stmt, SendStmt):
             _emit_segments(builder, cursor, stmt, scope, indent, emit_outputs=False)
             line = builder.add(f"{indent}__kedi_send({stmt.handle})")

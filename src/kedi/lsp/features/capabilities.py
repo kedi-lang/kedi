@@ -41,6 +41,7 @@ from kedi.lang.ast import (
     RequiresDirectiveStmt,
     ReturnStmt,
     Segment,
+    SessionStmt,
     SettingsDirectiveStmt,
     SettingsField,
     SkillsDirectiveStmt,
@@ -526,6 +527,18 @@ def _scan_capability_scope(
                         child,
                         [seg for line in stmt.template.lines for seg in line.segments],
                         media_names,
+                    )
+                )
+            continue
+        if isinstance(stmt, SessionStmt):
+            if stmt.profile not in profile_defs and stmt.profile_loc is not None:
+                diagnostics.append(
+                    lsp.Diagnostic(
+                        range=_span_to_range(stmt.profile_loc),
+                        severity=lsp.DiagnosticSeverity.Error,
+                        code="K-SESSION-PROFILE",
+                        source="kedi",
+                        message=f"Unknown profile {stmt.profile!r}.",
                     )
                 )
             continue

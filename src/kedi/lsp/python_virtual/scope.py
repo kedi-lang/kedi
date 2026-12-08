@@ -7,6 +7,7 @@ from kedi.lang.ast import (
     AssignmentBlockStmt,
     AssignmentStmt,
     AwaitStmt,
+    CloseStmt,
     ConditionalLoopStmt,
     IfStmt,
     LoopStmt,
@@ -18,6 +19,7 @@ from kedi.lang.ast import (
     RawInvokeStmt,
     ReturnStmt,
     SendStmt,
+    SessionStmt,
     ShowStmt,
     Span,
     Stmt,
@@ -208,8 +210,19 @@ def _collect_toplevel_scope(
                 typ="SubagentResult",
                 source_range=_span_range(stmt.binder_loc) if stmt.binder_loc else None,
             )
+        elif isinstance(stmt, SessionStmt):
+            scope[stmt.binder] = ScopeName(
+                typ="__kedi_Session",
+                source_range=_span_range(stmt.binder_loc) if stmt.binder_loc else None,
+                chunks="__kedi_SessionEvent",
+            )
+        elif isinstance(stmt, CloseStmt) and stmt.binder:
+            scope[stmt.binder] = ScopeName(
+                typ="__kedi_SessionResult",
+                source_range=_span_range(stmt.binder_loc) if stmt.binder_loc else None,
+            )
         for segment in _stmt_segments(stmt):
-            if isinstance(segment, OutputSegment) and not isinstance(stmt, TaskStmt):
+            if isinstance(segment, OutputSegment) and not isinstance(stmt, (TaskStmt, SessionStmt)):
                 scope[segment.name] = ScopeName(
                     typ=output_type(segment, procedures), source_range=_output_name_range(segment)
                 )
@@ -519,7 +532,7 @@ def _stmt_segments(stmt: Stmt) -> list:
         for line in stmt.lines:
             segments.extend(line.segments)
         return segments
-    if isinstance(stmt, (TaskStmt, SendStmt)):
+    if isinstance(stmt, (TaskStmt, SendStmt, SessionStmt)):
         return _stmt_segments(stmt.template)
     if isinstance(stmt, TemplateLine):
         return list(stmt.segments)

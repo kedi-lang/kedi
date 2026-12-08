@@ -23,6 +23,7 @@ from kedi.lang.ast import (
     LoopStmt,
     RawInvokeStmt,
     SendStmt,
+    SessionStmt,
     Stmt,
     TaskGroupStmt,
     TaskStmt,
@@ -149,7 +150,8 @@ def _model_call_ordinals(body: Sequence[Stmt]) -> dict[int, int]:
     def visit(statements: Sequence[Stmt]) -> None:
         for statement in statements:
             if isinstance(
-                statement, (TemplateBlock, TemplateLine, RawInvokeStmt, TaskStmt, SendStmt)
+                statement,
+                (TemplateBlock, TemplateLine, RawInvokeStmt, TaskStmt, SendStmt, SessionStmt),
             ) or (
                 isinstance(statement, (IfStmt, ConditionalLoopStmt))
                 and statement.condition_segments is not None
