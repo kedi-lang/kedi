@@ -498,7 +498,7 @@ def _own_reads(statement: Any) -> set[str]:
     names = _segment_reads(_all_segments(statement))
     for code in _python_code(statement):
         names |= _python_names(code)
-    if isinstance(statement, (AwaitStmt, SendStmt)):
+    if isinstance(statement, (AwaitStmt, SendStmt, CloseStmt)):
         names.add(statement.handle)
     if isinstance(statement, TaskGroupStmt):
         names |= {arm.wait.handle for arm in statement.arms}

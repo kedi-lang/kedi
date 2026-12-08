@@ -12,6 +12,7 @@ from kedi.lang.ast import (
     AwaitStmt,
     CallArg,
     CallSegment,
+    CloseStmt,
     ConditionalLoopStmt,
     IfStmt,
     InputSegment,
@@ -356,7 +357,7 @@ def _collect_value_reference_candidates(
     out: List[Span],
 ) -> None:
     for stmt in _iter_control_statements(statements):
-        if isinstance(stmt, (AwaitStmt, SendStmt)) and stmt.handle == name:
+        if isinstance(stmt, (AwaitStmt, SendStmt, CloseStmt)) and stmt.handle == name:
             if stmt.handle_loc is not None:
                 out.append(stmt.handle_loc)
         if isinstance(stmt, (AssignmentStmt, AssignmentBlockStmt)) and stmt.name == name:

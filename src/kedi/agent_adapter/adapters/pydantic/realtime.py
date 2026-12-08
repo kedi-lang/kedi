@@ -32,8 +32,10 @@ def is_realtime_model(name: str) -> bool:
     from .speech import _REALTIME_PROVIDERS
 
     provider, _, model = name.replace("/", ":", 1).partition(":")
-    # As realtime_model() resolves it: google-gla/... is a Google model.
+    # The known names are Pydantic AI's provider prefixes: google-gla/... and google-vertex/...
+    # are Google models, as realtime_model() resolves them.
     provider = _REALTIME_PROVIDERS.get(provider, provider)
+    provider = "google" if provider == "google-cloud" else provider
     return f"{provider}:{model}" in get_args(KnownRealtimeModelName.__value__)
 
 
@@ -96,14 +98,29 @@ async def open_realtime_session(
             yield session, usage, submitted
 
 
-def turn_media(item: Any, *, rate: int) -> Any:
-    """What a realtime session gets for one medium of a turn's input (``<<clip>>``): mono PCM16
-    at the session's ``rate`` for audio, a ``BinaryImage`` for an image."""
+def turn_media(reference: Any, *, rate: int) -> list[Any]:
+    """What a realtime session gets for one reference of a turn's input (``<<clip>>``): mono
+    PCM16 at the session's ``rate`` for audio, a ``BinaryImage`` for an image, and a note
+    (``name: text``) for a text value."""
 
+    from kedi.media import MediaError
+
+    name = reference.binding or f"{reference.call}(...)"
+    if reference.stored is not None or reference.layout is not None:
+        raise MediaError(
+            f"A realtime session takes media and text values themselves; <<{name}>> is "
+            + ("a stored artifact" if reference.stored is not None else "a value holding media")
+        )
+    return [_medium(item, name=name, rate=rate) for item in reference.items]
+
+
+def _medium(item: Any, *, name: str, rate: int) -> Any:
     from pydantic_ai.messages import BinaryImage
 
     from kedi.media import Audio, Image, MediaError
 
+    if not isinstance(item, (Audio, Image)) and item.is_text:
+        return f"{name}: {item.text}"
     if isinstance(item, (Audio, Image)) and (item.data is None or item.media_type is None):
         # A URL or a provider file id: a realtime connection takes the bytes themselves.
         raise MediaError(f"A realtime session takes media by content: {item.label} has none")

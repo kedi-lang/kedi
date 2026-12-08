@@ -25,6 +25,7 @@ from pydantic_ai.realtime import RealtimeError, RealtimeModel
 from pydantic_ai.realtime.codec import (
     AudioDelta,
     CancelResponse,
+    CreateResponse,
     InputTranscript,
     OutputTranscript,
     RealtimeConnection,
@@ -52,12 +53,56 @@ class FakeConnection(RealtimeConnection):
         self.lifecycle = InferredLifecycle(transcribes=True)
         self.queue: asyncio.Queue[Any] = asyncio.Queue()
         self.model = model
+        self.speaking = False
+        self.deferred: Any = None
+        self.results_owed = 1
 
     async def send(self, content: Any) -> Any:
         self.model.sent.append(content)
         with self.lifecycle.sending(content):
+            if isinstance(content, str) and self.deferred is not None:
+                # A cancel's end that reaches Kedi only after the next input went out.
+                self.queue.put_nowait(self.deferred)
+                self.deferred = None
             if isinstance(content, str):
-                if "weather" in content:
+                if "two cities" in content:
+                    # Parallel tool calls in one response.
+                    self.queue.put_nowait(
+                        [
+                            ToolCall(
+                                "call-1",
+                                tool_name="weather",
+                                args='{"city": "Paris"}',
+                                response_continues=True,
+                            ),
+                            ToolCall(
+                                "call-2",
+                                tool_name="weather",
+                                args='{"city": "Rome"}',
+                                response_continues=True,
+                            ),
+                            ResponseDone(),
+                        ]
+                    )
+                    self.results_owed = 2
+                elif "fatal" in content:
+                    self.queue.put_nowait(
+                        RealtimeSessionErrorEvent("the session expired", recoverable=False)
+                    )
+                elif "hang up" in content:
+                    self.queue.put_nowait(None)
+                elif "and another" in content:
+                    # A reply, then one the model starts itself.
+                    for said in ("Sure.", "One more thing."):
+                        self.queue.put_nowait(OutputTranscript(said, is_final=True))
+                        self.queue.put_nowait(ResponseDone())
+                elif "hiccup" in content:
+                    # A recoverable error in the middle of the reply.
+                    self.queue.put_nowait(OutputTranscript("Well "))
+                    self.queue.put_nowait(RealtimeSessionErrorEvent("a hiccup"))
+                    self.queue.put_nowait(OutputTranscript("done.", is_final=True))
+                    self.queue.put_nowait(ResponseDone())
+                elif "weather" in content:
                     self.queue.put_nowait(
                         ToolCall("call-1", tool_name="weather", args='{"city": "Paris"}')
                     )
@@ -76,6 +121,7 @@ class FakeConnection(RealtimeConnection):
                     self.queue.put_nowait(RealtimeResponseInterruptedEvent())
                     self.queue.put_nowait(ResponseDone(interrupted=True))
                 elif "slow" in content:
+                    self.speaking = True
                     self.queue.put_nowait(OutputTranscript("Well "))
                     self.queue.put_nowait(AudioDelta(SILENCE))
                 else:
@@ -90,26 +136,46 @@ class FakeConnection(RealtimeConnection):
                 self.model.heard.append(len(content.data))
                 if not any(content.data):
                     # Silence: voice activity detection ends the spoken turn.
-                    self.queue.put_nowait(InputTranscript("What is the weather?", is_final=True))
+                    heard = InputTranscript("What is the weather?", is_final=True)
+                    if not self.model.transcripts_lag:
+                        self.queue.put_nowait(heard)
                     self.queue.put_nowait(OutputTranscript("Hello there.", is_final=True))
+                    if self.model.transcripts_lag:
+                        self.queue.put_nowait(heard)
                     self.queue.put_nowait(ResponseDone())
             elif isinstance(content, BinaryContent) and content.is_image:
                 self.model.images += 1
-            elif isinstance(content, ToolResult):
-                self.queue.put_nowait(OutputTranscript(f"It is {content.output}.", is_final=True))
+            elif isinstance(content, CreateResponse):
+                self.queue.put_nowait(OutputTranscript("A small square.", is_final=True))
                 self.queue.put_nowait(ResponseDone())
+            elif isinstance(content, ToolResult):
+                self.results_owed -= 1
+                if not self.results_owed:
+                    self.results_owed = 1
+                    self.queue.put_nowait(
+                        OutputTranscript(f"It is {content.output}.", is_final=True)
+                    )
+                    self.queue.put_nowait(ResponseDone())
             elif isinstance(content, CancelResponse):
-                # Words already on their way when the reply is cut off.
-                self.queue.put_nowait(OutputTranscript("um"))
-                self.queue.put_nowait(ResponseDone(interrupted=True))
+                if self.speaking:
+                    # Words already on their way when the reply is cut off.
+                    self.queue.put_nowait(OutputTranscript("um"))
+                self.speaking = False
+                if self.model.late_cancel:
+                    self.deferred = ResponseDone(interrupted=True)
+                else:
+                    self.queue.put_nowait(ResponseDone(interrupted=True))
         return self.lifecycle.take_pending()
 
-    async def _codec(self) -> Any:
-        while (event := await self.queue.get()) is not None:
-            yield event
+    async def _end_session(self) -> Any:
+        # Usage the provider reports only as the session ends (billed seconds, say).
+        yield SessionUsage(RequestUsage(input_tokens=11), response_scoped=False)
 
-    def frames(self) -> Any:
-        return self.lifecycle.frames(self._codec())
+    async def frames(self) -> Any:
+        # Each queued item is one provider message: an event, or a list of them.
+        while (item := await self.queue.get()) is not None:
+            yield self.lifecycle.frame_for(item if isinstance(item, list) else [item])
+        yield [*self.lifecycle.connection_lost()]
 
 
 class FakeRealtimeModel(RealtimeModel):
@@ -123,6 +189,8 @@ class FakeRealtimeModel(RealtimeModel):
         )
         self.heard: list[int] = []
         self.images = 0
+        self.late_cancel = False
+        self.transcripts_lag = False
         self.sent: list[Any] = []
         self.tools: list[str] = []
         self.instructions: list[str] = []
@@ -303,10 +371,10 @@ def test_interrupt_cuts_the_spoken_reply_short(voice: FakeRealtimeModel) -> None
         "text: Hello there.",
         "turn_complete",
     ]
-    # What the model said before it was cut off stays in the transcript.
+    # What the model had said when it stopped stays in the transcript.
     assert result == [
         ("user", "Go slow"),
-        ("model", "Well "),
+        ("model", "Well um"),
         ("user", "Hi"),
         ("model", "Hello there."),
     ]
@@ -578,9 +646,9 @@ def test_interrupting_twice_cuts_each_reply_short(voice: FakeRealtimeModel) -> N
     ]
     assert result == [
         ("user", "Go slow"),
-        ("model", "Well "),
+        ("model", "Well um"),
         ("user", "slow again"),
-        ("model", "Well "),
+        ("model", "Well um"),
         ("user", "Hi"),
         ("model", "Hello there."),
     ]
@@ -608,7 +676,7 @@ def test_closing_after_an_interrupt_cuts_the_new_reply(voice: FakeRealtimeModel)
     assert seen.count("interrupted") == 2
     assert result == [
         ("user", "Go slow"),
-        ("model", "Well "),
+        ("model", "Well um"),
         ("user", "slow again"),
         ("model", "Well "),
     ]
@@ -635,7 +703,8 @@ def test_a_sessions_usage_reaches_the_invocations_totals(voice: FakeRealtimeMode
     seen: list[InvocationUsage] = []
     with observe_invocations(seen.append):
         _run(ONE_TURN)
-    assert sum(usage.input_tokens or 0 for usage in seen) == 5
+    # The reply's usage, and what the provider reports only as the session ends.
+    assert sum(usage.input_tokens or 0 for usage in seen) == 5 + 11
     assert sum(usage.output_tokens or 0 for usage in seen) == 7
 
 
@@ -966,3 +1035,267 @@ def test_the_editor_explains_the_realtime_setting_and_task_send_references() -> 
     source = VOICE + "[x] = a\n> session [call]: voice:\n  >> Hi <<x>>.\n"
     source += "> send: call:\n  >> More <<x>>.\n> close: call\n= done\n"
     assert lsp_diagnostics.compute_diagnostics(source, "voice.kedi") == []
+
+
+# ---------------------------------------------------------------- review regressions
+
+
+@pytest.mark.parametrize(
+    ("opening", "message"),
+    [("fatal", "the session expired"), ("hang up", "the model's connection closed")],
+    ids=["fatal-error", "hang-up"],
+)
+def test_a_lost_connection_ends_the_session(
+    voice: FakeRealtimeModel, opening: str, message: str
+) -> None:
+    source = f"> session [call]: voice:\n  >> {opening}\n"
+    source += "> loop [event]: `call`:\n  `seen.append(event.kind)`\n> close: call\n= done\n"
+    with pytest.raises(KediExecutionError, match=message):
+        _run(source)
+
+
+def test_a_cancel_that_ends_after_the_next_input_still_shows_the_new_reply(
+    voice: FakeRealtimeModel,
+) -> None:
+    voice.late_cancel = True
+    seen: list[str] = []
+    source = """> session [call]: voice:
+  >> Go slow
+> loop [event]: `call`:
+  `seen.append(str(event))`
+  > if: `event.audio is not None and "interrupted" not in seen`:
+    > interrupt: call:
+      >> Hi
+  > if: `event.kind == "turn_complete"`:
+    > close: call
+= done
+"""
+    assert _run(source, seen=seen) == "done"
+    assert seen[-2:] == ["text: Hello there.", "turn_complete"]
+    assert seen.count("turn_complete") == 1
+
+
+def test_input_given_while_the_model_answers_ends_in_one_turn(voice: FakeRealtimeModel) -> None:
+    seen: list[str] = []
+    source = """> session [call]: voice:
+  >> Hello
+> send: call:
+  >> Hi
+> loop [event]: `call`:
+  `seen.append(str(event))`
+  > if: `event.kind == "turn_complete" and seen.count("text: Hello there.") == 2`:
+    > interrupt: call:
+      >> Hi again
+  > if: `event.kind == "turn_complete" and seen.count("text: Hello there.") == 3`:
+    > close: call
+= done
+"""
+    _run(source, seen=seen)
+    # The interrupt came while the model was idle: nothing was cut, and the next reply shows.
+    assert "interrupted" not in seen
+    assert seen[-2:] == ["text: Hello there.", "turn_complete"]
+
+
+def test_parallel_tool_calls_count_as_one_response(voice: FakeRealtimeModel) -> None:
+    calls: list[str] = []
+    source = "> budget:\n    request_limit: 2\n" + WEATHER.replace(
+        "What is the weather?", "Weather in two cities?"
+    )
+    program = compile_program(
+        parse_program(source),
+        agent=PydanticAdapter(FunctionModel(TextModel().respond)),
+        runtime_globals={"seen": [], "calls": calls},
+    )
+    # The question, and the answer with both results: two requests.
+    assert program.run_main() == "It is sunny."
+    assert sorted(calls) == ["Paris", "Rome"]
+
+
+def test_a_recoverable_error_mid_reply_leaves_the_reply_whole(voice: FakeRealtimeModel) -> None:
+    seen: list[str] = []
+    source = """> session [call]: voice:
+  >> hiccup
+> loop [event]: `call`:
+  `seen.append(str(event))`
+  > if: `event.kind == "turn_complete"`:
+    > close: call
+> close [result]: call
+= `result.text`
+"""
+    assert _run(source, seen=seen) == "Well done."
+    assert "error: a hiccup" in seen and seen[-2:] == ["text: Well done.", "turn_complete"]
+
+
+def test_a_late_transcript_still_comes_before_the_reply(voice: FakeRealtimeModel) -> None:
+    from kedi.media import Audio
+
+    voice.transcripts_lag = True
+    clip = Audio.from_bytes(_wav(0.25), "audio/wav")
+    result = _run(SPOKEN.format(opening="<<clip>>"), globals={"clip": clip})
+    assert result == [("user", "What is the weather?"), ("model", "Hello there.")]
+
+
+def test_a_reply_the_model_starts_itself_counts_against_the_budget(
+    voice: FakeRealtimeModel,
+) -> None:
+    source = """> budget:
+    request_limit: 1
+> session [call]: voice:
+  >> and another
+> loop [event]: `call`:
+  > if: `event.kind == "turn_complete"`:
+    > close: call
+= done
+"""
+    with pytest.raises(KediExecutionError, match="request"):
+        _run(source)
+
+
+def test_a_turn_with_two_streams_hears_both(voice: FakeRealtimeModel) -> None:
+    from kedi.streams import AudioChunk
+
+    first = _mic(AudioChunk(b"\x10\x00" * 2400, 24000, "pcm16"))
+    second = _mic(AudioChunk(b"\x10\x00" * 1200, 24000, "pcm16"))
+    seen: list[str] = []
+    _run(
+        SPOKEN.format(opening="<<first>> <<second>>"),
+        seen=seen,
+        globals={"first": first, "second": second},
+    )
+    assert voice.heard == [4800, 2400, 48000]
+
+
+def test_images_go_before_audio_and_text_values_go_as_notes(voice: FakeRealtimeModel) -> None:
+    from kedi.media import Audio, Image
+
+    photo = Image.from_bytes(b"\x89PNG\r\n\x1a\n" + b"\0" * 16, "image/png")
+    clip = Audio.from_bytes(_wav(0.25, rate=24000), "audio/wav")
+    _run(
+        SPOKEN.format(opening="<<clip>> then <<photo>>, at <<city>>"),
+        globals={"clip": clip, "photo": photo, "city": "Paris"},
+    )
+    kinds = [type(item).__name__ for item in voice.sent]
+    # The note and the text, then the image, then the audio.
+    assert kinds[:3] == ["TextContext", "TextContext", "BinaryImage"]
+    assert voice.sent[0].text == "city: Paris"
+
+
+def test_a_value_holding_media_cannot_go_to_a_realtime_session(voice: FakeRealtimeModel) -> None:
+    from kedi.media import Image
+
+    album = {"cover": Image.from_bytes(b"\x89PNG\r\n\x1a\n" + b"\0" * 16, "image/png")}
+    with pytest.raises(KediExecutionError, match="<<album>> is a value holding media"):
+        _run(SPOKEN.format(opening="<<album>>"), globals={"album": album})
+
+
+def test_a_model_that_takes_an_image_only_to_answer_it(voice: FakeRealtimeModel) -> None:
+    from kedi.media import Audio, Image
+
+    voice._profile = {**(voice._profile or {}), "image_input_requires_response": True}
+    photo = Image.from_bytes(b"\x89PNG\r\n\x1a\n" + b"\0" * 16, "image/png")
+    with pytest.raises(KediExecutionError, match="takes an image only to answer it"):
+        _run(
+            SPOKEN.format(opening="<<photo>> <<clip>>"),
+            globals={"photo": photo, "clip": Audio.from_bytes(_wav(0.1), "audio/wav")},
+        )
+
+
+def test_a_refused_clip_changes_nothing(voice: FakeRealtimeModel) -> None:
+    from kedi.media import Audio
+
+    hooks: list[str] = []
+    adapter = PydanticAdapter(FunctionModel(TextModel().respond))
+    adapter.on("user_prompt_submit")(lambda event: hooks.append(event.content))
+    seen: list[str] = []
+    source = (
+        VOICE
+        + """> session [call]: voice:
+  >> Hi
+> loop [event]: `call`:
+  `seen.append(event.kind)`
+  > if: `event.kind == "turn_complete"`:
+    > send: call:
+      >> Listen <<song>>
+= done
+"""
+    )
+    program = compile_program(
+        parse_program(source),
+        agent=adapter,
+        runtime_globals={"seen": seen, "song": Audio.from_bytes(b"ID3" + b"\0" * 8, "audio/mpeg")},
+    )
+    with pytest.raises(KediExecutionError, match="not audio/mpeg"):
+        program.run_main()
+    assert hooks == ["Hi"] and "interrupted" not in seen
+
+
+def test_a_lazy_adapter_holds_a_realtime_session(voice: FakeRealtimeModel) -> None:
+    from kedi.agent_adapter.adapters.lazy import LazyAdapter
+
+    lazy = LazyAdapter(
+        lambda: PydanticAdapter(FunctionModel(TextModel().respond)),
+        shortname="pydantic",
+        capabilities=PydanticAdapter.capabilities,
+    )
+    program = compile_program(
+        parse_program(VOICE + ONE_TURN), agent=lazy, runtime_globals={"seen": []}
+    )
+    assert program.run_main() == [("user", "Hi"), ("model", "Hello there.")]
+
+
+def test_google_vertex_live_models_are_realtime() -> None:
+    from kedi.sessions import session_is_realtime
+
+    assert session_is_realtime("google-vertex/gemini-3.1-flash-live-preview")
+
+
+@pytest.mark.parametrize("opening", ["What is this? <<photo>>", "<<photo>>"])
+def test_a_model_that_takes_an_image_to_answer_it_answers_the_image(
+    voice: FakeRealtimeModel, opening: str
+) -> None:
+    from kedi.media import Image
+
+    voice._profile = {**(voice._profile or {}), "image_input_requires_response": True}
+    photo = Image.from_bytes(b"\x89PNG\r\n\x1a\n" + b"\0" * 16, "image/png")
+    result = _run(SPOKEN.format(opening=opening), globals={"photo": photo})
+    assert voice.images == 1
+    assert result[-1] == ("model", "A small square.")
+
+
+def test_an_image_alone_is_not_a_turn(voice: FakeRealtimeModel) -> None:
+    from kedi.media import Image
+
+    photo = Image.from_bytes(b"\x89PNG\r\n\x1a\n" + b"\0" * 16, "image/png")
+    with pytest.raises(KediExecutionError, match="needs words or audio beside its images"):
+        _run(SPOKEN.format(opening="<<photo>>"), globals={"photo": photo})
+
+
+def test_interrupt_stops_live_audio_that_is_still_streaming(voice: FakeRealtimeModel) -> None:
+    from concurrent.futures import Future
+
+    from kedi.streams import AudioChunk, KediStream, StreamBuffer
+
+    buffer = StreamBuffer()
+    buffer.publish(AudioChunk(b"\x10\x00" * 2400, 24000, "pcm16"))
+    ended: Future[Any] = Future()
+    mic = KediStream(ended, "mic", buffer, "audio")  # Still streaming.
+    seen: list[str] = []
+    source = """> session [call]: voice:
+  >> <<mic>>
+`__import__("time").sleep(0.2)`
+> interrupt: call:
+  >> Hi
+> loop [event]: `call`:
+  `seen.append(str(event))`
+  > if: `event.kind == "turn_complete"`:
+    > close: call
+= done
+"""
+    try:
+        assert _run(source, seen=seen, globals={"mic": mic}) == "done"
+    finally:
+        buffer.end()
+        ended.set_result(None)
+    assert seen[0] == "interrupted" and seen[-2:] == ["text: Hello there.", "turn_complete"]
+    # The stream was heard until the interrupt; its closing silence never went out.
+    assert voice.heard == [4800]

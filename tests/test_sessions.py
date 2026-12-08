@@ -533,3 +533,13 @@ def test_a_text_session_attaches_a_streams_value() -> None:
     assert said == "See <<picture>>."
     # The stream's value went to the model as an attachment.
     assert "BinaryImage" in answer and "See picture." in answer
+
+
+def test_renaming_a_session_reaches_its_close() -> None:
+    from tests.lsp_helpers import references_at
+
+    lines = {
+        ref.range.start.line
+        for ref in references_at(EDITOR, "file:///s.kedi", "s.kedi", "chat", True)
+    }
+    assert lines == {3, 5, 7, 8}
