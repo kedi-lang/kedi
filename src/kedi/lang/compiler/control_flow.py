@@ -10,7 +10,7 @@ from typing import Any
 from ...core import KediRuntime
 from ...errors import KediTraceFrame, LoopIterationLimitError
 from ...groups import form_fingerprint, group_member, group_scope
-from ...streams import named_stream
+from ...streams import named_session, named_stream
 from ..ast import (
     ActiveForm,
     ConditionalLoopStmt,
@@ -67,9 +67,13 @@ def evaluate_iterable(
 
     A loop over a stream runs once per chunk, as each one arrives.
     """
+    # A stream is a promise, so it is never tested for truth.
     stream = named_stream(rt, stmt.iterable_code, env)
     if stream is not None:
         return stream.chunks()
+    session = named_session(rt, stmt.iterable_code, env)
+    if session is not None:
+        return session.chunks()
     evaluated = evaluate_python_inline(
         rt,
         stmt.iterable_code,

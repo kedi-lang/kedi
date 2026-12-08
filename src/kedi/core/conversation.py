@@ -1,6 +1,8 @@
 from __future__ import annotations
 
-from contextlib import nullcontext
+from collections.abc import Generator
+from contextlib import contextmanager, nullcontext
+from contextvars import ContextVar
 from typing import (
     TYPE_CHECKING,
     Any,
@@ -228,10 +230,30 @@ def _execute_conversation_call(
         raise
 
 
+# A session's turns run in the session's own conversation (#248), whatever the program's
+# history setting: the session is the conversation.
+_SESSION_CONVERSATION: ContextVar[ConversationState | None] = ContextVar(
+    "kedi_session_conversation", default=None
+)
+
+
+@contextmanager
+def session_conversation(state: ConversationState) -> Generator[None, None, None]:
+    """Run the calls made in this scope in ``state``, a session's own conversation."""
+
+    token = _SESSION_CONVERSATION.set(state)
+    try:
+        yield
+    finally:
+        _SESSION_CONVERSATION.reset(token)
+
+
 def _conversation_state_for_profile(
     self: KediRuntime,
     profile: AgentProfile,
 ) -> ConversationState | None:
+    if (session := _SESSION_CONVERSATION.get()) is not None:
+        return session
     if profile.history is False:
         return None
     if self.conversation_state is not None:

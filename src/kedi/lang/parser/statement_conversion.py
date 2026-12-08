@@ -13,6 +13,7 @@ from kedi.lang.ast import (
     AwaitStmt,
     BacktickLineStmt,
     CallSegment,
+    CloseStmt,
     ConditionalLoopStmt,
     EvalSuite,
     IfStmt,
@@ -33,6 +34,7 @@ from kedi.lang.ast import (
     ReturnStmt,
     Segment,
     SendStmt,
+    SessionStmt,
     ShowStmt,
     Span,
     Stmt,
@@ -323,7 +325,7 @@ def walk_program(self: _Walker) -> Union[Program, ProgramWithValidation]:
             stmt = _walk_show_stmt(self, child)
             prog.toplevel_body.append(stmt)
             prog.ordered_toplevel.append(stmt)
-        elif t in ("task_stmt", "await_stmt", "send_stmt"):
+        elif t in ("task_stmt", "await_stmt", "send_stmt", "session_stmt", "close_stmt"):
             stmt = _walk_task_or_await(self, child)
             prog.toplevel_body.append(stmt)
             prog.ordered_toplevel.append(stmt)
@@ -668,7 +670,7 @@ def _walk_stmt(self: _Walker, node: Node, proc: Optional[ProcedureDef]) -> Optio
         return self._walk_return_stmt(node)
     if t == "show_stmt":
         return _walk_show_stmt(self, node)
-    if t in ("task_stmt", "await_stmt", "send_stmt"):
+    if t in ("task_stmt", "await_stmt", "send_stmt", "session_stmt", "close_stmt"):
         return _walk_task_or_await(self, node)
     if t == "task_group_stmt":
         return _walk_task_group(self, node, proc)
@@ -1038,12 +1040,14 @@ def _walk_task_group(self: _Walker, node: Node, proc: Optional[ProcedureDef]) ->
     return TaskGroupStmt(arms=arms, loc=self._span(node))
 
 
-def _walk_task_or_await(self: _Walker, node: Node) -> TaskStmt | AwaitStmt | SendStmt:
-    if node.type == "await_stmt":
+def _walk_task_or_await(
+    self: _Walker, node: Node
+) -> TaskStmt | AwaitStmt | SendStmt | SessionStmt | CloseStmt:
+    if node.type in ("await_stmt", "close_stmt"):
         handle = _field(node, "handle")
         binder = _field(node, "binder")
         assert handle is not None
-        return AwaitStmt(
+        return (AwaitStmt if node.type == "await_stmt" else CloseStmt)(
             handle=_identifier_name(self.source, handle),
             handle_loc=self._span(handle),
             binder=_identifier_name(self.source, binder) if binder is not None else None,
@@ -1060,19 +1064,35 @@ def _walk_task_or_await(self: _Walker, node: Node) -> TaskStmt | AwaitStmt | Sen
     if _field(body, "extra_template") is not None:
         self._error(
             body,
-            "A subagent task accepts exactly one >> template block",
+            "A session's opening input accepts exactly one >> template block"
+            if node.type == "session_stmt"
+            else "A subagent task accepts exactly one >> template block",
             code="kedi.task_template_count",
         )
     template = self._walk_template_block_stmt(template_node)
     self._validate_template_block_scope(template.lines)
-    if node.type == "send_stmt":
-        # A task prompt is a model prompt and takes references; agent input is text only.
+    if node.type in ("send_stmt", "session_stmt"):
+        # A task prompt is a model prompt and takes references; agent and session input is
+        # text only.
+        where = "> session input" if node.type == "session_stmt" else "> send and > interrupt input"
         for line in template.lines:
-            self._reject_references(line.segments, template_node, "> send and > interrupt input")
+            self._reject_references(line.segments, template_node, where)
         if any(contains_output_captures(line.segments) for line in template.lines):
             self._error(
                 node, "Agent input cannot declare output captures", code="kedi.send_capture"
             )
+    if node.type == "session_stmt":
+        profile = _field(node, "profile")
+        assert binder is not None and profile is not None
+        return SessionStmt(
+            binder=_identifier_name(self.source, binder),
+            binder_loc=self._span(binder),
+            profile=_identifier_name(self.source, profile),
+            profile_loc=self._span(profile),
+            template=template,
+            loc=self._span(node),
+        )
+    if node.type == "send_stmt":
         handle = _field(node, "handle")
         operation = _field(node, "operation")
         assert handle is not None and operation is not None

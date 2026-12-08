@@ -247,6 +247,8 @@ def _invoke_procedure(self: KediRuntime, fn: Callable[..., Any], args: Sequence[
         invocation_token = None
         native_owner_token = None
         native_owner = None
+        session_owner: Any = None
+        session_owner_token: Any = None
         if depth == 0:
             from kedi.agent_adapter.request_budget import ModelRequestBudget
             from kedi.agent_adapter.subagents.native import NativeSubagentOwner
@@ -258,6 +260,11 @@ def _invoke_procedure(self: KediRuntime, fn: Callable[..., Any], args: Sequence[
             if self._native_subagent_owner.get() is None:
                 native_owner = NativeSubagentOwner(self)
                 native_owner_token = self._native_subagent_owner.set(native_owner)
+            from kedi.sessions import SessionOwner
+
+            # Every outermost invocation owns the sessions its body opens.
+            session_owner = SessionOwner()
+            session_owner_token = self._session_owner.set(session_owner)
         token = self._current_env.set(local_env)
         primary_exc: BaseException | None = None
         try:
@@ -296,9 +303,16 @@ def _invoke_procedure(self: KediRuntime, fn: Callable[..., Any], args: Sequence[
             if depth == 0:
                 cleanup_error: BaseException | None = None
                 try:
-                    self._drain_outermost(primary_exc)
+                    # Before the drain: a session's running turn is cut short, not waited for.
+                    session_owner.close(primary_exc)
                 except BaseException as exc:
                     cleanup_error = exc
+                finally:
+                    self._session_owner.reset(session_owner_token)
+                try:
+                    self._drain_outermost(primary_exc)
+                except BaseException as exc:
+                    cleanup_error = cleanup_error or exc
                 try:
                     if native_owner is not None:
                         native_owner.close_sync(primary_exc or cleanup_error)

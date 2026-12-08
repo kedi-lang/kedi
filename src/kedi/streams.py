@@ -30,6 +30,7 @@ from .promise import KediPromise
 if typing.TYPE_CHECKING:
     from .agent_adapter.meta import AdapterCapability
     from .media import Audio
+    from .sessions import KediSession
 
 __all__ = [
     "AudioChunk",
@@ -47,6 +48,7 @@ __all__ = [
     "audio_stream_requested",
     "capture_stream_kind",
     "fields_delta_sink",
+    "named_session",
     "named_stream",
     "output_fields",
     "publish_speech",
@@ -667,16 +669,32 @@ def publish_stream(
 def named_stream(rt: Any, code: str, env: dict[str, Any]) -> KediStream | None:
     """The stream a backtick names, as in ``> show: `answer```: read without waiting for it."""
 
+    value = _named_value(rt, code, env)
+    return value if isinstance(value, KediStream) else None
+
+
+def named_session(rt: Any, code: str, env: dict[str, Any]) -> KediSession | None:
+    """The session a backtick names, as in ``> loop [event]: `call```: its events, read
+    without waiting for it (#248)."""
+
+    from .sessions import KediSession
+
+    value = _named_value(rt, code, env)
+    return value if isinstance(value, KediSession) else None
+
+
+def _named_value(rt: Any, code: str, env: dict[str, Any]) -> Any:
+    """The value a sole name in a backtick binds, without waiting for it; ``None`` otherwise."""
+
     from .lang.compiler.environment import raw_lookup_value
 
     name = code.strip()
     if not name.isidentifier():
         return None
     try:
-        value = raw_lookup_value(rt, name, env)
+        return raw_lookup_value(rt, name, env)
     except KeyError:
         return None
-    return value if isinstance(value, KediStream) else None
 
 
 def shown_stream(rt: Any, segments: list[Any], env: dict[str, Any]) -> KediStream | None:

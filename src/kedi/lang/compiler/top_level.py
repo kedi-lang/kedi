@@ -35,6 +35,7 @@ from kedi.lang.ast import (
     ArtifactsDirectiveStmt,
     AwaitStmt,
     BudgetDirectiveStmt,
+    CloseStmt,
     CodeModeDirectiveStmt,
     ConditionalLoopStmt,
     EffortDirectiveStmt,
@@ -55,6 +56,7 @@ from kedi.lang.ast import (
     ReturnBlockStmt,
     ReturnStmt,
     SendStmt,
+    SessionStmt,
     SettingsDirectiveStmt,
     SkillsDirectiveStmt,
     SystemDirectiveStmt,
@@ -372,6 +374,14 @@ def _execute_top_level_sequence(
         if isinstance(item, SendStmt):
             with block_agent_profile_scope(state.active_profile):
                 self.stmt_compiler.execute_send(item, env)
+            continue
+        if isinstance(item, SessionStmt):
+            with block_agent_profile_scope(state.active_profile):
+                self.stmt_compiler.execute_session(item, env)
+            continue
+        if isinstance(item, CloseStmt):
+            with block_agent_profile_scope(state.active_profile):
+                self.stmt_compiler.execute_close(item, env)
             continue
         if isinstance(item, ReturnStmt):
             with block_agent_profile_scope(state.active_profile):

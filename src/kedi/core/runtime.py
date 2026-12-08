@@ -153,6 +153,8 @@ class KediRuntime:
         self._native_subagent_owner: ContextVar[Any | None] = ContextVar(
             "kedi_native_subagent_owner", default=None
         )
+        # The sessions the outermost invocation opened (#248).
+        self._session_owner: ContextVar[Any | None] = ContextVar("kedi_session_owner", default=None)
         from kedi.agent_adapter.request_budget import ModelRequestBudget
 
         self._request_budget: ContextVar[ModelRequestBudget | None] = ContextVar(

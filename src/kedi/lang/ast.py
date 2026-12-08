@@ -283,6 +283,27 @@ class SendStmt(Stmt):
 
 
 @dataclass
+class SessionStmt(Stmt):
+    """``> session [binder]: profile:`` with its opening input (#248)."""
+
+    binder: str = ""
+    binder_loc: Optional[Span] = field(default=None, repr=False, compare=False)
+    profile: str = ""
+    profile_loc: Optional[Span] = field(default=None, repr=False, compare=False)
+    template: TemplateBlock = field(default_factory=TemplateBlock)
+
+
+@dataclass
+class CloseStmt(Stmt):
+    """``> close [binder]: handle``: end a session and bind its result (#248)."""
+
+    handle: str = ""
+    handle_loc: Optional[Span] = field(default=None, repr=False, compare=False)
+    binder: Optional[str] = None
+    binder_loc: Optional[Span] = field(default=None, repr=False, compare=False)
+
+
+@dataclass
 class TaskGroupArm(Stmt):
     wait: AwaitStmt = field(default_factory=AwaitStmt)
     body: Optional[List[Stmt]] = None
