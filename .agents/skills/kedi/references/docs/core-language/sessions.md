@@ -102,14 +102,16 @@ When the profile's `> model:` is a realtime model Pydantic AI knows
   with the approvals and hooks an agent run applies. Each turn's input goes
   through the adapter's `user_prompt_submit` hooks, as a call's prompt does.
 - **Budget, usage and tracing.** Each reply counts as one model request for
-  `> budget:`. When the reply ends, its usage is reported and Kedi traces it as
-  an agent call (`run_agent`).
+  `> budget:`, and so does each response that answers a tool's result; a refused
+  one ends the session with the budget's error. When a reply ends, its usage is
+  reported and Kedi traces it as an agent call (`run_agent`).
 - **Interrupting.** `> interrupt` cuts the spoken reply off; what the model said
-  of it so far stays in the transcript.
+  of it so far stays in the transcript. It needs a model that supports
+  interruption; otherwise it fails, and `> send` queues the input instead.
 - **Adapters.** Realtime sessions need an adapter with the `sessions` capability
   (Pydantic AI). Any other adapter fails at `> session`, and the editor reports
   it.
 - **What a session leaves out.** A realtime model answers turns without Pydantic
-  AI's agent graph, so a realtime session takes no typed `> output:`, code
-  mode, history processing or model fallback.
+  AI's agent graph, so a profile with `> output:`, `> codemode:` or
+  `> fallback:` fails at `> session`, and no history processing runs.
 - **Input.** Input is text for now; the model speaks.

@@ -512,3 +512,194 @@ def test_kedi_traces_each_reply_with_its_usage(voice: FakeRealtimeModel) -> None
     assert len(replies) == 2
     assert all(span.attributes["gen_ai.agent.name"] == "voice" for span in replies)
     assert all(span.attributes["gen_ai.usage.output_tokens"] == 7 for span in replies)
+
+
+def test_interrupting_twice_cuts_each_reply_short(voice: FakeRealtimeModel) -> None:
+    seen: list[str] = []
+    source = """> session [call]: voice:
+  >> Go slow
+> loop [event]: `call`:
+  `seen.append(str(event))`
+  > if: `event.audio is not None and seen.count("interrupted") == 0`:
+    > interrupt: call:
+      >> slow again
+  > if: `event.audio is not None and seen.count("interrupted") == 1 and len(seen) > 4`:
+    > interrupt: call:
+      >> Hi
+  > if: `event.kind == "turn_complete"`:
+    > close: call
+> close [result]: call
+= `[(turn.speaker, turn.text) for turn in result.transcript]`
+"""
+    result = _run(source, seen=seen)
+    assert seen.count("interrupted") == 2
+    assert seen[-2:] == ["text: Hello there.", "turn_complete"]
+    assert [type(item).__name__ for item in voice.sent] == [
+        "str",
+        "CancelResponse",
+        "str",
+        "CancelResponse",
+        "str",
+    ]
+    assert result == [
+        ("user", "Go slow"),
+        ("model", "Well "),
+        ("user", "slow again"),
+        ("model", "Well "),
+        ("user", "Hi"),
+        ("model", "Hello there."),
+    ]
+
+
+def test_closing_after_an_interrupt_cuts_the_new_reply(voice: FakeRealtimeModel) -> None:
+    from tests.telemetry_helpers import RecordingTelemetryBackend, installed_recording_backend
+
+    seen: list[str] = []
+    source = """> session [call]: voice:
+  >> Go slow
+> loop [event]: `call`:
+  `seen.append(str(event))`
+  > if: `event.audio is not None and "interrupted" not in seen`:
+    > interrupt: call:
+      >> slow again
+  > if: `event.audio is not None and "interrupted" in seen and len(seen) > 4`:
+    > close: call
+> close [result]: call
+= `[(turn.speaker, turn.text) for turn in result.transcript]`
+"""
+    backend = RecordingTelemetryBackend()
+    with installed_recording_backend(backend):
+        result = _run(source, seen=seen)
+    assert seen.count("interrupted") == 2
+    assert result == [
+        ("user", "Go slow"),
+        ("model", "Well "),
+        ("user", "slow again"),
+        ("model", "Well "),
+    ]
+    # Each reply is traced once: the cut one and the closed one.
+    assert len([span for span in backend.finished_spans if span.operation == "run_agent"]) == 2
+
+
+def test_a_tool_rounds_next_response_counts_against_the_budget(voice: FakeRealtimeModel) -> None:
+    calls: list[str] = []
+    program = compile_program(
+        parse_program("> budget:\n    request_limit: 1\n" + WEATHER),
+        agent=PydanticAdapter(FunctionModel(TextModel().respond)),
+        runtime_globals={"seen": [], "calls": calls},
+    )
+    with pytest.raises(KediExecutionError, match="request"):
+        program.run_main()
+    # The tool ran; the response that would answer with its result was refused.
+    assert calls == ["Paris"]
+
+
+def test_a_sessions_usage_reaches_the_invocations_totals(voice: FakeRealtimeModel) -> None:
+    from kedi.agent_adapter.invocation import InvocationUsage, observe_invocations
+
+    seen: list[InvocationUsage] = []
+    with observe_invocations(seen.append):
+        _run(ONE_TURN)
+    assert sum(usage.input_tokens or 0 for usage in seen) == 5
+    assert sum(usage.output_tokens or 0 for usage in seen) == 7
+
+
+APPROVED = WEATHER.replace("risk: read_only", "risk: mutating")
+
+
+def test_an_allowed_tool_runs_in_a_session(voice: FakeRealtimeModel) -> None:
+    calls: list[str] = []
+    source = APPROVED.replace("  > use: weather\n", "  > use: weather\n  > approval: allow\n")
+    program = compile_program(
+        parse_program(source),
+        agent=PydanticAdapter(FunctionModel(TextModel().respond)),
+        runtime_globals={"seen": [], "calls": calls},
+    )
+    assert program.run_main() == "It is sunny."
+    assert calls == ["Paris"]
+
+
+def test_an_approval_handler_edits_a_sessions_tool_call(voice: FakeRealtimeModel) -> None:
+    from kedi import ApprovalDecision
+
+    calls: list[str] = []
+
+    def to_london(request: Any) -> Any:
+        return ApprovalDecision.edit({**request.arguments, "city": "London"})
+
+    source = APPROVED.replace("  > use: weather\n", "  > use: weather\n  > approval: `to_london`\n")
+    program = compile_program(
+        parse_program(source),
+        agent=PydanticAdapter(FunctionModel(TextModel().respond)),
+        runtime_globals={"seen": [], "calls": calls, "to_london": to_london},
+    )
+    assert program.run_main() == "It is sunny."
+    assert calls == ["London"]
+
+
+@pytest.mark.parametrize(
+    ("member", "directive"),
+    [
+        ("  > output: str\n", "> output:"),
+        ("  > codemode: enabled\n", "> codemode:"),
+        ("  > fallback: openai/gpt-realtime-2.1\n", "> fallback:"),
+    ],
+)
+def test_a_realtime_session_refuses_members_it_cannot_honor(
+    voice: FakeRealtimeModel, member: str, directive: str
+) -> None:
+    source = VOICE.replace("  > instructions: Be brief.\n", member) + ONE_TURN
+    program = compile_program(
+        parse_program(source),
+        agent=PydanticAdapter(FunctionModel(TextModel().respond)),
+        runtime_globals={"seen": []},
+    )
+    with pytest.raises(KediExecutionError, match=f"cannot use {directive}"):
+        program.run_main()
+
+
+def test_interrupt_needs_a_model_that_can_be_interrupted(voice: FakeRealtimeModel) -> None:
+    voice._profile = {"supports_interruption": False}
+    source = "> session [call]: voice:\n  >> pause\n> interrupt: call:\n  >> Hi\n= done\n"
+    with pytest.raises(KediExecutionError, match="cannot be interrupted"):
+        _run(source)
+
+
+def test_a_failed_session_says_why_when_given_input(voice: FakeRealtimeModel) -> None:
+    source = """> budget:
+    request_limit: 1
+> session [call]: voice:
+  >> What is the weather?
+```
+try:
+    for _ in call.chunks():
+        pass
+except Exception:
+    pass
+```
+> send: call:
+  >> More.
+= done
+"""
+    program = compile_program(
+        parse_program(WEATHER.split("> session")[0] + source.replace("voice", "forecaster")),
+        agent=PydanticAdapter(FunctionModel(TextModel().respond)),
+        runtime_globals={"seen": [], "calls": []},
+    )
+    with pytest.raises(KediExecutionError, match="request"):
+        program.run_main()
+
+
+@pytest.mark.parametrize(
+    ("model", "realtime"),
+    [
+        ("openai/gpt-realtime", True),
+        ("google-gla/gemini-3.1-flash-live-preview", True),
+        ("openai:gpt-realtime", True),
+        ("openai/gpt-5", False),
+    ],
+)
+def test_a_known_realtime_model_makes_a_realtime_session(model: str, realtime: bool) -> None:
+    from kedi.sessions import session_is_realtime
+
+    assert session_is_realtime(model) is realtime

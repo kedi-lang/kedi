@@ -27,7 +27,11 @@ def is_realtime_model(name: str) -> bool:
 
     from pydantic_ai.realtime import KnownRealtimeModelName
 
+    from .speech import _REALTIME_PROVIDERS
+
     provider, _, model = name.replace("/", ":", 1).partition(":")
+    # As realtime_model() resolves it: google-gla/... is a Google model.
+    provider = _REALTIME_PROVIDERS.get(provider, provider)
     return f"{provider}:{model}" in get_args(KnownRealtimeModelName.__value__)
 
 

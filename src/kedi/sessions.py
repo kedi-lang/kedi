@@ -186,6 +186,7 @@ class KediSession:
         short first."""
 
         if self.closed:
+            self.raise_failure()  # A session something else ended says why.
             raise SessionClosed(f"Session {self.name!r} is closed")
         self._backend.send(text, interrupt=interrupt)
 
@@ -337,7 +338,22 @@ class RealtimeTurns:
         from concurrent.futures import Future
 
         from .agent_adapter.execution import _resolve_deadline, _shared_execution_loop
+        from .errors import KediExecutionError
 
+        left_out = [
+            directive
+            for directive, used in (
+                ("> output:", profile.output_type is not None),
+                ("> codemode:", bool(getattr(profile.codemode, "enabled", profile.codemode))),
+                ("> fallback:", bool(profile.fallback_models)),
+            )
+            if used
+        ]
+        if left_out:
+            raise KediExecutionError(
+                f"Session {name!r} cannot use {', '.join(left_out)}: a realtime session answers "
+                "turns without an agent run"
+            )
         loop = _shared_execution_loop()
         # Every statement runs in an invocation, and Kedi code on a loop's own thread gets a
         # loop of its own (docs/EVENT_LOOPS.md), so this loop runs and is never blocked here.
@@ -348,9 +364,12 @@ class RealtimeTurns:
         self._adapter = adapter
         self._tools = rt._resolve_agent_tool_specs(profile, adapter)
         self._commands: asyncio.Queue[Any] = asyncio.Queue()
-        self._turn_running = False
-        self._cut = False  # The running turn was cut short; its turn end is not reported.
-        self._said: list[str] = []  # What the model has said in the running reply.
+        # Replies asked for and not yet ended, and how many of them, the oldest, were cut short:
+        # a cut reply's turn end can arrive after the next input went out.
+        self._replies = 0
+        self._cuts = 0
+        self._said: list[str] = []  # What the model has said in the reply it is giving.
+        self._interruptible = False
         self._prompt_chars = 0
         opened: Future[None] = Future()
         # The caller's context (profile, budget, cancellation) reaches the task.
@@ -360,6 +379,13 @@ class RealtimeTurns:
     # ------------------------------------------------------------------ the program's side
 
     def send(self, text: str, *, interrupt: bool) -> None:
+        from .errors import KediExecutionError
+
+        if interrupt and not self._interruptible:
+            raise KediExecutionError(
+                f"Model {self._profile.model} cannot be interrupted: `> interrupt` needs a "
+                "realtime model that supports interruption; use `> send`"
+            )
         self._command((text, interrupt))
 
     def stop(self) -> None:
@@ -402,13 +428,14 @@ class RealtimeTurns:
                     submitted,
                 ):
                     self._submitted = submitted
+                    self._interruptible = bool(session.profile.get("supports_interruption"))
                     reader = asyncio.create_task(self._read(session, usage))
                     opened.set_result(None)
                     try:
                         while (command := await self._commands.get()) is not _CLOSE:
                             await self._take(session, *command)
                     finally:
-                        if self._turn_running:
+                        if self._answering:
                             # Closed while the model was answering.
                             self._cut_reply()
                         reader.cancel()
@@ -429,7 +456,7 @@ class RealtimeTurns:
     async def _take(self, session: Any, text: str, interrupt: bool) -> None:
         from .run_budget import admit_run_operation
 
-        if interrupt and self._turn_running:
+        if interrupt and self._answering:
             # Cut before the interruption: what the cut reply still sends is not reported.
             self._cut_reply()
             await session.interrupt()
@@ -438,8 +465,14 @@ class RealtimeTurns:
         text = await self._submitted(text)
         self._log.say("user", text)
         self._prompt_chars = len(text)
-        self._turn_running = True
+        self._replies += 1
         await session.send(text)
+
+    @property
+    def _answering(self) -> bool:
+        """Whether the model is giving a reply that was not cut short."""
+
+        return self._replies > self._cuts
 
     def _cut_reply(self) -> None:
         """The running reply is cut short: what the model said of it so far stays in the
@@ -448,27 +481,54 @@ class RealtimeTurns:
         if self._said:
             self._log.say("model", "".join(self._said))
         self._said.clear()
-        self._cut = True
+        self._cuts += 1
         self._log.emit(SessionEvent("interrupted"))
 
     async def _read(self, session: Any, usage: Any) -> None:
         from contextlib import ExitStack
 
-        from pydantic_ai.messages import RealtimeTurnCompleteEvent
+        from pydantic_ai.messages import (
+            FunctionToolResultEvent,
+            PartStartEvent,
+            RealtimeSessionErrorEvent,
+            RealtimeTurnCompleteEvent,
+        )
+
+        from .run_budget import admit_run_operation
 
         rate = session.audio_output_sample_rate
+        continues = False  # A tool result went back: the model's next response continues.
         with ExitStack() as reply_span:
             reply: Any = None
             async for event in session:
-                if reply is None and self._turn_running:
+                if reply is None and self._replies:
                     # Kedi traces each reply itself: it runs outside an agent run, where no
                     # native instrumentor sees it.
                     reply = reply_span.enter_context(self._reply_span())
+                if isinstance(event, FunctionToolResultEvent):
+                    continues = True
+                elif continues and isinstance(event, PartStartEvent):
+                    continues = False
+                    try:
+                        # A tool round's next response is a model request, as in an agent run.
+                        admit_run_operation("request")
+                    except BaseException as exc:
+                        self._log.fail(exc)
+                        self._commands.put_nowait(_CLOSE)
+                        return
+                # A provider error during a reply ends it, as a failed turn ends a text turn.
+                ended = isinstance(event, RealtimeTurnCompleteEvent) or (
+                    isinstance(event, RealtimeSessionErrorEvent) and self._answering
+                )
                 self._on_event(event, rate)
-                if isinstance(event, RealtimeTurnCompleteEvent):
-                    self._turn_running = False
+                if ended:
+                    if isinstance(event, RealtimeTurnCompleteEvent):
+                        self._cuts = max(0, self._cuts - 1)
+                    self._replies = max(0, self._replies - 1)
                     gained, self._reported = _report_usage(usage, self._reported)
-                    if reply is not None:
+                    # A reply the model starts unasked, which none of the known models does,
+                    # ends untraced.
+                    if reply is not None:  # pragma: no branch
                         reply.observe(gained)
                         reply_span.close()
                         reply = None
@@ -507,7 +567,7 @@ class RealtimeTurns:
         from .streams import AudioChunk
 
         if isinstance(event, PartDeltaEvent) and isinstance(event.delta, SpeechPartDelta):
-            if self._cut:
+            if self._cuts:
                 return
             delta = event.delta
             if delta.transcript_delta:
@@ -521,16 +581,14 @@ class RealtimeTurns:
             said = (
                 event.part.transcript if isinstance(event.part, SpeechPart) else event.part.content
             )
-            if said and not self._cut:
+            if said and not self._cuts:
                 self._said.clear()
                 self._log.say("model", said)
                 self._log.emit(SessionEvent("text", text=said))
         elif isinstance(event, FunctionToolCallEvent):
             self._log.emit(SessionEvent("tool_call", tool=event.part.tool_name))
-        elif isinstance(event, RealtimeTurnCompleteEvent):
-            if not self._cut:
-                self._log.emit(SessionEvent("turn_complete"))
-            self._cut = False
+        elif isinstance(event, RealtimeTurnCompleteEvent) and not self._cuts:
+            self._log.emit(SessionEvent("turn_complete"))
         elif isinstance(event, RealtimeSessionErrorEvent):
             self._log.emit(SessionEvent("error", error=event.message))
 
@@ -630,7 +688,11 @@ class SessionOwner:
         open_names = [session.name for session in sessions if not session.closed]
         for session in sessions:
             session.close()
-        if open_names and primary_error is None:
+        if primary_error is not None:
+            return
+        for session in sessions:
+            session.raise_failure()  # What ended a session the program did not close.
+        if open_names:
             from .errors import KediExecutionError
 
             raise KediExecutionError(
