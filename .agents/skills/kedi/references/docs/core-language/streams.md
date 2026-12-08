@@ -66,6 +66,8 @@ provider sends, as it sends it.
 
 - **Chunks are strings of any size.** A chunk may be a token, a word or a batch,
   depending on the provider; do not rely on its size.
+- **`> show:` prints one line.** ``> show: `story` `` prints the chunks on one
+  line as they arrive and ends the line when the stream ends, also when it fails.
 - **Only visible text streams.** Thinking, tool-call arguments and hidden
   reasoning never do, and a subagent's text is its own.
 - **The value is the final answer.** In a call without tools, the chunks join
@@ -148,8 +150,9 @@ chunks are read after its call has ended.
 
 An input in the Kedi REPL waits for its calls before it ends, so a stream shown
 in a later input replays its chunks. The REPL shows every call's commentary
-while it runs anyway: see [Progress](../tooling/repl.md#progress). Kedi
-Notebook shows a cell's output when the cell finishes.
+while it runs anyway: see [Progress](../tooling/repl.md#progress). A Kedi
+Notebook cell works the same way and shows its output as it prints it, so a
+stream shown in the cell that makes its call appears as it arrives.
 
 ## Limits
 

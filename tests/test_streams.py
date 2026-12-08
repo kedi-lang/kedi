@@ -483,6 +483,27 @@ def test_raw_text_is_not_retried_after_its_first_chunk(kind: str) -> None:
     assert calls["stream"] == 1
 
 
+SHOWN_STORY = "[story: Stream[str]] << Write a short story.\n> show: `story`\n"
+
+
+@pytest.mark.parametrize("kind", ["pydantic", "langchain"])
+def test_showing_raw_text_continues_one_line_that_ends_with_the_stream(kind: str) -> None:
+    adapter = _pydantic_story({}) if kind == "pydantic" else _langchain_story({})
+    out = io.StringIO()
+    with contextlib.redirect_stdout(out):
+        result = _run(SHOWN_STORY + "> show: The end.\n= <story>\n", adapter)
+    assert result == "Once upon a time."
+    # The pieces print as showing the value would print it.
+    assert out.getvalue() == "Once upon a time.\nThe end.\n"
+
+
+def test_showing_raw_text_ends_its_line_when_the_stream_fails() -> None:
+    out = io.StringIO()
+    with contextlib.redirect_stdout(out), pytest.raises(KediExecutionError):
+        _run(SHOWN_STORY + "= <story>\n", _pydantic_story({}, fail_after=2))
+    assert out.getvalue() == "Once upon \n"
+
+
 def test_raw_text_includes_commentary_before_a_tool_and_the_value_is_the_answer() -> None:
     async def stream(messages: list[ModelMessage], info: AgentInfo):
         from pydantic_ai.models.function import DeltaToolCall
