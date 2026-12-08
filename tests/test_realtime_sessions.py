@@ -1516,20 +1516,32 @@ def test_interrupt_drops_input_still_waiting_behind_live_audio(voice: FakeRealti
 
 
 def test_input_that_fails_behind_live_audio_ends_the_session(voice: FakeRealtimeModel) -> None:
-    from kedi.streams import AudioChunk
+    import time
 
-    mic = _mic(AudioChunk(b"\x10\x00" * 2400, 24000, "pcm16"))
+    mic, (buffer, ended) = _live_mic()
+
+    def finish(session: Any) -> None:
+        # The stream ends once the input waits behind it: the input goes out from the lane.
+        deadline = time.monotonic() + 10
+        while (
+            len(session._backend._hearing) < 2 and time.monotonic() < deadline
+        ):  # pragma: no branch
+            time.sleep(0.01)
+        buffer.end()
+        ended.set_result(None)
+
     source = """> session [call]: voice:
   >> <<mic>>
 > send: call:
   >> explode
+`finish(call)`
 > loop [event]: `call`:
   `seen.append(event.kind)`
 > close: call
 = done
 """
     with pytest.raises(KediExecutionError, match="the connection broke"):
-        _run(source, globals={"mic": mic})
+        _run(source, globals={"mic": mic, "finish": finish})
 
 
 def test_a_note_and_words_without_audio(voice: FakeRealtimeModel) -> None:
