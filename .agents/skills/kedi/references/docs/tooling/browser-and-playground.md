@@ -66,18 +66,6 @@ The bridge forwards `instructions` unchanged and returns one of:
 It is not registered as a normal DSL shortname; construct and pass the adapter
 instance from Python.
 
-## Interactive Example
-
-The repository's `examples/webgpu_kedi_demo` runs a GGUF model with wllama/
-WebGPU in a browser worker while the Python server executes Kedi:
-
-```bash
-python examples/webgpu_kedi_demo/server.py
-```
-
-Open `http://127.0.0.1:8787`. The demo supports Hugging Face download, a local
-server model, or browser file selection.
-
 ## Runtime Isolation
 
 A bridge is an execution boundary, not automatically a security boundary.

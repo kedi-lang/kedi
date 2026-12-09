@@ -579,7 +579,7 @@ raises. When Kedi stops the run itself, for example on an exhausted budget,
 its own error comes first and the bridge's report follows it:
 
 ```text
-Kedi error: RuntimeError
+Kedi error: RunBudgetExceeded
   Run request budget exhausted (limit 1, consumed 1)
   from the bridge: the harness failed
   harness error: ProviderError: 429 rate limited

@@ -26,7 +26,7 @@ and appears only when it applies:
 | 1 | `template.instructions` | runtime | the call is a template capture in completion mode; wrapped in `<TemplateInstructions>` |
 | 2 | `profile.instructions` | profile | the profile has `> instructions:` |
 | 3 | `capability:<identity>` | capability | an active capability contributes instructions |
-| 4 | `grounding.instructions` | runtime | the profile has tools, MCP servers, or skills; wrapped in `<ToolCallInstructions>` |
+| 4 | `grounding.instructions` | runtime | the call runs as an agent (`> agent:`) and its profile has tools, MCP servers, or skills; wrapped in `<ToolCallInstructions>`. A direct-mode call has no tool results to ground, so it gets none |
 | 5 | `skills.instructions` | skills | skills are enabled |
 | 6 | `artifacts.instructions` | artifacts | the artifact contract is active for the call |
 | 7 | `runtime.claim` | runtime | the call is a claim |

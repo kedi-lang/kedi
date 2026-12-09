@@ -251,7 +251,12 @@ class PydanticAdapter(HookRegistrationMixin, Agent[AgentDepsT, OutputDataT]):
     def template_prompt_mode(self, profile: AgentProfile) -> TemplatePromptMode:
         from .compat import configured_prompt_model
 
-        return model_template_prompt_mode(configured_prompt_model(self, profile.model))
+        model = configured_prompt_model(self, profile.model)
+        if isinstance(model, str) and not is_decision_model_id(model):
+            # An embedding's resolver (a notebook's) may build a custom model for this id, and
+            # that model's own `kedi_prompt_mode` decides.
+            model = resolve_pydantic_model(normalize_for_pydantic_ai(model))
+        return model_template_prompt_mode(model)
 
     @classmethod
     def for_conformance(cls, base_url: str) -> Self:

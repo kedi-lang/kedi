@@ -217,7 +217,7 @@ The procedure signature and docstring produce this input schema:
   "required": ["destination", "weight_kg"],
   "title": "quote_shipping",
   "type": "object",
-  "description": "Calculate a shipping quote for one destination. Returns `float` instance."
+  "description": "Calculate a shipping quote for one destination."
 }
 ```
 

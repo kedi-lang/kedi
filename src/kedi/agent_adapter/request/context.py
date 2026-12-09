@@ -149,7 +149,10 @@ def observe_requests(
     """Call ``callback`` with each request Kedi hands an adapter inside this scope, as the
     model would see it: Kedi's own calls, and the subagent children it runs.
 
-    The conformance kit uses it to compare what Kedi rendered with what reached the wire.
+    It reports one request per call, as Kedi renders it. The model requests an adapter makes
+    within that call (an agent's tool round trips, an output retry, a fallback model) are not
+    reported again; count those at the model. The conformance kit uses it to compare what Kedi
+    rendered with what reached the wire.
     """
 
     token = _REQUEST_OBSERVERS.set((*_REQUEST_OBSERVERS.get(), callback))

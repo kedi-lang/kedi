@@ -47,6 +47,10 @@ to that block: `issue` and `recommendation` above are two fields of one child
 result, not two child runs. A second `>>` block or arbitrary statements in the
 task body are rejected.
 
+The child receives the block as a top-level template is sent: a field list, the
+template with each field reduced to its name (`The main risk in ... is [issue].`),
+and Kedi's rules for filling a template as an instruction part ahead of its own.
+
 `review` is a `SubagentResult`. Its `output` is a validated Pydantic model, not a
 dictionary: use `review.output.recommendation`. The capture names do not become
 parent bindings. `review.task_summary` contains the child's text summary;
