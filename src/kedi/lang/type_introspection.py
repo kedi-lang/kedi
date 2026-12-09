@@ -215,7 +215,9 @@ def make_type_init(
     init.__signature__ = metadata.introspection_signature()
     model_class.__module__ = module_name
     model_class.__qualname__ = typedef.name
-    model_class.__doc__ = "This stub is generated for Python introspection."
+    # An empty docstring, not the stub's: Pydantic turns a class docstring into the schema
+    # description a model reads, and an empty one keeps BaseModel's docstring from showing.
+    model_class.__doc__ = ""
     # Python 3.13+ requires an own ``__firstlineno__`` entry when locating
     # class source. The dynamic Pydantic model has no compiled class body, so
     # point inspect at the first line of our registered display stub.

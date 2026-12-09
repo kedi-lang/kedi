@@ -46,7 +46,7 @@ EXPECTED_TYPED_LANGCHAIN = '\'{"O-1": {"O-1": "delivered"}, "summary": "Order O-
 
 
 def test_workflow_description_states_when_final_result_is_typed() -> None:
-    description = " ".join(_workflow_description({"worker": None}, remaining=1).split())
+    description = " ".join(_workflow_description({"worker": None}).split())
     assert (
         "`final_result` is the child's typed result when the call passed `final_schema` "
         "or the child's profile configures an output type" in description

@@ -15,8 +15,6 @@ from .compiler.environment import build_type_env
 from .compiler.type_system import KediType
 from .docstrings import parse_procedure_docstring
 
-_INTROSPECTION_STUB_DOC = "This stub is generated for Python introspection."
-
 
 def procedure_json_schema(
     rt: KediRuntime,
@@ -50,15 +48,11 @@ def procedure_json_schema(
         f"_{proc.name}Parameters",
         BaseModel,
         field_defs,
-        __config__=ConfigDict(extra="forbid", title=proc.name),
+        __config__=ConfigDict(extra="forbid", title=procedure_tool_name(proc)),
     )
-    schema = _strip_introspection_descriptions(model.model_json_schema())
-    schema["description"] = build_procedure_description(
-        rt,
-        proc,
-        parsed_docstring.description,
-        local_env=local_env,
-    )
+    schema = model.model_json_schema()
+    if parsed_docstring.description:
+        schema["description"] = parsed_docstring.description.strip()
     _apply_parameter_descriptions(schema, parsed_docstring.parameter_descriptions)
     return schema
 
@@ -103,7 +97,7 @@ def procedure_return_json_schema(
             schema["description"] = parsed_docstring.return_description
         return schema
     annotation, description = annotated_field_metadata(resolved)
-    schema = _strip_introspection_descriptions(TypeAdapter(annotation).json_schema())
+    schema = TypeAdapter(annotation).json_schema()
     if description is not None:
         schema["description"] = description
     if parsed_docstring.return_description:
@@ -123,25 +117,11 @@ def program_procedure_json_schemas(
     return {proc.name: procedure_json_schema(rt, proc, local_env=local_env) for proc in procedures}
 
 
-def build_procedure_description(
-    rt: KediRuntime,
-    proc: ProcedureDef,
-    base_description: str | None,
-    *,
-    local_env: dict[str, Any] | None,
-) -> str:
-    """Build a human-readable procedure description with a return contract."""
-    parts: list[str] = []
-    if base_description:
-        parts.append(base_description.strip())
+def procedure_tool_name(proc: ProcedureDef) -> str:
+    """The name a procedure goes by as a tool: its ``> tool: name:``, else its own."""
 
-    resolved = KediType.from_node(
-        proc.return_type_expr,
-        proc.return_type_annotation,
-    ).resolve(rt, local_env)
-    return_type_name = _return_type_name(resolved)
-    parts.append(f"Returns `{return_type_name}` instance.")
-    return " ".join(part for part in parts if part)
+    declaration = proc.tool
+    return declaration.name if declaration is not None and declaration.name else proc.name
 
 
 def _resolve_param_type(
@@ -182,19 +162,6 @@ def _all_procedures(
     return out
 
 
-def _strip_introspection_descriptions(value: Any) -> Any:
-    if isinstance(value, dict):
-        cleaned: dict[str, Any] = {}
-        for key, item in value.items():
-            if key == "description" and item == _INTROSPECTION_STUB_DOC:
-                continue
-            cleaned[key] = _strip_introspection_descriptions(item)
-        return cleaned
-    if isinstance(value, list):
-        return [_strip_introspection_descriptions(item) for item in value]
-    return value
-
-
 def _apply_parameter_descriptions(
     schema: dict[str, Any],
     descriptions: dict[str, str],
@@ -207,11 +174,3 @@ def _apply_parameter_descriptions(
         prop = properties.get(param_name)
         if isinstance(prop, dict):
             prop.setdefault("description", description)
-
-
-def _return_type_name(resolved: Any) -> str:
-    if isinstance(resolved, type):
-        return resolved.__name__
-    if hasattr(resolved, "__name__"):
-        return str(resolved.__name__)
-    return str(resolved) if resolved is not None else "str"

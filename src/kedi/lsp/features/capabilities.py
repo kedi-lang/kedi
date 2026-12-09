@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import ast
 from collections.abc import Iterable, Sequence
 from dataclasses import replace
 from typing import Any, cast
@@ -439,7 +440,10 @@ def _scan_capability_scope(
                 if stmt.loc is not None and _tool_may_return_value(prog, stmt.name):
                     active = replace(
                         active,
-                        result_tools=(*active.result_tools, (stmt.name, stmt.loc)),
+                        result_tools=(
+                            *active.result_tools,
+                            (stmt.name, _tool_label(prog, stmt.name), stmt.loc),
+                        ),
                     )
             if stmt.name and not stmt.tool_names and stmt.name in profile_defs:
                 if profile_defs[stmt.name].kind != "capability":
@@ -1627,7 +1631,7 @@ def call_mode_diagnostics(
         )
         for name, span in state.agent_only
     ]
-    uncaptured = sorted({name for name, _ in state.result_tools if name not in captured})
+    uncaptured = sorted({label for name, label, _ in state.result_tools if name not in captured})
     if fields and uncaptured and loc is not None:
         names = ", ".join(uncaptured)
         diagnostics.append(
@@ -1647,10 +1651,37 @@ def call_mode_diagnostics(
 
 
 def _tool_may_return_value(prog: Program | ProgramWithValidation, name: str) -> bool:
-    """Whether the tool ``name`` may return a value: anything but a procedure declared
-    ``-> None`` (a Python callable's return is unknown)."""
+    """Whether the tool ``name`` may return a value: anything but a procedure, or a function of
+    the program's Python block, declared ``-> None``."""
     for proc in prog.procedures:
         if proc.name == name:
             annotation = (proc.return_type_annotation or "").strip()
             return annotation != "None"
-    return True
+    return name not in _prelude_functions_returning_none(prog.prelude)
+
+
+def _prelude_functions_returning_none(prelude: str | None) -> frozenset[str]:
+    """The functions the Python block defines with ``-> None``. A block that does not parse
+    (the editor shows that error) declares none."""
+    if not prelude:
+        return frozenset()
+    try:
+        module = ast.parse(prelude)
+    except SyntaxError:
+        return frozenset()
+    return frozenset(
+        node.name
+        for node in module.body
+        if isinstance(node, (ast.FunctionDef, ast.AsyncFunctionDef))
+        and isinstance(node.returns, ast.Constant)
+        and node.returns.value is None
+    )
+
+
+def _tool_label(prog: Program | ProgramWithValidation, name: str) -> str:
+    """The name the model sees for the tool ``> use: name`` offers: a procedure's
+    ``> tool: name:``, else ``name``."""
+    for proc in prog.procedures:
+        if proc.name == name and proc.tool is not None and proc.tool.name:
+            return proc.tool.name
+    return name

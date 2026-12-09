@@ -32,19 +32,15 @@ def test_kedi_procedure_to_pydantic_tool_uses_schema_and_defaults() -> None:
     tool = kedi_procedure_to_pydantic_tool(rt, prog.procedures[0])
 
     assert tool.name == "translate"
-    assert tool.description == "Translate the provided text. Returns `str` instance."
-    assert (
-        tool.tool_def.parameters_json_schema["description"]
-        == "Translate the provided text. Returns `str` instance."
-    )
+    assert tool.description == "Translate the provided text."
+    # The description is the tool's own, as a Python function's docstring is; the arguments'
+    # schema carries none.
+    assert "description" not in tool.tool_def.parameters_json_schema
     assert tool.tool_def.parameters_json_schema["properties"]["text"]["type"] == "string"
     assert tool.tool_def.parameters_json_schema["properties"]["style"]["default"] == "brief"
     assert tool.metadata is not None
     assert tool.metadata["kedi_return_schema"] == {"type": "string"}
-    assert (
-        tool.metadata["kedi_schema"]["description"]
-        == "Translate the provided text. Returns `str` instance."
-    )
+    assert tool.metadata["kedi_schema"]["description"] == "Translate the provided text."
 
     result = asyncio.run(tool.function_schema.call({"text": "Merhaba"}, cast(Any, None)))
     assert result == "brief: Merhaba"
@@ -67,7 +63,7 @@ def test_kedi_procedure_to_pydantic_tool_uses_parsed_docstring_description() -> 
 
     tool = kedi_procedure_to_pydantic_tool(rt, prog.procedures[0])
 
-    assert tool.description == "Translate the provided text. Returns `str` instance."
+    assert tool.description == "Translate the provided text."
     assert (
         tool.tool_def.parameters_json_schema["properties"]["text"]["description"]
         == "Source text to translate."
@@ -77,10 +73,7 @@ def test_kedi_procedure_to_pydantic_tool_uses_parsed_docstring_description() -> 
         == "Translation style."
     )
     assert tool.metadata is not None
-    assert (
-        tool.metadata["kedi_schema"]["description"]
-        == "Translate the provided text. Returns `str` instance."
-    )
+    assert tool.metadata["kedi_schema"]["description"] == "Translate the provided text."
 
 
 def test_kedi_tool_description_includes_return_description_when_present() -> None:
@@ -99,7 +92,7 @@ def test_kedi_tool_description_includes_return_description_when_present() -> Non
 
     tool = kedi_procedure_to_pydantic_tool(rt, prog.procedures[0])
 
-    assert tool.description == "Summarize the input text. Returns `str` instance."
+    assert tool.description == "Summarize the input text."
 
 
 def test_kedi_procedure_to_pydantic_tool_handles_custom_kedi_types() -> None:
@@ -134,7 +127,7 @@ def test_kedi_tool_description_uses_simple_custom_return_contract() -> None:
 
     tool = kedi_procedure_to_pydantic_tool(rt, prog.procedures[0])
 
-    assert tool.description == "Returns `Person` instance."
+    assert tool.description == ""
 
 
 def test_kedi_program_to_pydantic_tools_can_include_nested() -> None:
@@ -185,11 +178,9 @@ def test_kedi_tool_works_with_pydantic_ai_agent() -> None:
     function_tools = model.last_model_request_parameters.function_tools
     assert len(function_tools) == 1
     assert function_tools[0].description == (
-        "Search indexed sources using a typed request payload. Returns `str` instance."
+        "Search indexed sources using a typed request payload."
     )
-    assert function_tools[0].parameters_json_schema["description"] == (
-        "Search indexed sources using a typed request payload. Returns `str` instance."
-    )
+    assert "description" not in function_tools[0].parameters_json_schema
 
     assert list(output) == ["search_docs"]
     assert "limit=5" in output["search_docs"]

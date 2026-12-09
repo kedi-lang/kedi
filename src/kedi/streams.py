@@ -241,6 +241,7 @@ class DeltaSink:
         self._buffer = buffer
         self._own = own
         self.kind = kind
+        self._message_ended = False
 
     def owns(self, run_id: str) -> bool:
         """Whether ``run_id`` is one of the call's own runs, rather than a child's."""
@@ -249,7 +250,18 @@ class DeltaSink:
 
     def publish(self, run_id: str, delta: str | AudioChunk) -> None:
         if delta and run_id in self._own:
+            if self._message_ended and self._buffer.started and isinstance(delta, str):
+                # The model's next message, after a tool call: its text starts on a new line.
+                self._buffer.publish("\n")
+            self._message_ended = False
             self._buffer.publish(delta)
+
+    def end_message(self, run_id: str) -> None:
+        """The model's message in ``run_id`` ended with a tool call; text after it is another
+        message's."""
+
+        if run_id in self._own:
+            self._message_ended = True
 
     @property
     def started(self) -> bool:

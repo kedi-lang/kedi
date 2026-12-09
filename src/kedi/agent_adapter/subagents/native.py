@@ -19,7 +19,8 @@ from kedi.agent_adapter.execution import (
     _resolve_deadline,
     _shared_execution_loop,
 )
-from kedi.agent_adapter.request import prompt_media_scope
+from kedi.agent_adapter.request import InstructionPart, prompt_media_scope
+from kedi.agent_adapter.request.context import task_instructions_scope
 from kedi.agent_adapter.request.media import MediaAttachment, require_media_input
 from kedi.agent_adapter.subagents import (
     _NO_TYPED_OUTPUT,
@@ -187,9 +188,11 @@ class NativeSubagentOwner:
         media: tuple[MediaAttachment, ...] = (),
         final_schema: dict[str, Any] | None = None,
         output_adapter: TypeAdapter[Any] | None = None,
+        instructions: tuple[InstructionPart, ...] = (),
         wait_for_slot: bool = False,
     ) -> SubagentTask:
-        """Start a child on ``task``; ``media`` are the task prompt's attachments.
+        """Start a child on ``task``; ``media`` are the task prompt's attachments, and
+        ``instructions`` the parts the task adds ahead of the child profile's own.
 
         The child's first run takes the attachments, as a request's first native run does;
         a restarted attempt continues the child's session, which already holds them.
@@ -236,6 +239,7 @@ class NativeSubagentOwner:
             track_delegation_attempt(requested_profile=subagent, task=task),
             # The child's task context is copied inside this scope (the coordinator).
             prompt_media_scope(media),
+            task_instructions_scope(instructions),
         ):
             handle = self.runtime._start_subagent(
                 allowed_subagents=tuple(parent_profile.subagents),
@@ -264,6 +268,7 @@ class NativeSubagentOwner:
         media: tuple[MediaAttachment, ...] = (),
         final_schema: dict[str, Any] | None = None,
         output_adapter: TypeAdapter[Any] | None = None,
+        instructions: tuple[InstructionPart, ...] = (),
     ) -> SubagentTask:
         self._check_owner()
         return self._run_sync(
@@ -274,6 +279,7 @@ class NativeSubagentOwner:
                 parent_profile=parent_profile,
                 final_schema=final_schema,
                 output_adapter=output_adapter,
+                instructions=instructions,
                 wait_for_slot=True,
             )
         )

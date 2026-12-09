@@ -6,7 +6,6 @@ from kedi.lang import compile_program, parse_program
 from kedi.lang.docstrings import _combine_description, parse_procedure_docstring
 from kedi.lang.procedure_schema import (
     _apply_parameter_descriptions,
-    _return_type_name,
     procedure_json_schema,
     procedure_return_json_schema,
 )
@@ -93,8 +92,3 @@ def test_procedure_schema_description_helpers_keep_existing_schema_descriptions(
     assert schema["properties"]["text"]["description"] == "Existing."
     assert schema["properties"]["limit"]["description"] == "Maximum results."
     assert schema["properties"]["skip"] == []
-
-    def named_callable() -> None:
-        return None
-
-    assert _return_type_name(named_callable) == "named_callable"

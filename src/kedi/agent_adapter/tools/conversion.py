@@ -36,11 +36,11 @@ from kedi.core import CallExpr, InputExpr, KediRuntime
 from kedi.lang.ast import ProcedureDef
 from kedi.lang.docstrings import parse_procedure_docstring
 from kedi.lang.procedure_schema import (
-    build_procedure_description,
     procedure_json_schema,
     procedure_parameter_types,
     procedure_return_json_schema,
     procedure_return_type,
+    procedure_tool_name,
 )
 from kedi.media import media_kinds
 from kedi.module_registry import internal_module_path
@@ -60,19 +60,20 @@ def kedi_procedure_tool_spec(
     """Build an adapter-neutral tool spec from a Kedi procedure."""
     parsed_docstring = parse_procedure_docstring(proc.docstring)
     declaration = proc.tool
+    # The description goes in the tool's own field, as a Python function's docstring does; the
+    # arguments' schema carries none, and the return type is in the return schema.
     json_schema = procedure_json_schema(rt, proc, local_env=local_env)
+    json_schema.pop("description", None)
     return_schema = procedure_return_json_schema(rt, proc, local_env=local_env)
-    tool_description = _build_tool_description(
-        rt,
-        proc,
+    described = (
         declaration.description
         if declaration is not None and declaration.description is not None
-        else parsed_docstring.description,
-        local_env=local_env,
+        else parsed_docstring.description
     )
+    tool_description = described.strip() if described and described.strip() else None
     retry_policy = _procedure_retry_policy(rt, proc)
     tool_fn = _make_tool_function(rt, proc, retry_policy=retry_policy)
-    exposed_name = declaration.name if declaration is not None and declaration.name else proc.name
+    exposed_name = procedure_tool_name(proc)
     return ToolSpec(
         fn=tool_fn,
         name=exposed_name,
@@ -369,16 +370,6 @@ def _tool_metadata(
     ):
         metadata["kedi_tool_kind"] = "filesystem"
     return metadata
-
-
-def _build_tool_description(
-    rt: KediRuntime,
-    proc: ProcedureDef,
-    base_description: str | None,
-    *,
-    local_env: dict[str, Any] | None,
-) -> str:
-    return build_procedure_description(rt, proc, base_description, local_env=local_env)
 
 
 def _all_procedures(procedures: list[ProcedureDef], *, include_nested: bool) -> list[ProcedureDef]:

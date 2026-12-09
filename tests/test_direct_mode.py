@@ -385,7 +385,8 @@ def test_a_nested_direct_call_never_writes_into_the_callers_stream() -> None:
         runtime_globals={"pieces": pieces},
     ).run_main()
     assert result == "Done."
-    assert pieces == ["Asking. ", "Done."]
+    # The answer after the tool call is another message, so it starts on a new line.
+    assert pieces == ["Asking. ", "\n", "Done."]
 
 
 @pytest.mark.parametrize(

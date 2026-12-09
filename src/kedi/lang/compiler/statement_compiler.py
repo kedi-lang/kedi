@@ -39,6 +39,7 @@ from ...core.expressions import ValueEnv
 from ...debugging import checkpoint
 from ...errors import KediTraceFrame
 from ...groups import group_member, group_scope
+from ...resolved_types import described_annotation
 from ...streams import is_stream_type, shown_stream
 from ..ast import (
     AdapterDirectiveStmt,
@@ -216,7 +217,7 @@ class StatementCompiler:
                 return self.rt.invoke(
                     expr,
                     capture=stmt.name,
-                    output_type=None if output_type is str else output_type,
+                    output_type=None if output_type is str else described_annotation(output_type),
                     binding_contract=None if is_stream_type(output_type) else kedi_type,
                 )
 
@@ -288,7 +289,9 @@ class StatementCompiler:
             owner: NativeSubagentOwner | None = self.rt._native_subagent_owner.get()
             if owner is None:
                 raise RuntimeError("Subagent tasks require an active Kedi invocation")
-            prompt, media, schema, output_adapter = prepare_subagent_task(self.rt, stmt, env)
+            prompt, media, schema, output_adapter, instructions = prepare_subagent_task(
+                self.rt, stmt, env
+            )
             job = owner.start_sync(
                 stmt.subagent,
                 task=prompt,
@@ -296,6 +299,7 @@ class StatementCompiler:
                 parent_profile=active,
                 final_schema=schema,
                 output_adapter=output_adapter,
+                instructions=instructions,
             )
             self._declare_value(stmt.binder, job, env, source=stmt.loc)
 

@@ -350,10 +350,7 @@ def dynamic_workflow_tool_spec(
     return ToolSpec(
         fn=run_workflow,
         name="run_workflow",
-        description=_workflow_description(
-            descriptions,
-            remaining=max(0, budget.limit - budget.started),
-        ),
+        description=_workflow_description(descriptions),
         json_schema={
             "type": "object",
             "properties": {
@@ -374,7 +371,6 @@ def dynamic_workflow_tool_spec(
             "code_arg_name": "code",
             "code_arg_language": "python",
             "kedi_workflow_catalog": descriptions,
-            "kedi_workflow_remaining": max(0, budget.limit - budget.started),
         },
         risk="read_only",
         sequential=True,
@@ -534,11 +530,9 @@ def _type_check_stubs(descriptions: dict[str, str | None]) -> str:
     return "\n\n".join(parts)
 
 
-def _workflow_description(
-    descriptions: dict[str, str | None],
-    *,
-    remaining: int,
-) -> str:
+def _workflow_description(descriptions: dict[str, str | None]) -> str:
+    # No count of the calls left: a tool definition that changes between requests ends the
+    # prefix a provider can cache. A call past the limit is refused with the limit's error.
     stubs = _type_check_stubs(descriptions)
     return f"""Write and run Python orchestration code that coordinates the available subagents.
 
@@ -553,7 +547,7 @@ and the child's answer is in `task_summary`. Independent work should run concurr
 with `asyncio.gather`. The last expression is the workflow result; `print()` is only bounded debug
 output. Build task text from prior results with f-strings, keeping every string literal closed on its
 source line. After this tool returns, use its result to produce the parent response; never end the
-parent turn with an empty response. This parent run has {remaining} subagent call(s) remaining.
+parent turn with an empty response.
 
 Available subagents:
 ```python

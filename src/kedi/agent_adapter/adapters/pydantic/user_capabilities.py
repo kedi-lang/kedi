@@ -176,9 +176,7 @@ class _DeferredCapabilityGraph(AbstractCapability[Any]):
                     visible = {name: catalog.get(name) for name in _sandbox_names(children)}
                     definition = replace(
                         definition,
-                        description=_workflow_description(
-                            visible, remaining=metadata.get("kedi_workflow_remaining", 0)
-                        ),
+                        description=_workflow_description(visible),
                     )
                 definition = replace(
                     definition,
@@ -190,7 +188,6 @@ class _DeferredCapabilityGraph(AbstractCapability[Any]):
                             "kedi_subagent_preamble",
                             "kedi_subagent_catalog",
                             "kedi_workflow_catalog",
-                            "kedi_workflow_remaining",
                         }
                     },
                 )
