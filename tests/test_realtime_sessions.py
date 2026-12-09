@@ -1595,24 +1595,121 @@ def test_closing_before_queued_input_goes_out_leaves_nothing_unawaited(
     assert "This waits behind the stream." not in voice.sent
 
 
-def test_recorded_audio_goes_out_no_faster_than_it_plays() -> None:
+def _pace(*chunks: bytes, gaps: tuple[float, ...] = ()) -> tuple[list[int], list[float]]:
+    """The frames ``paced`` makes of ``chunks`` (the source sleeps ``gaps[i]`` after chunk i),
+    and when each went out."""
+
     import time
 
     from kedi.agent_adapter.adapters.pydantic.realtime import paced
 
-    async def send(*chunks: bytes, gap: float = 0.0) -> tuple[list[int], float]:
+    async def run() -> tuple[list[int], list[float]]:
         async def source() -> Any:
-            for chunk in chunks:
+            for index, chunk in enumerate(chunks):
                 yield chunk
-                await asyncio.sleep(gap)
+                await asyncio.sleep(gaps[index] if index < len(gaps) else 0.0)
 
         started = time.monotonic()
-        frames = [len(frame) async for frame in paced(source(), rate=16000)]
-        return frames, time.monotonic() - started
+        frames, times = [], []
+        async for frame in paced(source(), rate=16000):
+            frames.append(len(frame))
+            times.append(time.monotonic() - started)
+        return frames, times
 
-    # 0.2 s of 16 kHz audio in 20 ms frames takes about 0.2 s; the odd end is its own frame.
-    frames, took = asyncio.run(send(b"\x10\x00" * 3300))
-    assert frames == [640] * 10 + [200] and 0.17 <= took < 1.0
-    # A source slower than real time is not caught up with a burst: each frame waits its turn.
-    frames, took = asyncio.run(send(b"\x10\x00" * 320, b"\x10\x00" * 320, gap=0.15))
-    assert frames == [640, 640] and took < 0.6
+    return asyncio.run(run())
+
+
+FRAME = b"\x10\x00" * 320  # 20 ms at 16 kHz.
+
+
+def test_recorded_audio_goes_out_no_faster_than_it_plays() -> None:
+    # 0.2 s of audio in 20 ms frames takes 0.2 s (its last frame starts at 0.2 s, less one frame);
+    # the odd end is its own frame.
+    frames, times = _pace(b"\x10\x00" * 3300)
+    assert frames == [640] * 10 + [200] and 0.18 <= times[-1] < 0.26
+
+
+def test_late_wake_ups_are_made_up_not_kept(monkeypatch: pytest.MonkeyPatch) -> None:
+    sleep = asyncio.sleep
+
+    async def late(delay: float, *args: Any, **kwargs: Any) -> Any:
+        return await sleep(delay + 0.005, *args, **kwargs)  # Every wake-up 5 ms late.
+
+    monkeypatch.setattr(asyncio, "sleep", late)
+    # A second of audio still takes a second: each late wake-up is made up by the next frame.
+    frames, times = _pace(FRAME * 50)
+    assert len(frames) == 50 and times[-1] < 1.06
+
+
+def test_a_source_that_falls_behind_is_not_caught_up_with_a_burst() -> None:
+    # One frame, a pause, then five at once: the five keep their 20 ms spacing.
+    frames, times = _pace(FRAME, FRAME * 5, gaps=(0.15,))
+    assert frames == [640] * 6
+    assert min(b - a for a, b in zip(times[1:], times[2:], strict=False)) >= 0.015
+
+
+@pytest.fixture
+def real_time(monkeypatch: pytest.MonkeyPatch) -> None:
+    from kedi.agent_adapter.adapters.pydantic import realtime as kedi_realtime
+
+    monkeypatch.setattr(kedi_realtime, "PACE", 1.0)
+
+
+def test_interrupt_after_the_reply_keeps_input_waiting_behind_the_silence(
+    voice: FakeRealtimeModel, real_time: None
+) -> None:
+    from kedi.media import Audio
+
+    seen: list[str] = []
+    clip = Audio.from_bytes(_wav(0.1, rate=24000), "audio/wav")
+
+    def done() -> bool:
+        return "Hi" in voice.sent and seen.count("text: Hello there.") >= 3
+
+    source = """> session [call]: voice:
+  >> <<clip>>
+> loop [event]: `call`:
+  `seen.append(str(event))`
+  > if: `event.kind == "turn_complete" and seen.count("turn_complete") == 1`:
+    > send: call:
+      >> And also this
+    > interrupt: call:
+      >> Hi
+  > if: `event.kind == "turn_complete" and done()`:
+    > close: call
+> close [result]: call
+= `[turn.text for turn in result.transcript if turn.speaker == "user"]`
+"""
+    # The clip's reply ends while its closing silence still goes out: no reply is under way, so
+    # `> interrupt` gives its input as `> send` does, after the input that waits.
+    users = _run(source, seen=seen, globals={"clip": clip, "done": done})
+    assert "interrupted" not in seen
+    assert voice.sent.index("And also this") < voice.sent.index("Hi")
+    assert users[-2:] == ["And also this", "Hi"]
+
+
+def test_interrupt_during_a_clip_discards_what_it_sent(
+    voice: FakeRealtimeModel, real_time: None
+) -> None:
+    from kedi.media import Audio
+
+    voice._profile = {**(voice._profile or {}), "supports_manual_turn_control": True}
+    seen: list[str] = []
+    clip = Audio.from_bytes(_wav(1.0, rate=24000), "audio/wav")
+    source = """> session [call]: voice:
+  >> <<clip>>
+`__import__("time").sleep(0.3)`
+> interrupt: call:
+  >> Hi
+> loop [event]: `call`:
+  `seen.append(str(event))`
+  > if: `event.kind == "turn_complete"`:
+    > close: call
+= done
+"""
+    assert _run(source, seen=seen, globals={"clip": clip}) == "done"
+    kinds = [type(item).__name__ for item in voice.sent]
+    # The clip was cut part-way, what it sent was discarded, and then the interrupt's input went.
+    assert seen[0] == "interrupted" and seen[-2:] == ["text: Hello there.", "turn_complete"]
+    assert kinds.index("ClearAudio") < voice.sent.index("Hi")
+    assert voice.heard[0] < 48000

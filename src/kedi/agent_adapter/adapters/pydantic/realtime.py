@@ -199,8 +199,9 @@ async def paced(chunks: AsyncIterable[bytes], *, rate: int) -> AsyncIterator[byt
     """Mono PCM16 ``chunks`` in frames, no faster than they play, as a microphone sends them.
 
     Voice activity detection reads the audio's timing. Measured live on 2026-12-09, Gemini Live
-    answered a clip sent this way and never answered the same clip sent all at once. A source
-    slower than real time is not caught up with a burst."""
+    answered a clip sent this way and never answered the same clip sent all at once. Frames keep
+    to one schedule, so a late wake-up is made up by the next frame rather than kept; a source
+    that falls behind starts the schedule again from when it delivers, without a burst."""
 
     import asyncio
 
@@ -211,9 +212,12 @@ async def paced(chunks: AsyncIterable[bytes], *, rate: int) -> AsyncIterator[byt
 
     async def wait(size: int) -> None:
         nonlocal due
-        if (delay := due - loop.time()) > 0:
-            await asyncio.sleep(delay)
-        due = max(due, loop.time()) + size / (2 * rate) * PACE
+        now = loop.time()
+        if due > now:
+            await asyncio.sleep(due - now)
+        elif now - due > FRAME_SECONDS:
+            due = now  # The source fell behind: what it delivers now plays from now.
+        due += size / (2 * rate) * PACE
 
     async for chunk in chunks:
         pending += chunk

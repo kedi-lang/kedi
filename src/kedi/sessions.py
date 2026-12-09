@@ -526,8 +526,7 @@ class RealtimeTurns:
         if interrupt and self._busy and not self._cutting and not self._tools_running:
             # Cut before the interruption: what the cut reply still sends is not reported.
             self._cut_reply()
-            for task in self._hearing:
-                task.cancel()  # Live audio for the cut turn stops too.
+            await self._stop_hearing(session)
             await session.interrupt()
         # The reply is a model request for the run budget, admitted before its input.
         admit_run_operation("request")
@@ -536,8 +535,6 @@ class RealtimeTurns:
             self._log.say("user", text)
         self._prompt_chars = len(text)
         self._notes.update(notes)
-        self._inputs += 1
-        self._busy = True
         deliver = partial(self._deliver, session, text, notes, images, speech, streams, rate)
         lane = self._lane
         if spoken or (lane is not None and not lane.done()):
@@ -571,6 +568,9 @@ class RealtimeTurns:
         streams: list[Any],
         rate: int,
     ) -> None:
+        # The model owes an answer once the input goes out, not while it waits in the lane.
+        self._inputs += 1
+        self._busy = True
         words = [*notes, text] if text else notes  # Notes first; the last asks for the reply.
         if not (speech or streams):
             if self._image_needs_reply and images:
@@ -616,6 +616,20 @@ class RealtimeTurns:
             # The turn failed: no reply comes for it, as for a failed text turn.
             self._busy = False
             self._log.emit(SessionEvent("error", error=f"{type(exc).__name__}: {exc}"))
+
+    async def _stop_hearing(self, session: Any) -> None:
+        """Stop the spoken input going out and drop what waits behind it. Audio a cut turn had
+        sent is discarded where the model takes manual turn control, so the next spoken turn is
+        not heard joined to it."""
+
+        import asyncio
+
+        hearing = list(self._hearing)
+        for task in hearing:
+            task.cancel()
+        await asyncio.gather(*hearing, return_exceptions=True)
+        if hearing and session.profile.get("supports_manual_turn_control"):
+            await session.clear_audio()
 
     def _cut_reply(self) -> None:
         """The reply under way is cut short: nothing more of it is reported."""
