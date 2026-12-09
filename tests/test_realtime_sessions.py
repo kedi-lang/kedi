@@ -135,8 +135,16 @@ class FakeConnection(RealtimeConnection):
                     )
                     self.queue.put_nowait(ResponseDone())
             elif isinstance(content, BinaryContent) and content.media_type == "audio/pcm":
-                self.model.heard.append(len(content.data))
-                if not any(content.data):
+                # What the model heard, as runs of speech and silence; frames are counted too.
+                speaking = any(content.data)
+                self.model.frames.append(len(content.data))
+                if self.model.heard and self.model.speaking == speaking:
+                    self.model.heard[-1] += len(content.data)
+                else:
+                    self.model.heard.append(len(content.data))
+                ended = self.model.speaking and not speaking
+                self.model.speaking = speaking
+                if ended:
                     # Silence: voice activity detection ends the spoken turn.
                     heard = InputTranscript("What is the weather?", is_final=True)
                     if not self.model.transcripts_lag:
@@ -190,6 +198,8 @@ class FakeRealtimeModel(RealtimeModel):
             }
         )
         self.heard: list[int] = []
+        self.frames: list[int] = []
+        self.speaking = False
         self.images = 0
         self.late_cancel = False
         self.transcripts_lag = False
@@ -229,8 +239,12 @@ class FakeRealtimeModel(RealtimeModel):
 def voice(monkeypatch: pytest.MonkeyPatch) -> FakeRealtimeModel:
     import pydantic_ai.realtime as realtime
 
+    from kedi.agent_adapter.adapters.pydantic import realtime as kedi_realtime
+
     model = FakeRealtimeModel()
     monkeypatch.setattr(realtime, "infer_realtime_model", lambda name, **_: model)
+    # Audio is framed as live, without waiting for it to play.
+    monkeypatch.setattr(kedi_realtime, "PACE", 0.0)
     monkeypatch.setenv("OPENAI_API_KEY", "test-key")
     return model
 
@@ -841,8 +855,10 @@ def test_a_clip_is_a_spoken_turn(voice: FakeRealtimeModel) -> None:
     seen: list[str] = []
     clip = Audio.from_bytes(_wav(0.5), "audio/wav")
     result = _run(SPOKEN.format(opening="<<clip>>"), seen=seen, globals={"clip": clip})
-    # The 16 kHz clip reaches the 24 kHz model resampled, then a second of silence ends it.
-    assert voice.heard == [24000, 48000]
+    # The 16 kHz clip reaches the 24 kHz model resampled, in 20 ms frames, then silence ends
+    # it (what is left of its 1.5 s stops when the program closes the session).
+    assert voice.heard[0] == 24000 and 0 < voice.heard[1] <= 72000
+    assert set(voice.frames) == {960}
     assert seen[0] == "transcript: What is the weather?"
     assert seen[-2:] == ["text: Hello there.", "turn_complete"]
     assert result == [("user", "What is the weather?"), ("model", "Hello there.")]
@@ -858,7 +874,9 @@ def test_text_and_images_go_first_as_context_for_a_spoken_turn(voice: FakeRealti
         globals={"clip": clip, "photo": photo},
     )
     assert voice.images == 1
-    assert voice.heard == [12000, 48000]  # Stereo became mono; the rate was already right.
+    # Stereo became mono (12,000 bytes; the rate was already right), in 960-byte frames: the
+    # last one holds the clip's end and the silence's start.
+    assert voice.heard[0] == 13 * 960
     assert type(voice.sent[0]).__name__ == "TextContext"
     assert result[0] == ("user", "Look at  while I ask:")
 
@@ -877,7 +895,7 @@ def test_a_streamed_audio_value_is_heard_live(voice: FakeRealtimeModel) -> None:
     mic = KediStream(ended, "mic", buffer, "audio")
     seen: list[str] = []
     _run(SPOKEN.format(opening="<<mic>>"), seen=seen, globals={"mic": mic})
-    assert voice.heard == [24000, 24000, 48000]
+    assert voice.heard[0] == 48000 and len(voice.heard) == 2
     assert seen[-2:] == ["text: Hello there.", "turn_complete"]
 
 
@@ -1164,7 +1182,7 @@ def test_a_turn_with_two_streams_hears_both(voice: FakeRealtimeModel) -> None:
         seen=seen,
         globals={"first": first, "second": second},
     )
-    assert voice.heard == [4800, 2400, 48000]
+    assert voice.heard[0] == 8 * 960 and len(voice.heard) == 2  # 7,200 bytes, in frames.
 
 
 def test_images_go_before_audio_and_text_values_go_as_notes(voice: FakeRealtimeModel) -> None:
@@ -1437,14 +1455,15 @@ def test_input_after_a_live_stream_waits_for_it(voice: FakeRealtimeModel) -> Non
   >> Hi
 > loop [event]: `call`:
   `seen.append(event.kind)`
-  > if: `seen.count("turn_complete") == 1 and len(sent) > 3`:
+  > if: `"Hi" in sent and seen.count("turn_complete") == 2`:
     > close: call
 = done
 """
     _run(source, globals={"mic": mic, "sent": voice.sent})
-    kinds = [type(item).__name__ for item in voice.sent]
-    # The stream's audio and its closing silence, then the text.
-    assert kinds[:4] == ["BinaryAudio", "BinaryAudio", "BinaryAudio", "str"]
+    audio = [i for i, item in enumerate(voice.sent) if type(item).__name__ == "BinaryAudio"]
+    # The stream's audio and the whole of its closing silence, then the text.
+    assert voice.sent.index("Hi") > audio[-1]
+    assert voice.heard == [9600, 72000]
 
 
 def test_a_wav_without_a_rate_is_refused() -> None:
@@ -1574,3 +1593,26 @@ def test_closing_before_queued_input_goes_out_leaves_nothing_unawaited(
         buffer.end()
         ended.set_result(None)
     assert "This waits behind the stream." not in voice.sent
+
+
+def test_recorded_audio_goes_out_no_faster_than_it_plays() -> None:
+    import time
+
+    from kedi.agent_adapter.adapters.pydantic.realtime import paced
+
+    async def send(*chunks: bytes, gap: float = 0.0) -> tuple[list[int], float]:
+        async def source() -> Any:
+            for chunk in chunks:
+                yield chunk
+                await asyncio.sleep(gap)
+
+        started = time.monotonic()
+        frames = [len(frame) async for frame in paced(source(), rate=16000)]
+        return frames, time.monotonic() - started
+
+    # 0.2 s of 16 kHz audio in 20 ms frames takes about 0.2 s; the odd end is its own frame.
+    frames, took = asyncio.run(send(b"\x10\x00" * 3300))
+    assert frames == [640] * 10 + [200] and 0.17 <= took < 1.0
+    # A source slower than real time is not caught up with a burst: each frame waits its turn.
+    frames, took = asyncio.run(send(b"\x10\x00" * 320, b"\x10\x00" * 320, gap=0.15))
+    assert frames == [640, 640] and took < 0.6

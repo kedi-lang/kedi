@@ -12,7 +12,7 @@ from __future__ import annotations
 
 import sys
 from array import array
-from collections.abc import AsyncGenerator, Awaitable, Callable
+from collections.abc import AsyncGenerator, AsyncIterable, AsyncIterator, Awaitable, Callable
 from contextlib import asynccontextmanager
 from typing import TYPE_CHECKING, Any, cast, get_args
 
@@ -182,10 +182,48 @@ def resample_pcm16(pcm: bytes, *, source: int, target: int) -> bytes:
     return _pcm(out)
 
 
-def silence(*, rate: int, seconds: float = 1.0) -> bytes:
+def silence(*, rate: int, seconds: float = 1.5) -> bytes:
     """Mono PCM16 silence: after a recorded turn, it lets voice activity detection end it."""
 
     return bytes(2 * int(rate * seconds))
+
+
+FRAME_SECONDS = 0.02
+"""Recorded audio goes to a realtime session in frames this long."""
+
+PACE = 1.0
+"""Seconds waited per second of audio sent: 1.0 sends audio no faster than it plays."""
+
+
+async def paced(chunks: AsyncIterable[bytes], *, rate: int) -> AsyncIterator[bytes]:
+    """Mono PCM16 ``chunks`` in frames, no faster than they play, as a microphone sends them.
+
+    Voice activity detection reads the audio's timing. Measured live on 2026-12-09, Gemini Live
+    answered a clip sent this way and never answered the same clip sent all at once. A source
+    slower than real time is not caught up with a burst."""
+
+    import asyncio
+
+    loop = asyncio.get_running_loop()
+    frame = 2 * max(1, int(rate * FRAME_SECONDS))
+    due = loop.time()
+    pending = bytearray()
+
+    async def wait(size: int) -> None:
+        nonlocal due
+        if (delay := due - loop.time()) > 0:
+            await asyncio.sleep(delay)
+        due = max(due, loop.time()) + size / (2 * rate) * PACE
+
+    async for chunk in chunks:
+        pending += chunk
+        while len(pending) >= frame:
+            await wait(frame)
+            yield bytes(pending[:frame])
+            del pending[:frame]
+    if pending:
+        await wait(len(pending))
+        yield bytes(pending)
 
 
 def _samples(pcm: bytes) -> array[int]:
