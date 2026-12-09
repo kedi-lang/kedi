@@ -526,8 +526,7 @@ class RealtimeTurns:
         if interrupt and self._busy and not self._cutting and not self._tools_running:
             # Cut before the interruption: what the cut reply still sends is not reported.
             self._cut_reply()
-            for task in self._hearing:
-                task.cancel()  # Live audio for the cut turn stops too.
+            await self._stop_hearing(session)
             await session.interrupt()
         # The reply is a model request for the run budget, admitted before its input.
         admit_run_operation("request")
@@ -536,14 +535,12 @@ class RealtimeTurns:
             self._log.say("user", text)
         self._prompt_chars = len(text)
         self._notes.update(notes)
-        self._inputs += 1
-        self._busy = True
         deliver = partial(self._deliver, session, text, notes, images, speech, streams, rate)
         lane = self._lane
-        if streams or (lane is not None and not lane.done()):
-            # Spoken input goes in one lane, beside the session's commands: a live stream is
-            # heard to its end before the next input, and `> interrupt` and `> close` do not
-            # wait behind it.
+        if spoken or (lane is not None and not lane.done()):
+            # Spoken input goes in one lane, beside the session's commands: it is heard at the
+            # pace it plays, to its end, before the next input, and `> interrupt` and `> close`
+            # do not wait behind it.
             self._lane = asyncio.create_task(self._after(lane, deliver))
             self._hearing.add(self._lane)
             self._lane.add_done_callback(self._hearing.discard)
@@ -571,8 +568,9 @@ class RealtimeTurns:
         streams: list[Any],
         rate: int,
     ) -> None:
-        from .agent_adapter.adapters.pydantic.realtime import silence
-
+        # The model owes an answer once the input goes out, not while it waits in the lane.
+        self._inputs += 1
+        self._busy = True
         words = [*notes, text] if text else notes  # Notes first; the last asks for the reply.
         if not (speech or streams):
             if self._image_needs_reply and images:
@@ -591,18 +589,18 @@ class RealtimeTurns:
             await session.send(item, respond=False)
         for image in images:
             await session.send(image, respond=False)
-        for pcm in speech:
-            await session.send_audio(pcm)
-        if streams:
-            await self._hear(session, streams, rate)
-        else:
-            await session.send_audio(silence(rate=rate))
+        await self._hear(session, speech, streams, rate)
 
-    async def _hear(self, session: Any, streams: list[Any], rate: int) -> None:
-        from .agent_adapter.adapters.pydantic.realtime import resample_pcm16, silence
+    async def _hear(self, session: Any, speech: list[bytes], streams: list[Any], rate: int) -> None:
+        """Send a spoken turn: its clips, then its streams as they arrive, then the silence that
+        ends it, no faster than they play."""
+
+        from .agent_adapter.adapters.pydantic.realtime import paced, resample_pcm16, silence
         from .media import MediaError
 
-        async def pcm() -> Any:
+        async def pcm() -> AsyncIterator[bytes]:
+            for clip in speech:
+                yield clip
             for stream in streams:
                 async for chunk in _live_chunks(stream):
                     if chunk.format != "pcm16":
@@ -613,11 +611,25 @@ class RealtimeTurns:
             yield silence(rate=rate)
 
         try:
-            await session.send_audio(pcm())
+            await session.send_audio(paced(pcm(), rate=rate))
         except Exception as exc:  # noqa: BLE001 - the stream's failure is the session's event.
             # The turn failed: no reply comes for it, as for a failed text turn.
             self._busy = False
             self._log.emit(SessionEvent("error", error=f"{type(exc).__name__}: {exc}"))
+
+    async def _stop_hearing(self, session: Any) -> None:
+        """Stop the spoken input going out and drop what waits behind it. Audio a cut turn had
+        sent is discarded where the model takes manual turn control, so the next spoken turn is
+        not heard joined to it."""
+
+        import asyncio
+
+        hearing = list(self._hearing)
+        for task in hearing:
+            task.cancel()
+        await asyncio.gather(*hearing, return_exceptions=True)
+        if hearing and session.profile.get("supports_manual_turn_control"):
+            await session.clear_audio()
 
     def _cut_reply(self) -> None:
         """The reply under way is cut short: nothing more of it is reported."""

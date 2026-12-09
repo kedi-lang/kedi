@@ -12,7 +12,7 @@ from __future__ import annotations
 
 import sys
 from array import array
-from collections.abc import AsyncGenerator, Awaitable, Callable
+from collections.abc import AsyncGenerator, AsyncIterable, AsyncIterator, Awaitable, Callable
 from contextlib import asynccontextmanager
 from typing import TYPE_CHECKING, Any, cast, get_args
 
@@ -182,10 +182,52 @@ def resample_pcm16(pcm: bytes, *, source: int, target: int) -> bytes:
     return _pcm(out)
 
 
-def silence(*, rate: int, seconds: float = 1.0) -> bytes:
+def silence(*, rate: int, seconds: float = 1.5) -> bytes:
     """Mono PCM16 silence: after a recorded turn, it lets voice activity detection end it."""
 
     return bytes(2 * int(rate * seconds))
+
+
+FRAME_SECONDS = 0.02
+"""Recorded audio goes to a realtime session in frames this long."""
+
+PACE = 1.0
+"""Seconds waited per second of audio sent: 1.0 sends audio no faster than it plays."""
+
+
+async def paced(chunks: AsyncIterable[bytes], *, rate: int) -> AsyncIterator[bytes]:
+    """Mono PCM16 ``chunks`` in frames, no faster than they play, as a microphone sends them.
+
+    Voice activity detection reads the audio's timing. Measured live on 2026-12-09, Gemini Live
+    answered a clip sent this way and never answered the same clip sent all at once. Frames keep
+    to one schedule, so a late wake-up is made up by the next frame rather than kept; a source
+    that falls behind starts the schedule again from when it delivers, without a burst."""
+
+    import asyncio
+
+    loop = asyncio.get_running_loop()
+    frame = 2 * max(1, int(rate * FRAME_SECONDS))
+    due = loop.time()
+    pending = bytearray()
+
+    async def wait(size: int) -> None:
+        nonlocal due
+        now = loop.time()
+        if due > now:
+            await asyncio.sleep(due - now)
+        elif now - due > FRAME_SECONDS:
+            due = now  # The source fell behind: what it delivers now plays from now.
+        due += size / (2 * rate) * PACE
+
+    async for chunk in chunks:
+        pending += chunk
+        while len(pending) >= frame:
+            await wait(frame)
+            yield bytes(pending[:frame])
+            del pending[:frame]
+    if pending:
+        await wait(len(pending))
+        yield bytes(pending)
 
 
 def _samples(pcm: bytes) -> array[int]:

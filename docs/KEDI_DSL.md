@@ -755,17 +755,20 @@ realtime; `realtime: disabled` makes it a text session whatever the model:
 - `> interrupt` cuts the reply the model is giving; what the model had said when it stopped stays
   in the transcript. While no reply is being given (a tool runs, or an earlier cut has not
   settled), it gives its input as `> send` does. It needs a model that supports interruption;
-  otherwise it fails, and `> send` queues the input instead. Input given while a live stream is
-  still being heard waits for the stream's end, and `> interrupt` drops what waits. When the user speaks over the model, its reply is cut the same way,
-  with an `interrupted` event.
+  otherwise it fails, and `> send` queues the input instead. Input given while spoken input (a
+  clip or a live stream) is still going out waits for its end; a `> interrupt` that cuts a reply
+  stops the spoken input and drops what waits, and where the model takes manual turn control
+  (OpenAI) the audio the cut turn had sent is discarded. When the user speaks over the model, its
+  reply is cut the same way, with an `interrupted` event.
 - Realtime sessions need an adapter with the `sessions` capability (Pydantic AI); any other
   adapter fails at `> session`, and the editor reports it. A realtime model answers turns without
   Pydantic AI's agent graph, so a profile with `> output:`, `> codemode:` or `> fallback:` fails at
   `> session`, and no history processing runs.
 - **Audio input.** A turn with a referenced `Audio` value (`>> <<clip>>`, 16-bit PCM WAV of any
-  rate and channel count) is a spoken turn: Kedi sends it at the model's rate, and a second of
-  silence after it lets the model's voice activity detection end the turn. A referenced
-  `Stream[Audio]` is heard live, as its chunks arrive (PCM16 chunks only). The turn's text and
+  rate and channel count) is a spoken turn: Kedi sends it at the model's rate, in 20 ms frames
+  no faster than it plays (as a microphone would), and 1.5 s of silence after it lets the
+  model's voice activity detection end the turn. A referenced `Stream[Audio]` is heard live,
+  as its chunks arrive (PCM16 chunks only), at the same pace. The turn's text and
   images go first, as context, and a referenced text value goes as a note (`city: Paris`). A
   realtime session takes text, audio and images, by content; an image needs words or audio
   beside it, and a value holding media is refused.
