@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import re
 from collections.abc import Iterator, Sequence
 from typing import List, Optional, Union
 
@@ -84,6 +85,7 @@ def compute_diagnostics(
         out.extend(_dict_output_diagnostics(prog))
         out.extend(_stream_type_diagnostics(prog))
         out.extend(_task_send_reference_diagnostics(prog))
+        out.extend(_unawaited_task_diagnostics(prog, source))
         out.extend(_assignment_diagnostics(prog))
         out.extend(substitution_type_diagnostics(prog))
         out.extend(_diag_to_lsp(error) for error in text_initialization_errors(prog))
@@ -227,6 +229,33 @@ def _task_send_reference_diagnostics(
                                 "media to a > task prompt or a session's turn.",
                             )
                         )
+    return out
+
+
+def _unawaited_task_diagnostics(
+    prog: Program | ProgramWithValidation, source: str
+) -> list[lsp.Diagnostic]:
+    """A ``> task`` whose handle nothing after it names is never awaited: the run cancels it
+    and fails when the program ends (``K-TASK-UNAWAITED``). Any later mention of the handle (an
+    ``> await``, Python's ``job.wait()``, a ``> send``) counts, so no program that awaits is
+    flagged."""
+
+    out: list[lsp.Diagnostic] = []
+    for statements in (prog.toplevel_body, *(proc.body for proc in _all_procedures(prog))):
+        for stmt in _iter_control_statements(statements):
+            if not isinstance(stmt, TaskStmt) or stmt.binder_loc is None or stmt.loc is None:
+                continue
+            after = source.encode()[stmt.loc.end_byte :].decode(errors="replace")
+            if re.search(rf"(?<![\w.]){re.escape(stmt.binder)}(?!\w)", after):
+                continue
+            out.append(
+                _warning(
+                    stmt.binder_loc,
+                    "K-TASK-UNAWAITED",
+                    f"Task {stmt.binder!r} is never awaited: the run cancels it and fails when the "
+                    f"program ends. Add > await [result]: {stmt.binder}",
+                )
+            )
     return out
 
 

@@ -1074,9 +1074,22 @@ def _walk_task_or_await(
     if node.type in ("send_stmt", "session_stmt"):
         # Input takes no captures. References (<<clip>>) attach media to a session's turn; a
         # subagent task's `> send`, known only when it runs, refuses them then (#248).
-        if any(contains_output_captures(line.segments) for line in template.lines):
-            self._error(
-                node, "Agent input cannot declare output captures", code="kedi.send_capture"
+        captured = next(
+            (line for line in template.lines if contains_output_captures(line.segments)), None
+        )
+        if captured is not None:
+            what = "Session input" if node.type == "session_stmt" else "`> send` input"
+            message = (
+                f"{what} cannot declare output captures: input is what the program sends. "
+                "Read the answer from the session's events or the task's result"
+            )
+            self.diagnostics.append(
+                KediDiagnostic(
+                    severity="error",
+                    message=message,
+                    span=captured.loc or self._span(node),
+                    code="kedi.send_capture",
+                )
             )
     if node.type == "session_stmt":
         profile = _field(node, "profile")

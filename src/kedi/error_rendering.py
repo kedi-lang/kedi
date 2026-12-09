@@ -171,7 +171,8 @@ def _render_error_footer(
     failure = error.original if error.original is not None else error
     lines = [*(detail.splitlines() if detail else ()), *_bridge_causes(failure)]
     for line in lines:
-        console.print(Text(f"  {line}", style=_role_style(style, "error_detail")))
+        # Unwrapped: a message is one sentence or more, and a terminal wraps it at its own width.
+        console.print(Text(f"  {line}", style=_role_style(style, "error_detail")), soft_wrap=True)
 
 
 def _bridge_causes(exc: BaseException) -> list[str]:
@@ -195,7 +196,7 @@ def _bridge_causes(exc: BaseException) -> list[str]:
 
 def _error_title(error: KediExecutionError) -> str:
     exc = error.original
-    exc_name = type(exc).__name__ if exc is not None else "RuntimeError"
+    exc_name = type(exc).__name__ if exc is not None else _own_error_name(error)
     if error.python_traces:
         prefix = {
             "inline": "Inline Python error",
@@ -206,6 +207,14 @@ def _error_title(error: KediExecutionError) -> str:
         }.get(error.python_traces[-1].kind, "Python error")
         return f"{prefix}: {exc_name}"
     return f"Kedi error: {exc_name}"
+
+
+def _own_error_name(error: KediExecutionError) -> str:
+    """The name of an error Kedi raised itself: a named one (``RunBudgetExceeded``,
+    ``ToolApprovalDenied``) by its class; the generic ``*ExecutionError`` classes, which stand
+    in for a failure without a class of its own, as ``RuntimeError``."""
+    name = type(error).__name__
+    return "RuntimeError" if name.endswith("ExecutionError") else name
 
 
 def _error_detail(error: KediExecutionError) -> str | None:

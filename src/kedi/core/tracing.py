@@ -23,7 +23,11 @@ def trace_frame(self: KediRuntime, frame: KediTraceFrame):
     token = self._trace_stack.set(stack + (frame,))
     try:
         yield
-    except KediExecutionError:
+    except KediExecutionError as exc:
+        if not exc.frames:
+            # Kedi raises its own errors where it finds them, outside the program's frames: the
+            # innermost frame gives them the statement they stopped.
+            exc.frames = self.current_trace_frames()
         raise
     except Exception as exc:
         kedi_exc = self.build_execution_error(exc)

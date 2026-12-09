@@ -49,6 +49,12 @@ UNSUPPORTED_KEDI_TYPE_NAMES = frozenset(
     }
 )
 
+# What to write instead, where a refused name has a usual replacement.
+_UNSUPPORTED_TYPE_HINTS: dict[str, str] = dict.fromkeys(
+    ("tuple", "Tuple"),
+    ": an answer is JSON, which has no tuple. Use list[T], or a ~Type with a field for each part",
+)
+
 # ---------------------------------------------------------------------
 # TypeExpr resolution
 # ---------------------------------------------------------------------
@@ -132,6 +138,12 @@ def _resolve_expr(
             result = rt.executor.evaluate_type_expression(rt, expr.code, type_env)
         except Exception as exc:
             detail = exc.msg if isinstance(exc, SyntaxError) else str(exc)
+            if isinstance(exc, NameError):
+                # The usual cause: the name is imported in a Python block after the directives.
+                detail += (
+                    "; a type annotation reads the names the program's first Python block "
+                    "defines or imports"
+                )
             raise TypeError(f"Invalid type expression {expr.code!r}: {detail}") from exc
         # Annotated's trailing arguments are values (FieldInfo, Jev criteria,
         # and other validation metadata), not types.
@@ -225,7 +237,8 @@ class KediType:
             return None
         unsupported = self._unsupported_type_name()
         if unsupported is not None:
-            raise KediTypeExecutionError(f"Unsupported type annotation {unsupported}")
+            hint = _UNSUPPORTED_TYPE_HINTS.get(unsupported, "")
+            raise KediTypeExecutionError(f"Unsupported type annotation {unsupported}{hint}")
         resolved = self.resolve(rt, env)
         if resolved is None:
             raise KediTypeExecutionError(f"Unknown type annotation {self!s}")

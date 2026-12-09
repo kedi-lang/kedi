@@ -231,7 +231,7 @@ class ModelRequestBudget:
                         f"{limits.safe_input_tokens} tokens for a "
                         f"{limits.context_limit_tokens}-token context window. The estimate "
                         "counts one token per byte; set context_limit in > settings: to the "
-                        "model's real context window if it is larger"
+                        "model's real context window if it is larger."
                     )
                 next_requests = self._requests + 1
                 if next_requests > self.limits.request_limit:

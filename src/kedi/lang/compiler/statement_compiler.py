@@ -301,6 +301,8 @@ class StatementCompiler:
                 output_adapter=output_adapter,
                 instructions=instructions,
             )
+            line = f" (line {stmt.loc.start_line})" if stmt.loc is not None else ""
+            job.label = f"{stmt.binder!r}{line}"
             self._declare_value(stmt.binder, job, env, source=stmt.loc)
 
     def execute_await(self, stmt: AwaitStmt, env: dict[str, Any]) -> None:

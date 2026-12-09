@@ -344,14 +344,19 @@ def test_show_and_loop_still_read_names_that_are_not_streams() -> None:
 @pytest.mark.parametrize(
     ("source", "codes"),
     [
-        ("> adapter: pydantic\n[a: Stream[Commentary]] << Go.\n> show: `a`\n= <a>\n", []),
+        # Commentary is what an agent says between tool calls: a direct call has none.
+        (
+            "> adapter: pydantic\n[a: Stream[Commentary]] << Go.\n> show: `a`\n= <a>\n",
+            ["K-AGENT-ONLY"],
+        ),
+        ("> agent: pydantic\n[a: Stream[Commentary]] << Go.\n> show: `a`\n= <a>\n", []),
         ("> adapter: pydantic\n[a: Stream[str]] << Go.\n= <a>\n", []),
         ("[a: Stream[int]] << Go.\n= <a>\n", ["K-STREAM-CHUNK"]),
         ("[a: Stream] << Go.\n= <a>\n", ["K-STREAM-CHUNK"]),
         ("[a: list[Stream[Commentary]]] << Go.\n= <a>\n", ["K-STREAM-POSITION"]),
         (">> Answer as [a: Stream[Commentary]].\n= <a>\n", ["K-STREAM-POSITION"]),
         ("@f() -> Stream[Commentary]:\n  = x\n= <f()>\n", ["K-STREAM-POSITION"]),
-        ("> loop [x]: `[1]`:\n  [a: Stream[Commentary]] << Go.\n= done\n", []),
+        ("> loop [x]: `[1]`:\n  [a: Stream[Commentary]] << Go.\n= done\n", ["K-AGENT-ONLY"]),
         # A program's own type named Stream is not Kedi's.
         ("~Stream(x: str)\n[a: Stream] << Go.\n= <a>\n", []),
     ],

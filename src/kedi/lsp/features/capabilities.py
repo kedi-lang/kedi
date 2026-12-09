@@ -1250,6 +1250,20 @@ def _raw_invoke_capability_diagnostics(
         # it works; a speech call whose audio streams while the model speaks; or a typed call
         # whose output fields stream as they finish.
         chunk = [getattr(arg, "name", None) for arg in stmt.type_expr.args]
+        if chunk == ["Commentary"] and state.mode != "agent" and span is not None:
+            # Commentary is what an agent says between its tool calls; a direct call has none.
+            return [
+                lsp.Diagnostic(
+                    range=_span_to_range(span),
+                    severity=lsp.DiagnosticSeverity.Error,
+                    code="K-AGENT-ONLY",
+                    source="kedi",
+                    message=(
+                        "A Stream[Commentary] capture streams an agent's commentary, and this "
+                        "call runs in direct mode (one request). Add > agent: pydantic"
+                    ),
+                )
+            ]
         capability, description = _STREAM_CAPABILITIES.get(
             chunk[0] if len(chunk) == 1 else None, ("partial_outputs", "streamed output fields")
         )

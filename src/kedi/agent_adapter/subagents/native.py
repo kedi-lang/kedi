@@ -65,6 +65,8 @@ class SubagentTask:
         self.run_id = run_id
         self._result: SubagentResult | None = None
         self._output_state = output_state
+        # How the program names this task, such as "'job' (line 9)"; the run id otherwise.
+        self.label: str | None = None
 
     @property
     def task_id(self) -> str:
@@ -378,11 +380,14 @@ class NativeSubagentOwner:
         for run_id, result in zip(pending, results):
             if run_id not in unobserved:
                 continue
-            if run_id in cancelled_on_close:
-                raise KediExecutionError(f"Subagent task {run_id!r} was not awaited")
-            if isinstance(result, BaseException):
+            if isinstance(result, BaseException) and run_id not in cancelled_on_close:
                 raise result
-            raise KediExecutionError(f"Subagent task {run_id!r} was not awaited")
+            task = self._tasks[run_id]
+            name = task.label or repr(run_id)
+            raise KediExecutionError(
+                f"Subagent task {name} was not awaited: every `> task` needs an `> await` "
+                "before the program ends"
+            )
 
     def close_sync(self, primary_error: BaseException | None = None) -> None:
         try:

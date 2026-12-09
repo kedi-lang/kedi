@@ -154,11 +154,18 @@ class ApprovalPolicy:
 
 
 def _default_deny_reason(request: ApprovalRequest) -> str:
-    # The caller, human or model, must be able to tell a classification problem from a refusal.
+    # The caller, human or model, must be able to tell a classification problem from a refusal,
+    # and how to declare the risk depends on what the tool is.
+    metadata = request.metadata or {}
+    if "kedi_source_name" in metadata:
+        declare = "A procedure that only reads can declare `> tool: risk: read_only`"
+    elif "kedi_retry" in metadata:
+        declare = 'A Python function that only reads can declare `@kedi.tool(risk="read_only")`'
+    else:
+        declare = "A tool that only reads can declare its risk as read_only"
     return (
         f"no approval policy configured; tool {request.tool_name!r} is classified "
-        f"{request.risk!r}. A tool that only reads can declare "
-        '`__kedi_tool_risk__ = "read_only"`; otherwise configure approval with `> approval:`.'
+        f"{request.risk!r}. {declare}; otherwise configure approval with `> approval:`."
     )
 
 
