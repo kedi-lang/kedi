@@ -10,6 +10,7 @@ checked when the line runs.
 
 from __future__ import annotations
 
+import re
 from collections.abc import Collection, Iterable
 from typing import Any
 
@@ -102,7 +103,8 @@ def text_initialization_errors(program: Program) -> list[KediDiagnostic]:
                 visit(child for arm in statement.arms for child in arm.body or [])
 
     visit(program.ordered_toplevel or [*program.procedures, *program.toplevel_body])
-    return [
+    texts = _text_only_names(program, initializations)
+    errors = [
         KediDiagnostic(
             severity="error",
             message=text_initialization_message(statement.type_annotation),
@@ -112,6 +114,57 @@ def text_initialization_errors(program: Program) -> list[KediDiagnostic]:
         for statement in initializations
         if not _native(statement.expr) and never_text(statement.type_expr, declared)
     ]
+    for statement in initializations:
+        copied = _copied_name(statement.expr) if statement.type_expr is not None else None
+        if copied in texts and never_text(statement.type_expr, declared):
+            errors.append(
+                KediDiagnostic(
+                    severity="error",
+                    message=(
+                        f"`{copied}` is text (bound by [{copied}] = ... without a type), which "
+                        f"does not match the annotation {statement.type_annotation}; give it the "
+                        f"type where it is bound, for example [{copied}: int] = `3`"
+                    ),
+                    span=statement.loc or program.loc or Span(0, 0, 1, 1, 1, 1),
+                    code="K-TEXT-INIT",
+                )
+            )
+    return errors
+
+
+def _copied_name(segments: list[Any]) -> str | None:
+    """The name a native right-hand side copies (``[n: int] = `count```), if it is a bare name."""
+
+    if not _native(segments):
+        return None
+    [segment] = [s for s in segments if isinstance(s, PythonExprNativeSegment)]
+    return segment.code.strip() if segment.code.strip().isidentifier() else None
+
+
+def _text_only_names(program: Program, initializations: list[VariableInitStmt]) -> set[str]:
+    """Names whose one binding in the whole source is an untyped text initialization
+    (``[count] = 3``): such a name always holds text. Any other binding of the name (a capture,
+    a loop or task binder, a parameter, a Python assignment or import) leaves it out."""
+
+    source = program.source_text
+    if source is None:
+        return set()
+    names: set[str] = set()
+    for statement in initializations:
+        name = statement.name
+        if statement.type_expr is not None or _native(statement.expr):
+            continue
+        word = re.escape(name)
+        bracket_binders = len(re.findall(rf"\[\s*{word}\s*[\]:@]", source))
+        python_binders = re.search(
+            rf"(?<![\w.]){word}\s*(?::[^=\n]*)?(?:=(?!=)|:=)"
+            rf"|\b(?:for|as|def|class|import|global|nonlocal)\s+(?:[\w.]+\s*,\s*)*{word}\b"
+            rf"|[(,]\s*{word}\s*[:,)=]",
+            source,
+        )
+        if bracket_binders == 1 and python_binders is None:
+            names.add(name)
+    return names
 
 
 def reject_text_initializations(program: Program) -> None:

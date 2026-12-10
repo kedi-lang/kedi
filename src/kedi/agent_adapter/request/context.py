@@ -3,7 +3,7 @@ from __future__ import annotations
 from contextlib import contextmanager
 from contextvars import ContextVar
 from dataclasses import dataclass
-from typing import TYPE_CHECKING, Callable, Generator
+from typing import TYPE_CHECKING, Any, Callable, Generator, Mapping
 
 from .models import AgentRunRequest, InstructionPart, RenderedRequest
 
@@ -163,10 +163,13 @@ def observe_requests(
 
 
 @contextmanager
-def agent_run_request_scope(request: AgentRunRequest) -> Generator[None, None, None]:
-    """Expose one immutable semantic request while its adapter call is active."""
+def agent_run_request_scope(
+    request: AgentRunRequest, *, output_schema: Mapping[str, Any] | None = None
+) -> Generator[None, None, None]:
+    """Expose one immutable semantic request while its adapter call is active; observers see
+    ``output_schema`` when the call sends a schema of its own (a direct request)."""
 
-    notify_request_observers(request.render)
+    notify_request_observers(lambda: request.render(output_schema=output_schema))
     token = _CURRENT_AGENT_RUN_REQUEST.set(request)
     # A request a subagent child makes through Kedi is a request of its own.
     entry_token = _SUBAGENT_ENTRY.set(False)

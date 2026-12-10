@@ -166,3 +166,68 @@ def test_a_generic_wrapper_without_its_cause_reads_as_runtime_error() -> None:
     rendered = render_execution_error(KediTypeExecutionError("stopped"), use_color=False)
 
     assert "Kedi error: RuntimeError" in rendered
+
+
+SESSION_LOOP = """> profile: helper:
+  > instructions: Be brief.
+> session [chat]: helper:
+  >> Greet the user.
+> loop [event]: `chat`:
+  > if: `event.kind == "turn_complete"`:
+{body}
+> close [result]: chat
+= `result.text`
+"""
+
+
+@pytest.mark.parametrize(
+    ("body", "expected"),
+    [
+        ("    > close: chat", []),
+        ("    = `event.text`", []),  # Leaving the loop ends the invocation, which closes it.
+        ("    > send: chat:\n      >> More.", [("K-SESSION-LOOP-OPEN", 5)]),
+    ],
+)
+def test_a_session_loop_nothing_closes_is_flagged(
+    body: str, expected: list[tuple[str, int]]
+) -> None:
+    diagnostics = compute_diagnostics(SESSION_LOOP.format(body=body), None)
+
+    assert [
+        (d.code, d.range.start.line + 1) for d in diagnostics if d.code == "K-SESSION-LOOP-OPEN"
+    ] == expected
+
+
+def test_a_loop_over_a_list_is_not_a_session_loop() -> None:
+    source = "[items: list[str]] = `['a']`\n> loop [item]: `items`:\n  [x] = <item>\n= done\n"
+
+    assert not [d for d in compute_diagnostics(source, None) if d.code == "K-SESSION-LOOP-OPEN"]
+
+
+@pytest.mark.parametrize(
+    ("source", "flagged"),
+    [
+        ("[count] = 3\n[n: int] = `count`\n= `n + 1`\n", True),
+        # Typed where it is bound: a value, not text.
+        ("[count: int] = `3`\n[n: int] = `count`\n= `n + 1`\n", False),
+        # Text that a str annotation accepts.
+        ("[count] = 3\n[n: str] = `count`\n= <n>\n", False),
+        # Another binding of the name: it may hold a value, so only the run can tell.
+        ("[count] = 3\n[count] = `int(count)`\n[n: int] = `count`\n= `n`\n", False),
+        ("```\ncount = 4\n```\n[count] = 3\n[n: int] = `count`\n= `n`\n", False),
+        ("[count] = 3\n[n: int] = `len(count)`\n= `n`\n", False),  # Not a bare copy.
+    ],
+)
+def test_a_text_value_copied_into_a_typed_name_is_refused_before_running(
+    source: str, flagged: bool
+) -> None:
+    from kedi.lang import parse_program
+    from kedi.lang.parser.text_initialization import text_initialization_errors
+
+    errors = text_initialization_errors(parse_program(source))
+
+    assert bool(errors) is flagged
+    if flagged:
+        assert errors[0].code == "K-TEXT-INIT"
+        assert "`count` is text" in errors[0].message
+        assert errors[0].span.start_line == 2
