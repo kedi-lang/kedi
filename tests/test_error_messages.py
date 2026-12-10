@@ -158,3 +158,11 @@ def test_an_undefined_name_in_a_type_names_the_first_python_block() -> None:
     error = _failure("[score: `Missing`] << Rate it.\n= `score`\n", ("1",))
 
     assert "name 'Missing' is not defined; a type annotation reads the names" in str(error)
+
+
+def test_a_generic_wrapper_without_its_cause_reads_as_runtime_error() -> None:
+    from kedi.errors import KediTypeExecutionError
+
+    rendered = render_execution_error(KediTypeExecutionError("stopped"), use_color=False)
+
+    assert "Kedi error: RuntimeError" in rendered

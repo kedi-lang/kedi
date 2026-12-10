@@ -209,12 +209,23 @@ def _error_title(error: KediExecutionError) -> str:
     return f"Kedi error: {exc_name}"
 
 
+# The generic classes Kedi wraps a failure in when it has no class of its own.
+_GENERIC_ERRORS = frozenset(
+    {
+        "KediExecutionError",
+        "KediTypeExecutionError",
+        "KediValueExecutionError",
+        "KediKeyExecutionError",
+    }
+)
+
+
 def _own_error_name(error: KediExecutionError) -> str:
     """The name of an error Kedi raised itself: a named one (``RunBudgetExceeded``,
-    ``ToolApprovalDenied``) by its class; the generic ``*ExecutionError`` classes, which stand
-    in for a failure without a class of its own, as ``RuntimeError``."""
+    ``ToolApprovalDenied``, ``HookExecutionError``) by its class; a generic wrapper as
+    ``RuntimeError``."""
     name = type(error).__name__
-    return "RuntimeError" if name.endswith("ExecutionError") else name
+    return "RuntimeError" if name in _GENERIC_ERRORS else name
 
 
 def _error_detail(error: KediExecutionError) -> str | None:

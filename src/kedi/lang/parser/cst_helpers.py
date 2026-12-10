@@ -413,7 +413,9 @@ def _parse_error_message(self: _Walker, node: Node, fallback: str) -> str:
     if "``" in raw:
         return "inline Python expression cannot be empty"
     max_agents = re.match(r"\s*>?\s*max_agents\s*:\s*(\S*)", raw)
-    if max_agents is not None:
+    if max_agents is not None and not (
+        max_agents.group(1).isdigit() and int(max_agents.group(1)) >= 1
+    ):
         return (
             f"> max_agents: takes a whole number of at least 1, got {max_agents.group(1)!r}: "
             "the most subagent calls this profile's run may start"
