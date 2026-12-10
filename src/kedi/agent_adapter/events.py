@@ -372,6 +372,8 @@ class AgentMessageResolver:
         with self._lock:
             if not self._terminal:
                 self._publish_pending_commentary()
+                if self._text_sink is not None:
+                    self._text_sink.end_message(self.run_id)
 
     def mark_message_boundary(self) -> None:
         with self._lock:

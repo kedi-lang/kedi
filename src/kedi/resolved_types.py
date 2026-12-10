@@ -24,6 +24,12 @@ def annotated_field_metadata(annotation: Any) -> tuple[Any, str | None]:
     return (Annotated[(base, *retained)] if retained else base), description
 
 
+def described_annotation(annotation: Any) -> Any:
+    """``annotation`` with each of Kedi's descriptions as ``Field`` metadata, so that every
+    JSON Schema built from it carries them: a typed ask's answer has no field to hold one."""
+    return _nested_descriptions(annotation)
+
+
 def _nested_descriptions(annotation: Any) -> Any:
     origin = get_origin(annotation)
     if origin is Annotated:
@@ -98,6 +104,7 @@ def resolved_type_name(value: ResolvedKediType) -> str:
 
 __all__ = [
     "annotated_field_metadata",
+    "described_annotation",
     "ResolvedKediType",
     "as_resolved_kedi_type",
     "is_resolved_kedi_type",

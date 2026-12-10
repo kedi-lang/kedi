@@ -412,6 +412,14 @@ def _parse_error_message(self: _Walker, node: Node, fallback: str) -> str:
         )
     if "``" in raw:
         return "inline Python expression cannot be empty"
+    max_agents = re.match(r"\s*>?\s*max_agents\s*:\s*(\S*)", raw)
+    if max_agents is not None and not (
+        max_agents.group(1).isdigit() and int(max_agents.group(1)) >= 1
+    ):
+        return (
+            f"> max_agents: takes a whole number of at least 1, got {max_agents.group(1)!r}: "
+            "the most subagent calls this profile's run may start"
+        )
     leading_zero = _leading_zero_integer(self.source, node)
     if leading_zero is not None:
         return (
@@ -443,7 +451,8 @@ def _leading_zero_integer(source: bytes, node: Node) -> str | None:
 def _template_condition_has_bare_python(raw: str) -> bool:
     """Return whether a recovered claim header contains an unwrapped backtick."""
     first_line = raw.split("\n", 1)[0]
-    match = re.match(r"^\s*>\s*(?:if|loop)\s*:\s*(.*)$", first_line)
+    # Recovery may start the error after the `>` (before an `> else:`, for one).
+    match = re.match(r"^\s*>?\s*(?:if|loop)\s*:\s*(.*)$", first_line)
     if match is None:
         return False
 

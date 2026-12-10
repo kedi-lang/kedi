@@ -73,9 +73,10 @@ def register_tool(self, tool):
 
 Declare to the backend exactly `name`, `description`, and `json_schema`; do
 not rename tools, merge descriptions, or simplify schemas. For a Kedi
-procedure, Kedi builds the description from the procedure's `###` docstring
-and its return type (``Double a number. Returns `int` instance.``), and the
-schema from its typed parameters.
+procedure, Kedi takes the description from its `> tool: description:` or its
+`###` docstring, as it does a Python function's docstring (``Double a number.``),
+and the schema from its typed parameters; the return type goes to the return
+schema.
 
 ## Executing a Call
 
@@ -195,7 +196,7 @@ def run(arguments: dict) -> tuple[dict, BackendRequest]:
 result, first = run({"n": 4})
 assert result == {"ok": True, "result": 8}
 [declaration] = [tool for tool in first.tools if tool["name"] == "double"]
-assert declaration["description"] == "Double a number. Returns `int` instance."
+assert declaration["description"] == "Double a number."
 assert declaration["parameters"]["properties"]["n"]["type"] == "integer"
 assert declaration["parameters"]["required"] == ["n"]
 

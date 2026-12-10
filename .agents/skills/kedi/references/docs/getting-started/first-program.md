@@ -136,8 +136,9 @@ Kedi also exposes raw capture for deliberately unstructured provider text:
   = <review>
 ```
 
-Do not put output fields inside a raw `<<` prompt. Raw captures always produce a
-string; types other than `str` are rejected. Prefer the typed version above for
+Do not put output fields inside a raw `<<` prompt. An untyped raw capture produces
+a string, and `[review: Review] << ...` asks for a typed answer the same way (see
+typed raw captures in the language reference). Prefer the typed template above for
 normal application dataflow, including typed `str` results.
 
 ## Return the Result

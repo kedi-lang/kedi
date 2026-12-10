@@ -63,8 +63,10 @@ kedi explain program.kedi
 
 `explain` parses the source directly, without importing its modules, running
 its prelude, evaluating dynamic model selectors, or invoking a model. It lists
-each static model-call site with its source-order adapter/model selection,
-visible tools, and capability requirements. Unknown dynamic values are labeled
+each static model-call site, including each `> if:` and `> loop:` claim the model
+judges, with its source-order adapter/model selection (`agent:` for a call that
+runs as an agent, `adapter:` for direct mode; `call.mode` in the report), visible
+tools, and capability requirements. Unknown dynamic values are labeled
 `unresolved`; they are not guessed. A known unsupported requirement makes the
 command exit nonzero. The report omits prompt and tool-result payloads.
 

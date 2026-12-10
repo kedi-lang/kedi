@@ -81,6 +81,8 @@ class ExplainedCall:
     requirements: tuple[ExplainedRequirement, ...]
     unresolved: tuple[str, ...]
     configuration: tuple[tuple[str, ExplainedValue], ...] = ()
+    # `> agent:` runs the call as an agent; `> adapter:` (or no directive) in direct mode.
+    mode: Literal["direct", "agent"] = "direct"
 
 
 @dataclass(frozen=True)
@@ -107,6 +109,7 @@ class _State:
     requirements: tuple[tuple[str, str], ...] = ()
     unresolved: tuple[str, ...] = ()
     configuration: tuple[tuple[str, ExplainedValue], ...] = ()
+    mode: Literal["direct", "agent"] = "direct"
 
 
 def _origin(prefix: str, loc: Span | None) -> str:
@@ -211,11 +214,13 @@ class _Analyzer:
             "agent",
             "adapter",
         }:
+            agent = isinstance(item, AgentDirectiveStmt) or kind == "agent"
             return replace(
                 state,
                 adapter=_selection(
                     item.plain_value, item.backtick_code, origin=origin, label="adapter"
                 ),
+                mode="agent" if agent else "direct",
             )
         if isinstance(item, ModelDirectiveStmt) or kind == "model":
             return replace(
@@ -334,15 +339,19 @@ class _Analyzer:
                     state, "imported symbols and profiles require runtime resolution"
                 )
             elif isinstance(item, (TemplateBlock, TemplateLine, RawInvokeStmt)):
-                self._call(item, state, scope)
+                self._call(item.loc, state, scope)
             elif isinstance(item, GroupStmt):
                 # Transparent: the group's statements belong to the enclosing scope.
                 state = self._walk_scope(item.body, state, f"{scope} (group {item.name})")
             elif isinstance(item, IfStmt):
+                if item.condition_segments is not None:  # A claim: the model judges it.
+                    self._call(item.condition_loc or item.loc, state, f"{scope} (claim)")
                 self._walk(item.body, state, f"{scope} (conditional)")
                 if item.else_body:
                     self._walk(item.else_body, state, f"{scope} (alternative)")
             elif isinstance(item, (LoopStmt, ConditionalLoopStmt)):
+                if isinstance(item, ConditionalLoopStmt) and item.condition_segments is not None:
+                    self._call(item.condition_loc or item.loc, state, f"{scope} (loop claim)")
                 self._walk(item.body, state, f"{scope} (loop)")
                 if isinstance(item, LoopStmt) and item.map_body:
                     self._walk(item.map_body, state, f"{scope} (map)")
@@ -353,8 +362,7 @@ class _Analyzer:
                 state = self._directive(item, state)
         return state
 
-    def _call(self, item: Any, state: _State, scope: str) -> None:
-        loc = item.loc
+    def _call(self, loc: Span | None, state: _State, scope: str) -> None:
         location = (
             SourceLocation(loc.source_path, loc.start_line, loc.start_col)
             if loc
@@ -402,6 +410,7 @@ class _Analyzer:
                 tuple(statuses),
                 tuple(dict.fromkeys(unresolved)),
                 state.configuration,
+                state.mode,
             )
         )
 
@@ -484,7 +493,8 @@ def render_explain(report: ExplainReport) -> str:
     for call in report.calls:
         loc = call.source_location
         lines.append(f"{call.scope} at {loc.path or '<memory>'}:{loc.line}:{loc.column}")
-        for name, value in (("adapter", call.adapter), ("model", call.model)):
+        mode = "agent" if call.mode == "agent" else "adapter"
+        for name, value in ((mode, call.adapter), ("model", call.model)):
             lines.append(f"  {name}: {value.value or 'unresolved'} ({value.source})")
         for tool in call.tools:
             lines.append(

@@ -43,6 +43,10 @@ budget. Concurrent sibling admissions atomically debit their common ancestors.
 | `request_limit` | Each managed generation attempt, including tool-loop turns, output repairs, and fallback model attempts | Parsing, deterministic code, and work rejected before admission |
 | `tool_attempt_limit` | Each entry into a managed tool body, including each selective retry | Argument validation, approval denial, and CodeMode discovery/control wrappers |
 
+A `> budget:` that a block sets after some of its requests counts those requests
+too: with `request_limit: 1` below the first ask, a second ask is refused with
+`(limit 1, consumed 1)`.
+
 Nested application tools inside CodeMode still consume tool attempts. Successful
 tool execution followed by an output-validation or post-hook failure still
 consumed its body attempt. Failed admitted operations are not refunded.

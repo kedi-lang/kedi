@@ -76,7 +76,7 @@ class SubagentCoordinatorDependencies:
     resolve_adapter: Callable[[Any], Any]
     assert_profile_override_supported: Callable[[Any, Any], None]
     resolve_tools: Callable[[Any, Any], tuple[Any, ...]]
-    instructions_for_profile: Callable[[Any, Any], str | None]
+    instruction_parts_for_profile: Callable[[Any, Any], tuple[Any, ...]]
     trace_frame: Callable[[KediTraceFrame], AbstractContextManager[None]]
     active_stack: ContextVar[tuple[tuple[str, str], ...]]
     default_cwd: Callable[[], Path]
@@ -888,6 +888,7 @@ class SubagentCoordinator:
         profile: Any,
         tools: tuple[Any, ...],
         instructions: str | None,
+        instruction_parts: tuple[Any, ...],
         approval_ceiling: tuple[Any, ...],
         conversation: SubagentConversationContext,
         output_state: SubagentOutputState | None = None,
@@ -903,6 +904,7 @@ class SubagentCoordinator:
             profile=profile,
             tools=tools,
             instructions=instructions,
+            instruction_parts=instruction_parts,
             approval_ceiling=approval_ceiling,
             conversation=conversation,
         )

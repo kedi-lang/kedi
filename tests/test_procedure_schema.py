@@ -25,9 +25,7 @@ def test_procedure_json_schema_includes_docstring_defaults_and_return_type() -> 
 
     assert schema["title"] == "translate"
     assert schema["type"] == "object"
-    assert schema["description"] == (
-        "Translate the provided text.\nKeep the answer concise. Returns `str` instance."
-    )
+    assert schema["description"] == ("Translate the provided text.\nKeep the answer concise.")
     assert schema["required"] == ["text"]
     assert schema["additionalProperties"] is False
     assert schema["properties"]["text"]["type"] == "string"
@@ -54,7 +52,7 @@ def test_procedure_json_schema_parses_rest_param_and_return_descriptions() -> No
     schema = procedure_json_schema(rt, prog.procedures[0])
     returns = procedure_return_json_schema(rt, prog.procedures[0])
 
-    assert schema["description"] == "Search indexed sources. Returns `str` instance."
+    assert schema["description"] == "Search indexed sources."
     assert schema["properties"]["text"]["description"] == "Search query text."
     assert schema["properties"]["limit"]["description"] == "Maximum number of matches."
     assert returns["description"] == "Final formatted answer."
@@ -138,7 +136,7 @@ def test_procedure_json_schema_parses_google_style_docstrings() -> None:
     schema = procedure_json_schema(rt, prog.procedures[0])
     returns = procedure_return_json_schema(rt, prog.procedures[0])
 
-    assert schema["description"] == "Summarize text. Returns `str` instance."
+    assert schema["description"] == "Summarize text."
     assert schema["properties"]["text"]["description"] == "Source text to summarize."
     assert schema["properties"]["style"]["description"] == "Response style."
     assert returns["description"] == "Final summary string."

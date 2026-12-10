@@ -65,7 +65,10 @@ def test_task_capture_uses_one_child_call_and_no_parent_call() -> None:
 
     assert runtime.run_main() == 7
     assert len(adapter.invocations) == 1
-    assert adapter.invocations[0][0] == "The value of 3 + 4 is [value: int]."
+    # A task with captures is sent as a template is: field names, no annotation syntax.
+    assert adapter.invocations[0][0] == (
+        "Fields to be substituted into the template string for final construction: (value).\n\nThe template string:\nThe value of 3 + 4 is [value]."
+    )
     assert "value" not in runtime._globals_env
     assert isinstance(runtime._globals_env["answer"].output, BaseModel)
 
@@ -854,7 +857,10 @@ def test_langchain_native_task_materializes_capture_model() -> None:
     runtime = compile_program(parse_program(source), adapter=adapter)
     runtime._initial_globals_env["change"] = "the change"
     assert runtime.run_main() == "Add tests"
-    assert adapter.tasks == ["The recommendation for the change is [recommendation: str]."]
+    assert adapter.tasks == [
+        "Fields to be substituted into the template string for final construction: (recommendation).\n\n"
+        "The template string:\nThe recommendation for the change is [recommendation]."
+    ]
 
 
 def test_unsupported_parent_adapter_rejects_task_before_child_io() -> None:

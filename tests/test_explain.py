@@ -351,3 +351,22 @@ def test_python_profile_inspection_distinguishes_unknown_and_known_tools() -> No
         assert kedi.explain(answer).calls[0].adapter.unresolved
     finally:
         _config_var.reset(token)
+
+
+def test_explain_lists_claims_as_call_sites_and_names_the_agent_mode() -> None:
+    report = explain_program(
+        parse_program(
+            "> agent: pydantic\n[city] = Ankara\n> if: <city> is a capital\n  = yes\n"
+            "[n: int] = `0`\n> loop: <n> is small\n  [n] = `n + 1`\n"
+            "> if: `n > 1`:\n  = big\n[a] << Hi.\n= <a>\n"
+        )
+    )
+
+    # Two claims and one ask; the Python condition sends nothing.
+    assert [(call.scope, call.source_location.line) for call in report.calls] == [
+        ("top-level (claim)", 3),
+        ("top-level (loop claim)", 6),
+        ("top-level", 10),
+    ]
+    assert {call.mode for call in report.calls} == {"agent"}
+    assert "  agent: pydantic (directive at line 1)" in render_explain(report)

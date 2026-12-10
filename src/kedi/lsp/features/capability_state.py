@@ -2,7 +2,7 @@ from __future__ import annotations
 
 from collections.abc import Sequence
 from dataclasses import dataclass, replace
-from typing import Any, Literal, cast
+from typing import Any, Literal, TypeVar, cast
 
 from kedi.agent_adapter.meta import (
     AdapterCapabilities,
@@ -56,10 +56,11 @@ class _AdapterDiagnosticState:
     requirements: tuple[tuple[AdapterCapability, Span | None], ...] = ()
     # #172: the scope's call mode (``> agent:`` agent, ``> adapter:`` direct; ``None`` is the
     # default, direct), its agent-only directives, and the tools it offers whose result a
-    # field might need (a direct-mode answer is written before they run).
+    # field might need (a direct-mode answer is written before they run): the name `> use:`
+    # gives, the name the model sees (a procedure's `> tool: name:`), and where.
     mode: Literal["direct", "agent"] | None = None
     agent_only: tuple[tuple[str, Span], ...] = ()
-    result_tools: tuple[tuple[str, Span], ...] = ()
+    result_tools: tuple[tuple[str, str, Span], ...] = ()
     # Every name a `> use:` in scope names, a procedure or a profile: what an `@` capture can
     # bind (``K-CAPTURE-TOOL``).
     used_names: frozenset[str] = frozenset()
@@ -264,9 +265,10 @@ def _merge_adapter_state(
     )
 
 
-def _merge_unique(
-    outer: tuple[tuple[str, Span], ...], inner: tuple[tuple[str, Span], ...]
-) -> tuple[tuple[str, Span], ...]:
+_Entry = TypeVar("_Entry", bound=tuple[Any, ...])
+
+
+def _merge_unique(outer: tuple[_Entry, ...], inner: tuple[_Entry, ...]) -> tuple[_Entry, ...]:
     return outer + tuple(entry for entry in inner if entry not in outer)
 
 

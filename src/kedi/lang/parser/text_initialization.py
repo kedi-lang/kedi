@@ -56,10 +56,21 @@ def never_text(expr: TypeExpr | None, declared: Collection[str]) -> bool:
     return False
 
 
+# How a program makes a media value: `> import: media` loads it, as text never becomes media.
+_MEDIA_EXAMPLES = {
+    "Image": 'image("photo.png")',
+    "Audio": 'audio("clip.wav")',
+    "Video": 'video("clip.mp4")',
+    "Document": 'document("notes.pdf")',
+}
+
+
 def text_initialization_message(annotation: object) -> str:
+    media = _MEDIA_EXAMPLES.get(str(annotation).strip())
+    example = f"[x: {annotation}] = `{media}`" if media else "[x: int] = `count`"
     return (
         f"The right-hand side is text, which does not match the annotation {annotation}; "
-        "keep a value with single-backtick Python, for example [x: int] = `count`"
+        f"keep a value with single-backtick Python, for example {example}"
     )
 
 

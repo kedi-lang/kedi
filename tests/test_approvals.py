@@ -1203,4 +1203,25 @@ def test_default_deny_tells_the_caller_how_the_tool_is_classified():
     reason = decision.reason or ""
     assert "no approval policy configured" in reason
     assert "'read_text_file' is classified 'mutating'" in reason
-    assert "__kedi_tool_risk__" in reason and "> approval:" in reason
+    assert "declare its risk as read_only" in reason and "> approval:" in reason
+
+
+@pytest.mark.parametrize(
+    ("metadata", "advice"),
+    [
+        ({"kedi_source_name": "save", "kedi_retry": {}}, "`> tool: risk: read_only`"),
+        ({"kedi_retry": {}}, '`@kedi.tool(risk="read_only")`'),
+    ],
+)
+def test_default_deny_says_how_to_declare_this_kind_of_tool(
+    metadata: dict[str, object], advice: str
+) -> None:
+    request = ApprovalRequest.create(
+        tool_name="save",
+        arguments={},
+        risk="mutating",
+        adapter_shortname=None,
+        description=None,
+        metadata=metadata,
+    )
+    assert advice in (resolve_tool_approval(None, request).reason or "")

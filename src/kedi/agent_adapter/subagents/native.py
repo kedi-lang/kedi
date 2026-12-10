@@ -19,7 +19,8 @@ from kedi.agent_adapter.execution import (
     _resolve_deadline,
     _shared_execution_loop,
 )
-from kedi.agent_adapter.request import prompt_media_scope
+from kedi.agent_adapter.request import InstructionPart, prompt_media_scope
+from kedi.agent_adapter.request.context import task_instructions_scope
 from kedi.agent_adapter.request.media import MediaAttachment, require_media_input
 from kedi.agent_adapter.subagents import (
     _NO_TYPED_OUTPUT,
@@ -64,6 +65,8 @@ class SubagentTask:
         self.run_id = run_id
         self._result: SubagentResult | None = None
         self._output_state = output_state
+        # How the program names this task, such as "'job' (line 9)"; the run id otherwise.
+        self.label: str | None = None
 
     @property
     def task_id(self) -> str:
@@ -187,9 +190,11 @@ class NativeSubagentOwner:
         media: tuple[MediaAttachment, ...] = (),
         final_schema: dict[str, Any] | None = None,
         output_adapter: TypeAdapter[Any] | None = None,
+        instructions: tuple[InstructionPart, ...] = (),
         wait_for_slot: bool = False,
     ) -> SubagentTask:
-        """Start a child on ``task``; ``media`` are the task prompt's attachments.
+        """Start a child on ``task``; ``media`` are the task prompt's attachments, and
+        ``instructions`` the parts the task adds ahead of the child profile's own.
 
         The child's first run takes the attachments, as a request's first native run does;
         a restarted attempt continues the child's session, which already holds them.
@@ -236,6 +241,7 @@ class NativeSubagentOwner:
             track_delegation_attempt(requested_profile=subagent, task=task),
             # The child's task context is copied inside this scope (the coordinator).
             prompt_media_scope(media),
+            task_instructions_scope(instructions),
         ):
             handle = self.runtime._start_subagent(
                 allowed_subagents=tuple(parent_profile.subagents),
@@ -264,6 +270,7 @@ class NativeSubagentOwner:
         media: tuple[MediaAttachment, ...] = (),
         final_schema: dict[str, Any] | None = None,
         output_adapter: TypeAdapter[Any] | None = None,
+        instructions: tuple[InstructionPart, ...] = (),
     ) -> SubagentTask:
         self._check_owner()
         return self._run_sync(
@@ -274,6 +281,7 @@ class NativeSubagentOwner:
                 parent_profile=parent_profile,
                 final_schema=final_schema,
                 output_adapter=output_adapter,
+                instructions=instructions,
                 wait_for_slot=True,
             )
         )
@@ -372,11 +380,14 @@ class NativeSubagentOwner:
         for run_id, result in zip(pending, results):
             if run_id not in unobserved:
                 continue
-            if run_id in cancelled_on_close:
-                raise KediExecutionError(f"Subagent task {run_id!r} was not awaited")
-            if isinstance(result, BaseException):
+            if isinstance(result, BaseException) and run_id not in cancelled_on_close:
                 raise result
-            raise KediExecutionError(f"Subagent task {run_id!r} was not awaited")
+            task = self._tasks[run_id]
+            name = task.label or repr(run_id)
+            raise KediExecutionError(
+                f"Subagent task {name} was not awaited: every `> task` needs an `> await` "
+                "before the program ends"
+            )
 
     def close_sync(self, primary_error: BaseException | None = None) -> None:
         try:

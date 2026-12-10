@@ -288,3 +288,19 @@ def test_completion_instructions_do_not_leak_into_raw_invokes_or_claims(monkeypa
     finally:
         asyncio.run(runtime.aclose())
         engine.shutdown()
+
+
+def test_a_resolved_custom_model_chooses_decision_prompts() -> None:
+    """An embedding's resolver (a notebook's) builds the model for an id; that model's own
+    ``kedi_prompt_mode`` decides, not the id."""
+    from kedi.agent_adapter.model_resolution import pydantic_model_resolution
+
+    class Decides(TestModel):
+        kedi_prompt_mode = "decision"
+
+    adapter = PydanticAdapter(TestModel())
+    profile = AgentProfile(model="custom/judge")
+
+    assert adapter.template_prompt_mode(profile) == "completion"
+    with pydantic_model_resolution(lambda _model_id: Decides()):
+        assert adapter.template_prompt_mode(profile) == "decision"

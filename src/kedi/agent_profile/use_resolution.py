@@ -66,7 +66,11 @@ def eval_use_directive(
         )
     if python_class_named(rt, name, env):
         raise class_is_not_a_tool(name)
-    raise KediExecutionError(f"Unknown use target: {name!r}")
+    raise KediExecutionError(
+        f"Unknown use target: {name!r}. `> use:` takes a Kedi procedure, a profile, or a Python "
+        "function that the program's first Python block defines or imports: that block runs "
+        "before any directive, and a later one runs too late"
+    )
 
 
 def use_needs_lazy_capture(

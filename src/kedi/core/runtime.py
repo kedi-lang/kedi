@@ -210,8 +210,8 @@ class KediRuntime:
                 resolve_tools=lambda profile, adapter: self._resolve_agent_tool_specs(
                     profile, adapter
                 ),
-                instructions_for_profile=lambda profile, adapter: self._agent_instructions(
-                    profile, adapter
+                instruction_parts_for_profile=lambda profile, adapter: (
+                    self._agent_instruction_parts(profile, adapter)
                 ),
                 trace_frame=lambda frame: self.trace_frame(frame),
                 active_stack=self._subagent_stack,

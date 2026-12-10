@@ -173,7 +173,7 @@ def call_request(
     *,
     prompt: str,
     output: OutputContract,
-    instructions: str | None,
+    instructions: str | tuple[InstructionPart, ...] | None,
     profile: AgentProfile,
     capabilities: Any,
     tools: Iterable[ToolSpec] = (),
@@ -181,7 +181,8 @@ def call_request(
     """The request for an adapter call.
 
     Kedi's own request when Kedi makes the call. Otherwise, for a direct call outside a Kedi
-    program or a subagent child, the request Kedi would make from the call's arguments.
+    program or a subagent child, the request Kedi would make from the call's arguments:
+    ``instructions`` is the call's one text, or the parts Kedi built them from.
     """
 
     from .context import current_request, has_current_request
@@ -190,12 +191,15 @@ def call_request(
 
     if has_current_request():
         return current_request()
-    text = profile.call_instructions(instructions)
-    parts = (
-        (InstructionPart(identity="profile.instructions", source="profile", content=text),)
-        if text
-        else ()
-    )
+    if isinstance(instructions, tuple):
+        parts = instructions
+    else:
+        text = profile.call_instructions(instructions)
+        parts = (
+            (InstructionPart(identity="profile.instructions", source="profile", content=text),)
+            if text
+            else ()
+        )
     return RunRequestAssembler().assemble(
         prompt=RawPromptBuilder(content=prompt).build(),
         instructions=parts,

@@ -16,6 +16,7 @@ from kedi.agent_adapter.request.context import (
     conversation_sandbox_scope,
     notify_request_observers,
     subagent_entry_scope,
+    take_task_instructions,
 )
 from kedi.agent_adapter.subagents import (
     _NO_TYPED_OUTPUT,
@@ -175,7 +176,13 @@ async def _execute_run(
                     opaque_tools=bool(child_profile.mcp_servers),
                 )
             self._assert_token_limits_supported(child_adapter)
-            instructions = self._deps.instructions_for_profile(child_profile, child_adapter)
+            # The child's model gets one instructions text; the parts it is made of (the task's
+            # template rules, then its profile's) are what its request shows.
+            instruction_parts = (
+                *take_task_instructions(),
+                *self._deps.instruction_parts_for_profile(child_profile, child_adapter),
+            )
+            instructions = "\n\n".join(part.content for part in instruction_parts) or None
             conversation = self._conversation_context(conversation_id)
             control = self._controls[run_id]
             safety_token = self._safety_ceiling.set(child_ceiling)
@@ -215,6 +222,7 @@ async def _execute_run(
                                         profile=child_profile,
                                         tools=child_tools,
                                         instructions=instructions,
+                                        instruction_parts=instruction_parts,
                                         approval_ceiling=parent_ceiling.approval_policies,
                                         conversation=conversation,
                                     )
@@ -303,6 +311,7 @@ async def _run_child(
     profile: Any,
     tools: tuple[Any, ...],
     instructions: str | None,
+    instruction_parts: tuple[Any, ...],
     approval_ceiling: tuple[Any, ...],
     conversation: SubagentConversationContext,
 ) -> DelegationResult:
@@ -343,7 +352,9 @@ async def _run_child(
     ):
         schema = None if final_schema is None else wrapped_final_schema(final_schema)
         notify_request_observers(
-            lambda: _child_request(adapter, profile, tools, instructions, effective_task, schema)
+            lambda: _child_request(
+                adapter, profile, tools, instruction_parts, effective_task, schema
+            )
         )
         if schema is None:
             task_summary = await adapter.invoke(prompt=effective_task, **run_kwargs)
@@ -409,7 +420,7 @@ def _child_request(
     adapter: Any,
     profile: Any,
     tools: tuple[Any, ...],
-    instructions: str | None,
+    instruction_parts: tuple[Any, ...],
     task: str,
     schema: dict[str, Any] | None,
 ) -> RenderedRequest:
@@ -423,7 +434,7 @@ def _child_request(
     return call_request(
         prompt=task,
         output=output,
-        instructions=instructions,
+        instructions=instruction_parts,
         profile=profile,
         capabilities=getattr(adapter, "capabilities", None),
         tools=tools,

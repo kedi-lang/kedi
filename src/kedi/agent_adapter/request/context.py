@@ -5,7 +5,7 @@ from contextvars import ContextVar
 from dataclasses import dataclass
 from typing import TYPE_CHECKING, Callable, Generator
 
-from .models import AgentRunRequest, RenderedRequest
+from .models import AgentRunRequest, InstructionPart, RenderedRequest
 
 if TYPE_CHECKING:
     from kedi.agent_profile import CodeModeSettings
@@ -38,6 +38,9 @@ _TOOL_MEDIA_NAMER: ContextVar[MediaNamer | None] = ContextVar(
 # How many media the namer held when the request began: CodeMode attaches only media that
 # tools returned during the request.
 _TOOL_MEDIA_START: ContextVar[int] = ContextVar("kedi_tool_media_start", default=0)
+_TASK_INSTRUCTIONS: ContextVar[tuple[InstructionPart, ...]] = ContextVar(
+    "kedi_task_instructions", default=()
+)
 _CONVERSATION_NAMER: ContextVar[MediaNamer | None] = ContextVar(
     "kedi_conversation_media_namer",
     default=None,
@@ -146,7 +149,10 @@ def observe_requests(
     """Call ``callback`` with each request Kedi hands an adapter inside this scope, as the
     model would see it: Kedi's own calls, and the subagent children it runs.
 
-    The conformance kit uses it to compare what Kedi rendered with what reached the wire.
+    It reports one request per call, as Kedi renders it. The model requests an adapter makes
+    within that call (an agent's tool round trips, an output retry, a fallback model) are not
+    reported again; count those at the model. The conformance kit uses it to compare what Kedi
+    rendered with what reached the wire.
     """
 
     token = _REQUEST_OBSERVERS.set((*_REQUEST_OBSERVERS.get(), callback))
@@ -274,6 +280,30 @@ def take_prompt_media() -> tuple[MediaAttachment, ...]:
     return claim.media
 
 
+@contextmanager
+def task_instructions_scope(parts: tuple[InstructionPart, ...]) -> Generator[None, None, None]:
+    """Give ``parts`` to the subagent child started inside this scope, ahead of its profile's.
+
+    A ``> task`` with captures is a template, and its child gets the template's rules as a
+    top-level template request does. The child's run starts in a copy of this context.
+    """
+
+    token = _TASK_INSTRUCTIONS.set(parts)
+    try:
+        yield
+    finally:
+        _TASK_INSTRUCTIONS.reset(token)
+
+
+def take_task_instructions() -> tuple[InstructionPart, ...]:
+    """Claim the task's instruction parts for the child whose context this is; the children it
+    starts in turn get none."""
+
+    parts = _TASK_INSTRUCTIONS.get()
+    _TASK_INSTRUCTIONS.set(())
+    return parts
+
+
 __all__ = [
     "agent_run_request_scope",
     "conversation_media_scope",
@@ -288,6 +318,8 @@ __all__ = [
     "run_sandbox_snapshots",
     "subagent_entry_scope",
     "take_prompt_media",
+    "take_task_instructions",
+    "task_instructions_scope",
     "tool_media_namer",
     "tool_media_scope",
 ]
