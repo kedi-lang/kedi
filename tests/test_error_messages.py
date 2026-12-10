@@ -4,6 +4,7 @@ statement, and says what to write instead."""
 from __future__ import annotations
 
 import asyncio
+import re
 from typing import Any
 
 import pytest
@@ -52,8 +53,8 @@ def test_a_named_kedi_error_shows_its_class_and_the_statement_it_stopped() -> No
 
     assert isinstance(error, RunBudgetExceeded)
     assert "Kedi error: RunBudgetExceeded" in rendered
-    # The second ask is sent where its value is read: the return.
-    assert 'File "<source>", line 5, in return' in rendered
+    # The two asks run in parallel: the one that sends second is refused, and the error names it.
+    assert re.search(r'File "<source>", line [34], in raw invoke [ab]', rendered), rendered
 
 
 def test_a_generic_kedi_error_keeps_its_runtime_error_header() -> None:
