@@ -717,13 +717,17 @@ def _invoke_text_parts(
     from kedi.lang.compiler.environment import snapshot_visible_values
 
     env_snapshot = snapshot_visible_values(env)
+    # The job may run on another thread or in the program's final drain, outside this statement.
+    frames = self.current_trace_frames()
 
     def _job() -> Dict[str, Any]:
         token = self._current_env.set(env_snapshot)
         try:
             response = _call_invoke()
             return {capture_key: response} if capture_key is not None else {}
-        except KediExecutionError:
+        except KediExecutionError as exc:
+            if not exc.frames:
+                exc.frames = frames
             raise
         except Exception as exc:  # noqa: BLE001
             raise self.build_execution_error(exc) from None

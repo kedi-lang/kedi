@@ -142,7 +142,31 @@ def test_a_typed_ask_keeps_its_annotated_description() -> None:
     )
 
     assert value == 0.8
-    assert rendered[0].output_json_schema == {"description": "Evaluation score", "type": "number"}
+    # Direct mode wraps a scalar answer; the observed request shows the schema it sends.
+    assert rendered[0].output_json_schema == {
+        "type": "object",
+        "properties": {"response": {"description": "Evaluation score", "type": "number"}},
+        "required": ["response"],
+    }
+
+
+def test_a_capture_only_template_reports_the_tool_arguments_it_sends() -> None:
+    source = (
+        "~Forecast(summary: str, rain: bool)\n"
+        "@get_weather(city: str, day: str) -> Forecast:\n"
+        "  > tool:\n"
+        "    risk: read_only\n"
+        '  = `Forecast(summary=f"showers in {city} on {day}", rain=True)`\n'
+        "> use: get_weather\n"
+        ">> Ada lands in Ankara on Friday. The forecast is [weather @get_weather].\n"
+        "= `weather.summary`\n"
+    )
+    value, rendered, _ = _run(source, [{"weather": {"city": "Ankara", "day": "Friday"}}])
+
+    assert value == "showers in Ankara on Friday"
+    weather = rendered[0].output_json_schema["properties"]["weather"]
+    assert weather["properties"].keys() == {"city", "day"}
+    assert weather["required"] == ["city", "day"]
 
 
 def test_the_workflow_tool_description_does_not_change_between_requests() -> None:

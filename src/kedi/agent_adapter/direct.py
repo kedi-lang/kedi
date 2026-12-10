@@ -191,7 +191,7 @@ def lower_direct_request_sync(
         instructions = "\n\n".join(
             part for part in (instructions, TOOL_REASON_INSTRUCTIONS) if part
         )
-    with agent_run_request_scope(request):
+    with agent_run_request_scope(request, output_schema=output.json_schema):
         return adapter.direct_sync(
             prompt=request.prompt.content,
             output=output,

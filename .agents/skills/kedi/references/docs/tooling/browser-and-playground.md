@@ -66,6 +66,8 @@ The bridge forwards `instructions` unchanged and returns one of:
 It is not registered as a normal DSL shortname; construct and pass the adapter
 instance from Python.
 
+<span id="interactive-example" hidden></span>
+
 ## Runtime Isolation
 
 A bridge is an execution boundary, not automatically a security boundary.

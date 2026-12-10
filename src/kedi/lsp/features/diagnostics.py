@@ -10,13 +10,17 @@ from kedi.lang.ast import (
     AssignmentBlockStmt,
     AssignmentStmt,
     CallReference,
+    CloseStmt,
     CodeModeDirectiveStmt,
     InputReference,
+    LoopStmt,
     OutputSegment,
     ProcedureDef,
     Program,
     ProgramWithValidation,
     RawInvokeStmt,
+    ReturnBlockStmt,
+    ReturnStmt,
     SendStmt,
     SessionStmt,
     Span,
@@ -86,6 +90,7 @@ def compute_diagnostics(
         out.extend(_stream_type_diagnostics(prog))
         out.extend(_task_send_reference_diagnostics(prog))
         out.extend(_unawaited_task_diagnostics(prog, source))
+        out.extend(_open_session_loop_diagnostics(prog))
         out.extend(_assignment_diagnostics(prog))
         out.extend(substitution_type_diagnostics(prog))
         out.extend(_diag_to_lsp(error) for error in text_initialization_errors(prog))
@@ -254,6 +259,39 @@ def _unawaited_task_diagnostics(
                     "K-TASK-UNAWAITED",
                     f"Task {stmt.binder!r} is never awaited: the run cancels it and fails when the "
                     f"program ends. Add > await [result]: {stmt.binder}",
+                )
+            )
+    return out
+
+
+def _open_session_loop_diagnostics(prog: Program | ProgramWithValidation) -> list[lsp.Diagnostic]:
+    """A ``> loop`` over a session ends only when the session does: a body with no
+    ``> close`` of it, and no ``=`` that leaves the loop, waits for more events forever
+    (``K-SESSION-LOOP-OPEN``)."""
+
+    out: list[lsp.Diagnostic] = []
+    for statements in (prog.toplevel_body, *(proc.body for proc in _all_procedures(prog))):
+        flat = list(_iter_control_statements(statements))
+        sessions = {stmt.binder for stmt in flat if isinstance(stmt, SessionStmt)}
+        for stmt in flat:
+            if not isinstance(stmt, LoopStmt) or stmt.iterable_loc is None:
+                continue
+            session = stmt.iterable_code.strip()
+            if session not in sessions:
+                continue
+            if any(
+                (isinstance(inner, CloseStmt) and inner.handle == session)
+                or isinstance(inner, (ReturnStmt, ReturnBlockStmt))
+                for inner in _iter_control_statements(stmt.body)
+            ):
+                continue
+            out.append(
+                _warning(
+                    stmt.iterable_loc,
+                    "K-SESSION-LOOP-OPEN",
+                    f"This loop ends only when session {session!r} does, and nothing in it "
+                    "closes the session: it waits for more events forever. Close it in the "
+                    f"loop on a turn_complete event: > close: {session}",
                 )
             )
     return out

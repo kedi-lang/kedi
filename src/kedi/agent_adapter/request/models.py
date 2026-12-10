@@ -241,18 +241,28 @@ class AgentRunRequest:
         rendered = "\n\n".join(part.content for part in self.instructions if part.content)
         return rendered or None
 
-    def render(self, *, tools: tuple[ToolDefinition, ...] | None = None) -> RenderedRequest:
+    def render(
+        self,
+        *,
+        tools: tuple[ToolDefinition, ...] | None = None,
+        output_schema: Mapping[str, Any] | None = None,
+    ) -> RenderedRequest:
         """The request as the model sees it.
 
         ``tools`` replaces the request's tool definitions with the adapter's final set, for
         an adapter that adds tools during the run (MCP servers, for example), so the tool
-        catalog names them too.
+        catalog names them too. ``output_schema`` is the schema a direct request sends, which
+        its lowering builds from the contract (`@` captures, tool calls, a wrapped scalar).
         """
 
         from .protocol import OUTPUT_TOOL_NAME, protocol_parts
 
         definitions = self.tool_definitions if tools is None else tuple(tools)
-        schema = output_json_schema(self.output, request=self)
+        schema = (
+            output_json_schema(self.output, request=self)
+            if output_schema is None
+            else dict(output_schema)
+        )
         parts = (
             *self.instructions,
             *protocol_parts(
