@@ -14,7 +14,6 @@ from kedi.lang.ast import (
     GuardField,
     GuardsDirectiveStmt,
     JudgeDefStmt,
-    JudgeLevel,
     ProcedureDef,
     Program,
     Span,
@@ -35,8 +34,6 @@ if TYPE_CHECKING:
 GUARD_EVENTS = ("user_prompt_submit", "pre_tool_use")
 # A subject is the judge's first argument; a parameter cannot take its name.
 SUBJECT_PARAMETER = "subject"
-# What `kedi_decisions.Rubric` accepts.
-RUBRIC_LEVELS = (2, 10)
 
 _JUDGE_DIRECTIVES = {
     "adapter_directive": "adapter",
@@ -156,57 +153,18 @@ def walk_judge_directive(self: _Walker, node: Node) -> JudgeDefStmt:
 def _walk_verdict(self: _Walker, judge: JudgeDefStmt, node: Node) -> None:
     judge.verdict_loc = self._span(node)
     type_node = _field(node, "type")
-    if type_node is not None:
-        judge.verdict_type_expr = self._walk_type_expr(type_node)
-        judge.verdict_type_annotation = self._type_expr_to_str(type_node)
-        verdict = judge.verdict_type_expr
-        if not isinstance(verdict, TypePython) and not (
-            isinstance(verdict, TypeRef) and verdict.name in ("bool", "Probability")
-        ):
-            self._error(
-                type_node,
-                f"a verdict is bool, Probability, a Rubric block or a backtick type, not "
-                f"{judge.verdict_type_annotation!r}",
-                code="K-JUDGE-VERDICT",
-            )
-        return
-    scale_node = _field(node, "scale")
-    assert scale_node is not None
-    judge.verdict_scale = _identifier_name(self.source, scale_node)
-    judge.verdict_scale_loc = self._span(scale_node)
-    if judge.verdict_scale != "Rubric":
+    assert type_node is not None
+    judge.verdict_type_expr = self._walk_type_expr(type_node)
+    judge.verdict_type_annotation = self._type_expr_to_str(type_node)
+    verdict = judge.verdict_type_expr
+    if not isinstance(verdict, TypePython) and not (
+        isinstance(verdict, TypeRef) and verdict.name in ("bool", "Probability")
+    ):
         self._error(
-            scale_node,
-            f"only a Rubric verdict takes levels, not {judge.verdict_scale!r}",
+            type_node,
+            "a verdict is bool, Probability, or a backtick type or Rubric([...]), not "
+            f"{judge.verdict_type_annotation!r}",
             code="K-JUDGE-VERDICT",
-        )
-    levels = _field(node, "body")
-    assert levels is not None
-    for child in _named_children(levels):
-        if child.type != "verdict_level":
-            continue
-        name_node = _field(child, "name")
-        assert name_node is not None
-        level_name = _src_text(self.source, name_node).strip()
-        if any(level.name == level_name for level in judge.levels):
-            self._error(name_node, f"duplicate rubric level {level_name!r}", code="K-JUDGE-LEVEL")
-            continue
-        description = _field(child, "description")
-        judge.levels.append(
-            JudgeLevel(
-                name=level_name,
-                description=(
-                    None if description is None else self._system_line_from_expr(description)
-                ),
-                loc=self._span(child),
-            )
-        )
-    low, high = RUBRIC_LEVELS
-    if not low <= len(judge.levels) <= high:
-        self._error(
-            node,
-            f"a rubric needs {low}-{high} levels, found {len(judge.levels)}",
-            code="K-JUDGE-LEVEL",
         )
 
 
@@ -221,8 +179,8 @@ def _walk_threshold(self: _Walker, judge: JudgeDefStmt, node: Node) -> None:
 
 
 def _check_threshold(self: _Walker, judge: JudgeDefStmt, node: Node) -> None:
-    """What the source alone shows about the threshold; computed values are checked when the
-    judge runs."""
+    """What the source alone shows about the threshold: only a probability takes one. Computed
+    values, and a backtick verdict's scale, are checked when the judge runs."""
 
     plain = judge.threshold_plain
     verdict = judge.verdict_type_expr
@@ -235,42 +193,20 @@ def _check_threshold(self: _Walker, judge: JudgeDefStmt, node: Node) -> None:
                 code="K-JUDGE-THRESHOLD",
             )
         return
-    if plain is None:
-        return
-    if judge.verdict_scale is not None:
-        names = [level.name for level in judge.levels]
-        if plain not in names:
-            self._error(
-                node,
-                f"threshold {plain!r} is not a level of judge {judge.name!r}'s rubric",
-                code="K-JUDGE-THRESHOLD",
-            )
-        elif plain == names[0]:
-            self._error(
-                node,
-                f"threshold {plain!r} is the rubric's lowest level, so every verdict passes; "
-                "levels go from worst to best",
-                code="K-JUDGE-THRESHOLD",
-            )
-        return
+    if plain is not None and not _is_threshold(plain):
+        self._error(
+            node,
+            f"a threshold is a probability above 0, up to 1, not {plain!r}",
+            code="K-JUDGE-THRESHOLD",
+        )
+
+
+def _is_threshold(plain: str) -> bool:
     try:
         number = float(plain)
     except ValueError:
-        number = math.nan
-    if not math.isfinite(number):
-        self._error(node, f"threshold {plain!r} is not a number", code="K-JUDGE-THRESHOLD")
-    elif isinstance(verdict, TypeRef) and verdict.name == "Probability" and not 0 <= number <= 1:
-        self._error(
-            node,
-            f"a Probability threshold is between 0 and 1, not {plain}",
-            code="K-JUDGE-THRESHOLD",
-        )
-    elif number == 0:
-        self._error(
-            node,
-            f"threshold {plain} is the bottom of the scale, so every verdict passes",
-            code="K-JUDGE-THRESHOLD",
-        )
+        return False
+    return math.isfinite(number) and 0 < number <= 1
 
 
 def walk_guards_directive(self: _Walker, node: Node) -> GuardsDirectiveStmt:
@@ -336,7 +272,7 @@ def check_guards(self: _Walker, prog: Program) -> None:
         if (
             judge.threshold_plain is None
             and judge.threshold_code is None
-            and (judge.verdict_scale is not None or isinstance(verdict, TypeRef))
+            and isinstance(verdict, TypeRef)
             and not (isinstance(verdict, TypeRef) and verdict.name == "bool")
         ):
             _span_error(

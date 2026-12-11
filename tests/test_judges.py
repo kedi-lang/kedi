@@ -24,13 +24,11 @@ from kedi.telemetry import install_backend, restore_backend
 from kedi.tests_runner import run_evals
 from tests.telemetry_helpers import RecordingTelemetryBackend
 
-RUBRIC = """> judge: faithfulness(source: str):
+RUBRIC = """> import: decisions:
+  Rubric
+> judge: faithfulness(source: str):
     > question: How faithfully does the subject summarize <source>?
-    > verdict: Rubric:
-        Unfaithful: it contradicts <source>.
-        Partly faithful: minor details are unsupported.
-        Fully faithful
-    > threshold: Partly faithful
+    > verdict: `Rubric(["Unfaithful", "Partly faithful", "Fully faithful"])`
 """
 
 
@@ -76,7 +74,7 @@ def _parse_error(source: str) -> str:
 # Definitions
 
 
-def test_a_judge_parses_with_parameters_members_and_a_rubric() -> None:
+def test_a_judge_parses_with_parameters_and_members() -> None:
     program = parse_program(
         "> judge: j(source: str, policy: str = `'GDPR'`):\n"
         "    > adapter: pydantic\n"
@@ -88,10 +86,8 @@ def test_a_judge_parses_with_parameters_members_and_a_rubric() -> None:
         "    > question:\n"
         "        Is the subject faithful to <source>\n"
         "        under <policy>?\n"
-        "    > verdict: Rubric:\n"
-        "        No\n"
-        "        Yes: it is, by <source>.\n"
-        "    > threshold: Yes\n"
+        "    > verdict: Probability\n"
+        "    > threshold: 0.8\n"
     )
     judge = program.toplevel_body[0]
     assert isinstance(judge, JudgeDefStmt)
@@ -104,9 +100,8 @@ def test_a_judge_parses_with_parameters_members_and_a_rubric() -> None:
         "SettingsDirectiveStmt",
     ]
     assert len(judge.question) == 2
-    assert [level.name for level in judge.levels] == ["No", "Yes"]
-    assert judge.levels[0].description is None
-    assert judge.threshold_plain == "Yes"
+    assert judge.verdict_type_annotation == "Probability"
+    assert judge.threshold_plain == "0.8"
 
 
 @pytest.mark.parametrize(
@@ -125,19 +120,8 @@ def test_a_judge_parses_with_parameters_members_and_a_rubric() -> None:
         ),
         (
             "> judge: j:\n    > question: q\n    > verdict: float\n",
-            "K-JUDGE-VERDICT: a verdict is bool, Probability, a Rubric block",
-        ),
-        (
-            "> judge: j:\n    > question: q\n    > verdict: Scale:\n        a\n        b\n",
-            "K-JUDGE-VERDICT: only a Rubric verdict takes levels, not 'Scale'",
-        ),
-        (
-            "> judge: j:\n    > question: q\n    > verdict: Rubric:\n        a\n        a\n        b\n",
-            "K-JUDGE-LEVEL: duplicate rubric level 'a'",
-        ),
-        (
-            "> judge: j:\n    > question: q\n    > verdict: Rubric:\n        a\n",
-            "K-JUDGE-LEVEL: a rubric needs 2-10 levels, found 1",
+            "K-JUDGE-VERDICT: a verdict is bool, Probability, or a backtick type or Rubric([...]), "
+            "not 'float'",
         ),
         (
             "> judge: j(subject):\n    > question: q\n    > verdict: bool\n",
@@ -148,30 +132,26 @@ def test_a_judge_parses_with_parameters_members_and_a_rubric() -> None:
             "K-JUDGE-THRESHOLD: judge 'j' has a bool verdict",
         ),
         (
-            "> judge: j:\n    > question: q\n    > verdict: Rubric:\n        a\n        b\n"
-            "    > threshold: c\n",
-            "K-JUDGE-THRESHOLD: threshold 'c' is not a level",
-        ),
-        (
-            "> judge: j:\n    > question: q\n    > verdict: Rubric:\n        a\n        b\n"
-            "    > threshold: a\n",
-            "K-JUDGE-THRESHOLD: threshold 'a' is the rubric's lowest level",
-        ),
-        (
             "> judge: j:\n    > question: q\n    > verdict: Probability\n    > threshold: high\n",
-            "K-JUDGE-THRESHOLD: threshold 'high' is not a number",
+            "K-JUDGE-THRESHOLD: a threshold is a probability above 0, up to 1, not 'high'",
         ),
         (
             "> judge: j:\n    > question: q\n    > verdict: Probability\n    > threshold: 1.5\n",
-            "K-JUDGE-THRESHOLD: a Probability threshold is between 0 and 1",
+            "K-JUDGE-THRESHOLD: a threshold is a probability above 0, up to 1, not '1.5'",
         ),
         (
             "> judge: j:\n    > question: q\n    > verdict: Probability\n    > threshold: 0\n",
-            "K-JUDGE-THRESHOLD: threshold 0 is the bottom of the scale",
+            "K-JUDGE-THRESHOLD: a threshold is a probability above 0, up to 1, not '0'",
+        ),
+        (
+            # A level is not a threshold: a rubric measures, and has no pass or fail.
+            "> judge: j:\n    > question: q\n    > verdict: `Rubric(['a', 'b'])`\n"
+            "    > threshold: b\n",
+            "K-JUDGE-THRESHOLD: a threshold is a probability above 0, up to 1, not 'b'",
         ),
         (
             "> judge: j:\n    > question: q\n    > verdict: Optional[bool]\n",
-            "K-JUDGE-VERDICT: a verdict is bool, Probability, a Rubric block or a backtick type, "
+            "K-JUDGE-VERDICT: a verdict is bool, Probability, or a backtick type or Rubric([...]), "
             "not 'Optional[bool]'",
         ),
     ],
@@ -183,7 +163,7 @@ def test_the_parser_reports_a_malformed_judge(source: str, message: str) -> None
 def test_a_computed_verdict_and_threshold_wait_for_the_run() -> None:
     program = parse_program(
         "> judge: j:\n    > question: q\n    > verdict: `T`\n    > threshold: `0.5`\n"
-        "> judge: k:\n    > question: q\n    > verdict: `T`\n    > threshold: 7\n"
+        "> judge: k:\n    > question: q\n    > verdict: `T`\n    > threshold: 0.7\n"
     )
     assert [stmt.threshold_code for stmt in program.toplevel_body] == ["0.5", None]
 
@@ -191,36 +171,38 @@ def test_a_computed_verdict_and_threshold_wait_for_the_run() -> None:
 # Calls
 
 
-def test_a_rubric_judge_returns_the_nearest_level_and_passes_at_its_threshold() -> None:
+def test_a_rubric_judge_returns_the_nearest_level_and_its_score() -> None:
     seen: list[AgentInfo] = []
     requests: list[RenderedRequest] = []
     with observe_requests(requests.append):
         result = _result(RUBRIC, _model(1.4, "mostly", seen), "faithfulness('x', source='y')")
     assert result == JudgeResult(
-        judge="faithfulness", verdict="Partly faithful", score=0.7, threshold=1.0, reason="mostly"
+        judge="faithfulness", verdict="Partly faithful", score=0.7, reason="mostly"
     )
-    assert result.passed and result.feedback == "mostly"
-    assert str(result) == "faithfulness: Partly faithful (score 0.70, passed)"
+    assert result.feedback == "mostly"
+    assert str(result) == "faithfulness: Partly faithful (score 0.70)"
     schema = seen[0].output_tools[0].parameters_json_schema["properties"]["verdict"]
     assert schema["description"] == "How faithfully does the subject summarize y?"
-    assert schema["x-typesafe"]["criteria"] == [
-        "Unfaithful: it contradicts y.",
-        "Partly faithful: minor details are unsupported.",
-        "Fully faithful",
-    ]
+    assert schema["x-typesafe"]["criteria"] == ["Unfaithful", "Partly faithful", "Fully faithful"]
     # Every model reads the levels, worst first, with the numbers their scores are.
-    assert "0. Unfaithful: it contradicts y.\n1. Partly faithful" in requests[0].user
+    assert "0. Unfaithful\n1. Partly faithful\n2. Fully faithful" in requests[0].user
 
 
-def test_a_rubric_verdict_below_its_threshold_fails() -> None:
-    result = _result(RUBRIC, _model(0.9), "faithfulness('x', source='y')")
-    assert result.verdict == "Partly faithful"
-    assert not result.passed
-    assert str(result).endswith("failed)")
+@pytest.mark.parametrize(
+    ("answer", "verdict", "score"),
+    [(0, "Unfaithful", 0.0), (0.5, "Partly faithful", 0.25), (2, "Fully faithful", 1.0)],
+)
+def test_a_rubric_verdict_is_the_nearest_level(answer: float, verdict: str, score: float) -> None:
+    result = _result(RUBRIC, _model(answer), "faithfulness('x', 'y')")
+    assert (result.verdict, result.score) == (verdict, score)
 
 
-def test_the_top_level_is_the_last_level() -> None:
-    assert _result(RUBRIC, _model(2), "faithfulness('x', 'y')").verdict == "Fully faithful"
+def test_a_rubric_measures_and_has_no_pass_or_fail() -> None:
+    result = _result(RUBRIC, _model(2), "faithfulness('x', 'y')")
+    with pytest.raises(JudgeError, match="judge 'faithfulness' gives no pass or fail"):
+        result.passed
+    with pytest.raises(JudgeError, match="has a rubric verdict, which takes no threshold"):
+        _result(RUBRIC + "    > threshold: `0.5`\n", _model(2), "faithfulness('x', 'y')")
 
 
 def test_a_probability_judge_compares_its_threshold() -> None:
@@ -252,44 +234,47 @@ def test_reading_passed_without_a_threshold_names_the_judge() -> None:
     )
     result = _result(source, _model(0.4), "likely('x')")
     assert str(result) == "likely: 0.4 (score 0.40)"
-    with pytest.raises(JudgeError, match="judge 'likely' has no threshold"):
+    with pytest.raises(JudgeError, match="judge 'likely' gives no pass or fail"):
         result.passed
 
 
 @pytest.mark.parametrize(
     ("verdict", "threshold", "answer", "expected"),
     [
-        ("`Annotated[float, Rubric(['low', 'mid', 'high'])]`", "`1`", 1.6, ("high", True)),
-        ("`Annotated[float, Rubric(['low', 'mid', 'high'])]`", "`'mid'`", 0.4, ("low", False)),
+        ("`Annotated[float, Rubric(['low', 'mid', 'high'])]`", None, 1.6, ("high", None)),
+        ("`Rubric(LEVELS)`", None, 0.4, ("low", None)),
         ("`Probability`", "`0.5`", 0.7, (0.7, True)),
+        ("`Annotated[float, Field(ge=0, le=1)]`", "0.8", 0.7, (0.7, False)),
         ("`bool`", None, True, (True, True)),
     ],
 )
-def test_a_computed_verdict_type_is_classified_by_its_schema(
+def test_a_computed_verdict_is_classified_by_its_schema(
     verdict: str, threshold: str | None, answer: Any, expected: tuple[Any, Any]
 ) -> None:
     source = (
-        "```\nfrom typing import Annotated\nfrom kedi.decisions import Probability, Rubric\n```\n"
+        "```\nfrom typing import Annotated\nfrom pydantic import Field\n"
+        "from kedi.decisions import Probability, Rubric\nLEVELS = ['low', 'mid', 'high']\n```\n"
         f"> judge: j:\n    > question: How good?\n    > verdict: {verdict}\n"
         + (f"    > threshold: {threshold}\n" if threshold else "")
     )
     result = _result(source, _model(answer), "j('x')")
     assert result.verdict == expected[0]
-    assert result.passed is expected[1]
+    assert result._passed is expected[1]
 
 
 @pytest.mark.parametrize(
     ("verdict", "threshold", "message"),
     [
-        ("`str`", None, "a verdict is bool, Probability or a Rubric"),
+        ("`str`", None, "a verdict is bool, Probability or a Rubric, not `str`"),
+        ("`5`", None, "a verdict is bool, Probability or a Rubric, not `5`"),
         ("`Callable[[], int]`", None, "Cannot generate a JsonSchema"),
+        ("`missing`", None, "Invalid type expression 'missing'"),
         ("`bool`", "`0.5`", "has a bool verdict: it takes no threshold"),
-        ("Probability", "`[1]`", "threshold [1] is not a number"),
-        ("Probability", "`'high'`", "threshold 'high' is not a number"),
-        ("Probability", "`2`", "outside its verdict's range 0-1"),
-        ("Rubric:\n        a\n        b", "`'c'`", "is not a number or a level of its rubric"),
-        ("Rubric:\n        a\n        b", "`'a'`", "a threshold at the bottom of its scale"),
-        ("Probability", "`0`", "a threshold at the bottom of its scale"),
+        ("Probability", "`[1]`", "a threshold is a probability above 0, up to 1, not [1]"),
+        ("Probability", "`True`", "a threshold is a probability above 0, up to 1, not True"),
+        ("Probability", "`'high'`", "a threshold is a probability above 0, up to 1, not 'high'"),
+        ("Probability", "`2`", "a threshold is a probability above 0, up to 1, not 2"),
+        ("Probability", "`0`", "a threshold is a probability above 0, up to 1, not 0"),
     ],
 )
 def test_a_computed_verdict_or_threshold_that_cannot_work_fails_the_call(
@@ -351,20 +336,38 @@ def test_a_judge_written_under_a_harness_must_name_a_direct_adapter(
 
 
 def test_a_judge_records_its_verdict_and_keeps_its_reason_behind_the_content_gate() -> None:
+    source = (
+        "> import: decisions:\n  Probability\n"
+        "> judge: safe:\n    > question: Is it safe?\n    > verdict: Probability\n"
+        "    > threshold: 0.9\n"
+    )
     for capture, reason in ((frozenset(), None), (frozenset({"content"}), "mostly")):
         backend = RecordingTelemetryBackend(capture=capture)
         previous = install_backend(backend)
         try:
-            _result(RUBRIC, _model(1.4, "mostly"), "faithfulness('x', source='y')")
+            _result(source, _model(0.95, "mostly"), "safe('x')")
         finally:
             restore_backend(previous)
         judged = next(span for span in backend.finished_spans if span.operation == "judge")
-        assert judged.attributes["kedi.judge.name"] == "faithfulness"
-        assert judged.attributes["kedi.judge.verdict"] == "Partly faithful"
-        assert judged.attributes["kedi.judge.score"] == pytest.approx(0.7)
-        assert judged.attributes["kedi.judge.threshold"] == 1.0
+        assert judged.attributes["kedi.judge.name"] == "safe"
+        assert judged.attributes["kedi.judge.verdict"] == "0.95"
+        assert judged.attributes["kedi.judge.score"] == pytest.approx(0.95)
+        assert judged.attributes["kedi.judge.threshold"] == 0.9
         assert judged.attributes["kedi.judge.passed"] is True
         assert judged.attributes.get("kedi.judge.reason") == reason
+
+
+def test_a_rubric_span_records_a_level_and_no_outcome() -> None:
+    backend = RecordingTelemetryBackend(capture=frozenset())
+    previous = install_backend(backend)
+    try:
+        _result(RUBRIC, _model(1.4), "faithfulness('x', source='y')")
+    finally:
+        restore_backend(previous)
+    judged = next(span for span in backend.finished_spans if span.operation == "judge")
+    assert judged.attributes["kedi.judge.verdict"] == "Partly faithful"
+    assert judged.attributes["kedi.judge.score"] == pytest.approx(0.7)
+    assert not {"kedi.judge.threshold", "kedi.judge.passed"} & set(judged.attributes)
 
 
 def test_a_judge_is_a_procedure_like_value() -> None:
@@ -418,7 +421,7 @@ def test_a_decision_model_gets_the_question_and_levels_and_gives_no_reason(
     result = _result(RUBRIC, model, "faithfulness('x', source='y')")
     question = client.questions[0]["verdict"]
     assert question.instructions == "How faithfully does the subject summarize y?"
-    assert question.criteria[1] == "Partly faithful: minor details are unsupported."
+    assert question.criteria == ["Unfaithful", "Partly faithful", "Fully faithful"]
     assert (result.verdict, result.score, result.reason, result.confidence) == (
         "Partly faithful",
         0.625,
@@ -460,8 +463,7 @@ GUARDED = (
     "> import: decisions:\n  Probability\n"
     "> judge: needs(policy: str):\n    > question: q\n    > verdict: bool\n"
     "> judge: loose:\n    > question: q\n    > verdict: Probability\n"
-    "> judge: ok(policy: str = `'GDPR'`):\n    > question: q\n    > verdict: Rubric:\n"
-    "        bad  # worst\n        # then the better one\n        good\n    > threshold: good\n"
+    "> judge: ok(policy: str = `'GDPR'`):\n    > question: q\n    > verdict: bool\n"
     "@p():\n    = x\n"
 )
 

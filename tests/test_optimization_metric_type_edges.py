@@ -59,7 +59,7 @@ def test_gepa_signature_builder_uses_native_dspy_types(
     with pytest.raises(TypeError, match="Unknown type annotation MissingType"):
         builder._create_signature(["query"], [("missing", "MissingType")], {})
 
-    def fail_resolve(self: Any, runtime: Any, env: Any) -> object:
+    def fail_resolve(self: Any, runtime: Any, env: Any, metadata: bool = False) -> object:
         raise RuntimeError("bad type")
 
     monkeypatch.setattr("kedi.lang.compiler.type_system.KediType.resolve", fail_resolve)

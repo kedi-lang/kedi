@@ -10,6 +10,7 @@ from __future__ import annotations
 
 import inspect
 import math
+from contextlib import suppress
 from dataclasses import dataclass, field
 from typing import TYPE_CHECKING, Annotated, Any, Literal, cast
 
@@ -44,10 +45,11 @@ class JudgeError(KediExecutionError):
 class JudgeResult:
     """What one judge call found.
 
-    ``verdict`` is the model's answer: ``True``/``False``, a probability, or a rubric level (its
-    name for a ``> verdict: Rubric:`` block). ``score`` puts it on [0, 1]. ``passed`` compares
-    it with the judge's threshold; a judge without one raises when ``passed`` is read.
-    ``reason`` is the model's explanation, which only generative models give.
+    ``verdict`` is the model's answer: ``True``/``False``, a probability, or the nearest rubric
+    level. ``score`` puts it on [0, 1]. ``passed`` is a bool verdict itself, or a probability
+    against the judge's threshold; a rubric measures, so reading it there raises, as on a
+    probability without a threshold. ``reason`` is the model's explanation, which only
+    generative models give.
     """
 
     judge: str
@@ -62,8 +64,8 @@ class JudgeResult:
     def passed(self) -> bool:
         if self._passed is None:
             raise JudgeError(
-                f"judge {self.judge!r} has no threshold, so its result has no pass or fail: "
-                "give it a > threshold:, or read its score"
+                f"judge {self.judge!r} gives no pass or fail: only a bool verdict, or a "
+                "Probability with a > threshold:, does; read its score"
             )
         return self._passed
 
@@ -85,9 +87,8 @@ class JudgeResult:
 @dataclass(frozen=True)
 class _Scale:
     kind: ScaleKind
-    # A rubric's levels as the model reads them, worst first, and how a verdict names them.
+    # A rubric's levels, worst first: the model reads them, and a verdict is one of them.
     levels: tuple[Any, ...] = ()
-    names: tuple[Any, ...] = ()
 
 
 class Judge:
@@ -154,7 +155,7 @@ class Judge:
             stmt.threshold_plain is not None
             or stmt.threshold_code is not None
             or (isinstance(verdict, TypeRef) and verdict.name == "bool")
-            or (stmt.verdict_scale is None and not isinstance(verdict, TypeRef))
+            or not isinstance(verdict, TypeRef)
         )
 
     def __repr__(self) -> str:
@@ -301,40 +302,23 @@ class Judge:
     def _verdict(self, question: str, env: dict[str, Any]) -> tuple[_Scale, Any]:
         """The verdict's scale, and the field type that asks for it under ``question``."""
 
-        from .agent_profile.directives import eval_system_value
         from .lang.compiler.type_system import KediType
+        from .resolved_types import is_resolved_kedi_type
 
         stmt = self._stmt
-        described = Field(description=question)
-        if stmt.verdict_scale is not None:
-            # kedi-decisions is optional: only a rubric block needs it.
-            from kedi.decisions import Rubric
-
-            names = tuple(level.name for level in stmt.levels)
-            levels = tuple(
-                level.name
-                if level.description is None
-                else level.name
-                + ": "
-                + eval_system_value(
-                    self._rt,
-                    plain_value=None,
-                    backtick_code=None,
-                    template_lines=[level.description],
-                    env=env,
-                )
-                for level in stmt.levels
-            )
-            return _Scale("rubric", levels, names), Annotated[float, described, Rubric(levels)]
         resolved = KediType.from_node(
             stmt.verdict_type_expr, stmt.verdict_type_annotation
-        ).resolve_required(self._rt, env)
-        scale = _scale_of(self.name, resolved)
+        ).resolve_required(self._rt, env, metadata=True)
+        if not is_resolved_kedi_type(resolved):
+            # Criteria written on their own, `Rubric([...])`: a score on them.
+            resolved = Annotated[float, resolved]
+        scale = _scale_of(self.name, resolved, str(stmt.verdict_type_annotation))
         # A computed type is a value here: Annotated is subscripted at run time.
-        return scale, cast(Any, Annotated)[resolved, described]
+        return scale, cast(Any, Annotated)[resolved, Field(description=question)]
 
     def _threshold(self, scale: _Scale, env: dict[str, Any]) -> float | None:
-        """The threshold on the verdict's own scale: a probability, or a rubric level's index."""
+        """Where a probability passes. A bool passes when true; a rubric measures, and has no
+        pass or fail."""
 
         stmt = self._stmt
         if stmt.threshold_code is not None:
@@ -345,25 +329,18 @@ class Judge:
             return None
         if scale.kind == "bool":
             raise JudgeError(f"judge {self.name!r} has a bool verdict: it takes no threshold")
-        if scale.kind == "rubric" and isinstance(value, str) and value in scale.names:
-            value = scale.names.index(value)
-        if isinstance(value, bool) or not isinstance(value, (int, float, str)):
-            raise JudgeError(f"judge {self.name!r}: threshold {value!r} is not a number")
-        try:
-            number = float(value)
-        except ValueError:
+        if scale.kind == "rubric":
             raise JudgeError(
-                f"judge {self.name!r}: threshold {value!r} is not a number"
-                + (" or a level of its rubric" if scale.kind == "rubric" else "")
-            ) from None
-        top = 1.0 if scale.kind == "probability" else float(len(scale.levels) - 1)
-        if not math.isfinite(number) or not 0 <= number <= top:
-            raise JudgeError(
-                f"judge {self.name!r}: threshold {value!r} is outside its verdict's range 0-{top:g}"
+                f"judge {self.name!r} has a rubric verdict, which takes no threshold: read its "
+                "score or verdict, or ask a yes/no question with a bool verdict"
             )
-        if number == 0:
+        number = math.nan
+        if isinstance(value, (int, float, str)) and not isinstance(value, bool):
+            with suppress(ValueError):
+                number = float(value)
+        if not (math.isfinite(number) and 0 < number <= 1):
             raise JudgeError(
-                f"judge {self.name!r}: a threshold at the bottom of its scale passes every verdict"
+                f"judge {self.name!r}: a threshold is a probability above 0, up to 1, not {value!r}"
             )
         return number
 
@@ -399,21 +376,18 @@ def _record(active: TelemetrySpan, result: JudgeResult) -> None:
         active.set_attribute("kedi.judge.reason", result.reason)
 
 
-def _scale_of(judge: str, annotation: Any) -> _Scale:
-    """Classify a computed verdict type as its JSON Schema shows it, as decisions does."""
+def _scale_of(judge: str, annotation: Any, written: str) -> _Scale:
+    """Classify a verdict type as its JSON Schema shows it, as decisions does."""
 
     schema = TypeAdapter(annotation).json_schema()
     if schema.get("type") == "boolean":
         return _Scale("bool")
     criteria = schema.get(_DECISIONS_SCHEMA_KEY)
     if isinstance(criteria, dict) and criteria.get("kind") == "score":
-        levels = tuple(criteria.get("criteria") or ())
-        return _Scale("rubric", levels, levels)
+        return _Scale("rubric", tuple(criteria.get("criteria") or ()))
     if schema.get("type") == "number" and schema.get("minimum") == 0 and schema.get("maximum") == 1:
         return _Scale("probability")
-    raise JudgeError(
-        f"judge {judge!r}: a verdict is bool, Probability or a Rubric, not {annotation!r}"
-    )
+    raise JudgeError(f"judge {judge!r}: a verdict is bool, Probability or a Rubric, not {written}")
 
 
 def _scale_text(scale: _Scale) -> str:
@@ -455,7 +429,6 @@ def _result(
             _passed=bool(verdict),
         )
     raw = float(verdict)
-    passed = None if threshold is None else raw >= threshold
     if scale.kind == "probability":
         return JudgeResult(
             judge=judge,
@@ -464,19 +437,16 @@ def _result(
             threshold=threshold,
             reason=reason,
             confidence=confidence,
-            _passed=passed,
+            _passed=None if threshold is None else raw >= threshold,
         )
     top = len(scale.levels) - 1
     # The nearest level, rounding half up as decisions does for an integer rubric field.
-    nearest = min(int(raw + 0.5), top)
     return JudgeResult(
         judge=judge,
-        verdict=scale.names[nearest],
+        verdict=scale.levels[min(int(raw + 0.5), top)],
         score=raw / top,
-        threshold=threshold,
         reason=reason,
         confidence=confidence,
-        _passed=passed,
     )
 
 

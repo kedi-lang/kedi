@@ -580,15 +580,6 @@ class GuardsDirectiveStmt(Stmt):
 
 
 @dataclass
-class JudgeLevel:
-    """One rubric level of a ``> verdict: Rubric:`` block, ``Name: description``."""
-
-    name: str = ""
-    description: Optional[TemplateLine] = None
-    loc: Optional[Span] = field(default=None, repr=False, compare=False)
-
-
-@dataclass
 class JudgeDefStmt(Stmt):
     """``> judge: name(params):``: one typed request that rates a subject (#239)."""
 
@@ -600,17 +591,14 @@ class JudgeDefStmt(Stmt):
     # The judge's own `> adapter:`, `> model:`, `> effort:` and `> settings:`, in source order.
     directives: List[Stmt] = field(default_factory=list)
     question: List[TemplateLine] = field(default_factory=list)
+    # `bool`, `Probability`, or a backtick type or `Rubric([...])`.
     verdict_type_expr: Optional[TypeExpr] = None
     verdict_type_annotation: Optional[str] = None
-    # A rubric block: the scale's name (`Rubric`) and its levels, worst first.
-    verdict_scale: Optional[str] = None
-    levels: List[JudgeLevel] = field(default_factory=list)
     threshold_plain: Optional[str] = None
     threshold_code: Optional[str] = None
     name_loc: Optional[Span] = field(default=None, repr=False, compare=False)
     question_loc: Optional[Span] = field(default=None, repr=False, compare=False)
     verdict_loc: Optional[Span] = field(default=None, repr=False, compare=False)
-    verdict_scale_loc: Optional[Span] = field(default=None, repr=False, compare=False)
     threshold_loc: Optional[Span] = field(default=None, repr=False, compare=False)
     # The profile where the judge is written, as a procedure keeps its own.
     captured_agent_profile: Any = field(default=None, repr=False, compare=False)
