@@ -499,3 +499,162 @@ def test_a_guard_denies_a_harness_native_tool_call() -> None:
     assert "denied by guard no_pii: an email" in decision["permissionDecisionReason"]
     assert '"tool":"Write"' in model.log[0][1]
     asyncio.run(runtime.aclose())
+
+
+def test_a_procedure_that_disables_hooks_keeps_the_guard() -> None:
+    model = _Model()
+    source = (
+        JUDGE
+        + "> agent: pydantic\n> guards:\n    user_prompt_submit: no_pii\n"
+        + "@quiet() -> str:\n    > hooks: disabled\n    >> Write to ada@example.com [answer]\n"
+        + "    = <answer>\n= <quiet()>\n"
+    )
+    with pytest.raises(HookDeniedError, match="denied by guard no_pii"):
+        _run(source, model)
+    assert [kind for kind, _ in model.log] == ["judge"]
+
+
+def test_a_prompt_that_attaches_a_value_does_not_pass_a_guard() -> None:
+    model = _Model()
+    source = (
+        JUDGE
+        + "[notes] = Call Ada.\n> agent: pydantic\n> guards:\n    user_prompt_submit: no_pii\n"
+        + ">> Summarize <<notes>> [answer]\n= <answer>\n"
+    )
+    with pytest.raises(HookDeniedError, match="guard no_pii cannot read the prompt's attachments"):
+        _run(source, model)
+    assert model.log == []
+
+
+def test_a_run_a_hook_handler_starts_meets_its_guards() -> None:
+    log: list[str] = []
+    holder: dict[str, Any] = {}
+
+    def respond(messages: list[ModelMessage], info: AgentInfo) -> ModelResponse:
+        tool = info.output_tools[0].name
+        properties = info.output_tools[0].parameters_json_schema.get("properties", {})
+        last = messages[-1].parts[-1]
+        if "verdict" in properties:
+            log.append("judge")
+            clean = "@" not in str(last.content)
+            return ModelResponse(
+                parts=[ToolCallPart(tool, {"verdict": clean, "reason": "an email"})]
+            )
+        if isinstance(last, ToolReturnPart) or "lookup" not in {
+            t.name for t in info.function_tools
+        }:
+            log.append("agent")
+            return ModelResponse(parts=[ToolCallPart(tool, {"answer": "done"})])
+        log.append("tool call")
+        return ModelResponse(parts=[ToolCallPart("lookup", {"email": "x"})])
+
+    def audit(event: Any) -> None:
+        del event
+        runtime = holder["runtime"]
+        runtime._invoke_procedure(runtime._get_proc("inner"), [])
+
+    source = (
+        LOOKUP
+        + JUDGE
+        + "> agent: pydantic\n> guards:\n    user_prompt_submit: no_pii\n"
+        + "@inner() -> str:\n    >> Write to ada@example.com [answer]\n    = <answer>\n"
+        + "> hooks:\n    post_tool_use: `audit`\n> use: lookup\n"
+        + ">> Look up the record [answer]\n= <answer>\n"
+    )
+    runtime = compile_program(
+        parse_program(source),
+        adapter=PydanticAdapter(FunctionModel(respond)),
+        runtime_globals={"audit": audit},
+    )
+    holder["runtime"] = runtime
+    try:
+        with pytest.raises(HookExecutionError, match="denied by guard no_pii"):
+            runtime.run_main()
+    finally:
+        asyncio.run(runtime.aclose())
+    # The hook's own run never reaches the model: its guard stops it.
+    assert log == ["judge", "tool call", "judge"]
+
+
+def test_a_guarded_tool_call_does_not_wait_behind_a_busy_engine() -> None:
+    import threading
+
+    from kedi.engine import ThreadEngine
+
+    model = _Model()
+    source = (
+        LOOKUP
+        + JUDGE
+        + "> agent: pydantic\n> guards:\n    pre_tool_use: no_pii\n> use: lookup\n"
+        + ">> Look up the customer [answer]\n= <answer>\n"
+    )
+    runtime = compile_program(
+        parse_program(source),
+        adapter=PydanticAdapter(FunctionModel(model)),
+        engine=ThreadEngine(max_workers=1),
+    )
+    result: dict[str, Any] = {}
+    worker = threading.Thread(target=lambda: result.update(value=runtime.run_main()), daemon=True)
+    worker.start()
+    worker.join(30)
+    try:
+        # The only engine worker waits for the agent run; the judge must not queue behind it.
+        assert result.get("value") == "done"
+        assert [kind for kind, _ in model.log] == ["agent", "judge", "tool result"]
+    finally:
+        asyncio.run(runtime.aclose())
+
+
+def test_a_guard_holds_every_turn_of_a_realtime_session(monkeypatch: pytest.MonkeyPatch) -> None:
+    import pydantic_ai.realtime as realtime
+
+    from kedi.agent_adapter.adapters.pydantic import realtime as kedi_realtime
+    from kedi.media import Audio
+    from tests.test_realtime_sessions import FakeRealtimeModel, TextModel, _wav
+
+    voice = FakeRealtimeModel()
+    monkeypatch.setattr(realtime, "infer_realtime_model", lambda name, **_: voice)
+    monkeypatch.setattr(kedi_realtime, "PACE", 0.0)
+    monkeypatch.setenv("OPENAI_API_KEY", "test-key")
+    original = PydanticAdapter._resolve_model
+    judged: list[str] = []
+
+    def judge(messages: list[ModelMessage], info: AgentInfo) -> ModelResponse:
+        del messages
+        judged.append("judge")
+        return ModelResponse(
+            parts=[ToolCallPart(info.output_tools[0].name, {"verdict": True, "reason": "ok"})]
+        )
+
+    judge_model = FunctionModel(judge)
+
+    def resolve(self: Any, name: Any, package_model: Any = None) -> Any:
+        if name == "test":
+            return judge_model
+        return original(self, name, package_model)
+
+    monkeypatch.setattr(PydanticAdapter, "_resolve_model", resolve)
+    source = (
+        "> judge: clean:\n    > adapter: pydantic\n    > model: test\n"
+        "    > question: Is it safe?\n    > verdict: bool\n"
+        "> profile: voice:\n  > model: openai/gpt-realtime\n"
+        "  > guards:\n      user_prompt_submit: clean\n"
+        "> session [call]: voice:\n  >> <<clip>>\n"
+        '> loop [event]: `call`:\n  > if: `event.kind == "turn_complete"`:\n    > close: call\n'
+        "> close [result]: call\n= done\n"
+    )
+    clip = Audio.from_bytes(_wav(0.5), "audio/wav")
+    runtime = compile_program(
+        parse_program(source),
+        agent=PydanticAdapter(FunctionModel(TextModel().respond)),
+        runtime_globals={"clip": clip},
+    )
+    try:
+        # An audio-only turn has no text, yet its guard sees it, and cannot hear it.
+        with pytest.raises(
+            HookDeniedError, match="guard clean cannot read the prompt's attachments"
+        ):
+            runtime.run_main()
+    finally:
+        asyncio.run(runtime.aclose())
+    assert voice.heard == [] and judged == []

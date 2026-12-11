@@ -165,6 +165,15 @@ def test_a_judge_parses_with_parameters_members_and_a_rubric() -> None:
             "> judge: j:\n    > question: q\n    > verdict: Probability\n    > threshold: 1.5\n",
             "K-JUDGE-THRESHOLD: a Probability threshold is between 0 and 1",
         ),
+        (
+            "> judge: j:\n    > question: q\n    > verdict: Probability\n    > threshold: 0\n",
+            "K-JUDGE-THRESHOLD: threshold 0 is the bottom of the scale",
+        ),
+        (
+            "> judge: j:\n    > question: q\n    > verdict: Optional[bool]\n",
+            "K-JUDGE-VERDICT: a verdict is bool, Probability, a Rubric block or a backtick type, "
+            "not 'Optional[bool]'",
+        ),
     ],
 )
 def test_the_parser_reports_a_malformed_judge(source: str, message: str) -> None:
@@ -279,6 +288,8 @@ def test_a_computed_verdict_type_is_classified_by_its_schema(
         ("Probability", "`'high'`", "threshold 'high' is not a number"),
         ("Probability", "`2`", "outside its verdict's range 0-1"),
         ("Rubric:\n        a\n        b", "`'c'`", "is not a number or a level of its rubric"),
+        ("Rubric:\n        a\n        b", "`'a'`", "a threshold at the bottom of its scale"),
+        ("Probability", "`0`", "a threshold at the bottom of its scale"),
     ],
 )
 def test_a_computed_verdict_or_threshold_that_cannot_work_fails_the_call(
@@ -309,24 +320,23 @@ def test_a_judge_call_binds_its_arguments_like_a_procedure() -> None:
         _result(source, _model(True), "j('x', 3)")
 
 
-def test_a_judge_uses_its_own_profile_members() -> None:
+def test_a_judge_uses_its_own_profile_members(monkeypatch: pytest.MonkeyPatch) -> None:
     source = (
         "> judge: j:\n"
         "    > adapter: pydantic\n"
-        "    > model: test\n"
+        "    > model: own\n"
         "    > effort: low\n"
         "    > settings:\n"
         "        temperature: 0\n"
         "    > question: q\n"
         "    > verdict: bool\n"
     )
-    model = _model(True)
-    PydanticAdapter_resolve = PydanticAdapter._resolve_model
-    try:
-        PydanticAdapter._resolve_model = lambda self, name, package_model=None: model  # type: ignore[method-assign]
-        assert _result(source, model, "j('x')").passed
-    finally:
-        PydanticAdapter._resolve_model = PydanticAdapter_resolve  # type: ignore[method-assign]
+    own = _model(False, "its own model")
+    monkeypatch.setattr(
+        PydanticAdapter, "_resolve_model", lambda self, name, package_model=None: own
+    )
+    result = _result(source, _model(True, "the default model"), "j('x')")
+    assert (result.verdict, result.reason) == (False, "its own model")
 
 
 def test_a_judge_written_under_a_harness_must_name_a_direct_adapter(
@@ -487,12 +497,13 @@ def test_a_capability_cannot_hold_guards_yet() -> None:
 
 
 def test_a_judge_uses_the_model_it_is_written_under(monkeypatch: pytest.MonkeyPatch) -> None:
-    model = _model(True)
+    written = _model(False, "the model it is written under")
     monkeypatch.setattr(
-        PydanticAdapter, "_resolve_model", lambda self, name, package_model=None: model
+        PydanticAdapter, "_resolve_model", lambda self, name, package_model=None: written
     )
     source = "> adapter: pydantic\n> model: written\n> judge: j:\n    > question: q\n    > verdict: bool\n"
-    assert _result(source, model, "j('x')").passed
+    result = _result(source, _model(True, "the default model"), "j('x')")
+    assert result.reason == "the model it is written under"
 
 
 def test_a_judge_without_a_rubric_needs_no_kedi_decisions(monkeypatch: pytest.MonkeyPatch) -> None:
@@ -532,8 +543,9 @@ def test_a_session_keeps_a_judge_across_cells_and_a_saved_snapshot(tmp_path: Any
     restored.execute("[second: JudgeResult] = `short('y')`\n")
     assert restored.value("second").verdict is False
     assert restored.value("first") == JudgeResult(
-        judge="short", verdict=True, score=1.0, reason="because", _passed=True
+        judge="short", verdict=True, score=1.0, reason="because"
     )
+    assert restored.value("first").passed is True
 
 
 def test_a_saved_judge_result_that_is_malformed_does_not_load() -> None:
@@ -543,3 +555,22 @@ def test_a_saved_judge_result_that_is_malformed_does_not_load() -> None:
         SessionValueDecoder(kedi_models={}).decode(
             {"$kedi": "judge_result", "fields": {"judge": "j"}}, path="value"
         )
+
+
+def test_a_restored_session_keeps_a_later_value_of_a_judge_name(tmp_path: Any) -> None:
+    from kedi import InteractiveSession, SessionDumpError, load_session
+
+    session = InteractiveSession(adapter=PydanticAdapter(_model(True)))
+    session.execute("> judge: short:\n    > question: Is it short?\n    > verdict: bool\n")
+    session.execute("[short] = hello\n")
+    session.dump(tmp_path / "session.json")
+    restored = load_session(tmp_path / "session.json", adapter=PydanticAdapter(_model(True)))
+    assert restored.value("short") == "hello"
+    # Another name for a judge is not a declaration a snapshot can replay.
+    aliased = InteractiveSession(adapter=PydanticAdapter(_model(True)))
+    aliased.execute("> judge: short:\n    > question: Is it short?\n    > verdict: bool\n")
+    aliased.execute("[alias: Any] = `short`\n")
+    with pytest.raises(
+        SessionDumpError, match="environment\\['alias'\\]: unsupported kedi.judges.Judge"
+    ):
+        aliased.dump(tmp_path / "aliased.json")

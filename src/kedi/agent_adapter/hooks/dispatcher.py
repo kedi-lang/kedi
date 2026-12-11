@@ -93,6 +93,15 @@ class HookDispatcher:
     def handlers_for(self, event: HookEventName) -> tuple[HookHandler, ...]:
         return self.snapshot.handlers.get(event, ()) + self.snapshot.guards.get(event, ())
 
+    def _chain(self, event: HookEventName) -> tuple[HookHandler, ...]:
+        """The handlers an event runs. Agent work a handler starts skips the hooks, which would
+        recurse into the chain that is running, but not its guards: they hold every prompt and
+        tool call, wherever it starts."""
+
+        if _HOOK_DISPATCH_SUSPENDED.get():
+            return self.snapshot.guards.get(event, ())
+        return self.handlers_for(event)
+
     def with_tool_hooks(self, hooks: HookSettings) -> HookDispatcher:
         """Create a tool-local chain while preserving this run's event sequence."""
 
@@ -113,10 +122,8 @@ class HookDispatcher:
         return child
 
     async def dispatch(self, event: HookEvent) -> HookResult:
-        if _HOOK_DISPATCH_SUSPENDED.get():
-            return _default_result(event)
         current = self._with_sequence(event)
-        handlers = self.handlers_for(current.event)
+        handlers = self._chain(current.event)
         if not handlers:
             return _default_result(current)
         with HookChainTelemetry(current, len(handlers)) as telemetry:
@@ -142,10 +149,8 @@ class HookDispatcher:
             return _final_result(current, edited)
 
     def dispatch_sync(self, event: HookEvent) -> HookResult:
-        if _HOOK_DISPATCH_SUSPENDED.get():
-            return _default_result(event)
         current = self._with_sequence(event)
-        handlers = self.handlers_for(current.event)
+        handlers = self._chain(current.event)
         if not handlers:
             return _default_result(current)
         with HookChainTelemetry(current, len(handlers)) as telemetry:
@@ -349,9 +354,16 @@ def current_hook_dispatcher() -> HookDispatcher | None:
     return _ACTIVE_HOOK_DISPATCHER.get()
 
 
+def hook_handler_running() -> bool:
+    """Whether this context is inside a hook handler, where only guards dispatch."""
+
+    return _HOOK_DISPATCH_SUSPENDED.get()
+
+
 __all__ = [
     "HookDispatcher",
     "HookDispatcherSnapshot",
     "bind_hook_dispatcher",
     "current_hook_dispatcher",
+    "hook_handler_running",
 ]

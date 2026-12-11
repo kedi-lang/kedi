@@ -3,6 +3,7 @@ from __future__ import annotations
 import threading
 from concurrent.futures import CancelledError, Future, InvalidStateError
 from contextlib import contextmanager, nullcontext
+from contextvars import ContextVar
 from dataclasses import dataclass, replace
 from typing import (
     TYPE_CHECKING,
@@ -428,6 +429,29 @@ def _settle_future(
         pass
 
 
+_INLINE_REQUESTS: ContextVar[bool] = ContextVar("kedi_inline_requests", default=False)
+
+
+@contextmanager
+def inline_requests() -> Generator[None, None, None]:
+    """Run this context's model calls on the calling thread, not as engine jobs.
+
+    A caller that waits for its result at once (a judge) gains nothing from the engine, and on
+    a thread outside it (a hook handler under an agent run that holds an engine worker) a queued
+    job can wait behind workers that are waiting for it.
+    """
+
+    token = _INLINE_REQUESTS.set(True)
+    try:
+        yield
+    finally:
+        _INLINE_REQUESTS.reset(token)
+
+
+def _runs_in_parallel(self: KediRuntime) -> bool:
+    return bool(getattr(self._engine, "parallel", False)) and not _INLINE_REQUESTS.get()
+
+
 def _invoke_text_parts(
     self: KediRuntime,
     parts: Sequence[Any],
@@ -450,7 +474,7 @@ def _invoke_text_parts(
         from kedi.lang.compiler.environment import assert_not_cli_args_identifier
 
         assert_not_cli_args_identifier(capture_key)
-    parallel = bool(getattr(self._engine, "parallel", False))
+    parallel = _runs_in_parallel(self)
 
     from kedi.agent_profile import current_block_agent_profile
 
@@ -960,7 +984,7 @@ def _kedi_run(
         else:
             env[key] = value
 
-    parallel = bool(getattr(self._engine, "parallel", False))
+    parallel = _runs_in_parallel(self)
 
     # Resolve tool specs NOW, on the main thread, while the lexical scope is correct. A
     # deferred job runs after the defining scope (e.g. a nested-procedure tool) has exited, so

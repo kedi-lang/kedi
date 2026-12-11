@@ -23,6 +23,7 @@ from functools import partial
 from typing import TYPE_CHECKING, Any, Literal, Protocol
 
 if TYPE_CHECKING:
+    from .agent_adapter.request.media import MediaSummary
     from .agent_profile import AgentProfile
     from .core.runtime import KediRuntime
 
@@ -530,8 +531,10 @@ class RealtimeTurns:
             await session.interrupt()
         # The reply is a model request for the run budget, admitted before its input.
         admit_run_operation("request")
+        # Every turn goes through the prompt hooks and guards, with what it attaches: a guard
+        # that cannot read an image, a clip or a note does not let it through.
+        text = await self._submitted(text, _turn_summaries(parts))
         if text:
-            text = await self._submitted(text)
             self._log.say("user", text)
         self._prompt_chars = len(text)
         self._notes.update(notes)
@@ -799,6 +802,25 @@ def _turn_input(parts: list[Any], rate: int) -> tuple[list[Any], list[bytes]]:
             for item in turn_media(part, rate=rate):
                 (speech if isinstance(item, bytes) else context).append(item)
     return context, speech
+
+
+def _turn_summaries(parts: list[Any]) -> tuple[MediaSummary, ...]:
+    """What a turn attaches, for its hooks: each referenced value, and each live stream."""
+
+    from .agent_adapter.request.media import MediaAttachment, MediaSummary
+    from .media import Reference
+    from .streams import KediStream
+
+    summaries: list[MediaSummary] = []
+    for part in parts:
+        if isinstance(part, Reference):
+            name = part.binding or f"{part.call}(...)"
+            summaries.extend(MediaAttachment(name, item).summary for item in part.items)
+        elif isinstance(part, KediStream):
+            summaries.append(
+                MediaSummary(name="stream", kind="audio", media_type=None, source="data")
+            )
+    return tuple(summaries)
 
 
 async def _live_chunks(stream: Any) -> AsyncIterator[Any]:

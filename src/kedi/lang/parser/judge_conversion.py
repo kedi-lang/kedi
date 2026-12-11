@@ -20,6 +20,7 @@ from kedi.lang.ast import (
     Span,
     Stmt,
     TypeExpr,
+    TypePython,
     TypeRef,
     iter_profile_bodies,
 )
@@ -158,9 +159,9 @@ def _walk_verdict(self: _Walker, judge: JudgeDefStmt, node: Node) -> None:
     if type_node is not None:
         judge.verdict_type_expr = self._walk_type_expr(type_node)
         judge.verdict_type_annotation = self._type_expr_to_str(type_node)
-        if isinstance(judge.verdict_type_expr, TypeRef) and judge.verdict_type_expr.name not in (
-            "bool",
-            "Probability",
+        verdict = judge.verdict_type_expr
+        if not isinstance(verdict, TypePython) and not (
+            isinstance(verdict, TypeRef) and verdict.name in ("bool", "Probability")
         ):
             self._error(
                 type_node,
@@ -262,6 +263,12 @@ def _check_threshold(self: _Walker, judge: JudgeDefStmt, node: Node) -> None:
         self._error(
             node,
             f"a Probability threshold is between 0 and 1, not {plain}",
+            code="K-JUDGE-THRESHOLD",
+        )
+    elif number == 0:
+        self._error(
+            node,
+            f"threshold {plain} is the bottom of the scale, so every verdict passes",
             code="K-JUDGE-THRESHOLD",
         )
 

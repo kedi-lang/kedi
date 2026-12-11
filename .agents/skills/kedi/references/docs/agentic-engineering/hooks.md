@@ -155,7 +155,8 @@ propagates and drains the active handler. Sync boundaries accept sync handlers.
 Use an adapter's async API when a handler itself is async.
 
 Hook dispatch is suspended while a handler runs. Agent work started by a hook
-does not recursively invoke the same active chain.
+does not recursively invoke the same active chain; its
+[guards](judges-and-guards.md#guards) still hold it.
 
 ## Python API
 

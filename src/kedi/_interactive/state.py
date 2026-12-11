@@ -207,7 +207,9 @@ def _build_snapshot_payload(session: InteractiveSession) -> dict[str, Any]:
     # judges when it prepares the fragments that declare them, as procedures do.
     materialized = _materialize_environment(session._env, issues)
     replayed = _replayed_import_bindings(session, bundled_names) | {
-        name for name, value in materialized.items() if isinstance(value, Judge)
+        name
+        for name, value in materialized.items()
+        if isinstance(value, Judge) and value.name == name
     }
     raw_environment = {name: value for name, value in materialized.items() if name not in replayed}
     decision_records: dict[str, dict[str, Any]] = {}
@@ -573,7 +575,9 @@ def _restore_payload(
     session._compiler.rt._initial_globals_env = dict(environment)
     session._compiler.rt._globals_env = session._env
     for judge in judges:
-        bind_judge(session._compiler.rt, judge, None, judge.captured_agent_profile)
+        # A name a later cell bound to another value keeps that value.
+        if judge.name not in environment:
+            bind_judge(session._compiler.rt, judge, None, judge.captured_agent_profile)
 
     active_data = payload.get("active_profile")
     session._top_level_state.active_profile = (

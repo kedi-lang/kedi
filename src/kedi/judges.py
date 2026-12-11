@@ -203,6 +203,7 @@ class Judge:
         from .agent_profile.directives import eval_system_value
         from .agent_profile.scope import replace_block_agent_profile_scope
         from .core.expressions import ReferenceExpr
+        from .core.model_calls import inline_requests
         from .promise import force
 
         rt = self._rt
@@ -231,7 +232,8 @@ class Judge:
             expressions.append(rt.o("verdict", verdict_type))
             if not decision:
                 expressions += ["\nReason: ", rt.o("reason", _REASON)]
-            outputs = rt.m(expressions)
+            with inline_requests():
+                outputs = rt.m(expressions)
             verdict = force(outputs["verdict"])
             reason = None if decision else force(outputs["reason"])
         info = _decision_info(env) if decision else None
@@ -344,7 +346,7 @@ class Judge:
         if scale.kind == "bool":
             raise JudgeError(f"judge {self.name!r} has a bool verdict: it takes no threshold")
         if scale.kind == "rubric" and isinstance(value, str) and value in scale.names:
-            return float(scale.names.index(value))
+            value = scale.names.index(value)
         if isinstance(value, bool) or not isinstance(value, (int, float, str)):
             raise JudgeError(f"judge {self.name!r}: threshold {value!r} is not a number")
         try:
@@ -358,6 +360,10 @@ class Judge:
         if not math.isfinite(number) or not 0 <= number <= top:
             raise JudgeError(
                 f"judge {self.name!r}: threshold {value!r} is outside its verdict's range 0-{top:g}"
+            )
+        if number == 0:
+            raise JudgeError(
+                f"judge {self.name!r}: a threshold at the bottom of its scale passes every verdict"
             )
         return number
 

@@ -20,6 +20,7 @@ from .dispatcher import (
     HookDispatcherSnapshot,
     bind_hook_dispatcher,
     current_hook_dispatcher,
+    hook_handler_running,
 )
 from .models import HookDeniedError, UserPromptSubmitDecision, UserPromptSubmitRequest
 from .registration import HookRegistrationMixin
@@ -96,7 +97,7 @@ def prepared_agent_hook_run(
 
     dispatcher, identity = _dispatcher_for(adapter)
     run_key = (id(adapter), identity.run_id)
-    if dispatcher is None or run_key in _ACTIVE_HOOK_RUNS.get():
+    if dispatcher is None or _redispatch(run_key):
         yield PreparedAgentPrompt(content=prompt, identity=identity)
         return
     bridge_token = _ACTIVE_HOOK_RUNS.set(_ACTIVE_HOOK_RUNS.get() | {run_key})
@@ -139,7 +140,7 @@ async def prepared_agent_hook_run_async(
 
     dispatcher, identity = _dispatcher_for(adapter)
     run_key = (id(adapter), identity.run_id)
-    if dispatcher is None or run_key in _ACTIVE_HOOK_RUNS.get():
+    if dispatcher is None or _redispatch(run_key):
         yield PreparedAgentPrompt(content=prompt, identity=identity)
         return
     bridge_token = _ACTIVE_HOOK_RUNS.set(_ACTIVE_HOOK_RUNS.get() | {run_key})
@@ -163,22 +164,23 @@ async def prepared_agent_hook_run_async(
 @asynccontextmanager
 async def session_hook_run(
     adapter: HookRegistrationMixin,
-) -> AsyncGenerator[Callable[[str], Awaitable[str]], None]:
+) -> AsyncGenerator[Callable[[str, tuple[MediaSummary, ...]], Awaitable[str]], None]:
     """Bind hooks for a session's life (#248): its tool calls see them, and each turn's input,
-    passed through the yielded function, goes through ``user_prompt_submit`` as a run's prompt
-    does."""
+    passed through the yielded function with a summary of what it attaches, goes through
+    ``user_prompt_submit`` as a run's prompt does, also a turn without text."""
 
     dispatcher, identity = _dispatcher_for(adapter)
     if dispatcher is None:
 
-        async def unchanged(prompt: str) -> str:
+        async def unchanged(prompt: str, media: tuple[MediaSummary, ...] = ()) -> str:
+            del media
             return prompt
 
         yield unchanged
         return
 
-    async def submitted(prompt: str) -> str:
-        return await _dispatch_prompt(adapter, dispatcher, identity, prompt)
+    async def submitted(prompt: str, media: tuple[MediaSummary, ...] = ()) -> str:
+        return await _dispatch_prompt(adapter, dispatcher, identity, prompt, media)
 
     with (
         bind_agent_run(
@@ -201,6 +203,13 @@ async def native_agent_hook_run(
         return
     async with prepared_agent_hook_run_async(adapter, prompt) as prepared:
         yield prepared.content
+
+
+def _redispatch(run_key: tuple[int, str]) -> bool:
+    """Whether this prompt belongs to a run whose hooks already ran. A run a hook handler starts
+    inherits its caller's identity, but it is a new run: its guards hold it."""
+
+    return run_key in _ACTIVE_HOOK_RUNS.get() and not hook_handler_running()
 
 
 def _adapter_from_args(args: tuple[Any, ...]) -> HookRegistrationMixin:
@@ -251,8 +260,9 @@ async def _dispatch_prompt(
     dispatcher: HookDispatcher,
     identity: AgentRunIdentity,
     prompt: str,
+    media: tuple[MediaSummary, ...] = (),
 ) -> str:
-    result = await dispatcher.dispatch(_prompt_event(adapter, identity, prompt))
+    result = await dispatcher.dispatch(_prompt_event(adapter, identity, prompt, media))
     return _resolve_prompt_decision(result, prompt)
 
 
