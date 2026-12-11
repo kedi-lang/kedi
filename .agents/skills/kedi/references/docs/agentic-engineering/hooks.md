@@ -147,6 +147,7 @@ Handlers execute serially in this order:
 1. adapter constructor `hook_handler=`;
 2. adapter event-specific handlers registered with `adapter.on(...)`;
 3. lexical/profile handlers in merge and source order.
+4. [guards](judges-and-guards.md#guards), after every hook of the event.
 
 An edit becomes the input seen by the next handler. A denial short-circuits the
 remaining chain. A raised exception becomes `HookExecutionError`; cancellation
@@ -154,7 +155,8 @@ propagates and drains the active handler. Sync boundaries accept sync handlers.
 Use an adapter's async API when a handler itself is async.
 
 Hook dispatch is suspended while a handler runs. Agent work started by a hook
-does not recursively invoke the same active chain.
+does not recursively invoke the same active chain; its
+[guards](judges-and-guards.md#guards) still hold it.
 
 ## Python API
 

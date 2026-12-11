@@ -108,7 +108,7 @@ def use_needs_lazy_capture(
         if definition.kind == "capability":
             return True
         for member in iter_profile_members(definition.members):
-            if member.kind == "conditional":
+            if member.kind in ("conditional", "guards"):
                 return True
             if member.kind == "use" and visit(member.name, definition):
                 return True

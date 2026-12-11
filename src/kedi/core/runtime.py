@@ -696,7 +696,8 @@ class KediRuntime:
                 )
 
         hooks = profile.hooks
-        if hooks is not None and hooks.active:
+        guards = profile.guards
+        if (hooks is not None and hooks.active) or (guards is not None and guards.active):
             capabilities = getattr(adapter, "capabilities", None)
             shortname = getattr(adapter, "shortname", type(adapter).__name__)
             if not isinstance(capabilities, AdapterCapabilities) or capabilities.hooks is None:
@@ -705,8 +706,12 @@ class KediRuntime:
                 )
             from kedi.agent_adapter.meta import HookCapabilityEvent
 
+            # A guard runs as the last handler of its event's hook chain.
             events: tuple[HookCapabilityEvent, ...] = tuple(
-                event for event in HOOK_EVENT_NAMES if hooks.handlers_for(event)
+                event
+                for event in HOOK_EVENT_NAMES
+                if (hooks is not None and hooks.handlers_for(event))
+                or (guards is not None and guards.judges_for(event))
             )
             unsupported = capabilities.hooks.unsupported(events)
             if unsupported:

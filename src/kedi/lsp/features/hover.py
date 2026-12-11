@@ -24,10 +24,12 @@ from kedi.lang.ast import (
     EvalMetric,
     EvalSuite,
     FallbackDirectiveStmt,
+    GuardsDirectiveStmt,
     HistoryDirectiveStmt,
     HooksDirectiveStmt,
     IfStmt,
     InputSegment,
+    JudgeDefStmt,
     LoopStmt,
     McpDirectiveStmt,
     McpField,
@@ -46,6 +48,7 @@ from kedi.lang.ast import (
     ProfileDefStmt,
     ProfileEffortEntry,
     ProfileFallbackEntry,
+    ProfileGuardsEntry,
     ProfileHistoryEntry,
     ProfileHooksEntry,
     ProfileMaxAgentsEntry,
@@ -104,8 +107,10 @@ from kedi.lsp.features.directive_help import (
     _codemode_directive_markdown,
     _effort_directive_markdown,
     _fallback_directive_markdown,
+    _guards_markdown,
     _history_directive_markdown,
     _hooks_directive_markdown,
+    _judge_markdown,
     _known_type_markdown,
     _mcp_directive_markdown,
     _mcp_field_markdown,
@@ -487,6 +492,8 @@ def _smallest_enclosing(prog, pos: lsp.Position):
                 visit(member)
             for member in node.hooks_members:
                 visit(member)
+            for member in node.guards_members:
+                visit(member)
             for member in node.history_members:
                 visit(member)
             for member in node.skills_members:
@@ -513,6 +520,10 @@ def _smallest_enclosing(prog, pos: lsp.Position):
                 visit(member)
             for member in node.workflow_members:
                 visit(member)
+            return
+        if isinstance(node, JudgeDefStmt):
+            for directive in node.directives:
+                visit(directive)
             return
         if isinstance(node, (AgentDirectiveStmt, ProfileAgentEntry)):
             for field in node.connection_fields:
@@ -868,6 +879,10 @@ def _describe_ast_node(node) -> Optional[str]:
         return _approval_directive_markdown(node)
     if isinstance(node, HooksDirectiveStmt):
         return _hooks_directive_markdown(node)
+    if isinstance(node, JudgeDefStmt):
+        return _judge_markdown(node)
+    if isinstance(node, (GuardsDirectiveStmt, ProfileGuardsEntry)):
+        return _guards_markdown(node)
     if isinstance(node, HistoryDirectiveStmt):
         return _history_directive_markdown(node)
     if isinstance(node, SkillsDirectiveStmt):

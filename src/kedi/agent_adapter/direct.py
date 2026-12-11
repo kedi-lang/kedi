@@ -527,6 +527,8 @@ def agent_only_settings(profile: AgentProfile) -> list[str]:
     found = []
     if profile.hooks is not None and profile.hooks.active:
         found.append("> hooks:")
+    if profile.guards is not None and profile.guards.active:
+        found.append("> guards:")
     if profile.mcp_servers:
         found.append("> mcp:")
     if profile.subagents or profile.subagent_bindings:

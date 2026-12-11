@@ -18,9 +18,11 @@ from kedi.agent_adapter.registry import (
 )
 from kedi.lang.ast import (
     ArtifactsField,
+    GuardsDirectiveStmt,
     HistoryDirectiveStmt,
     HooksDirectiveStmt,
     ProfileDefStmt,
+    ProfileGuardsEntry,
     ProfileHistoryEntry,
     ProfileHooksEntry,
     ProfileRequiresEntry,
@@ -42,6 +44,9 @@ class _AdapterDiagnosticState:
     hooks_enabled: bool | None = None
     hook_events: frozenset[HookCapabilityEvent] = frozenset()
     cleared_hook_events: frozenset[HookCapabilityEvent] = frozenset()
+    # The events `> guards:` hold (#239), and where the latest one was written.
+    guards_loc: Span | None = None
+    guard_events: frozenset[HookCapabilityEvent] = frozenset()
     history_loc: Span | None = None
     history_enabled: bool | None = None
     history_processor_loc: Span | None = None
@@ -109,6 +114,8 @@ def _profile_adapter_state(profile: ProfileDefStmt) -> _AdapterDiagnosticState:
     )
     for member in hooks_members:
         state = _with_hooks_state(state, member)
+    for member in profile.guards_members:
+        state = with_guards_state(state, member)
     for member in sorted(
         profile.history_members, key=lambda member: member.loc.start_byte if member.loc else -1
     ):
@@ -144,6 +151,8 @@ def _profile_adapter_state(profile: ProfileDefStmt) -> _AdapterDiagnosticState:
         state = with_agent_only(state, "> hooks:", state.hooks_loc)
     if state.codemode_enabled:
         state = with_agent_only(state, "> codemode:", state.codemode_loc)
+    for member in profile.guards_members:
+        state = with_agent_only(state, "> guards:", member.loc)
     agent_only_members: tuple[tuple[str, Sequence[Any]], ...] = (
         ("> mcp:", profile.mcp_members),
         ("> subagent:", profile.subagent_members),
@@ -246,6 +255,8 @@ def _merge_adapter_state(
         hooks_enabled=hooks_owner.hooks_enabled,
         hook_events=hook_events,
         cleared_hook_events=cleared_hook_events,
+        guards_loc=inner.guards_loc or outer.guards_loc,
+        guard_events=outer.guard_events | inner.guard_events,
         history_loc=history_owner.history_loc,
         history_enabled=history_owner.history_enabled,
         history_processor_enabled=processor_owner.history_processor_enabled,
@@ -425,6 +436,16 @@ def _with_hooks_state(
         hook_events=(state.hook_events - cleared) | enabled,
         cleared_hook_events=(state.cleared_hook_events | cleared) - enabled,
     )
+
+
+def with_guards_state(
+    state: _AdapterDiagnosticState,
+    directive: GuardsDirectiveStmt | ProfileGuardsEntry,
+) -> _AdapterDiagnosticState:
+    """Guards only add events: a later scope never lifts one."""
+
+    events = frozenset(cast(HookCapabilityEvent, field.event) for field in directive.fields)
+    return replace(state, guards_loc=directive.loc, guard_events=state.guard_events | events)
 
 
 def _submits_outputs(fields: Sequence[SettingsField]) -> bool:

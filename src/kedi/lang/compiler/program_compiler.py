@@ -20,7 +20,8 @@ from kedi.errors import KediExecutionError, KediTraceFrame
 from kedi.executors.base import SupportsIncrementalPrelude
 from kedi.forms import Form, FormActivation, provided_names
 from kedi.groups import module_name
-from kedi.lang.ast import ModuleImport, Program, ProgramWithValidation, TemplateLine
+from kedi.judges import bind_judge
+from kedi.lang.ast import JudgeDefStmt, ModuleImport, Program, ProgramWithValidation, TemplateLine
 from kedi.lang.compiler.procedure_compiler import ProcedureCompiler
 from kedi.lang.compiler.statement_compiler import StatementCompiler, StatementExecutor
 from kedi.lang.compiler.type_system import register_type
@@ -372,6 +373,11 @@ class ProgramCompiler:
             compiled = self.proc_compiler.compile_procedure(proc)
             procedure_bindings[id(proc)] = compiled
             self.rt.procedure(compiled)
+        # Judges are callable before the program runs (an eval's metric, an importer), as
+        # procedures are; running the program binds each again where it is written.
+        for item in prog.toplevel_body:
+            if isinstance(item, JudgeDefStmt):
+                bind_judge(self.rt, item, None, item.captured_agent_profile)
 
         sequence = list(prog.ordered_toplevel or prog.toplevel_body)
         if prog.toplevel_return is not None and not any(

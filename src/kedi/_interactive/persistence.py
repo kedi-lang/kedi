@@ -35,6 +35,7 @@ from ..agent_profile.mcp import McpServerSpec
 from ..agent_profile.skills import SkillsSettings
 from ..artifacts import ArtifactPolicy
 from ..decisions import DecisionInfo, DecisionRecord
+from ..judges import JudgeResult
 from ..lang.ast import Span
 from ..media import Audio, Document, Image, Media, Video
 from ..package_adapters import PackageAdapter, PackageModel
@@ -156,6 +157,16 @@ class SessionValueEncoder:
                 _TAG: "regex",
                 "pattern": self.encode(value.pattern, path=f"{path}.pattern", depth=depth + 1),
                 "flags": value.flags,
+            }
+        if isinstance(value, JudgeResult):
+            return {
+                _TAG: "judge_result",
+                "fields": {
+                    item.name: self.encode(
+                        getattr(value, item.name), path=f"{path}.{item.name}", depth=depth + 1
+                    )
+                    for item in fields(JudgeResult)
+                },
             }
         if isinstance(value, DecisionInfo):
             if self._decision_records is None:
@@ -324,6 +335,18 @@ class SessionValueDecoder:
             if tag == "regex":
                 pattern = self.decode(encoded["pattern"], path=f"{path}.pattern", depth=next_depth)
                 return re.compile(pattern, encoded["flags"])
+            if tag == "judge_result":
+                values = encoded["fields"]
+                if not isinstance(values, dict) or set(values) != {
+                    item.name for item in fields(JudgeResult)
+                }:
+                    raise SessionLoadError(f"{path}: invalid judge result")
+                return JudgeResult(
+                    **{
+                        name: self.decode(item, path=f"{path}.{name}", depth=next_depth)
+                        for name, item in values.items()
+                    }
+                )
             if tag == "decision_info":
                 record_id = encoded["record_id"]
                 field_path = encoded["field_path"]
@@ -419,6 +442,14 @@ def encode_profile(
             output_type = {"kind": "kedi", "name": model_names[profile.output_type]}
         else:
             raise UnsupportedSessionValue(path + ".output_type", profile.output_type)
+    for guards in (profile.guards, profile._guard_enforcement):
+        if guards is not None and guards.active:
+            # A restored session without them would let through what they stop.
+            raise UnsupportedSessionValue(
+                path + ".guards",
+                guards,
+                "guards are not restorable: their judges are the program's",
+            )
 
     return {
         "name": profile.name,
@@ -460,6 +491,9 @@ def encode_profile(
             profile._hook_enforcement,
             path=path + ".hook_enforcement",
         ),
+        # Active guards were refused above; an inactive one restores as no guard.
+        "guards": None,
+        "guard_enforcement": None,
         "skills": _encode_skills(profile.skills),
         "subagents": list(profile.subagents),
         "max_agents": profile.max_agents,
@@ -581,6 +615,8 @@ def decode_profile(
         approval=approval,
         hooks=_decode_hooks(encoded.get("hooks"), trusted=trusted),
         _hook_enforcement=_decode_hooks(encoded.get("hook_enforcement"), trusted=trusted),
+        guards=_decode_guards(encoded.get("guards")),
+        _guard_enforcement=_decode_guards(encoded.get("guard_enforcement")),
         skills=_decode_skills(encoded.get("skills")),
         subagents=tuple(encoded.get("subagents", ())),
         max_agents=encoded.get("max_agents"),
@@ -753,6 +789,11 @@ def _encode_hooks(value: HookSettings | None, *, path: str) -> dict[str, Any] | 
             ]
         )
     return encoded
+
+
+def _decode_guards(value: Any) -> None:
+    if value is not None:
+        raise SessionLoadError("profile.guards are not restorable")
 
 
 def _decode_hooks(value: Any, *, trusted: bool = False) -> HookSettings | None:

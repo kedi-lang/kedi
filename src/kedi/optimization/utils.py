@@ -34,7 +34,15 @@ __all__ = [
 
 
 def normalize_metric_result(val: object) -> tuple[float, str | None]:
-    """Normalize metric return values to ``(score, feedback)``."""
+    """Normalize metric return values to ``(score, feedback)``.
+
+    A judge's result gives its score, and its reason (or a decision model's verdict and
+    confidence) as feedback.
+    """
+    from kedi.judges import JudgeResult
+
+    if isinstance(val, JudgeResult):
+        return (val.score, val.feedback)
     if isinstance(val, bool):
         return (1.0 if val else 0.0, None)
     if isinstance(val, tuple) and len(val) == 2:

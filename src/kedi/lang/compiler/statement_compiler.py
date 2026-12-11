@@ -21,6 +21,7 @@ from ...agent_profile.directives import (
     eval_codemode_directive,
     eval_effort_directive,
     eval_fallback_directive,
+    eval_guards_directive,
     eval_history_directive,
     eval_hooks_directive,
     eval_mcp_directive,
@@ -57,6 +58,7 @@ from ..ast import (
     EffortDirectiveStmt,
     FallbackDirectiveStmt,
     GroupStmt,
+    GuardsDirectiveStmt,
     HistoryDirectiveStmt,
     HooksDirectiveStmt,
     IfStmt,
@@ -752,6 +754,8 @@ class StatementExecutor:
                 closure_env,
             ).with_hook_enforcement()
             return active.merge(hook_patch)
+        if isinstance(stmt, GuardsDirectiveStmt):
+            return active.merge(eval_guards_directive(self.rt, stmt, closure_env))
         if isinstance(stmt, HistoryDirectiveStmt):
             return active.merge(eval_history_directive(self.rt, stmt, closure_env))
         if isinstance(stmt, SkillsDirectiveStmt):

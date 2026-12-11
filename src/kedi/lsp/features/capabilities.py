@@ -25,6 +25,7 @@ from kedi.lang.ast import (
     CodeModeDirectiveStmt,
     ConditionalLoopStmt,
     FallbackDirectiveStmt,
+    GuardsDirectiveStmt,
     HistoryDirectiveStmt,
     HooksDirectiveStmt,
     IfStmt,
@@ -78,6 +79,7 @@ from kedi.lsp.features.capability_state import (
     _with_requirements_state,
     artifacts_enabled,
     with_agent_only,
+    with_guards_state,
 )
 from kedi.lsp.features.media import MediaNames, media_prompt_spans
 from kedi.lsp.features.symbols import (
@@ -167,6 +169,7 @@ def _profile_capability_diagnostics(
     diagnostics.extend(_explicit_requirement_diagnostics(state))
     diagnostics.extend(_fallback_capability_diagnostics(state))
     diagnostics.extend(_hooks_capability_diagnostics(state))
+    diagnostics.extend(_guards_capability_diagnostics(state))
     diagnostics.extend(_history_capability_diagnostics(state))
     for member in profile.history_members:
         diagnostics.extend(_compaction_capability_diagnostics(state, member.fields))
@@ -272,6 +275,7 @@ def _scan_capability_scope(
                 diagnostics.extend(_history_capability_diagnostics(active))
                 diagnostics.extend(_codemode_capability_diagnostics(active))
                 diagnostics.extend(_hooks_capability_diagnostics(active))
+                diagnostics.extend(_guards_capability_diagnostics(active))
             continue
         if isinstance(stmt, AdapterDirectiveStmt) and id(stmt) in agent_wins_over:
             if stmt.loc is not None and stmt.plain_value not in agents:
@@ -320,6 +324,7 @@ def _scan_capability_scope(
                 diagnostics.extend(_history_capability_diagnostics(active))
                 diagnostics.extend(_codemode_capability_diagnostics(active))
                 diagnostics.extend(_hooks_capability_diagnostics(active))
+                diagnostics.extend(_guards_capability_diagnostics(active))
             continue
         if isinstance(stmt, ApprovalDirectiveStmt):
             active = replace(
@@ -334,6 +339,10 @@ def _scan_capability_scope(
                     warned_approval_spans,
                 )
             )
+            continue
+        if isinstance(stmt, GuardsDirectiveStmt):
+            active = with_agent_only(with_guards_state(active, stmt), "> guards:", stmt.loc)
+            diagnostics.extend(_guards_capability_diagnostics(active))
             continue
         if isinstance(stmt, HooksDirectiveStmt):
             active = _with_hooks_state(active, stmt)
@@ -900,6 +909,39 @@ def _hooks_capability_diagnostics(
     ]
 
 
+def _guards_capability_diagnostics(
+    state: _AdapterDiagnosticState,
+    *,
+    span: Span | None = None,
+) -> list[lsp.Diagnostic]:
+    """A guard runs as its event's last hook: the adapter must support that event."""
+
+    if state.guards_loc is None or state.shortname is None or not state.guard_events:
+        return []
+    try:
+        hook_capabilities = adapter_capabilities(state.shortname).hooks
+    except Exception:  # pragma: no cover - keep LSP diagnostics resilient
+        return []
+    unsupported = (
+        sorted(state.guard_events)
+        if hook_capabilities is None
+        else hook_capabilities.unsupported(state.guard_events)
+    )
+    if not unsupported:
+        return []
+    return [
+        lsp.Diagnostic(
+            range=_span_to_range(span or state.guards_loc),
+            severity=lsp.DiagnosticSeverity.Error,
+            code="K-ADAPTER-GUARDS",
+            source="kedi",
+            message=(
+                f"Adapter '{state.shortname}' cannot hold guards on: {', '.join(unsupported)}."
+            ),
+        )
+    ]
+
+
 _IMPORTED_ADAPTERS: tuple[tuple[object, ...], PackageAdapterTable] | None = None
 
 
@@ -1130,6 +1172,7 @@ def _use_capability_diagnostics(
             for member in profile.hooks_members:
                 local = _with_hooks_state(local, member)
         diagnostics.extend(_hooks_capability_diagnostics(local, span=target_span))
+    diagnostics.extend(_guards_capability_diagnostics(merged, span=target_span))
     return diagnostics
 
 

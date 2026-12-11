@@ -63,6 +63,12 @@ from kedi.lang.parser.group_conversion import (
     optimize_group,
     walk_evolve_directive,
 )
+from kedi.lang.parser.judge_conversion import (
+    check_guards,
+    walk_guards_directive,
+    walk_judge_directive,
+    walk_params,
+)
 
 if TYPE_CHECKING:
     from kedi.lang.parser.cst_to_ast import _Walker
@@ -189,6 +195,14 @@ def walk_program(self: _Walker) -> Union[Program, ProgramWithValidation]:
             prog.ordered_toplevel.append(stmt)
         elif t == "hooks_directive":
             stmt = self._walk_hooks_directive(child)
+            prog.toplevel_body.append(stmt)
+            prog.ordered_toplevel.append(stmt)
+        elif t == "guards_directive":
+            stmt = walk_guards_directive(self, child)
+            prog.toplevel_body.append(stmt)
+            prog.ordered_toplevel.append(stmt)
+        elif t == "judge_directive":
+            stmt = walk_judge_directive(self, child)
             prog.toplevel_body.append(stmt)
             prog.ordered_toplevel.append(stmt)
         elif t == "history_directive":
@@ -355,6 +369,8 @@ def walk_program(self: _Walker) -> Union[Program, ProgramWithValidation]:
         else:
             self._error(child, f"unexpected top-level node {t!r}")
 
+    check_guards(self, prog)
+
     # ProgramWithValidation back-compat: expose the lists via the
     # legacy `_validation_*` attribute names too.
     if isinstance(prog, ProgramWithValidation):
@@ -443,54 +459,9 @@ def _walk_procedure_def(self: _Walker, node: Node) -> ProcedureDef:
     if keyword.iskeyword(name):
         self._error(name_node, f"procedure name {name!r} is a Python keyword", code="K-PROC-NAME")
 
-    params: List[str] = []
-    param_type_annos: dict[str, Optional[str]] = {}
-    param_type_exprs: dict[str, Optional[TypeExpr]] = {}
-    param_defaults: dict[str, str] = {}
-    seen_params: set[str] = set()
-    seen_default = False
-    any_typed = False
-    param_list = _field(node, "params")
-    if param_list is not None:
-        for param in _named_children(param_list):
-            if param.type != "param":
-                continue
-            pname_node = _field(param, "name")
-            assert pname_node is not None
-            pname = _identifier_name(self.source, pname_node)
-            if keyword.iskeyword(pname):
-                self._error(
-                    pname_node,
-                    f"parameter {pname!r} is a Python keyword",
-                    code="K-PARAM-NAME",
-                )
-            if pname in seen_params:
-                self._error(
-                    param,
-                    f"duplicate parameter {pname!r} in procedure {name!r}",
-                    code="K-PARAM-DUP",
-                )
-            seen_params.add(pname)
-            params.append(pname)
-            ptype_node = _field(param, "type")
-            if ptype_node is not None:
-                expr = self._walk_type_expr(ptype_node)
-                param_type_annos[pname] = self._type_expr_to_str(ptype_node)
-                param_type_exprs[pname] = expr
-                any_typed = True
-            else:
-                param_type_annos[pname] = None
-                param_type_exprs[pname] = None
-            default_node = _field(param, "default")
-            if default_node is not None:
-                seen_default = True
-                param_defaults[pname] = self._walk_inline_python_expr(default_node)
-            elif seen_default:
-                self._error(
-                    param,
-                    "required parameter cannot follow a defaulted parameter",
-                    code="K-PARAM-ORDER",
-                )
+    params, param_type_annos, param_type_exprs, param_defaults, any_typed = walk_params(
+        self, _field(node, "params"), f"procedure {name!r}"
+    )
 
     return_type_node = _field(node, "return_type")
     return_type_anno: Optional[str] = None
@@ -627,6 +598,11 @@ def _walk_stmt(self: _Walker, node: Node, proc: Optional[ProcedureDef]) -> Optio
         return self._walk_approval_directive(node)
     if t == "hooks_directive":
         return self._walk_hooks_directive(node)
+    if t == "guards_directive":
+        return walk_guards_directive(self, node)
+    if t == "judge_directive":
+        self._error(node, "'> judge:' is only valid at top level", code="K-JUDGE-SCOPE")
+        return None
     if t == "history_directive":
         return self._walk_history_directive(node)
     if t == "skills_directive":

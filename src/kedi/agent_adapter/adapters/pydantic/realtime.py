@@ -20,6 +20,8 @@ if TYPE_CHECKING:
     from pydantic_ai.realtime import RealtimeSession
     from pydantic_ai.usage import RunUsage
 
+    from kedi.agent_adapter.request.media import MediaSummary
+
     from .adapter import PydanticAdapter
 
 
@@ -42,9 +44,12 @@ def is_realtime_model(name: str) -> bool:
 @asynccontextmanager
 async def open_realtime_session(
     adapter: PydanticAdapter[Any, Any], *, voice: str | None
-) -> AsyncGenerator[tuple[RealtimeSession, RunUsage, Callable[[str], Awaitable[str]]]]:
+) -> AsyncGenerator[
+    tuple[RealtimeSession, RunUsage, Callable[[str, tuple[MediaSummary, ...]], Awaitable[str]]]
+]:
     """Open a realtime session with the active profile. It comes with the usage it accumulates
-    and the function each turn's input goes through: the ``user_prompt_submit`` hooks."""
+    and the function each turn's input, with a summary of what it attaches, goes through: the
+    ``user_prompt_submit`` hooks and guards."""
 
     from pydantic_ai import Agent
     from pydantic_ai.usage import RunUsage

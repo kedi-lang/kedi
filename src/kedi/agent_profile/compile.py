@@ -16,6 +16,7 @@ from .definitions import (
     ProfileDefinition,
     ProfileEffortMember,
     ProfileFallbackMember,
+    ProfileGuardsMember,
     ProfileHistoryMember,
     ProfileHooksMember,
     ProfileMaxAgentsMember,
@@ -113,6 +114,8 @@ def _compile_profile_members(
         members.append(_approval_entry_to_member(entry))
     for entry in stmt.hooks_members:
         members.append(_hooks_entry_to_member(entry))
+    for entry in stmt.guards_members:
+        members.append(ProfileGuardsMember(fields=tuple(entry.fields), loc=entry.loc))
     for entry in stmt.history_members:
         members.append(_history_entry_to_member(entry))
     for entry in stmt.skills_members:
@@ -372,8 +375,10 @@ def capture_procedure_profiles(
         CodeModeDirectiveStmt,
         EffortDirectiveStmt,
         FallbackDirectiveStmt,
+        GuardsDirectiveStmt,
         HistoryDirectiveStmt,
         HooksDirectiveStmt,
+        JudgeDefStmt,
         McpDirectiveStmt,
         ModelDirectiveStmt,
         ProcedureDef,
@@ -395,6 +400,7 @@ def capture_procedure_profiles(
         eval_codemode_directive,
         eval_effort_directive,
         eval_fallback_directive,
+        eval_guards_directive,
         eval_history_directive,
         eval_hooks_directive,
         eval_mcp_directive,
@@ -411,7 +417,7 @@ def capture_procedure_profiles(
         (
             index
             for index, item in enumerate(prog.ordered_toplevel)
-            if isinstance(item, ProcedureDef)
+            if isinstance(item, (ProcedureDef, JudgeDefStmt))
         ),
         default=-1,
     )
@@ -446,6 +452,7 @@ def capture_procedure_profiles(
         HooksDirectiveStmt: lambda rt, stmt, env: eval_hooks_directive(
             rt, stmt, env
         ).with_hook_enforcement(),
+        GuardsDirectiveStmt: eval_guards_directive,
         HistoryDirectiveStmt: eval_history_directive,
         SkillsDirectiveStmt: eval_skills_directive,
         CodeModeDirectiveStmt: eval_codemode_directive,
@@ -458,6 +465,11 @@ def capture_procedure_profiles(
     }
 
     for item in prog.ordered_toplevel[: last_procedure + 1]:
+        if isinstance(item, JudgeDefStmt):
+            item.captured_agent_profile = (
+                active if isinstance(active, CapturedAgentProfile) else active.frozen_copy()
+            )
+            continue
         if isinstance(item, ProcedureDef):
             item.captured_agent_profile = (
                 active if isinstance(active, CapturedAgentProfile) else active.frozen_copy()
@@ -467,7 +479,8 @@ def capture_procedure_profiles(
                 env[item.name] = reference(item)
             continue
 
-        pending = isinstance(active, CapturedAgentProfile)
+        # A guard names a judge, which exists only once the program runs.
+        pending = isinstance(active, CapturedAgentProfile) or isinstance(item, GuardsDirectiveStmt)
         if isinstance(item, UseDirectiveStmt):
             pending = pending or use_needs_lazy_capture(
                 rt, item, registry, env, available_procedures=defined_procedures

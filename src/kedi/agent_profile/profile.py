@@ -15,6 +15,7 @@ from .capabilities import AppliedCapability, merge_capabilities, validate_capabi
 from .codemode import CodeModeSettings, normalize_codemode_settings
 from .compaction import CompactionSettings
 from .connection import A2AConnection
+from .guards import GuardSettings
 from .history import HistoryProcessingSettings
 from .hooks import HookSettings, normalize_hook_settings
 from .instructions import CapabilityInstruction, merge_capability_instructions
@@ -65,6 +66,10 @@ class AgentProfile:
     approval: ApprovalPolicy | None = None
     hooks: HookSettings | None = None
     _hook_enforcement: HookSettings | None = field(default=None, repr=False)
+    # Judges that hold hook events (#239). Lexical `> guards:` also bind delegated children;
+    # a profile's own stay with it, as hooks do.
+    guards: GuardSettings | None = None
+    _guard_enforcement: GuardSettings | None = field(default=None, repr=False)
     skills: SkillsSettings | bool | None = None
     subagents: tuple[str, ...] = ()
     subagent_bindings: Mapping[str, ProfileDefinition] = field(default_factory=dict)
@@ -216,6 +221,16 @@ class AgentProfile:
                 other._hook_enforcement
                 if self._hook_enforcement is None
                 else self._hook_enforcement.merge(other._hook_enforcement)
+            )
+        if other.guards is not None:
+            updates["guards"] = (
+                other.guards if self.guards is None else self.guards.merge(other.guards)
+            )
+        if other._guard_enforcement is not None:
+            updates["_guard_enforcement"] = (
+                other._guard_enforcement
+                if self._guard_enforcement is None
+                else self._guard_enforcement.merge(other._guard_enforcement)
             )
         if other.skills is not None:
             updates["skills"] = other.skills

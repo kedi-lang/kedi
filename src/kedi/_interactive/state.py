@@ -12,6 +12,8 @@ from pydantic import BaseModel
 
 from ..agent_adapter.conversation import ConversationState, drop_sandbox_snapshots
 from ..decisions import DecisionRecord, DecisionReference, decision_info_for_env
+from ..judges import Judge, bind_judge
+from ..lang.ast import JudgeDefStmt
 from ..lang.compiler.environment import BindingMetadata, ScopeFrame
 from ..lang.compiler.program_compiler import ProgramCompiler
 from ..lang.compiler.type_system import KediType
@@ -201,13 +203,15 @@ def _build_snapshot_payload(session: InteractiveSession) -> dict[str, Any]:
     issues.extend(_declaration_persistence_issues(session._compiler, programs, bundled_names))
 
     model_names = _kedi_model_names(session._compiler)
-    # Values bound by bundled imports come back when the restored session replays them.
-    replayed = _replayed_import_bindings(session, bundled_names)
-    raw_environment = {
-        name: value
-        for name, value in _materialize_environment(session._env, issues).items()
-        if name not in replayed
+    # Values bound by bundled imports come back when the restored session replays them, and
+    # judges when it prepares the fragments that declare them, as procedures do.
+    materialized = _materialize_environment(session._env, issues)
+    replayed = _replayed_import_bindings(session, bundled_names) | {
+        name
+        for name, value in materialized.items()
+        if isinstance(value, Judge) and value.name == name
     }
+    raw_environment = {name: value for name, value in materialized.items() if name not in replayed}
     decision_records: dict[str, dict[str, Any]] = {}
     binding_metadata = {
         name: data
@@ -516,6 +520,7 @@ def _restore_payload(
     session: InteractiveSession, payload: dict[str, Any], *, trusted: bool = False
 ) -> None:
     fragments: list[ExecutedFragment] = []
+    judges: list[JudgeDefStmt] = []
     for entry in payload["fragments"]:
         source = entry["source"]
         source_name = entry["source_name"]
@@ -546,6 +551,7 @@ def _restore_payload(
             import_source_path=session._import_source_path(source_name),
             active_profile=procedure_profile,
         )
+        judges.extend(stmt for stmt in program.toplevel_body if isinstance(stmt, JudgeDefStmt))
         fragments.append(ExecutedFragment(source, source_name, procedure_profile))
 
     models = _kedi_models(session._compiler)
@@ -568,6 +574,10 @@ def _restore_payload(
             session._env[name] = value
     session._compiler.rt._initial_globals_env = dict(environment)
     session._compiler.rt._globals_env = session._env
+    for judge in judges:
+        # A name a later cell bound to another value keeps that value.
+        if judge.name not in environment:
+            bind_judge(session._compiler.rt, judge, None, judge.captured_agent_profile)
 
     active_data = payload.get("active_profile")
     session._top_level_state.active_profile = (

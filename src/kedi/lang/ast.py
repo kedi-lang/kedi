@@ -565,6 +565,58 @@ class ArtifactsDirectiveStmt(Stmt):
 
 
 @dataclass
+class GuardField:
+    """``event: judge`` in ``> guards:``: the judge rates that event's subject (#239)."""
+
+    event: str = ""
+    judge: str = ""
+    loc: Optional[Span] = field(default=None, repr=False, compare=False)
+    judge_loc: Optional[Span] = field(default=None, repr=False, compare=False)
+
+
+@dataclass
+class GuardsDirectiveStmt(Stmt):
+    fields: List[GuardField] = field(default_factory=list)
+
+
+@dataclass
+class JudgeLevel:
+    """One rubric level of a ``> verdict: Rubric:`` block, ``Name: description``."""
+
+    name: str = ""
+    description: Optional[TemplateLine] = None
+    loc: Optional[Span] = field(default=None, repr=False, compare=False)
+
+
+@dataclass
+class JudgeDefStmt(Stmt):
+    """``> judge: name(params):``: one typed request that rates a subject (#239)."""
+
+    name: str = ""
+    params: List[str] = field(default_factory=list)
+    param_type_annotations: dict[str, Optional[str]] = field(default_factory=dict)
+    param_type_exprs: dict[str, Optional[TypeExpr]] = field(default_factory=dict)
+    param_defaults: dict[str, str] = field(default_factory=dict)
+    # The judge's own `> adapter:`, `> model:`, `> effort:` and `> settings:`, in source order.
+    directives: List[Stmt] = field(default_factory=list)
+    question: List[TemplateLine] = field(default_factory=list)
+    verdict_type_expr: Optional[TypeExpr] = None
+    verdict_type_annotation: Optional[str] = None
+    # A rubric block: the scale's name (`Rubric`) and its levels, worst first.
+    verdict_scale: Optional[str] = None
+    levels: List[JudgeLevel] = field(default_factory=list)
+    threshold_plain: Optional[str] = None
+    threshold_code: Optional[str] = None
+    name_loc: Optional[Span] = field(default=None, repr=False, compare=False)
+    question_loc: Optional[Span] = field(default=None, repr=False, compare=False)
+    verdict_loc: Optional[Span] = field(default=None, repr=False, compare=False)
+    verdict_scale_loc: Optional[Span] = field(default=None, repr=False, compare=False)
+    threshold_loc: Optional[Span] = field(default=None, repr=False, compare=False)
+    # The profile where the judge is written, as a procedure keeps its own.
+    captured_agent_profile: Any = field(default=None, repr=False, compare=False)
+
+
+@dataclass
 class UseDirectiveStmt(Stmt):
     target: str = ""
     tool_names: List[str] = field(default_factory=list)
@@ -594,6 +646,7 @@ class ProfileDefStmt(Stmt):
     effort_members: List["ProfileEffortEntry"] = field(default_factory=list)
     approval_members: List["ProfileApprovalEntry"] = field(default_factory=list)
     hooks_members: List["ProfileHooksEntry"] = field(default_factory=list)
+    guards_members: List["ProfileGuardsEntry"] = field(default_factory=list)
     history_members: List["ProfileHistoryEntry"] = field(default_factory=list)
     skills_members: List["ProfileSkillsEntry"] = field(default_factory=list)
     codemode_members: List["ProfileCodeModeEntry"] = field(default_factory=list)
@@ -688,6 +741,12 @@ class ProfileApprovalEntry:
 class ProfileHooksEntry:
     enabled: bool | None = None
     fields: List[SettingsField] = field(default_factory=list)
+    loc: Optional[Span] = field(default=None, repr=False, compare=False)
+
+
+@dataclass
+class ProfileGuardsEntry:
+    fields: List[GuardField] = field(default_factory=list)
     loc: Optional[Span] = field(default=None, repr=False, compare=False)
 
 

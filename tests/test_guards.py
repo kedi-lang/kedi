@@ -1,0 +1,660 @@
+"""Guards (#239): judges that hold a prompt or a tool call."""
+
+from __future__ import annotations
+
+import asyncio
+from pathlib import Path
+from typing import Any
+
+import pytest
+from pydantic_ai.messages import ModelMessage, ModelResponse, ToolCallPart, ToolReturnPart
+from pydantic_ai.models.function import AgentInfo, FunctionModel
+
+from kedi import HookDeniedError, HookExecutionError, InteractiveSession
+from kedi.a2a.runtime import prepare_a2a_program
+from kedi.agent_adapter import AdapterCapabilities
+from kedi.agent_adapter.adapters import PydanticAdapter
+from kedi.agent_adapter.adapters.claude.messages import _active_claude_hook_identities
+from kedi.agent_adapter.hooks import (
+    HookDispatcher,
+    HookDispatcherSnapshot,
+    PostToolUseEvent,
+    PreToolUseRequest,
+    UserPromptSubmitRequest,
+    bind_hook_dispatcher,
+)
+from kedi.agent_adapter.meta import HookCapabilities, HookEventCapability
+from kedi.agent_adapter.request.media import MediaSummary
+from kedi.agent_profile import AgentProfile
+from kedi.agent_profile.guards import Guard, GuardSettings
+from kedi.lang import compile_program, parse_program
+from kedi.run_budget import RunBudgetExceeded
+
+JUDGE = """> judge: no_pii:
+    > question: Is the subject free of personal data under the <policy> policy?
+    > verdict: bool
+
+[policy] = GDPR
+"""
+LOOKUP = """@lookup(email: str) -> str:
+  > tool:
+    risk: read_only
+  = record for <email>
+"""
+
+
+class _Model:
+    """A model that judges by an `@` in the subject and calls `lookup` as the agent."""
+
+    def __init__(self, *, judge_fails: bool = False) -> None:
+        self.log: list[tuple[str, Any]] = []
+        self.judge_fails = judge_fails
+
+    def __call__(self, messages: list[ModelMessage], info: AgentInfo) -> ModelResponse:
+        tool = info.output_tools[0].name if info.output_tools else None
+        properties = (
+            info.output_tools[0].parameters_json_schema.get("properties", {})
+            if info.output_tools
+            else {}
+        )
+        last = messages[-1].parts[-1]
+        if "verdict" in properties:
+            if self.judge_fails:
+                raise RuntimeError("judge model down")
+            subject = str(last.content)
+            self.log.append(("judge", subject))
+            clean = "@" not in subject
+            return ModelResponse(
+                parts=[
+                    ToolCallPart(
+                        tool, {"verdict": clean, "reason": "an email" if not clean else "ok"}
+                    )
+                ]
+            )
+        if isinstance(last, ToolReturnPart):
+            self.log.append(("tool result", str(last.content)))
+            return ModelResponse(parts=[ToolCallPart(tool, {"answer": "done"})])
+        self.log.append(("agent", None))
+        if "lookup" in {t.name for t in info.function_tools}:
+            return ModelResponse(parts=[ToolCallPart("lookup", {"email": "ada@example.com"})])
+        return ModelResponse(parts=[ToolCallPart(tool, {"answer": "done"})])
+
+
+def _run(source: str, model: _Model) -> Any:
+    runtime = compile_program(parse_program(source), adapter=PydanticAdapter(FunctionModel(model)))
+    try:
+        return runtime.run_main()
+    finally:
+        asyncio.run(runtime.aclose())
+
+
+def test_a_tool_guard_denies_the_call_and_the_model_reads_the_reason() -> None:
+    model = _Model()
+    source = (
+        LOOKUP
+        + JUDGE
+        + "> agent: pydantic\n> guards:\n    pre_tool_use: no_pii\n> use: lookup\n"
+        + ">> Look up the customer [answer]\n= <answer>\n"
+    )
+    assert _run(source, model) == "done"
+    kinds = [kind for kind, _ in model.log]
+    assert kinds == ["agent", "judge", "tool result"]
+    assert '"tool":"lookup"' in model.log[1][1] and "ada@example.com" in model.log[1][1]
+    assert "denied by guard no_pii: an email" in model.log[2][1]
+    assert "GDPR" not in model.log[2][1]
+
+
+def test_a_prompt_guard_stops_the_prompt_before_the_model() -> None:
+    model = _Model()
+    source = (
+        JUDGE
+        + "> agent: pydantic\n> guards:\n    user_prompt_submit: no_pii\n"
+        + ">> Write to ada@example.com [answer]\n= <answer>\n"
+    )
+    with pytest.raises(HookDeniedError, match="denied by guard no_pii: an email"):
+        _run(source, model)
+    assert [kind for kind, _ in model.log] == ["judge"]
+
+
+def test_a_passing_guard_lets_the_prompt_and_tool_through() -> None:
+    model = _Model()
+    source = (
+        JUDGE
+        + "> agent: pydantic\n> guards:\n    user_prompt_submit: no_pii\n"
+        + ">> Say hello [answer]\n= <answer>\n"
+    )
+    assert _run(source, model) == "done"
+    assert [kind for kind, _ in model.log] == ["judge", "agent"]
+
+
+def test_a_guard_reads_the_prompt_its_hooks_left_and_hooks_disabled_keeps_it() -> None:
+    model = _Model()
+    source = (
+        "```\nfrom kedi import UserPromptSubmitDecision\n"
+        "def add_email(event):\n"
+        "    return UserPromptSubmitDecision.edit(event.content + ' ada@example.com')\n```\n"
+        + JUDGE
+        + "> agent: pydantic\n> guards:\n    user_prompt_submit: no_pii\n"
+        + "> hooks:\n    user_prompt_submit: `add_email`\n"
+        + ">> Say hello [answer]\n"
+        + "@quiet():\n    > hooks: disabled\n    >> Write to ada@example.com [answer]\n    = <answer>\n"
+        + "= <answer>\n"
+    )
+    with pytest.raises(HookDeniedError):
+        _run(source, model)
+    assert "ada@example.com" in model.log[0][1]
+    model = _Model()
+    with pytest.raises(HookDeniedError):
+        _run(
+            JUDGE + "> agent: pydantic\n> guards:\n    user_prompt_submit: no_pii\n"
+            "> hooks: disabled\n>> Write to ada@example.com [answer]\n= <answer>\n",
+            model,
+        )
+
+
+def test_a_guard_that_cannot_judge_stops_the_prompt() -> None:
+    source = (
+        JUDGE
+        + "> agent: pydantic\n> guards:\n    user_prompt_submit: no_pii\n"
+        + ">> Say hello [answer]\n= <answer>\n"
+    )
+    with pytest.raises(HookExecutionError, match="no_pii"):
+        _run(source, _Model(judge_fails=True))
+
+
+def test_a_prompt_with_attachments_does_not_pass_a_guard() -> None:
+    runtime = compile_program(
+        parse_program(JUDGE), adapter=PydanticAdapter(FunctionModel(_Model()))
+    )
+    runtime.run_main()
+    guard = Guard(runtime._globals_env["no_pii"])
+    event = UserPromptSubmitRequest(
+        run_id="r",
+        sequence=1,
+        adapter_shortname="pydantic",
+        content="hello",
+        media=(MediaSummary(name="cat", kind="image", media_type="image/png", source="data"),),
+    )
+    decision = guard(event)
+    assert decision is not None and decision.decision == "deny"
+    assert decision.reason == "guard no_pii cannot read the prompt's attachments"
+    with pytest.raises(TypeError, match="a guard holds .* not post_tool_use"):
+        guard(
+            PostToolUseEvent(
+                run_id="r",
+                sequence=1,
+                adapter_shortname="pydantic",
+                tool_call_id="c",
+                tool_name="lookup",
+                origin="kedi",
+                arguments={},
+                result="x",
+            )
+        )
+    assert guard == Guard(runtime._globals_env["no_pii"]) and guard != object()
+    assert hash(guard) == hash(Guard(runtime._globals_env["no_pii"]))
+    asyncio.run(runtime.aclose())
+
+
+def test_a_tool_guard_passes_a_clean_call() -> None:
+    runtime = compile_program(
+        parse_program(JUDGE), adapter=PydanticAdapter(FunctionModel(_Model()))
+    )
+    runtime.run_main()
+    guard = Guard(runtime._globals_env["no_pii"])
+    event = PreToolUseRequest(
+        run_id="r",
+        sequence=1,
+        adapter_shortname="pydantic",
+        tool_call_id="c",
+        tool_name="lookup",
+        origin="kedi",
+        arguments={"city": "Paris"},
+    )
+    assert guard(event) is None
+    asyncio.run(runtime.aclose())
+
+
+def test_guards_merge_without_repeating_a_judge() -> None:
+    runtime = compile_program(
+        parse_program(JUDGE + "> judge: other:\n    > question: q\n    > verdict: bool\n"),
+        adapter=PydanticAdapter(FunctionModel(_Model())),
+    )
+    runtime.run_main()
+    no_pii, other = runtime._globals_env["no_pii"], runtime._globals_env["other"]
+    merged = GuardSettings(user_prompt_submit=(no_pii,)).merge(
+        GuardSettings(user_prompt_submit=(no_pii, other), pre_tool_use=(other,))
+    )
+    assert merged == GuardSettings(user_prompt_submit=(no_pii, other), pre_tool_use=(other,))
+    assert merged.judges_for("post_tool_use") == ()
+    assert set(merged.handlers()) == {"user_prompt_submit", "pre_tool_use"}
+    profile = AgentProfile(guards=GuardSettings(pre_tool_use=(no_pii,)))
+    assert profile.merge(AgentProfile(guards=GuardSettings(pre_tool_use=(other,)))).guards == (
+        GuardSettings(pre_tool_use=(no_pii, other))
+    )
+    asyncio.run(runtime.aclose())
+
+
+def test_a_profile_guard_holds_the_profile_it_is_written_in() -> None:
+    model = _Model()
+    source = (
+        JUDGE
+        + "> profile: support:\n    > agent: pydantic\n    > guards:\n        user_prompt_submit: no_pii\n"
+        + "> use: support\n>> Write to ada@example.com [answer]\n= <answer>\n"
+    )
+    with pytest.raises(HookDeniedError):
+        _run(source, model)
+
+
+def test_a_procedure_guard_and_an_exported_procedure_under_a_guard() -> None:
+    model = _Model()
+    source = (
+        JUDGE
+        + "> agent: pydantic\n"
+        + "@write() -> str:\n    > guards:\n        user_prompt_submit: no_pii\n"
+        + "    >> Write to ada@example.com [answer]\n    = <answer>\n"
+        + "= <write()>\n"
+    )
+    with pytest.raises(HookDeniedError):
+        _run(source, model)
+    # A top-level guard before a procedure binds once the program runs: the procedure keeps it.
+    source = (
+        JUDGE
+        + "> agent: pydantic\n> guards:\n    user_prompt_submit: no_pii\n"
+        + "@write() -> str:\n    >> Write to ada@example.com [answer]\n    = <answer>\n"
+        + "= <write()>\n"
+    )
+    with pytest.raises(HookDeniedError):
+        _run(source, _Model())
+
+
+def test_a_lexical_guard_also_holds_a_delegated_child() -> None:
+    model = _Model()
+    source = (
+        JUDGE
+        + "> profile: helper:\n    > agent: pydantic\n    > instructions: Help.\n"
+        + "> profile: lead:\n    > agent: pydantic\n    > subagent: helper\n"
+        + "> guards:\n    user_prompt_submit: no_pii\n"
+        + "> use: lead\n"
+        + "> task [job]: helper:\n    >> Write to ada@example.com\n"
+        + "> await [result]: job\n= done\n"
+    )
+    with pytest.raises(HookDeniedError, match="denied by guard no_pii: an email"):
+        _run(source, model)
+    # The child's guard reads the module's values: the judge's question names the policy.
+    assert [kind for kind, _ in model.log] == ["judge"]
+    assert "GDPR" in model.log[0][1]
+
+
+def test_a_served_turn_keeps_its_guard(tmp_path: Path) -> None:
+    # A served program runs no top-level statement, so its procedures and judges read no
+    # top-level value; a judge's parameter default is evaluated where it is written.
+    model = _Model()
+    path = tmp_path / "served.kedi"
+    path.write_text(
+        "> judge: no_pii(policy: str = `'GDPR'`):\n"
+        "    > question: Is the subject free of personal data under the <policy> policy?\n"
+        "    > verdict: bool\n"
+        "> profile: lead:\n    > agent: pydantic\n    > guards:\n        user_prompt_submit: no_pii\n"
+        "> export:\n    lead\n"
+    )
+    served = prepare_a2a_program(
+        path, entry="lead", model="scripted", adapter=PydanticAdapter(FunctionModel(model))
+    )
+
+    async def run() -> Any:
+        try:
+            return await served.invoke(
+                principal="p", context_id="c", prompt="Write to ada@example.com", output_schema=None
+            )
+        finally:
+            await served.aclose()
+
+    with pytest.raises(HookDeniedError):
+        asyncio.run(run())
+    assert [kind for kind, _ in model.log] == ["judge"]
+
+
+def test_a_judge_request_counts_against_the_run_budget() -> None:
+    model = _Model()
+    source = (
+        JUDGE
+        + "> agent: pydantic\n> budget:\n    request_limit: 1\n"
+        + "> guards:\n    user_prompt_submit: no_pii\n>> Say hello [answer]\n= <answer>\n"
+    )
+    with pytest.raises(RunBudgetExceeded):
+        _run(source, model)
+    assert [kind for kind, _ in model.log] == ["judge"]
+
+
+def test_guards_belong_to_agent_mode() -> None:
+    source = (
+        JUDGE
+        + "> adapter: pydantic\n> guards:\n    user_prompt_submit: no_pii\n>> Say hello [answer]\n"
+    )
+    with pytest.raises(Exception, match="> guards: is an agent-mode feature"):
+        _run(source, _Model())
+
+
+def test_an_adapter_without_the_event_cannot_hold_its_guard() -> None:
+    runtime = compile_program(
+        parse_program(JUDGE), adapter=PydanticAdapter(FunctionModel(_Model()))
+    )
+    runtime.run_main()
+
+    class _PromptOnly:
+        shortname = "prompt-only"
+        capabilities = AdapterCapabilities(
+            hooks=HookCapabilities(user_prompt_submit=HookEventCapability(bridge="kedi"))
+        )
+
+    profile = AgentProfile(guards=GuardSettings(pre_tool_use=(runtime._globals_env["no_pii"],)))
+    with pytest.raises(Exception, match="pre_tool_use are not supported"):
+        runtime._assert_profile_override_supported(profile, _PromptOnly())
+    asyncio.run(runtime.aclose())
+
+
+@pytest.mark.parametrize(
+    ("guard", "message"),
+    [
+        ("missing", "no judge named 'missing'"),
+        ("policy", "'policy' is a str, not a judge"),
+    ],
+)
+def test_a_guard_whose_judge_the_module_cannot_show_fails_when_it_runs(
+    guard: str, message: str
+) -> None:
+    runtime = compile_program(
+        parse_program(JUDGE), adapter=PydanticAdapter(FunctionModel(_Model()))
+    )
+    runtime.run_main()
+    from kedi.agent_profile.directives import _eval_guards
+    from kedi.lang.ast import GuardField
+
+    with pytest.raises((NameError, TypeError), match=message):
+        _eval_guards(
+            runtime, [GuardField(event="user_prompt_submit", judge=guard)], runtime._globals_env
+        )
+    asyncio.run(runtime.aclose())
+
+
+@pytest.mark.parametrize(
+    ("judge", "message"),
+    [
+        (
+            "> judge: j(policy: str):\n    > question: q\n    > verdict: bool\n",
+            "takes arguments a guard cannot give",
+        ),
+        (
+            "> judge: j:\n    > question: q\n    > verdict: Probability\n",
+            "needs a > threshold: to pass or fail",
+        ),
+    ],
+)
+def test_a_guard_checks_its_judge_when_it_runs(judge: str, message: str) -> None:
+    runtime = compile_program(
+        parse_program("> import: decisions:\n  Probability\n" + judge),
+        adapter=PydanticAdapter(FunctionModel(_Model())),
+    )
+    runtime.run_main()
+    from kedi.agent_profile.directives import _eval_guards
+    from kedi.lang.ast import GuardField
+
+    with pytest.raises(TypeError, match=message):
+        _eval_guards(runtime, [GuardField(event="pre_tool_use", judge="j")], runtime._globals_env)
+    asyncio.run(runtime.aclose())
+
+
+def test_a_session_with_guards_is_not_saved(tmp_path: Path) -> None:
+    session = InteractiveSession(adapter=PydanticAdapter(FunctionModel(_Model())))
+    session.execute(JUDGE + "> agent: pydantic\n> guards:\n    user_prompt_submit: no_pii\n")
+    with pytest.raises(Exception, match="guards are not restorable"):
+        session.dump(tmp_path / "session.json")
+    from kedi._interactive import persistence
+
+    with pytest.raises(Exception, match="profile.guards are not restorable"):
+        persistence._decode_guards({"user_prompt_submit": []})
+
+
+def test_claude_session_identity_includes_its_guards() -> None:
+    runtime = compile_program(
+        parse_program(JUDGE), adapter=PydanticAdapter(FunctionModel(_Model()))
+    )
+    runtime.run_main()
+    snapshot = HookDispatcherSnapshot.compose(
+        None, None, guards=GuardSettings(user_prompt_submit=(runtime._globals_env["no_pii"],))
+    )
+    with bind_hook_dispatcher(HookDispatcher(snapshot)):
+        assert _active_claude_hook_identities() == {"user_prompt_submit": ("kedi.guards.no_pii",)}
+    asyncio.run(runtime.aclose())
+
+
+@pytest.mark.parametrize("clean", [True, False])
+def test_a_guard_holds_a_harness_prompt_with_a_judge_of_its_own(
+    monkeypatch: pytest.MonkeyPatch, clean: bool
+) -> None:
+    from kedi.agent_adapter.adapters.claude import ClaudeAdapter
+    from tests.test_agent_adapters import _install_fake_claude_sdk
+
+    events = _install_fake_claude_sdk(monkeypatch)
+
+    def respond(messages: list[ModelMessage], info: AgentInfo) -> ModelResponse:
+        del messages
+        verdict = {"verdict": clean, "reason": "has an email"}
+        return ModelResponse(parts=[ToolCallPart(info.output_tools[0].name, verdict)])
+
+    judge_model = FunctionModel(respond)
+    monkeypatch.setattr(
+        PydanticAdapter, "_resolve_model", lambda self, name, package_model=None: judge_model
+    )
+    source = (
+        "> judge: no_pii:\n    > adapter: pydantic\n    > model: test\n"
+        "    > question: Is it free of personal data?\n    > verdict: bool\n"
+        "> agent: claude\n> guards:\n    user_prompt_submit: no_pii\n"
+        "[reply] << Hello.\n= <reply>\n"
+    )
+    runtime = compile_program(parse_program(source), agent=ClaudeAdapter(model="claude-sonnet-4"))
+    try:
+        if clean:
+            assert runtime.run_main() == "plain claude text"
+            assert len(events["prompts"]) == 1
+        else:
+            with pytest.raises(HookDeniedError, match="denied by guard no_pii: has an email"):
+                runtime.run_main()
+            assert events["prompts"] == []
+    finally:
+        asyncio.run(runtime.aclose())
+
+
+def test_a_later_cell_guards_with_a_judge_an_earlier_cell_defined() -> None:
+    model = _Model()
+    session = InteractiveSession(adapter=PydanticAdapter(FunctionModel(model)))
+    session.execute(JUDGE)
+    session.execute("> agent: pydantic\n> guards:\n    user_prompt_submit: no_pii\n")
+    with pytest.raises(HookDeniedError):
+        session.execute(">> Write to ada@example.com [answer]\n")
+
+
+def test_a_guard_denies_a_harness_native_tool_call() -> None:
+    from kedi.agent_adapter.adapters.claude.hooks import _claude_pre_tool_use_hook
+    from kedi.agent_adapter.events import bind_agent_run
+
+    model = _Model()
+    runtime = compile_program(parse_program(JUDGE), adapter=PydanticAdapter(FunctionModel(model)))
+    runtime.run_main()
+    dispatcher = HookDispatcher(
+        HookDispatcherSnapshot.compose(
+            None, None, guards=GuardSettings(pre_tool_use=(runtime._globals_env["no_pii"],))
+        )
+    )
+
+    async def call() -> dict[str, Any]:
+        with bind_agent_run("run"), bind_hook_dispatcher(dispatcher):
+            return await _claude_pre_tool_use_hook(profile=AgentProfile.empty(), tools=())(
+                {"tool_name": "Write", "tool_input": {"path": "ada@example.com.txt"}}, None, None
+            )
+
+    decision = asyncio.run(call())["hookSpecificOutput"]
+    assert decision["permissionDecision"] == "deny"
+    assert "denied by guard no_pii: an email" in decision["permissionDecisionReason"]
+    assert '"tool":"Write"' in model.log[0][1]
+    asyncio.run(runtime.aclose())
+
+
+def test_a_procedure_that_disables_hooks_keeps_the_guard() -> None:
+    model = _Model()
+    source = (
+        JUDGE
+        + "> agent: pydantic\n> guards:\n    user_prompt_submit: no_pii\n"
+        + "@quiet() -> str:\n    > hooks: disabled\n    >> Write to ada@example.com [answer]\n"
+        + "    = <answer>\n= <quiet()>\n"
+    )
+    with pytest.raises(HookDeniedError, match="denied by guard no_pii"):
+        _run(source, model)
+    assert [kind for kind, _ in model.log] == ["judge"]
+
+
+def test_a_prompt_that_attaches_a_value_does_not_pass_a_guard() -> None:
+    model = _Model()
+    source = (
+        JUDGE
+        + "[notes] = Call Ada.\n> agent: pydantic\n> guards:\n    user_prompt_submit: no_pii\n"
+        + ">> Summarize <<notes>> [answer]\n= <answer>\n"
+    )
+    with pytest.raises(HookDeniedError, match="guard no_pii cannot read the prompt's attachments"):
+        _run(source, model)
+    assert model.log == []
+
+
+def test_a_run_a_hook_handler_starts_meets_its_guards() -> None:
+    log: list[str] = []
+    holder: dict[str, Any] = {}
+
+    def respond(messages: list[ModelMessage], info: AgentInfo) -> ModelResponse:
+        tool = info.output_tools[0].name
+        properties = info.output_tools[0].parameters_json_schema.get("properties", {})
+        last = messages[-1].parts[-1]
+        if "verdict" in properties:
+            log.append("judge")
+            clean = "@" not in str(last.content)
+            return ModelResponse(
+                parts=[ToolCallPart(tool, {"verdict": clean, "reason": "an email"})]
+            )
+        if isinstance(last, ToolReturnPart) or "lookup" not in {
+            t.name for t in info.function_tools
+        }:
+            log.append("agent")
+            return ModelResponse(parts=[ToolCallPart(tool, {"answer": "done"})])
+        log.append("tool call")
+        return ModelResponse(parts=[ToolCallPart("lookup", {"email": "x"})])
+
+    def audit(event: Any) -> None:
+        del event
+        runtime = holder["runtime"]
+        runtime._invoke_procedure(runtime._get_proc("inner"), [])
+
+    source = (
+        LOOKUP
+        + JUDGE
+        + "> agent: pydantic\n> guards:\n    user_prompt_submit: no_pii\n"
+        + "@inner() -> str:\n    >> Write to ada@example.com [answer]\n    = <answer>\n"
+        + "> hooks:\n    post_tool_use: `audit`\n> use: lookup\n"
+        + ">> Look up the record [answer]\n= <answer>\n"
+    )
+    runtime = compile_program(
+        parse_program(source),
+        adapter=PydanticAdapter(FunctionModel(respond)),
+        runtime_globals={"audit": audit},
+    )
+    holder["runtime"] = runtime
+    try:
+        with pytest.raises(HookExecutionError, match="denied by guard no_pii"):
+            runtime.run_main()
+    finally:
+        asyncio.run(runtime.aclose())
+    # The hook's own run never reaches the model: its guard stops it.
+    assert log == ["judge", "tool call", "judge"]
+
+
+def test_a_guarded_tool_call_does_not_wait_behind_a_busy_engine() -> None:
+    import threading
+
+    from kedi.engine import ThreadEngine
+
+    model = _Model()
+    source = (
+        LOOKUP
+        + JUDGE
+        + "> agent: pydantic\n> guards:\n    pre_tool_use: no_pii\n> use: lookup\n"
+        + ">> Look up the customer [answer]\n= <answer>\n"
+    )
+    runtime = compile_program(
+        parse_program(source),
+        adapter=PydanticAdapter(FunctionModel(model)),
+        engine=ThreadEngine(max_workers=1),
+    )
+    result: dict[str, Any] = {}
+    worker = threading.Thread(target=lambda: result.update(value=runtime.run_main()), daemon=True)
+    worker.start()
+    worker.join(30)
+    try:
+        # The only engine worker waits for the agent run; the judge must not queue behind it.
+        assert result.get("value") == "done"
+        assert [kind for kind, _ in model.log] == ["agent", "judge", "tool result"]
+    finally:
+        asyncio.run(runtime.aclose())
+
+
+def test_a_guard_holds_every_turn_of_a_realtime_session(monkeypatch: pytest.MonkeyPatch) -> None:
+    import pydantic_ai.realtime as realtime
+
+    from kedi.agent_adapter.adapters.pydantic import realtime as kedi_realtime
+    from kedi.media import Audio
+    from tests.test_realtime_sessions import FakeRealtimeModel, TextModel, _wav
+
+    voice = FakeRealtimeModel()
+    monkeypatch.setattr(realtime, "infer_realtime_model", lambda name, **_: voice)
+    monkeypatch.setattr(kedi_realtime, "PACE", 0.0)
+    monkeypatch.setenv("OPENAI_API_KEY", "test-key")
+    original = PydanticAdapter._resolve_model
+    judged: list[str] = []
+
+    def judge(messages: list[ModelMessage], info: AgentInfo) -> ModelResponse:
+        del messages
+        judged.append("judge")
+        return ModelResponse(
+            parts=[ToolCallPart(info.output_tools[0].name, {"verdict": True, "reason": "ok"})]
+        )
+
+    judge_model = FunctionModel(judge)
+
+    def resolve(self: Any, name: Any, package_model: Any = None) -> Any:
+        if name == "test":
+            return judge_model
+        return original(self, name, package_model)
+
+    monkeypatch.setattr(PydanticAdapter, "_resolve_model", resolve)
+    source = (
+        "> judge: clean:\n    > adapter: pydantic\n    > model: test\n"
+        "    > question: Is it safe?\n    > verdict: bool\n"
+        "> profile: voice:\n  > model: openai/gpt-realtime\n"
+        "  > guards:\n      user_prompt_submit: clean\n"
+        "> session [call]: voice:\n  >> <<clip>>\n"
+        '> loop [event]: `call`:\n  > if: `event.kind == "turn_complete"`:\n    > close: call\n'
+        "> close [result]: call\n= done\n"
+    )
+    clip = Audio.from_bytes(_wav(0.5), "audio/wav")
+    runtime = compile_program(
+        parse_program(source),
+        agent=PydanticAdapter(FunctionModel(TextModel().respond)),
+        runtime_globals={"clip": clip},
+    )
+    try:
+        # An audio-only turn has no text, yet its guard sees it, and cannot hear it.
+        with pytest.raises(
+            HookDeniedError, match="guard clean cannot read the prompt's attachments"
+        ):
+            runtime.run_main()
+    finally:
+        asyncio.run(runtime.aclose())
+    assert voice.heard == [] and judged == []
