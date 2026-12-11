@@ -38,6 +38,11 @@ Kedi child profile. It cannot use `a2a` as its own primary backend. A model must
 be selected by the profile, `--model`, or `KEDI_A2A_MODEL`; startup fails before
 binding a socket when the executable configuration is incomplete.
 
+Each task is a root invocation of the exported profile: the profile's `> budget:`
+gets a fresh ledger for every task, and a task that exhausts it fails with
+`RunBudgetExceeded`. Request observers (`observe_requests`) see each task's
+request as its model receives it.
+
 Serve it with authentication:
 
 ```bash

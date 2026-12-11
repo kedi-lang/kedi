@@ -15,6 +15,10 @@ from kedi.agent_adapter.conversation import ConversationState, drop_sandbox_snap
 from kedi.agent_adapter.execution import run_sync
 from kedi.agent_adapter.meta import AgentAdapter
 from kedi.agent_adapter.registry import build_adapter
+from kedi.agent_adapter.request import InstructionPart
+from kedi.agent_adapter.request.assembler import call_request
+from kedi.agent_adapter.request.context import notify_request_observers
+from kedi.agent_adapter.request.models import JsonSchemaOutput, RenderedRequest, TextOutput
 from kedi.agent_adapter.subagents import (
     SubagentUsageLimits,
     SupportsSubagentExecution,
@@ -82,6 +86,7 @@ class A2AServedProgram:
         source_fingerprint: str = "",
         model_identity: str = "",
         session_tools: Callable[[ArtifactManager], tuple[Any, ...]] | None = None,
+        instruction_parts: tuple[InstructionPart, ...] = (),
     ) -> None:
         if max_concurrency < 1 or max_pending_tasks < 1 or max_sessions < 1:
             raise ValueError("A2A concurrency, pending-task, and session limits must be positive")
@@ -99,6 +104,8 @@ class A2AServedProgram:
         self._execution_adapter = cast(SupportsSubagentExecution, adapter)
         self.tools = tools
         self._session_tools = session_tools
+        # The parts the profile's instructions are joined from: what a served turn's request shows.
+        self.instruction_parts = instruction_parts
         self.max_input_chars = max_input_chars
         self.max_response_bytes = max_response_bytes
         self._owns_adapter = owns_adapter
@@ -145,6 +152,9 @@ class A2AServedProgram:
                     async with self._semaphore:
                         run_kwargs = dict(self._execution_adapter.subagent_run_kwargs(self._limits))
                         with session.surface.run_scope():
+                            notify_request_observers(
+                                lambda: self._request(session, prompt, output_schema)
+                            )
                             if output_schema is None:
                                 result: Any = await self._execution_adapter.invoke(
                                     prompt=prompt,
@@ -194,6 +204,21 @@ class A2AServedProgram:
                     session.borrowers -= 1
             await self._release_task(principal)
         return result
+
+    def _request(
+        self, session: _ServedSession, prompt: str, output_schema: dict[str, Any] | None
+    ) -> RenderedRequest:
+        """The served turn's request as its model sees it, as a delegated child's is reported."""
+
+        output = TextOutput() if output_schema is None else JsonSchemaOutput(schema=output_schema)
+        return call_request(
+            prompt=prompt,
+            output=output,
+            instructions=self.instruction_parts,
+            profile=self.profile,
+            capabilities=self.adapter.capabilities,
+            tools=session.surface.tool_specs,
+        ).render()
 
     def configure_persistence(self, state: A2APersistence) -> None:
         if self._persistence is not None:
@@ -479,6 +504,7 @@ def prepare_a2a_program(
                 )
             effective_profile = replace(prototype.profile, name=entry)
             tools = prototype.tool_specs
+            instruction_parts = runtime._agent_instruction_parts(profile, concrete_adapter)
         finally:
             prototype.close()
         compiled_definition = runtime._profile_registry[entry]
@@ -501,6 +527,7 @@ def prepare_a2a_program(
             session_tools=lambda artifacts: runtime._resolve_agent_tool_specs(
                 profile, concrete_adapter, artifact_manager=artifacts
             ),
+            instruction_parts=instruction_parts,
         )
     except BaseException as exc:
         _cleanup_failed_prepare(

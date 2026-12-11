@@ -34,7 +34,8 @@ dimension. Omitting a field leaves its inherited ceiling in force.
 The directive is valid at top level, in procedures, and in profiles. A local
 ceiling never raises the ancestor's remaining allowance. Each new root
 invocation receives a fresh ledger; sharing an adapter does not share its run
-budget. Concurrent sibling admissions atomically debit their common ancestors.
+budget. A served profile's task (`kedi a2a serve`) and a run of a bound agent
+surface (`runtime.bind_agent`) are root invocations of that profile. Concurrent sibling admissions atomically debit their common ancestors.
 
 ## What Gets Counted
 
