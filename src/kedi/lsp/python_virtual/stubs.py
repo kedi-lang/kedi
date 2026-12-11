@@ -5,6 +5,7 @@ import re
 from typing import Any, Iterable, Optional
 
 from kedi.lang.ast import (
+    JudgeDefStmt,
     ProcedureDef,
     TypeApply,
     TypeDef,
@@ -40,6 +41,7 @@ def _emit_runtime_args_stub(builder: VirtualBuilder) -> None:
     builder.add("from kedi.sessions import KediSession as __kedi_Session")
     builder.add("from kedi.sessions import SessionEvent as __kedi_SessionEvent")
     builder.add("from kedi.sessions import SessionResult as __kedi_SessionResult")
+    builder.add("from kedi.judges import JudgeResult as __kedi_JudgeResult")
     builder.add("def __kedi_await(task: SubagentTask) -> SubagentResult: ...")
     builder.add("def __kedi_send(task: SubagentTask | __kedi_Session) -> None: ...")
     builder.add("def __kedi_close(session: __kedi_Session) -> __kedi_SessionResult: ...")
@@ -336,6 +338,32 @@ def _emit_proc_stub(builder: VirtualBuilder, proc: ProcedureDef, prefix: str = "
         name=proc.name,
         source_range=_proc_name_range(proc),
         virtual_range=_line_range(line, len(prefix) + len("def "), proc.name),
+    )
+
+
+def _emit_judge_stub(builder: VirtualBuilder, judge: JudgeDefStmt) -> None:
+    """A judge is called with its subject first and returns a JudgeResult."""
+
+    signature = ProcedureDef(
+        name=judge.name,
+        params=judge.params,
+        param_type_annotations=judge.param_type_annotations,
+        param_type_exprs=judge.param_type_exprs,
+        param_defaults=judge.param_defaults,
+    )
+    params = ", ".join(
+        ["subject: Any", "/", *(_proc_param_to_python(signature, name) for name in judge.params)]
+    )
+    line = builder.add(
+        f"def {judge.name}({params}) -> __kedi_JudgeResult: "
+        "return cast(__kedi_JudgeResult, _kedi_placeholder())"
+    )
+    assert judge.name_loc is not None
+    builder.add_symbol(
+        kind="procedure",
+        name=judge.name,
+        source_range=_span_range(judge.name_loc),
+        virtual_range=_line_range(line, len("def "), judge.name),
     )
 
 

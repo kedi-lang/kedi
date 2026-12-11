@@ -20,9 +20,11 @@ from kedi.lang.ast import (
     CodeModeDirectiveStmt,
     EffortDirectiveStmt,
     FallbackDirectiveStmt,
+    GuardsDirectiveStmt,
     HistoryDirectiveStmt,
     HooksDirectiveStmt,
     InputSegment,
+    JudgeDefStmt,
     McpDirectiveStmt,
     McpField,
     ModelDirectiveStmt,
@@ -35,6 +37,7 @@ from kedi.lang.ast import (
     ProfileDefStmt,
     ProfileEffortEntry,
     ProfileFallbackEntry,
+    ProfileGuardsEntry,
     ProfileHistoryEntry,
     ProfileHooksEntry,
     ProfileMcpEntry,
@@ -249,6 +252,45 @@ def _hooks_directive_markdown(stmt: HooksDirectiveStmt) -> str:
         "Registers ordered agent lifecycle handlers in the current scope. "
         "Handlers may inspect prompt submission and tool execution, edit prompts or tool "
         "arguments before transport, deny requests, and observe tool success or failure."
+    )
+
+
+def _judge_markdown(judge: JudgeDefStmt) -> str:
+    params = ", ".join(
+        name
+        + (
+            f": {judge.param_type_annotations[name]}"
+            if judge.param_type_annotations.get(name)
+            else ""
+        )
+        for name in judge.params
+    )
+    if judge.verdict_scale is not None:
+        names = [level.name for level in judge.levels]
+        verdict = f"a rubric of {len(names)} levels, from `{names[0]}` to `{names[-1]}`"
+    else:
+        verdict = f"`{judge.verdict_type_annotation}`"
+    if judge.threshold_code is not None:
+        passing = f"; it passes at `` `{judge.threshold_code}` ``"
+    elif judge.threshold_plain is not None:
+        passing = f"; it passes at `{judge.threshold_plain}`"
+    else:
+        passing = ""
+    return (
+        f"**Judge** `{judge.name}({params})`\n\n"
+        f"Rates a subject with one typed request. Its verdict is {verdict}{passing}.\n\n"
+        f"Call it as `{judge.name}(subject, ...)`; it returns a `JudgeResult` with "
+        "`verdict`, `score` (0-1), `passed` and `reason`."
+    )
+
+
+def _guards_markdown(stmt: GuardsDirectiveStmt | ProfileGuardsEntry) -> str:
+    value = ", ".join(f"`{field.event}: {field.judge}`" for field in stmt.fields)
+    return (
+        f"`> guards:` {value}\n\n"
+        "Judges that hold hook events in agent mode, after the event's hooks. A failing guard "
+        "denies: the prompt never reaches the model, or the tool call never runs. A guard that "
+        "cannot judge denies too."
     )
 
 

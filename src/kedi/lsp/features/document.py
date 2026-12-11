@@ -12,6 +12,7 @@ from kedi.lang.ast import (
     EffortDirectiveStmt,
     EvalSuite,
     FallbackDirectiveStmt,
+    JudgeDefStmt,
     ModelDirectiveStmt,
     ProcDefStmt,
     ProcedureDef,
@@ -76,12 +77,28 @@ def compute_document_symbols(source: str, source_path: Optional[str]) -> List[ls
         symbols.append(_profile_def_symbol(profile))
     for proc in prog.procedures:
         symbols.append(_proc_symbol(proc))
+    for stmt in prog.toplevel_body:
+        if isinstance(stmt, JudgeDefStmt):
+            symbols.append(_judge_symbol(stmt))
     if isinstance(prog, ProgramWithValidation):
         for suite in prog.tests:
             symbols.append(_test_suite_symbol(suite))
         for suite in prog.evals:
             symbols.append(_eval_suite_symbol(suite))
     return symbols
+
+
+def _judge_symbol(judge: JudgeDefStmt) -> lsp.DocumentSymbol:
+    assert judge.loc is not None
+    params = ", ".join(judge.params)
+    return lsp.DocumentSymbol(
+        name=f"> judge: {judge.name}" + (f"({params})" if judge.params else ""),
+        detail="judge",
+        kind=lsp.SymbolKind.Function,
+        range=_span_to_range(judge.loc),
+        selection_range=_span_to_range(judge.name_loc or judge.loc),
+        children=[],
+    )
 
 
 def _proc_symbol(proc: ProcedureDef) -> lsp.DocumentSymbol:

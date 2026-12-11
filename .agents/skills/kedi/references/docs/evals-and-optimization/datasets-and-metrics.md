@@ -208,6 +208,10 @@ Return a two-tuple to attach diagnostic feedback:
 The tuple must have exactly two elements. The first is converted to `float`;
 the second becomes text unless it is `None`.
 
+A metric may also return a [judge](../agentic-engineering/judges-and-guards.md)'s
+`JudgeResult`: its `score` is the metric's score and its reason (or, for a decision
+model, its verdict and confidence) the feedback.
+
 ## Analytical Metrics
 
 An analytical metric computes quality without a gold label:

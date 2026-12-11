@@ -102,6 +102,7 @@ from .executors.debug import (
 )
 from .explain import ExplainedCall, ExplainReport, explain
 from .interactive_session import InteractiveSession, dump_session, load_session
+from .judges import Judge, JudgeError, JudgeResult
 from .promise import KediPromise, KediPromiseLeak, force
 from .run_budget import RunBudget, RunBudgetExceeded
 
@@ -156,6 +157,9 @@ __all__ = [
     "HookHandler",
     "HookSettings",
     "HookTimeoutError",
+    "Judge",
+    "JudgeError",
+    "JudgeResult",
     "McpServerSpec",
     "PostToolUseEvent",
     "PostToolUseFailureEvent",

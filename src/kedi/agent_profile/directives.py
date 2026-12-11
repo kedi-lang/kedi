@@ -24,6 +24,7 @@ from .definitions import (
     ProfileCodeModeMember,
     ProfileEffortMember,
     ProfileFallbackMember,
+    ProfileGuardsMember,
     ProfileHistoryMember,
     ProfileHooksMember,
     ProfileMaxAgentsMember,
@@ -39,6 +40,7 @@ from .definitions import (
     ProfileToolMember,
     ProfileWorkflowMember,
 )
+from .guards import GUARD_EVENTS, GuardSettings
 from .hooks import HookSettings, normalize_hook_settings
 from .mcp import McpServerSpec, mcp_spec_from_mapping
 from .profile import AgentCommand, AgentProfile
@@ -55,6 +57,8 @@ if TYPE_CHECKING:
         CodeModeDirectiveStmt,
         EffortDirectiveStmt,
         FallbackDirectiveStmt,
+        GuardField,
+        GuardsDirectiveStmt,
         HistoryDirectiveStmt,
         HooksDirectiveStmt,
         McpDirectiveStmt,
@@ -526,6 +530,50 @@ def eval_hooks_directive(
     return _eval_hooks_settings(rt, enabled=stmt.enabled, fields=stmt.fields, env=env)
 
 
+def eval_guards_directive(
+    rt: KediRuntime,
+    stmt: GuardsDirectiveStmt,
+    env: dict[str, Any],
+) -> AgentProfile:
+    """A lexical ``> guards:``: it also binds the children this scope delegates to."""
+
+    guards = _eval_guards(rt, stmt.fields, env)
+    return AgentProfile(guards=guards, _guard_enforcement=guards)
+
+
+def _eval_guards(
+    rt: KediRuntime,
+    fields: list[GuardField] | tuple[GuardField, ...],
+    env: dict[str, Any],
+) -> GuardSettings:
+    from kedi.judges import Judge
+
+    judges: dict[str, list[Judge]] = {event: [] for event in GUARD_EVENTS}
+    for field in fields:
+        try:
+            judge = rt.executor.evaluate_inline(rt, field.judge, env)
+        except NameError:
+            raise NameError(f"{field.event} guard: no judge named {field.judge!r}") from None
+        if not isinstance(judge, Judge):
+            raise TypeError(
+                f"{field.event} guard: {field.judge!r} is a {type(judge).__name__}, not a judge"
+            )
+        if judge.needs_arguments:
+            raise TypeError(
+                f"{field.event} guard: judge {field.judge!r} takes arguments a guard cannot give; "
+                "give each of its parameters a default"
+            )
+        if not judge.decides_alone:
+            raise TypeError(
+                f"{field.event} guard: judge {field.judge!r} needs a > threshold: to pass or fail"
+            )
+        judges[field.event].append(judge)
+    return GuardSettings(
+        user_prompt_submit=tuple(judges["user_prompt_submit"]),
+        pre_tool_use=tuple(judges["pre_tool_use"]),
+    )
+
+
 def _eval_hooks_settings(
     rt: KediRuntime,
     *,
@@ -780,6 +828,7 @@ def _member_to_patch(
         | ProfileEffortMember
         | ProfileApprovalMember
         | ProfileHooksMember
+        | ProfileGuardsMember
         | ProfileHistoryMember
         | ProfileSkillsMember
         | ProfileCodeModeMember
@@ -857,6 +906,8 @@ def _member_to_patch(
             fields=member.fields,
             env=env,
         )
+    if member.kind == "guards":
+        return AgentProfile(guards=_eval_guards(rt, member.fields, env))
     if member.kind == "history":
         return _eval_history_fields(
             rt,

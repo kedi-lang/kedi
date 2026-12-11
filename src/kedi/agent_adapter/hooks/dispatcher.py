@@ -5,7 +5,7 @@ import inspect
 from collections.abc import Awaitable, Mapping
 from contextlib import contextmanager
 from contextvars import ContextVar, Token
-from dataclasses import dataclass, replace
+from dataclasses import dataclass, field, replace
 from threading import Lock
 from time import monotonic
 from types import MappingProxyType
@@ -32,6 +32,7 @@ from .registration import AdapterHookSnapshot, handler_identity
 from .telemetry import HookChainTelemetry
 
 if TYPE_CHECKING:
+    from ...agent_profile.guards import GuardSettings
     from ...agent_profile.hooks import HookSettings
 
 _ACTIVE_HOOK_DISPATCHER: ContextVar[HookDispatcher | None] = ContextVar(
@@ -48,6 +49,10 @@ _HOOK_DISPATCH_SUSPENDED: ContextVar[bool] = ContextVar(
 class HookDispatcherSnapshot:
     handlers: Mapping[HookEventName, tuple[HookHandler, ...]]
     timeout: float | None = None
+    # Guards (#239) close each event's chain, after every hook, tool-local ones included.
+    guards: Mapping[HookEventName, tuple[HookHandler, ...]] = field(
+        default_factory=lambda: MappingProxyType({})
+    )
 
     @classmethod
     def compose(
@@ -56,6 +61,7 @@ class HookDispatcherSnapshot:
         profile: HookSettings | None,
         *,
         timeout: float | None = None,
+        guards: GuardSettings | None = None,
     ) -> HookDispatcherSnapshot:
         if timeout is not None and timeout <= 0:
             raise ValueError("hook timeout must be greater than zero")
@@ -67,11 +73,15 @@ class HookDispatcherSnapshot:
                 chain += profile.handlers_for(event)
             if chain:
                 handlers[event] = chain
-        return cls(handlers=MappingProxyType(handlers), timeout=timeout)
+        return cls(
+            handlers=MappingProxyType(handlers),
+            timeout=timeout,
+            guards=MappingProxyType({}) if guards is None else guards.handlers(),
+        )
 
     @property
     def active(self) -> bool:
-        return bool(self.handlers)
+        return bool(self.handlers) or bool(self.guards)
 
 
 class HookDispatcher:
@@ -81,19 +91,21 @@ class HookDispatcher:
         self._sequences: dict[str, int] = {}
 
     def handlers_for(self, event: HookEventName) -> tuple[HookHandler, ...]:
-        return self.snapshot.handlers.get(event, ())
+        return self.snapshot.handlers.get(event, ()) + self.snapshot.guards.get(event, ())
 
     def with_tool_hooks(self, hooks: HookSettings) -> HookDispatcher:
         """Create a tool-local chain while preserving this run's event sequence."""
 
         handlers: dict[HookEventName, tuple[HookHandler, ...]] = {
-            event: self.handlers_for(event)
+            event: self.snapshot.handlers.get(event, ())
             + (() if event == "user_prompt_submit" else hooks.handlers_for(event))
             for event in HOOK_EVENT_NAMES
         }
         child = HookDispatcher(
             HookDispatcherSnapshot(
-                handlers=MappingProxyType(handlers), timeout=self.snapshot.timeout
+                handlers=MappingProxyType(handlers),
+                timeout=self.snapshot.timeout,
+                guards=self.snapshot.guards,
             )
         )
         child._sequence_lock = self._sequence_lock

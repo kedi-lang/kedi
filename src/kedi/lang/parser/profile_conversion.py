@@ -22,6 +22,7 @@ from kedi.lang.ast import (
     ProfileDefStmt,
     ProfileEffortEntry,
     ProfileFallbackEntry,
+    ProfileGuardsEntry,
     ProfileHistoryEntry,
     ProfileHooksEntry,
     ProfileMaxAgentsEntry,
@@ -47,6 +48,7 @@ from kedi.lang.parser.cst_helpers import (
     _src_text,
 )
 from kedi.lang.parser.diagnostics import KediDiagnostic
+from kedi.lang.parser.judge_conversion import walk_guards_directive
 
 if TYPE_CHECKING:
     from kedi.lang.parser.cst_to_ast import _Walker
@@ -159,6 +161,7 @@ def _walk_profile_body(
     effort_members: list[ProfileEffortEntry] = []
     approval_members: list[ProfileApprovalEntry] = []
     hooks_members: list[ProfileHooksEntry] = []
+    guards_members: list[ProfileGuardsEntry] = []
     history_members: list[ProfileHistoryEntry] = []
     skills_members: list[ProfileSkillsEntry] = []
     codemode_members: list[ProfileCodeModeEntry] = []
@@ -333,6 +336,12 @@ def _walk_profile_body(
                         enabled=hooks_stmt.enabled,
                         fields=hooks_stmt.fields,
                         loc=self._span(child),
+                    )
+                )
+            elif child.type == "guards_directive":
+                guards_members.append(
+                    ProfileGuardsEntry(
+                        fields=walk_guards_directive(self, child).fields, loc=self._span(child)
                     )
                 )
             elif child.type == "history_directive":
@@ -528,6 +537,7 @@ def _walk_profile_body(
         and not effort_members
         and not approval_members
         and not hooks_members
+        and not guards_members
         and not history_members
         and not skills_members
         and not codemode_members
@@ -547,7 +557,7 @@ def _walk_profile_body(
     ):
         self._error(
             node,
-            f"Profile {name!r} must contain at least one '> agent:', '> adapter:', '> model:', '> effort:', '> retries:', '> approval:', '> hooks:', '> history:', '> skills:', '> codemode:', '> requires:', '> instructions:', '> mcp:', '> settings:', '> artifacts:', '> output:', '> subagent:', '> max_agents:', '> workflow:', or '> use:' member",
+            f"Profile {name!r} must contain at least one '> agent:', '> adapter:', '> model:', '> effort:', '> retries:', '> approval:', '> hooks:', '> guards:', '> history:', '> skills:', '> codemode:', '> requires:', '> instructions:', '> mcp:', '> settings:', '> artifacts:', '> output:', '> subagent:', '> max_agents:', '> workflow:', or '> use:' member",
             code="K-PROFILE-EMPTY",
         )
     return ProfileDefStmt(
@@ -562,6 +572,7 @@ def _walk_profile_body(
         effort_members=effort_members,
         approval_members=approval_members,
         hooks_members=hooks_members,
+        guards_members=guards_members,
         history_members=history_members,
         skills_members=skills_members,
         codemode_members=codemode_members,

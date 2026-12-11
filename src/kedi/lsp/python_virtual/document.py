@@ -14,7 +14,7 @@ import sys
 from typing import Any, Optional
 from urllib.parse import unquote, urlparse
 
-from kedi.lang.ast import ProgramWithValidation
+from kedi.lang.ast import JudgeDefStmt, ProgramWithValidation
 from kedi.lang.parser import KediParseError
 from kedi.lsp.completion_source import parse_completion_source
 from kedi.lsp.features import compute_header_python_ranges, compute_python_ranges
@@ -40,6 +40,7 @@ from kedi.lsp.python_virtual.statements import (
 )
 from kedi.lsp.python_virtual.stubs import (
     _emit_imported_surface_stubs,
+    _emit_judge_stub,
     _emit_proc_stub,
     _emit_python_module_stub,
     _emit_runtime_args_stub,
@@ -141,6 +142,11 @@ def compute_python_virtual_document(
     for proc in program.procedures:
         _emit_proc_stub(builder, proc)
     if program.procedures:
+        builder.add("")
+    judges = [stmt for stmt in program.toplevel_body if isinstance(stmt, JudgeDefStmt)]
+    for judge in judges:
+        _emit_judge_stub(builder, judge)
+    if judges:
         builder.add("")
 
     for profile in program.profile_defs.values():

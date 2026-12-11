@@ -9,7 +9,7 @@ from pydantic import BaseModel, TypeAdapter
 
 from kedi.agent_adapter.codemode.tool_specs import append_codemode_instructions
 from kedi.agent_adapter.events import AgentMessageResolver
-from kedi.agent_adapter.hooks import current_hook_dispatcher, handler_identity
+from kedi.agent_adapter.hooks import HOOK_EVENT_NAMES, current_hook_dispatcher, handler_identity
 from kedi.agent_adapter.invocation import InvocationUsage
 from kedi.agent_adapter.tools.specs import ToolSpec
 from kedi.agent_profile import CodeModeSettings
@@ -55,8 +55,9 @@ def _active_claude_hook_identities() -> dict[str, tuple[str, ...]]:
     if dispatcher is None:
         return {}
     return {
-        event: tuple(handler_identity(handler) for handler in handlers)
-        for event, handlers in dispatcher.snapshot.handlers.items()
+        event: tuple(handler_identity(handler) for handler in dispatcher.handlers_for(event))
+        for event in HOOK_EVENT_NAMES
+        if dispatcher.handlers_for(event)
     }
 
 

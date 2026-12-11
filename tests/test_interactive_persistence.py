@@ -153,7 +153,10 @@ def test_every_profile_field_has_an_explicit_persistence_policy() -> None:
     encoded = persistence.encode_profile(
         AgentProfile(), encoder=SessionValueEncoder(kedi_models={}), model_names={}, path="profile"
     )
-    renamed = {"_hook_enforcement": "hook_enforcement"}
+    renamed = {
+        "_hook_enforcement": "hook_enforcement",
+        "_guard_enforcement": "guard_enforcement",
+    }
     rejected = {"tool_bindings", "subagent_bindings"}
     assert {
         field.name

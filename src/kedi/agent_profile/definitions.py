@@ -12,6 +12,7 @@ if TYPE_CHECKING:
     from kedi.lang.ast import (
         AgentConnectionField,
         ArtifactsField,
+        GuardField,
         McpField,
         ProfileModelEntry,
         SettingsField,
@@ -84,6 +85,12 @@ class ProfileHooksMember(ProfileMember):
     kind: Literal["hooks"] = "hooks"
     enabled: bool | None = None
     fields: tuple["SettingsField", ...] = ()
+
+
+@dataclass(frozen=True, kw_only=True)
+class ProfileGuardsMember(ProfileMember):
+    kind: Literal["guards"] = "guards"
+    fields: tuple["GuardField", ...] = ()
 
 
 @dataclass(frozen=True, kw_only=True)
@@ -208,6 +215,7 @@ ProfileMemberValue: TypeAlias = (
     | ProfileEffortMember
     | ProfileApprovalMember
     | ProfileHooksMember
+    | ProfileGuardsMember
     | ProfileHistoryMember
     | ProfileSkillsMember
     | ProfileCodeModeMember

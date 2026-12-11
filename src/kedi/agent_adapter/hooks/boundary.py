@@ -221,7 +221,9 @@ def _dispatcher_for(
 ) -> tuple[HookDispatcher | None, AgentRunIdentity]:
     profile = getattr(adapter, "active_profile", None)
     settings = getattr(profile, "hooks", None)
-    snapshot = HookDispatcherSnapshot.compose(adapter.hook_snapshot(), settings)
+    snapshot = HookDispatcherSnapshot.compose(
+        adapter.hook_snapshot(), settings, guards=getattr(profile, "guards", None)
+    )
     identity = _run_identity()
     owned_hooks = any(
         tool.capability_policy is not None and tool.capability_policy.hook_contributions

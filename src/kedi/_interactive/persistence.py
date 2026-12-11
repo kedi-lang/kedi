@@ -419,6 +419,14 @@ def encode_profile(
             output_type = {"kind": "kedi", "name": model_names[profile.output_type]}
         else:
             raise UnsupportedSessionValue(path + ".output_type", profile.output_type)
+    for guards in (profile.guards, profile._guard_enforcement):
+        if guards is not None and guards.active:
+            # A restored session without them would let through what they stop.
+            raise UnsupportedSessionValue(
+                path + ".guards",
+                guards,
+                "guards are not restorable: their judges are the program's",
+            )
 
     return {
         "name": profile.name,
@@ -460,6 +468,9 @@ def encode_profile(
             profile._hook_enforcement,
             path=path + ".hook_enforcement",
         ),
+        # Active guards were refused above; an inactive one restores as no guard.
+        "guards": None,
+        "guard_enforcement": None,
         "skills": _encode_skills(profile.skills),
         "subagents": list(profile.subagents),
         "max_agents": profile.max_agents,
@@ -581,6 +592,8 @@ def decode_profile(
         approval=approval,
         hooks=_decode_hooks(encoded.get("hooks"), trusted=trusted),
         _hook_enforcement=_decode_hooks(encoded.get("hook_enforcement"), trusted=trusted),
+        guards=_decode_guards(encoded.get("guards")),
+        _guard_enforcement=_decode_guards(encoded.get("guard_enforcement")),
         skills=_decode_skills(encoded.get("skills")),
         subagents=tuple(encoded.get("subagents", ())),
         max_agents=encoded.get("max_agents"),
@@ -753,6 +766,11 @@ def _encode_hooks(value: HookSettings | None, *, path: str) -> dict[str, Any] | 
             ]
         )
     return encoded
+
+
+def _decode_guards(value: Any) -> None:
+    if value is not None:
+        raise SessionLoadError("profile.guards are not restorable")
 
 
 def _decode_hooks(value: Any, *, trusted: bool = False) -> HookSettings | None:

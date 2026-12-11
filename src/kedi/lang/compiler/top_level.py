@@ -15,6 +15,7 @@ from kedi.agent_profile.directives import (
     eval_codemode_directive,
     eval_effort_directive,
     eval_fallback_directive,
+    eval_guards_directive,
     eval_history_directive,
     eval_hooks_directive,
     eval_mcp_directive,
@@ -41,9 +42,11 @@ from kedi.lang.ast import (
     EffortDirectiveStmt,
     FallbackDirectiveStmt,
     GroupStmt,
+    GuardsDirectiveStmt,
     HistoryDirectiveStmt,
     HooksDirectiveStmt,
     IfStmt,
+    JudgeDefStmt,
     LoopStmt,
     McpDirectiveStmt,
     ModelDirectiveStmt,
@@ -289,6 +292,11 @@ def _execute_top_level_sequence(
             hook_patch = eval_hooks_directive(self.rt, item, env).with_hook_enforcement()
             state.active_profile = state.active_profile.merge(hook_patch)
             continue
+        if isinstance(item, GuardsDirectiveStmt):
+            state.active_profile = state.active_profile.merge(
+                eval_guards_directive(self.rt, item, env)
+            )
+            continue
         if isinstance(item, HistoryDirectiveStmt):
             state.active_profile = state.active_profile.merge(
                 eval_history_directive(self.rt, item, env)
@@ -351,6 +359,11 @@ def _execute_top_level_sequence(
             continue
         if isinstance(item, ProfileDefStmt):
             profile_registry[item.name] = prepared.local_profiles[item.name]
+            continue
+        if isinstance(item, JudgeDefStmt):
+            from kedi.judges import bind_judge
+
+            bind_judge(self.rt, item, env, state.active_profile.frozen_copy())
             continue
         if isinstance(item, TemplateLine):
             raise ValueError(

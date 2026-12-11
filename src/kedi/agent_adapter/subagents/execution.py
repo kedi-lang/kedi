@@ -128,6 +128,18 @@ async def _execute_run(
                     hooks=enforcement.compose_enforced(child_hooks),
                     _hook_enforcement=enforcement,
                 )
+            guard_enforcement = getattr(parent_profile, "_guard_enforcement", None)
+            if guard_enforcement is not None and guard_enforcement.active:
+                child_guards = getattr(child_profile, "guards", None)
+                child_profile = replace(
+                    child_profile,
+                    guards=(
+                        guard_enforcement
+                        if child_guards is None
+                        else guard_enforcement.merge(child_guards)
+                    ),
+                    _guard_enforcement=guard_enforcement,
+                )
             child_profile, child_ceiling = parent_ceiling.constrain_child(child_profile)
             uses_profile_output = final_schema is None and child_profile.output_type is not None
             final_schema = effective_final_schema(child_profile, final_schema)
