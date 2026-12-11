@@ -580,7 +580,12 @@ def _judge_named(rt: KediRuntime, name: str, env: dict[str, Any], boundary: str)
     except NameError:
         raise NameError(f"{boundary}: no judge named {name!r}") from None
     if not isinstance(judge, Judge):
-        raise TypeError(f"{boundary}: {name!r} is a {type(judge).__name__}, not a judge")
+        hint = (
+            f"; a Python handler goes in backticks: > approval: `{name}`"
+            if boundary == "approval" and callable(judge)
+            else ""
+        )
+        raise TypeError(f"{boundary}: {name!r} is a {type(judge).__name__}, not a judge{hint}")
     return _checked_judge(judge, boundary)
 
 

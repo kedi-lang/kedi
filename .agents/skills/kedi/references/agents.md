@@ -44,7 +44,7 @@ Python callables use `@kedi.tool(...)`, complete annotations, and a docstring. M
 
 A live tool catalog can also include runtime-owned artifact tools and child-parent messaging. Assert that required application tools are present; do not assume `> use: one_tool` makes the complete catalog contain exactly one tool. Inventory assertions should distinguish application tools from enabled runtime capabilities.
 
-Risks are `read_only`, `mutating`, `sensitive`; custom tools default to `mutating`. Mark a tool read-only only if it actually is. Python API defaults allow read-only and deny risky calls. CLI defaults ask interactively for risky calls. Use `> approval: allow`, `deny`, or a Python callback returning `ApprovalDecision`; `edit` is a callback result, not a directive value. Scope the policy to the intended tool use.
+Risks are `read_only`, `mutating`, `sensitive`; custom tools default to `mutating`. Mark a tool read-only only if it actually is. Python API defaults allow read-only and deny risky calls. CLI defaults ask interactively for risky calls. Use `> approval: allow`, `deny`, a judge's name (the judge decides risky calls; see Judges and Guards), or a Python callback returning `ApprovalDecision`; `edit` is a callback result, not a directive value. Scope the policy to the intended tool use.
 
 Only tool-body exceptions eligible under `retry_on` are retried, up to `retries + 1` attempts. Argument/result validation, approval, hooks, cancellation, `KeyboardInterrupt`, and `SystemExit` are outside those retries. Return concise serializable native data; raise precise exceptions for failures. Inspect actual tool results rather than assuming a model used a registered tool.
 

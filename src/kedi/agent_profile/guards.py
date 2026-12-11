@@ -150,5 +150,5 @@ class JudgeApproval:
         result = self.judge(subject)
         said = f"judge {self.judge.name}" + (f": {result.reason}" if result.reason else "")
         if result.passed:
-            return ApprovalDecision.allow(reason=f"approved by {said}")
-        return ApprovalDecision.deny(reason=f"denied by {said}")
+            return ApprovalDecision.allow(reason=said)
+        return ApprovalDecision.deny(reason=said)

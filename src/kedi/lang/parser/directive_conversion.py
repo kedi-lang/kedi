@@ -13,7 +13,7 @@ from kedi.agent_profile.settings import (
     is_valid_model_setting_key,
 )
 from kedi.artifacts import ARTIFACT_POLICY_INPUT_FIELDS, ArtifactPolicy, ArtifactPolicyError
-from kedi.directive_values import DIRECTIVE_RULES, FIELD_RULES, parse_field
+from kedi.directive_values import DIRECTIVE_RULES, FIELD_RULES, names_judge, parse_field
 from kedi.lang.ast import (
     AdapterDirectiveStmt,
     AgentConnectionField,
@@ -49,7 +49,6 @@ from kedi.lang.ast import (
 from kedi.lang.parser.cst_helpers import _field, _identifier_name, _named_children, _src_text
 from kedi.lang.parser.directive_context import selected_adapter
 from kedi.lang.parser.escapes import dedent_block
-from kedi.lang.parser.judge_conversion import names_judge
 
 if TYPE_CHECKING:
     from kedi.lang.parser.cst_to_ast import _Walker

@@ -11,10 +11,11 @@ import pytest
 from pydantic_ai.messages import ModelMessage, ModelResponse, ToolCallPart, ToolReturnPart
 from pydantic_ai.models.function import AgentInfo, FunctionModel
 
-from kedi import HookExecutionError, InteractiveSession, SessionDumpError
+from kedi import InteractiveSession, SessionDumpError
 from kedi.agent_adapter.adapters import PydanticAdapter
 from kedi.agent_adapter.approvals.policy import ApprovalRequest
 from kedi.agent_profile.guards import JudgeApproval
+from kedi.errors import KediExecutionError
 from kedi.lang import compile_program, parse_program
 from kedi.lang.parser import KediParseError
 from tests.telemetry_helpers import installed_recording_backend
@@ -88,7 +89,7 @@ def test_a_passing_judge_allows_a_risky_call() -> None:
 def test_a_failing_judge_denies_and_the_model_reads_why() -> None:
     model = _Model(("run", {"command": "rm -rf /"}))
     assert _run(_agent("safe_action"), model) == "done"
-    assert model.results == ["Tool 'run' was denied: denied by judge safe_action: destructive"]
+    assert model.results == ["Tool 'run' was denied: judge safe_action: destructive"]
 
 
 def test_a_read_only_call_needs_no_judge() -> None:
@@ -116,23 +117,66 @@ def test_the_judge_reads_the_description_and_the_model_reason() -> None:
     ]
 
 
-def test_a_judge_in_backticks_a_profile_or_a_procedure_approves() -> None:
-    for source in (
-        _agent("`safe_action`"),
-        JUDGE
-        + RUN
-        + "> profile: careful:\n    > agent: pydantic\n    > approval: safe_action\n"
-        + "> use: careful\n> use: run\n>> Do the task [answer]\n= <answer>\n",
-        JUDGE
-        + RUN
-        + "> agent: pydantic\n"
-        + "@task() -> str:\n    > approval: safe_action\n    > use: run\n"
-        + "    >> Do the task [answer]\n    = <answer>\n"
-        + "= <task()>\n",
-    ):
-        model = _Model(("run", {"command": "rm -rf /"}))
-        assert _run(source, model) == "done"
-        assert model.results == ["Tool 'run' was denied: denied by judge safe_action: destructive"]
+_TASK = "@task() -> str:\n    > use: run\n    >> Do the task [answer]\n    = <answer>\n"
+
+
+@pytest.mark.parametrize(
+    "placement",
+    [
+        "> agent: pydantic\n> approval: `safe_action`\n> use: run\n>> Do the task [answer]\n"
+        "= <answer>\n",
+        # Ahead of a procedure, the approval waits for the judge, in backticks or not.
+        "> agent: pydantic\n> approval: `safe_action`\n" + _TASK + "= <task()>\n",
+        "> agent: pydantic\n> approval: safe_action\n" + _TASK + "= <task()>\n",
+        "> profile: careful:\n    > agent: pydantic\n    > approval: `safe_action`\n"
+        "> use: careful\n" + _TASK + "= <task()>\n",
+        "> agent: pydantic\n@task() -> str:\n    > approval: safe_action\n    > use: run\n"
+        "    >> Do the task [answer]\n    = <answer>\n= <task()>\n",
+        "> capability: careful:\n    > approval: safe_action\n    > use: run\n"
+        "> agent: pydantic\n> use: careful\n>> Do the task [answer]\n= <answer>\n",
+    ],
+)
+def test_an_approval_judge_holds_wherever_approval_is_written(placement: str) -> None:
+    model = _Model(("run", {"command": "rm -rf /"}))
+    assert _run(JUDGE + RUN + placement, model) == "done"
+    assert model.results == ["Tool 'run' was denied: judge safe_action: destructive"]
+
+
+def test_an_approval_judge_holds_a_harness_native_tool_call() -> None:
+    from kedi.agent_adapter.adapters.claude.hooks import _claude_pre_tool_use_hook
+    from kedi.agent_adapter.approvals.policy import ApprovalPolicy
+    from kedi.agent_profile import AgentProfile
+
+    # Under `> agent: claude` the judge names its own direct adapter and model.
+    model = _Model(("Write", {}))
+    runtime = compile_program(
+        parse_program(
+            JUDGE.replace(
+                "> judge: safe_action:\n",
+                "> judge: safe_action:\n    > adapter: pydantic\n    > model: test\n",
+            )
+        ),
+        adapter=PydanticAdapter(FunctionModel(model)),
+    )
+    runtime.run_main()
+    judge = runtime._globals_env["safe_action"]
+    profile = AgentProfile(approval=ApprovalPolicy.dynamic(JudgeApproval(judge)))
+
+    async def call() -> dict[str, Any]:
+        return await _claude_pre_tool_use_hook(profile=profile, tools=())(
+            {"tool_name": "Bash", "tool_input": {"command": "rm -rf /"}}, None, None
+        )
+
+    original = PydanticAdapter._resolve_model
+    try:
+        PydanticAdapter._resolve_model = lambda self, name, package_model=None: FunctionModel(model)  # type: ignore[method-assign]
+        decision = asyncio.run(call())["hookSpecificOutput"]
+    finally:
+        PydanticAdapter._resolve_model = original  # type: ignore[method-assign]
+        asyncio.run(runtime.aclose())
+    assert decision["permissionDecision"] == "deny"
+    assert "judge safe_action: destructive" in decision["permissionDecisionReason"]
+    assert model.subjects[0]["tool"] == "Bash"
 
 
 def test_a_judge_that_cannot_decide_stops_the_run() -> None:
@@ -211,7 +255,7 @@ def test_a_judge_without_a_reason_still_denies() -> None:
         )
     finally:
         asyncio.run(runtime.aclose())
-    assert (decision.decision, decision.reason) == ("deny", "denied by judge safe_action")
+    assert (decision.decision, decision.reason) == ("deny", "judge safe_action")
 
 
 # What the parser and the runtime check
@@ -224,6 +268,7 @@ def _parse_error(source: str) -> str:
 
 
 APPROVERS = (
+    "```\ndef handler(request):\n    return None\n```\n"
     "> import: decisions:\n  Probability\n"
     "> judge: needs(policy: str):\n    > question: q\n    > verdict: bool\n"
     "> judge: loose:\n    > question: q\n    > verdict: Probability\n"
@@ -260,9 +305,10 @@ def test_a_judge_cannot_take_an_approval_word(name: str) -> None:
     [
         ("missing", "approval: no judge named 'missing'"),
         ("`needs`", "approval: judge 'needs' takes arguments approval cannot give"),
+        ("handler", "a Python handler goes in backticks: > approval: `handler`"),
     ],
 )
 def test_an_approval_checks_its_judge_when_it_runs(approval: str, message: str) -> None:
     source = APPROVERS + RUN + f"> agent: pydantic\n> approval: {approval}\n"
-    with pytest.raises((NameError, TypeError, HookExecutionError, Exception), match=message):
+    with pytest.raises(KediExecutionError, match=message):
         _run(source, _Model(("run", {})))

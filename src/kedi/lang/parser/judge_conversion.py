@@ -10,6 +10,7 @@ from typing import TYPE_CHECKING, Any, Optional
 
 from tree_sitter import Node
 
+from kedi.directive_values import APPROVAL_WORDS, names_judge
 from kedi.lang.ast import (
     ApprovalDirectiveStmt,
     GuardField,
@@ -35,21 +36,6 @@ if TYPE_CHECKING:
 GUARD_EVENTS = ("user_prompt_submit", "pre_tool_use")
 # A subject is the judge's first argument; a parameter cannot take its name.
 SUBJECT_PARAMETER = "subject"
-# `> approval:` keeps these words: its static policies, and `edit`, which only a handler's
-# decision is. Any other name is a judge's.
-APPROVAL_WORDS = ("allow", "deny", "edit")
-
-
-def names_judge(approval: str) -> bool:
-    """Whether a plain ``> approval:`` value names a judge rather than an approval word."""
-
-    return (
-        approval not in APPROVAL_WORDS
-        and approval.isidentifier()
-        and not keyword.iskeyword(approval)
-    )
-
-
 _JUDGE_DIRECTIVES = {
     "adapter_directive": "adapter",
     "model_directive": "model",

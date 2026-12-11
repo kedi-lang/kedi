@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import keyword
 import re
 from collections.abc import Mapping, Sequence
 from dataclasses import dataclass
@@ -166,6 +167,22 @@ DIRECTIVE_RULES = {
         "Subagent control tool, or `all` for every one", (*WORKFLOW_CONTROL_TOOLS, "all")
     ),
 }
+
+# `> approval:` keeps its static policies and `edit`, which only a handler's decision is. Any
+# other name is a judge's (#389).
+APPROVAL_WORDS = (*DIRECTIVE_RULES["approval"].options, "edit")
+
+
+def names_judge(approval: str | None) -> bool:
+    """Whether a plain ``> approval:`` value names a judge rather than an approval word."""
+
+    return (
+        approval is not None
+        and approval not in APPROVAL_WORDS
+        and approval.isidentifier()
+        and not keyword.iskeyword(approval)
+    )
+
 
 FIELD_RULES: dict[str, dict[str, ValueRule]] = {
     "hooks": {"enabled": BOOLEAN},
