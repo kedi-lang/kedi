@@ -4,6 +4,7 @@ from .boundary import (
     native_agent_hook_run,
     prepared_agent_hook_run,
     prepared_agent_hook_run_async,
+    prepared_prompt,
 )
 from .dispatcher import (
     HookDispatcher,
@@ -91,6 +92,7 @@ __all__ = [
     "native_agent_hook_run",
     "prepared_agent_hook_run",
     "prepared_agent_hook_run_async",
+    "prepared_prompt",
     "validate_hook_event_name",
     "validate_hook_event_names",
     "with_hook_lifecycle",

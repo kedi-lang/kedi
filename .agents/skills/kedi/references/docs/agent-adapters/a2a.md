@@ -40,8 +40,9 @@ binding a socket when the executable configuration is incomplete.
 
 Each task is a root invocation of the exported profile: the profile's `> budget:`
 gets a fresh ledger for every task, and a task that exhausts it fails with
-`RunBudgetExceeded`. Request observers (`observe_requests`) see each task's
-request as its model receives it.
+`RunBudgetExceeded`. A budget the selected adapter cannot enforce fails at startup.
+Request observers (`observe_requests`) see each task's request as its model
+receives it, after the profile's `user_prompt_submit` hooks.
 
 Serve it with authentication:
 

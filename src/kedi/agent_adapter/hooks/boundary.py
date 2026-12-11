@@ -118,6 +118,19 @@ def prepared_agent_hook_run(
 
 
 @asynccontextmanager
+async def prepared_prompt(adapter: object, prompt: str) -> AsyncGenerator[str, None]:
+    """The prompt after its user-prompt hooks, for an adapter run Kedi starts itself (a served
+    turn, a delegated child): the hooks run once, here, so the request Kedi reports is the one
+    the model gets. An adapter without hook registration gets the prompt as it is."""
+
+    if not isinstance(adapter, HookRegistrationMixin):
+        yield prompt
+        return
+    async with prepared_agent_hook_run_async(adapter, prompt) as prepared:
+        yield prepared.content
+
+
+@asynccontextmanager
 async def prepared_agent_hook_run_async(
     adapter: HookRegistrationMixin,
     prompt: str,

@@ -13,6 +13,7 @@ from typing import TYPE_CHECKING, Any, Awaitable, Callable, cast
 
 from kedi.agent_adapter.conversation import ConversationState, drop_sandbox_snapshots
 from kedi.agent_adapter.execution import run_sync
+from kedi.agent_adapter.hooks import prepared_prompt
 from kedi.agent_adapter.meta import AgentAdapter
 from kedi.agent_adapter.registry import build_adapter
 from kedi.agent_adapter.request import InstructionPart
@@ -30,6 +31,7 @@ from kedi.agent_surface import AgentSurface
 from kedi.artifacts import ArtifactManager
 from kedi.lang import compile_program, parse_program
 from kedi.module_registry import resolve_module_path
+from kedi.run_budget import assert_run_budget_supported, run_budget_scope
 from kedi.source_loading import load_kedi_source_bundle
 
 from ._storage_io import finish_storage_operation
@@ -152,23 +154,26 @@ class A2AServedProgram:
                     async with self._semaphore:
                         run_kwargs = dict(self._execution_adapter.subagent_run_kwargs(self._limits))
                         with session.surface.run_scope():
-                            notify_request_observers(
-                                lambda: self._request(session, prompt, output_schema)
-                            )
-                            if output_schema is None:
-                                result: Any = await self._execution_adapter.invoke(
-                                    prompt=prompt,
-                                    **run_kwargs,
+                            # The prompt hooks run once, before the request is reported, so
+                            # observers see the prompt the model gets (as a program's call does).
+                            async with prepared_prompt(self.adapter, prompt) as text:
+                                notify_request_observers(
+                                    lambda: self._request(session, text, output_schema)
                                 )
-                                if not isinstance(result, str):
-                                    result = str(result)
-                            else:
-                                result = await self._execution_adapter.produce_subagent(
-                                    template=prompt,
-                                    output_schema=output_schema,
-                                    **run_kwargs,
-                                )
-                                result = validate_structured_result(result, output_schema)
+                                if output_schema is None:
+                                    result: Any = await self._execution_adapter.invoke(
+                                        prompt=text,
+                                        **run_kwargs,
+                                    )
+                                    if not isinstance(result, str):
+                                        result = str(result)
+                                else:
+                                    result = await self._execution_adapter.produce_subagent(
+                                        template=text,
+                                        output_schema=output_schema,
+                                        **run_kwargs,
+                                    )
+                                    result = validate_structured_result(result, output_schema)
                         if response_size(result) > self.max_response_bytes:
                             raise ValueError(
                                 f"A2A result exceeds the {self.max_response_bytes}-byte response limit"
@@ -501,6 +506,11 @@ def prepare_a2a_program(
                 raise TypeError(
                     f"Adapter {concrete_adapter.shortname!r} cannot execute a served Kedi "
                     "agent profile"
+                )
+            # Each task keeps the profile's `> budget:`: refuse an adapter that cannot, at startup.
+            with run_budget_scope(profile.run_budget):
+                assert_run_budget_supported(
+                    concrete_adapter, opaque_tools=bool(profile.mcp_servers)
                 )
             effective_profile = replace(prototype.profile, name=entry)
             tools = prototype.tool_specs

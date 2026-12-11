@@ -127,3 +127,88 @@ def test_a_bound_surface_keeps_the_profile_budget_for_a_native_run() -> None:
         surface.close()
         asyncio.run(runtime.aclose())
     assert calls == ["model"]
+
+
+def test_a_served_turn_reports_the_prompt_its_hook_edited(tmp_path: Path) -> None:
+    received: list[str] = []
+
+    def respond(messages: list[ModelMessage], info: AgentInfo) -> ModelResponse:
+        del info
+        received.append(str(messages[-1].parts[-1].content))
+        return ModelResponse(parts=[TextPart("ok")])
+
+    path = tmp_path / "served.kedi"
+    path.write_text(
+        "```\nfrom kedi import UserPromptSubmitDecision\n\n"
+        "def edit_prompt(event):\n    return UserPromptSubmitDecision.edit(event.content.upper())\n```\n"
+        "> profile: lead:\n    > agent: pydantic\n    > hooks:\n        user_prompt_submit: `edit_prompt`\n"
+        "> export:\n    lead\n"
+    )
+    served = prepare_a2a_program(
+        path, entry="lead", model="scripted", adapter=PydanticAdapter(FunctionModel(respond))
+    )
+    rendered: list[RenderedRequest] = []
+
+    with observe_requests(rendered.append):
+        _invoke(served)
+
+    # The hook runs once, before the request is reported: observers see what the model got.
+    assert received == ["TELL ME ABOUT PARIS"]
+    assert [request.user for request in rendered] == ["TELL ME ABOUT PARIS"]
+
+
+def test_a_served_profile_whose_budget_its_adapter_cannot_keep_fails_at_startup(
+    tmp_path: Path,
+) -> None:
+    from dataclasses import replace
+
+    from kedi.errors import KediExecutionError
+
+    class Unbudgeted(PydanticAdapter):
+        capabilities = replace(PydanticAdapter.capabilities, supports_request_budget=False)
+
+    path = tmp_path / "served.kedi"
+    path.write_text(SOURCE.format(budget=ONE_REQUEST))
+
+    with pytest.raises(KediExecutionError, match="cannot enforce request run budget"):
+        prepare_a2a_program(path, entry="lead", model="scripted", adapter=Unbudgeted(_model([])))
+
+
+def test_a_delegated_child_reports_the_prompt_its_hook_edited() -> None:
+    received: list[str] = []
+
+    def respond(messages: list[ModelMessage], info: AgentInfo) -> ModelResponse:
+        names = [tool.name for tool in info.function_tools]
+        if "delegate_task" in names:
+            delegated = any(
+                getattr(part, "tool_name", "") == "delegate_task"
+                for message in messages
+                for part in getattr(message, "parts", [])
+            )
+            if delegated:
+                return ModelResponse(parts=[TextPart("done")])
+            return ModelResponse(
+                parts=[ToolCallPart("delegate_task", {"subagent": "helper", "task": "check this"})]
+            )
+        received.append(str(messages[-1].parts[-1].content))
+        return ModelResponse(parts=[TextPart("fine")])
+
+    source = (
+        "```\nfrom kedi import UserPromptSubmitDecision\n\n"
+        "def shout(event):\n    return UserPromptSubmitDecision.edit(event.content.upper())\n```\n"
+        "> profile: helper:\n    > agent: pydantic\n    > hooks:\n        user_prompt_submit: `shout`\n"
+        "> profile: lead:\n    > agent: pydantic\n    > subagent: helper\n"
+        "> use: lead\n[a] << ask the helper\n= <a>\n"
+    )
+    runtime = compile_program(
+        parse_program(source), adapter=PydanticAdapter(FunctionModel(respond))
+    )
+    rendered: list[RenderedRequest] = []
+    try:
+        with observe_requests(rendered.append):
+            runtime.run_main()
+    finally:
+        asyncio.run(runtime.aclose())
+
+    assert received == ["CHECK THIS"]
+    assert [request.user for request in rendered] == ["ask the helper", "CHECK THIS"]
