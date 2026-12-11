@@ -81,7 +81,10 @@ def use_needs_lazy_capture(
     *,
     available_procedures: set[str],
 ) -> bool:
-    """Keep capability and conditional selection out of procedure preparation."""
+    """Keep capability and conditional selection, and the judges a guard or an approval names,
+    out of procedure preparation."""
+    from ..lang.parser.judge_conversion import names_judge
+
     visited: set[int] = set()
 
     def visit(name: str, owner: ProfileDefinition | None = None) -> bool:
@@ -108,7 +111,9 @@ def use_needs_lazy_capture(
         if definition.kind == "capability":
             return True
         for member in iter_profile_members(definition.members):
-            if member.kind in ("conditional", "guards"):
+            if member.kind in ("conditional", "guards") or (
+                member.kind == "approval" and names_judge(member.plain_value or "")
+            ):
                 return True
             if member.kind == "use" and visit(member.name, definition):
                 return True

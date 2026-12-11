@@ -49,6 +49,7 @@ from kedi.lang.ast import (
 from kedi.lang.parser.cst_helpers import _field, _identifier_name, _named_children, _src_text
 from kedi.lang.parser.directive_context import selected_adapter
 from kedi.lang.parser.escapes import dedent_block
+from kedi.lang.parser.judge_conversion import names_judge
 
 if TYPE_CHECKING:
     from kedi.lang.parser.cst_to_ast import _Walker
@@ -66,12 +67,13 @@ def _validate_effort_plain_value(self: _Walker, node: Node, value: str) -> None:
 
 
 def _validate_approval_plain_value(self: _Walker, node: Node, value: str) -> None:
-    if value in DIRECTIVE_RULES["approval"].options:
+    # Any other name is a judge's, which an import or an earlier cell may provide.
+    if value in DIRECTIVE_RULES["approval"].options or names_judge(value):
         return
     self._error(
         node,
-        "approval directive must be 'allow', 'deny', or an inline Python handler; "
-        "'edit' is only valid as ApprovalDecision.edit(...) from a handler",
+        "approval directive must be 'allow', 'deny', a judge's name, or an inline Python "
+        "handler; 'edit' is only valid as ApprovalDecision.edit(...) from a handler",
         code="K-APPROVAL-VALUE",
     )
 

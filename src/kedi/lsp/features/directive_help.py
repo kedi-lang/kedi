@@ -220,7 +220,8 @@ def _approval_directive_markdown(stmt: ApprovalDirectiveStmt) -> str:
     return (
         f"`> approval:` {value}\n\n"
         "Controls registered tool calls in the current scope. `allow` permits mutating "
-        "tools; `deny` refuses them. An inline Python callable may return an "
+        "tools; `deny` refuses them. A judge's name lets the judge decide them: a passing "
+        "result allows the call. An inline Python callable may return an "
         "`ApprovalDecision` to allow, deny, or edit arguments."
     )
 

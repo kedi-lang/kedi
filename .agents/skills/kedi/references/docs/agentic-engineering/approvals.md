@@ -52,7 +52,8 @@ only when the complete tool surface and arguments are already trusted.
 ```
 
 `deny` refuses risky calls. Read-only calls remain automatically allowed.
-`edit` is not a static mode.
+`edit` is not a static mode. Any other name is a judge's (see
+[Judge approval](#judge-approval)).
 
 ## Dynamic Policy
 
@@ -81,6 +82,24 @@ def review_tool(request):
 The handler must return `ApprovalDecision.allow()`,
 `ApprovalDecision.deny()`, or `ApprovalDecision.edit(arguments)`. Returning a
 string or arbitrary mapping is an error.
+
+### Judge approval
+
+A [judge](judges-and-guards.md) can decide risky calls in place of a person:
+
+```kedi
+> judge: safe_action:
+    > adapter: pydantic
+    > model: openai/gpt-5-mini
+    > question: Is this tool call bounded, reversible and clearly within the task?
+    > verdict: bool
+
+> approval: safe_action
+```
+
+A passing result allows the call; a failing one denies it with the judge's reason. The judge
+reads the tool, its arguments, its risk and description, and the model's reason when tool
+reasons are on. See [Judges and Guards](judges-and-guards.md#approval) for its rules.
 
 ### LLM-backed approval helper
 

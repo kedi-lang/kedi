@@ -390,6 +390,7 @@ def capture_procedure_profiles(
         UseDirectiveStmt,
     )
 
+    from ..lang.parser.judge_conversion import names_judge
     from .capture import CapturedAgentProfile
     from .directives import (
         eval_adapter_directive,
@@ -479,8 +480,12 @@ def capture_procedure_profiles(
                 env[item.name] = reference(item)
             continue
 
-        # A guard names a judge, which exists only once the program runs.
-        pending = isinstance(active, CapturedAgentProfile) or isinstance(item, GuardsDirectiveStmt)
+        # A guard or an approval names a judge, which exists only once the program runs.
+        pending = (
+            isinstance(active, CapturedAgentProfile)
+            or isinstance(item, GuardsDirectiveStmt)
+            or (isinstance(item, ApprovalDirectiveStmt) and names_judge(item.plain_value or ""))
+        )
         if isinstance(item, UseDirectiveStmt):
             pending = pending or use_needs_lazy_capture(
                 rt, item, registry, env, available_procedures=defined_procedures
