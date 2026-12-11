@@ -240,12 +240,12 @@ def test_module_builder_edges(monkeypatch: pytest.MonkeyPatch) -> None:
     # downgrade to ``str``.
     monkeypatch.setattr(
         "kedi.lang.compiler.type_system.KediType.resolve",
-        lambda self, runtime, env: None,
+        lambda self, runtime, env, metadata=False: None,
     )
     with pytest.raises(TypeError, match="Unknown type annotation Missing"):
         builder._resolve_type_annotation("Missing", {})
 
-    def fail_resolve(self: Any, runtime: Any, env: Any) -> object:
+    def fail_resolve(self: Any, runtime: Any, env: Any, metadata: bool = False) -> object:
         raise RuntimeError("boom")
 
     monkeypatch.setattr(

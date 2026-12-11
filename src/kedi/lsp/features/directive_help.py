@@ -265,23 +265,23 @@ def _judge_markdown(judge: JudgeDefStmt) -> str:
         )
         for name in judge.params
     )
-    if judge.verdict_scale is not None:
-        names = [level.name for level in judge.levels]
-        verdict = f"a rubric of {len(names)} levels, from `{names[0]}` to `{names[-1]}`"
-    else:
-        verdict = f"`{judge.verdict_type_annotation}`"
-    if judge.threshold_code is not None:
-        passing = f"; it passes at `` `{judge.threshold_code}` ``"
-    elif judge.threshold_plain is not None:
-        passing = f"; it passes at `{judge.threshold_plain}`"
-    else:
-        passing = ""
+    verdict = _as_written(str(judge.verdict_type_annotation))
+    threshold = (
+        judge.threshold_plain if judge.threshold_code is None else f"`{judge.threshold_code}`"
+    )
+    passing = "" if threshold is None else f"; it passes at {_as_written(threshold)}"
     return (
         f"**Judge** `{judge.name}({params})`\n\n"
         f"Rates a subject with one typed request. Its verdict is {verdict}{passing}.\n\n"
         f"Call it as `{judge.name}(subject, ...)`; it returns a `JudgeResult` with "
         "`verdict`, `score` (0-1), `passed` and `reason`."
     )
+
+
+def _as_written(text: str) -> str:
+    """``text`` as a Markdown code span that keeps the backticks the source wrote."""
+
+    return f"`` {text} ``" if "`" in text else f"`{text}`"
 
 
 def _guards_markdown(stmt: GuardsDirectiveStmt | ProfileGuardsEntry) -> str:

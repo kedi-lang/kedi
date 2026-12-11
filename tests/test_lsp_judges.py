@@ -8,13 +8,11 @@ from tests.lsp_helpers import diagnostics_for, document_symbols_for, hover_text_
 
 SOURCE = """> import: decisions:
   Probability
+  Rubric
 > judge: faithfulness(source: str):
     > model: typesafe/jev-latest
     > question: How faithfully does the subject summarize <source>?
-    > verdict: Rubric:
-        Unfaithful
-        Fully faithful
-    > threshold: Fully faithful
+    > verdict: `Rubric(["Unfaithful", "Fully faithful"])`
 > judge: safe:
     > question: Is it safe?
     > verdict: Probability
@@ -38,12 +36,18 @@ def _codes(source: str) -> list[tuple[str | int | None, str]]:
 def test_hover_describes_a_judge_and_its_guards() -> None:
     text = hover_text_at(SOURCE, "/tmp/judges.kedi", "judge: faithfulness", offset=2)
     assert text.startswith("**Judge** `faithfulness(source: str)`")
-    assert "a rubric of 2 levels, from `Unfaithful` to `Fully faithful`" in text
-    assert "it passes at `Fully faithful`" in text
+    assert 'Its verdict is `` `Rubric(["Unfaithful", "Fully faithful"])` ``.' in text
     safe = hover_text_at(SOURCE, "/tmp/judges.kedi", "judge: safe", offset=2)
     assert "Its verdict is `Probability`; it passes at `` `0.9` ``." in safe
     plain = hover_text_at(SOURCE, "/tmp/judges.kedi", "judge: plain", offset=2)
     assert "Its verdict is `bool`." in plain
+    likely = hover_text_at(
+        "> judge: likely:\n    > question: q\n    > verdict: Probability\n    > threshold: 0.8\n",
+        "/tmp/judges.kedi",
+        "judge: likely",
+        offset=2,
+    )
+    assert "Its verdict is `Probability`; it passes at `0.8`." in likely
     model = hover_text_at(SOURCE, "/tmp/judges.kedi", "typesafe/jev", offset=2)
     assert model.startswith("`> model:` `typesafe/jev-latest`")
     guards = hover_text_at(SOURCE, "/tmp/judges.kedi", "user_prompt_submit: plain", offset=2)

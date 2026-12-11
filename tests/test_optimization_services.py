@@ -407,7 +407,7 @@ def test_type_resolver_unresolvable_annotations_raise(monkeypatch):
     # rather than silently omitting/downgrading.
     monkeypatch.setattr(
         "kedi.optimization.services.type_resolver.KediType.resolve",
-        lambda self, runtime, env: None,
+        lambda self, runtime, env, metadata=False: None,
     )
     proc = ProcedureDef("broken", ["x"], param_type_annotations={"x": "int"})
     with pytest.raises(TypeError, match="Unknown type annotation"):
@@ -416,7 +416,7 @@ def test_type_resolver_unresolvable_annotations_raise(monkeypatch):
         resolver.resolve_output_types([("value", "int")])
 
     # A resolution that raises propagates.
-    def fail_resolve(self: Any, runtime: Any, env: Any) -> Any:
+    def fail_resolve(self: Any, runtime: Any, env: Any, metadata: bool = False) -> Any:
         raise RuntimeError("boom")
 
     monkeypatch.setattr("kedi.optimization.services.type_resolver.KediType.resolve", fail_resolve)
@@ -424,7 +424,7 @@ def test_type_resolver_unresolvable_annotations_raise(monkeypatch):
         resolver.resolve_output_types([("value", "int")])
 
     # A resolution returning a non-type value falls back to str (output path).
-    def resolve_to_value(self: Any, runtime: Any, env: Any) -> object:
+    def resolve_to_value(self: Any, runtime: Any, env: Any, metadata: bool = False) -> object:
         return object()
 
     monkeypatch.setattr(

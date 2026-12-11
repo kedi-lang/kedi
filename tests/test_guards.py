@@ -658,3 +658,28 @@ def test_a_guard_holds_every_turn_of_a_realtime_session(monkeypatch: pytest.Monk
     finally:
         asyncio.run(runtime.aclose())
     assert voice.heard == [] and judged == []
+
+
+def test_a_rubric_judge_cannot_guard() -> None:
+    # A rubric measures: its result has no pass or fail, so the guard lets nothing through.
+    source = (
+        "> import: decisions:\n  Rubric\n"
+        "> judge: tone:\n    > question: How polite is the subject?\n"
+        "    > verdict: `Rubric(['Rude', 'Polite'])`\n"
+        "> agent: pydantic\n> guards:\n    user_prompt_submit: tone\n"
+        ">> Hello [answer]\n= <answer>\n"
+    )
+
+    def respond(messages: list[ModelMessage], info: AgentInfo) -> ModelResponse:
+        del messages
+        answer = {"verdict": 1, "reason": "polite"}
+        return ModelResponse(parts=[ToolCallPart(info.output_tools[0].name, answer)])
+
+    runtime = compile_program(
+        parse_program(source), adapter=PydanticAdapter(FunctionModel(respond))
+    )
+    try:
+        with pytest.raises(HookExecutionError, match="judge 'tone' gives no pass or fail"):
+            runtime.run_main()
+    finally:
+        asyncio.run(runtime.aclose())

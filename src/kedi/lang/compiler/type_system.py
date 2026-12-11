@@ -221,16 +221,22 @@ class KediType:
     def is_none(self) -> bool:
         return self._expr is None and self._legacy_str is None
 
-    def resolve(self, rt: KediRuntime, env: dict[str, Any] | None = None) -> Optional[Any]:
+    def resolve(
+        self, rt: KediRuntime, env: dict[str, Any] | None = None, *, metadata: bool = False
+    ) -> Optional[Any]:
+        """With ``metadata``, a backtick may evaluate to an ``Annotated`` metadata value (decision
+        criteria such as ``Rubric([...])``), not only to a type."""
         if self._expr is not None:
             type_env = build_type_env(rt, env)
-            resolved = _resolve_expr(rt, self._expr, type_env)
+            resolved = _resolve_expr(rt, self._expr, type_env, metadata=metadata)
             return None if resolved is _UNRESOLVED else resolved
         if self._legacy_str:
             return self._legacy_resolve(rt, env)
         return None
 
-    def resolve_required(self, rt: KediRuntime, env: dict[str, Any] | None = None) -> Optional[Any]:
+    def resolve_required(
+        self, rt: KediRuntime, env: dict[str, Any] | None = None, *, metadata: bool = False
+    ) -> Optional[Any]:
         """``None`` only when no annotation was written; a written-but-unresolvable
         annotation raises instead of silently degrading to ``str``."""
         if self.is_none():
@@ -239,7 +245,7 @@ class KediType:
         if unsupported is not None:
             hint = _UNSUPPORTED_TYPE_HINTS.get(unsupported, "")
             raise KediTypeExecutionError(f"Unsupported type annotation {unsupported}{hint}")
-        resolved = self.resolve(rt, env)
+        resolved = self.resolve(rt, env, metadata=metadata)
         if resolved is None:
             raise KediTypeExecutionError(f"Unknown type annotation {self!s}")
         return resolved
