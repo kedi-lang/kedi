@@ -26,6 +26,10 @@ if TYPE_CHECKING:
 
 ScaleKind = Literal["bool", "probability", "rubric"]
 
+# kedi_decisions.metadata.SCHEMA_KEY: a rubric's levels in its JSON Schema. Read here without
+# importing the optional package, which only a rubric needs.
+_DECISIONS_SCHEMA_KEY = "x-typesafe"
+
 _REASON = Annotated[str, Field(description="One sentence on why the subject got this verdict.")]
 
 
@@ -295,14 +299,15 @@ class Judge:
     def _verdict(self, question: str, env: dict[str, Any]) -> tuple[_Scale, Any]:
         """The verdict's scale, and the field type that asks for it under ``question``."""
 
-        from kedi.decisions import Rubric
-
         from .agent_profile.directives import eval_system_value
         from .lang.compiler.type_system import KediType
 
         stmt = self._stmt
         described = Field(description=question)
         if stmt.verdict_scale is not None:
+            # kedi-decisions is optional: only a rubric block needs it.
+            from kedi.decisions import Rubric
+
             names = tuple(level.name for level in stmt.levels)
             levels = tuple(
                 level.name
@@ -391,12 +396,10 @@ def _record(active: TelemetrySpan, result: JudgeResult) -> None:
 def _scale_of(judge: str, annotation: Any) -> _Scale:
     """Classify a computed verdict type as its JSON Schema shows it, as decisions does."""
 
-    from kedi_decisions.metadata import SCHEMA_KEY
-
     schema = TypeAdapter(annotation).json_schema()
     if schema.get("type") == "boolean":
         return _Scale("bool")
-    criteria = schema.get(SCHEMA_KEY)
+    criteria = schema.get(_DECISIONS_SCHEMA_KEY)
     if isinstance(criteria, dict) and criteria.get("kind") == "score":
         levels = tuple(criteria.get("criteria") or ())
         return _Scale("rubric", levels, levels)

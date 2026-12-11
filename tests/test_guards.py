@@ -279,8 +279,11 @@ def test_a_lexical_guard_also_holds_a_delegated_child() -> None:
         + "> task [job]: helper:\n    >> Write to ada@example.com\n"
         + "> await [result]: job\n= done\n"
     )
-    with pytest.raises(Exception, match="no_pii"):
+    with pytest.raises(HookDeniedError, match="denied by guard no_pii: an email"):
         _run(source, model)
+    # The child's guard reads the module's values: the judge's question names the policy.
+    assert [kind for kind, _ in model.log] == ["judge"]
+    assert "GDPR" in model.log[0][1]
 
 
 def test_a_served_turn_keeps_its_guard(tmp_path: Path) -> None:
@@ -461,3 +464,38 @@ def test_a_guard_holds_a_harness_prompt_with_a_judge_of_its_own(
             assert events["prompts"] == []
     finally:
         asyncio.run(runtime.aclose())
+
+
+def test_a_later_cell_guards_with_a_judge_an_earlier_cell_defined() -> None:
+    model = _Model()
+    session = InteractiveSession(adapter=PydanticAdapter(FunctionModel(model)))
+    session.execute(JUDGE)
+    session.execute("> agent: pydantic\n> guards:\n    user_prompt_submit: no_pii\n")
+    with pytest.raises(HookDeniedError):
+        session.execute(">> Write to ada@example.com [answer]\n")
+
+
+def test_a_guard_denies_a_harness_native_tool_call() -> None:
+    from kedi.agent_adapter.adapters.claude.hooks import _claude_pre_tool_use_hook
+    from kedi.agent_adapter.events import bind_agent_run
+
+    model = _Model()
+    runtime = compile_program(parse_program(JUDGE), adapter=PydanticAdapter(FunctionModel(model)))
+    runtime.run_main()
+    dispatcher = HookDispatcher(
+        HookDispatcherSnapshot.compose(
+            None, None, guards=GuardSettings(pre_tool_use=(runtime._globals_env["no_pii"],))
+        )
+    )
+
+    async def call() -> dict[str, Any]:
+        with bind_agent_run("run"), bind_hook_dispatcher(dispatcher):
+            return await _claude_pre_tool_use_hook(profile=AgentProfile.empty(), tools=())(
+                {"tool_name": "Write", "tool_input": {"path": "ada@example.com.txt"}}, None, None
+            )
+
+    decision = asyncio.run(call())["hookSpecificOutput"]
+    assert decision["permissionDecision"] == "deny"
+    assert "denied by guard no_pii: an email" in decision["permissionDecisionReason"]
+    assert '"tool":"Write"' in model.log[0][1]
+    asyncio.run(runtime.aclose())

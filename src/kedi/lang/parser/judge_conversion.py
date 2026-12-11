@@ -296,14 +296,14 @@ def walk_guards_directive(self: _Walker, node: Node) -> GuardsDirectiveStmt:
 
 
 def check_guards(self: _Walker, prog: Program) -> None:
-    """What a guard's judge must be, as far as this module shows: a judge (one it defines, or
-    one an import may provide), taking nothing but the subject, that passes or fails alone."""
+    """What a guard's judge must be, as far as this source shows: not one of its procedures or
+    profiles, and, for a judge it defines, one taking nothing but the subject that passes or
+    fails alone. A name it does not define may come from an import or an earlier cell; the
+    guard checks it when it runs."""
 
     judges = {stmt.name: stmt for stmt in prog.toplevel_body if isinstance(stmt, JudgeDefStmt)}
     others = {proc.name: "procedure" for proc in prog.procedures}
     others.update({name: profile.kind for name, profile in prog.profile_defs.items()})
-    imported = {name for module in prog.imports for name in module.names}
-    whole_module = any(not module.names for module in prog.imports)
     for field in _guard_fields(prog):
         judge = judges.get(field.judge)
         loc = field.judge_loc or field.loc
@@ -314,13 +314,6 @@ def check_guards(self: _Walker, prog: Program) -> None:
                     self,
                     loc,
                     f"{field.event} guard: {field.judge!r} is a {others[field.judge]}, not a judge",
-                    "K-GUARDS-JUDGE",
-                )
-            elif field.judge not in imported and not whole_module:
-                _span_error(
-                    self,
-                    loc,
-                    f"{field.event} guard: no judge named {field.judge!r}",
                     "K-GUARDS-JUDGE",
                 )
             continue

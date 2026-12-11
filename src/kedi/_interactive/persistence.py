@@ -35,6 +35,7 @@ from ..agent_profile.mcp import McpServerSpec
 from ..agent_profile.skills import SkillsSettings
 from ..artifacts import ArtifactPolicy
 from ..decisions import DecisionInfo, DecisionRecord
+from ..judges import JudgeResult
 from ..lang.ast import Span
 from ..media import Audio, Document, Image, Media, Video
 from ..package_adapters import PackageAdapter, PackageModel
@@ -156,6 +157,16 @@ class SessionValueEncoder:
                 _TAG: "regex",
                 "pattern": self.encode(value.pattern, path=f"{path}.pattern", depth=depth + 1),
                 "flags": value.flags,
+            }
+        if isinstance(value, JudgeResult):
+            return {
+                _TAG: "judge_result",
+                "fields": {
+                    item.name: self.encode(
+                        getattr(value, item.name), path=f"{path}.{item.name}", depth=depth + 1
+                    )
+                    for item in fields(JudgeResult)
+                },
             }
         if isinstance(value, DecisionInfo):
             if self._decision_records is None:
@@ -324,6 +335,18 @@ class SessionValueDecoder:
             if tag == "regex":
                 pattern = self.decode(encoded["pattern"], path=f"{path}.pattern", depth=next_depth)
                 return re.compile(pattern, encoded["flags"])
+            if tag == "judge_result":
+                values = encoded["fields"]
+                if not isinstance(values, dict) or set(values) != {
+                    item.name for item in fields(JudgeResult)
+                }:
+                    raise SessionLoadError(f"{path}: invalid judge result")
+                return JudgeResult(
+                    **{
+                        name: self.decode(item, path=f"{path}.{name}", depth=next_depth)
+                        for name, item in values.items()
+                    }
+                )
             if tag == "decision_info":
                 record_id = encoded["record_id"]
                 field_path = encoded["field_path"]

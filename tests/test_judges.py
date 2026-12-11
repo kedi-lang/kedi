@@ -201,7 +201,6 @@ def test_a_rubric_judge_returns_the_nearest_level_and_passes_at_its_threshold() 
     ]
     # Every model reads the levels, worst first, with the numbers their scores are.
     assert "0. Unfaithful: it contradicts y.\n1. Partly faithful" in requests[0].user
-    assert '<document id="subject"' not in requests[0].user or True
 
 
 def test_a_rubric_verdict_below_its_threshold_fails() -> None:
@@ -252,7 +251,7 @@ def test_reading_passed_without_a_threshold_names_the_judge() -> None:
     ("verdict", "threshold", "answer", "expected"),
     [
         ("`Annotated[float, Rubric(['low', 'mid', 'high'])]`", "`1`", 1.6, ("high", True)),
-        ("`Annotated[float, Rubric(['low', 'mid', 'high'])]`", "`'mid'`", 0.4, ("low", None)),
+        ("`Annotated[float, Rubric(['low', 'mid', 'high'])]`", "`'mid'`", 0.4, ("low", False)),
         ("`Probability`", "`0.5`", 0.7, (0.7, True)),
         ("`bool`", None, True, (True, True)),
     ],
@@ -267,7 +266,7 @@ def test_a_computed_verdict_type_is_classified_by_its_schema(
     )
     result = _result(source, _model(answer), "j('x')")
     assert result.verdict == expected[0]
-    assert result._passed in (expected[1], False)
+    assert result.passed is expected[1]
 
 
 @pytest.mark.parametrize(
@@ -461,7 +460,6 @@ GUARDED = (
     ("guards", "message"),
     [
         ("post_tool_use: ok", "K-GUARDS-EVENT: a guard holds user_prompt_submit or pre_tool_use"),
-        ("pre_tool_use: missing", "K-GUARDS-JUDGE: pre_tool_use guard: no judge named 'missing'"),
         ("pre_tool_use: p", "K-GUARDS-JUDGE: pre_tool_use guard: 'p' is a procedure, not a judge"),
         ("pre_tool_use: needs", "K-GUARDS-ARGS"),
         ("pre_tool_use: loose", "K-GUARDS-THRESHOLD"),
@@ -476,12 +474,10 @@ def test_the_parser_checks_what_a_guard_names(guards: str, message: str) -> None
         assert message in _parse_error(GUARDED + scope)
 
 
-def test_a_guard_may_name_a_judge_an_import_provides_or_one_that_takes_defaults() -> None:
+def test_a_guard_may_name_a_judge_the_source_does_not_define() -> None:
+    # An import or an earlier cell may provide it; the guard checks it when it runs.
     parse_program(GUARDED + "> guards:\n    # the tool calls\n    pre_tool_use: ok\n")
-    parse_program("> import: elsewhere\n> guards:\n    pre_tool_use: imported\n")
-    assert "K-GUARDS-JUDGE" in _parse_error(
-        "> import: decisions:\n  Probability\n> guards:\n    pre_tool_use: Rubricish\n"
-    )
+    parse_program("> guards:\n    pre_tool_use: elsewhere\n")
 
 
 def test_a_capability_cannot_hold_guards_yet() -> None:
@@ -497,3 +493,53 @@ def test_a_judge_uses_the_model_it_is_written_under(monkeypatch: pytest.MonkeyPa
     )
     source = "> adapter: pydantic\n> model: written\n> judge: j:\n    > question: q\n    > verdict: bool\n"
     assert _result(source, model, "j('x')").passed
+
+
+def test_a_judge_without_a_rubric_needs_no_kedi_decisions(monkeypatch: pytest.MonkeyPatch) -> None:
+    import sys
+
+    monkeypatch.setitem(sys.modules, "kedi_decisions", None)
+    monkeypatch.setitem(sys.modules, "kedi_decisions.metadata", None)
+    source = "> judge: short:\n    > question: Is it short?\n    > verdict: bool\n"
+    assert _result(source, _model(True), "short('x')").passed
+
+
+def test_a_judge_is_exported_and_imported(tmp_path: Any) -> None:
+    (tmp_path / "judges.kedi").write_text(
+        "> judge: short:\n    > question: Is it short?\n    > verdict: bool\n> export:\n    short\n"
+    )
+    for imported in ("> import: judges\n", "> import: judges:\n    short\n"):
+        main = tmp_path / "main.kedi"
+        main.write_text(imported + "[r: JudgeResult] = `short('x')`\n= <`str(r)`>\n")
+        runtime = compile_program(
+            parse_program(main.read_text(), source_path=str(main)),
+            adapter=PydanticAdapter(_model(True)),
+        )
+        try:
+            assert runtime.run_main() == "short: True (score 1.00, passed)"
+        finally:
+            asyncio.run(runtime.aclose())
+
+
+def test_a_session_keeps_a_judge_across_cells_and_a_saved_snapshot(tmp_path: Any) -> None:
+    from kedi import InteractiveSession, load_session
+
+    session = InteractiveSession(adapter=PydanticAdapter(_model(True)))
+    session.execute("> judge: short:\n    > question: Is it short?\n    > verdict: bool\n")
+    session.execute("[first: JudgeResult] = `short('x')`\n")
+    session.dump(tmp_path / "session.json")
+    restored = load_session(tmp_path / "session.json", adapter=PydanticAdapter(_model(False)))
+    restored.execute("[second: JudgeResult] = `short('y')`\n")
+    assert restored.value("second").verdict is False
+    assert restored.value("first") == JudgeResult(
+        judge="short", verdict=True, score=1.0, reason="because", _passed=True
+    )
+
+
+def test_a_saved_judge_result_that_is_malformed_does_not_load() -> None:
+    from kedi._interactive.persistence import SessionValueDecoder
+
+    with pytest.raises(Exception, match="invalid judge result"):
+        SessionValueDecoder(kedi_models={}).decode(
+            {"$kedi": "judge_result", "fields": {"judge": "j"}}, path="value"
+        )
