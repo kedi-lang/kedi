@@ -88,6 +88,12 @@ class AgentSurface:
 
         try:
             with ExitStack() as stack:
+                from .run_budget import assert_run_budget_supported, run_budget_scope
+
+                # A run of the surface is a root invocation of its profile: the profile's
+                # `> budget:` gets a fresh ledger (a nested run debits its caller's).
+                stack.enter_context(run_budget_scope(self.profile.run_budget))
+                assert_run_budget_supported(self.agent, opaque_tools=bool(self.profile.mcp_servers))
                 stack.enter_context(self._profile_adapter.profile_override(self.profile))
                 if self._tool_adapter is not None:
                     stack.enter_context(self._tool_adapter.tool_scope(self.tool_specs))

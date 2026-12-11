@@ -10,6 +10,7 @@ from typing import TYPE_CHECKING, Any, cast
 from pydantic import TypeAdapter
 
 from kedi.agent_adapter.events import bind_agent_run, current_agent_run_identity
+from kedi.agent_adapter.hooks import prepared_prompt
 from kedi.agent_adapter.invocation import observe_invocations
 from kedi.agent_adapter.meta import AdapterCapabilities
 from kedi.agent_adapter.request.context import (
@@ -351,24 +352,23 @@ async def _run_child(
         conversation_sandbox_scope(None),
     ):
         schema = None if final_schema is None else wrapped_final_schema(final_schema)
-        notify_request_observers(
-            lambda: _child_request(
-                adapter, profile, tools, instruction_parts, effective_task, schema
+        async with prepared_prompt(adapter, effective_task) as text:
+            notify_request_observers(
+                lambda: _child_request(adapter, profile, tools, instruction_parts, text, schema)
             )
-        )
-        if schema is None:
-            task_summary = await adapter.invoke(prompt=effective_task, **run_kwargs)
-            return DelegationResult(
-                run_id=run_id,
-                subagent=subagent,
-                task_summary=task_summary,
-            )
+            if schema is None:
+                task_summary = await adapter.invoke(prompt=text, **run_kwargs)
+                return DelegationResult(
+                    run_id=run_id,
+                    subagent=subagent,
+                    task_summary=task_summary,
+                )
 
-        produced = await adapter.produce_subagent(
-            template=effective_task,
-            output_schema=schema,
-            **run_kwargs,
-        )
+            produced = await adapter.produce_subagent(
+                template=text,
+                output_schema=schema,
+                **run_kwargs,
+            )
         result = validate_structured_result(produced, schema)
         if output_state is not None and output_state.typed_output is _NO_TYPED_OUTPUT:
             typed = output_state.validate_candidate(result["final_result"])

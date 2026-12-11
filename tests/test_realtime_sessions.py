@@ -1642,10 +1642,11 @@ def test_late_wake_ups_are_made_up_not_kept(monkeypatch: pytest.MonkeyPatch) -> 
 
 
 def test_a_source_that_falls_behind_is_not_caught_up_with_a_burst() -> None:
-    # One frame, a pause, then five at once: the five keep their 20 ms spacing.
+    # One frame, a pause, then five at once: the five take their 80 ms of schedule, not a burst.
+    # (One gap alone may be short: the schedule makes up a late wake-up with the next frame.)
     frames, times = _pace(FRAME, FRAME * 5, gaps=(0.15,))
     assert frames == [640] * 6
-    assert min(b - a for a, b in zip(times[1:], times[2:], strict=False)) >= 0.015
+    assert times[-1] - times[1] >= 0.075
 
 
 @pytest.fixture
