@@ -7,7 +7,7 @@ select a framework or harness by themselves.
 
 ```kedi
 > adapter: pydantic
-> model: openai:gpt-6-luna
+> model: openai/gpt-6-luna
 ```
 
 The model identifier is passed to the selected adapter. Its accepted syntax,
@@ -36,7 +36,7 @@ Each procedure captures the top-level state present when it is defined.
 
 ````kedi
 ```
-selected_model = "openai:gpt-6-luna"
+selected_model = "openai/gpt-6-luna"
 ```
 
 > model: `selected_model`
@@ -51,8 +51,8 @@ Pydantic AI and LangChain support alternatives to the effective primary model:
 
 ```kedi
 > adapter: pydantic
-> model: openai:gpt-6-luna
-> fallback: openai:gpt-6.1-sol
+> model: openai/gpt-6-luna
+> fallback: openai/gpt-6.1-sol
 
 >> The capital of Turkey is [capital: str].
 = <capital>
@@ -62,8 +62,8 @@ Replace the inline declaration with a block for ordered alternatives:
 
 ```kedi
 > fallback:
-    openai:gpt-6.1-sol
-    openai:gpt-6-luna
+    openai/gpt-6.1-sol
+    openai/gpt-6-luna
 ```
 
 Entries are model IDs, not profiles or adapters. Whole backtick expressions may
@@ -80,10 +80,10 @@ immediately precede it. A fallback-only profile is valid:
 
 ```kedi
 > adapter: pydantic
-> model: openai:gpt-6-luna
+> model: openai/gpt-6-luna
 
 > profile: resilient:
-    > fallback: openai:gpt-6.1-sol
+    > fallback: openai/gpt-6.1-sol
 
 > use: resilient
 

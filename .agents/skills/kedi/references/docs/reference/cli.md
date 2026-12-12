@@ -30,7 +30,7 @@ source-file identity and adjacent artifacts.
 | --- | --- | --- |
 | `--adapter NAME` | `pydantic` | Direct mode, one request per model call: `pydantic` or `langchain` (env `KEDI_ADAPTER`) |
 | `--agent NAME` | none | Agent mode, an agent run per model call: `pydantic`, `langchain`, `claude`, `codex`, or `acp` (env `KEDI_AGENT`) |
-| `--adapter-model MODEL` | `openai/gpt-6-luna` | Default model identifier; examples explicitly select `openai:gpt-6-luna` |
+| `--adapter-model MODEL` | `openai/gpt-6-luna` | Default model identifier |
 
 `--adapter` and `--agent` are mutually exclusive, and `--adapter` refuses a
 harness: a harness only runs agents. They match `> adapter:` and `> agent:` in

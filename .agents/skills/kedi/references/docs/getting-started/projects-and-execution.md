@@ -80,13 +80,13 @@ configured `env` for shared dependencies or types.
 
 The CLI defaults to direct mode on the Pydantic adapter (one request per model
 call) and `openai/gpt-6-luna`, unless overridden by environment configuration.
-The learning examples explicitly select `openai:gpt-6-luna` instead. To configure
-a source file that has no model directive:
+The learning examples name that model explicitly. To configure a source file that
+has no model directive:
 
 ```bash
 kedi main.kedi \
   --adapter pydantic \
-  --adapter-model openai:gpt-6-luna
+  --adapter-model openai/gpt-6-luna
 ```
 
 `--agent pydantic` runs each model call as an agent instead, and `--agent codex`

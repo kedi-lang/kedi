@@ -90,7 +90,7 @@ A [judge](judges-and-guards.md) can decide risky calls in place of a person:
 ```kedi
 > judge: safe_action:
     > adapter: pydantic
-    > model: openai/gpt-5-mini
+    > model: openai/gpt-6-luna
     > question: Is this tool call bounded, reversible and clearly within the task?
     > verdict: bool
 
