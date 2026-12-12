@@ -102,19 +102,23 @@ def test_lexical_model_selection_is_lazy_and_has_no_shared_mutable_mode(adapter_
         )
 
 
-def test_pydantic_native_model_override_precedes_profile_model() -> None:
+def test_pydantic_prompt_mode_follows_the_model_the_request_uses() -> None:
     class DecisionModel(TestModel):
         kedi_prompt_mode = "decision"
 
     adapter = PydanticAdapter(DecisionModel())
     assert adapter.template_prompt_mode(AgentProfile()) == "decision"
     assert adapter.template_prompt_mode(AgentProfile(model="openai:gpt-5.6-luna")) == "completion"
+    # A profile's own model overrides one already in force (an enclosing run's, a native
+    # override), as its request does; a profile without one keeps the model in force.
     with adapter.override(model=TestModel()):
-        assert (
-            adapter.template_prompt_mode(AgentProfile(model="typesafe/jev-latest")) == "completion"
-        )
+        assert adapter.template_prompt_mode(AgentProfile(model="typesafe/jev-latest")) == "decision"
+        assert adapter.template_prompt_mode(AgentProfile()) == "completion"
     with adapter.override(model=DecisionModel()):
-        assert adapter.template_prompt_mode(AgentProfile(model="openai:gpt-5.6-luna")) == "decision"
+        assert (
+            adapter.template_prompt_mode(AgentProfile(model="openai:gpt-5.6-luna")) == "completion"
+        )
+        assert adapter.template_prompt_mode(AgentProfile()) == "decision"
     assert adapter.template_prompt_mode(AgentProfile()) == "decision"
 
 
