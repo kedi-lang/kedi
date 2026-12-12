@@ -247,7 +247,35 @@ def test_output_schema_preserves_non_jev_constraints_and_description():
         output(probability=2)
 
 
-def test_plain_upstream_model_cannot_silently_use_its_claim_threshold(monkeypatch):
+def test_plain_upstream_model_claims_at_kedis_threshold(monkeypatch):
+    """Pydantic AI's own Jev model is asked through Kedi's decision layer, so a claim holds over
+    Kedi's 0.85 boolean threshold, not the model's own 0.5."""
+    from pydantic_ai.models.typesafe import TypeSafeModel as UpstreamModel
+    from typesafe_sdk import AsyncTypeSafeClient
+
+    probability = {"value": 0.0}
+
+    async def system_one(self, state, questions, **kwargs):
+        answers = {key: NoulAnswer(noul=probability["value"]) for key in questions}
+        return SystemOneResponse(
+            model="jev-latest", answers=answers, usage=Usage(input_tokens=1, output_tokens=1)
+        )
+
+    monkeypatch.setenv("TYPESAFE_API_KEY", "test-key")
+    monkeypatch.setattr(AsyncTypeSafeClient, "system_one", system_one)
+    for value, expected in ((0.8, "no"), (0.9, "yes")):
+        probability["value"] = value
+        runtime = compile_program(
+            parse_program("> if: A claim\n  = yes\n> else:\n  = no\n"),
+            agent=PydanticAdapter(UpstreamModel("jev-latest")),
+        )
+        assert runtime.run_main() == expected
+
+
+def test_a_native_override_with_the_plain_upstream_model_refuses_a_claim(monkeypatch):
+    """Kedi wraps the models it is given; one a native override puts in force answers with its own
+    fixed policy, so a claim on it fails before HTTP."""
+    from pydantic_ai.models.test import TestModel
     from pydantic_ai.models.typesafe import TypeSafeModel as UpstreamModel
     from typesafe_sdk import AsyncTypeSafeClient
 
@@ -256,11 +284,14 @@ def test_plain_upstream_model_cannot_silently_use_its_claim_threshold(monkeypatc
 
     monkeypatch.setenv("TYPESAFE_API_KEY", "test-key")
     monkeypatch.setattr(AsyncTypeSafeClient, "system_one", forbidden)
+    adapter = PydanticAdapter(TestModel())
     runtime = compile_program(
-        parse_program("> if: A claim\n  = yes\n> else:\n  = no\n"),
-        agent=PydanticAdapter(UpstreamModel("jev-latest")),
+        parse_program("> if: A claim\n  = yes\n> else:\n  = no\n"), agent=adapter
     )
-    with pytest.raises(RuntimeError, match="enforce decision_boolean_threshold"):
+    with (
+        adapter.override(model=UpstreamModel("jev-latest")),
+        pytest.raises(RuntimeError, match="enforce decision_boolean_threshold"),
+    ):
         runtime.run_main()
 
 
