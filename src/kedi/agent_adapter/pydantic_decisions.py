@@ -34,11 +34,12 @@ class PydanticDecisionClient:
     probability_decimals = 2
     """A Decisions endpoint may round its probabilities, to no fewer than two decimals."""
 
+    media_kinds = frozenset({"image"})
+    """Images reach the model, which refuses them itself if it reads none (Pydantic AI's
+    contract). A client with no media kinds would get plain-text prompts only."""
+
     def __init__(self, model: protocol.DecisionModel[Any]) -> None:
         self._model = model
-        self.media_kinds: frozenset[str] = (
-            frozenset({"image"}) if model.supports_image_input else frozenset()
-        )
 
     async def decide(
         self,
