@@ -411,7 +411,11 @@ def capture_procedure_profiles(
         eval_skills_directive,
         eval_system_directive,
     )
-    from .use_resolution import eval_use_directive, use_needs_lazy_capture
+    from .use_resolution import (
+        approval_names_judge,
+        eval_use_directive,
+        use_needs_lazy_capture,
+    )
 
     last_procedure = max(
         (
@@ -440,6 +444,7 @@ def capture_procedure_profiles(
         rt.default_agent_profile if active_profile is None else active_profile
     )
     defined_procedures: set[str] = set(rt._procedures.keys())
+    judges = {item.name for item in prog.ordered_toplevel if isinstance(item, JudgeDefStmt)}
 
     evaluators: dict[type, Callable[..., AgentProfile]] = {
         AgentDirectiveStmt: eval_agent_directive,
@@ -479,11 +484,18 @@ def capture_procedure_profiles(
                 env[item.name] = reference(item)
             continue
 
-        # A guard names a judge, which exists only once the program runs.
-        pending = isinstance(active, CapturedAgentProfile) or isinstance(item, GuardsDirectiveStmt)
+        # A guard or an approval names a judge, which exists only once the program runs.
+        pending = (
+            isinstance(active, CapturedAgentProfile)
+            or isinstance(item, GuardsDirectiveStmt)
+            or (
+                isinstance(item, ApprovalDirectiveStmt)
+                and approval_names_judge(item.plain_value, item.backtick_code, judges)
+            )
+        )
         if isinstance(item, UseDirectiveStmt):
             pending = pending or use_needs_lazy_capture(
-                rt, item, registry, env, available_procedures=defined_procedures
+                rt, item, registry, env, available_procedures=defined_procedures, judges=judges
             )
             evaluate = partial(
                 eval_use_directive,

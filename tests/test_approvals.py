@@ -921,10 +921,9 @@ def test_approval_directive_and_profile_validation_errors() -> None:
             ApprovalDirectiveStmt(backtick_code="handler"),
             {"handler": "not callable"},
         )
-    with pytest.raises(ValueError, match="has no value"):
-        eval_approval_directive(runtime, ApprovalDirectiveStmt(), {})
-    with pytest.raises(ValueError, match="must be 'allow', 'deny'"):
-        eval_approval_directive(runtime, ApprovalDirectiveStmt(plain_value="edit"), {})
+    # Any other plain value names a judge.
+    with pytest.raises(NameError, match="approval: no judge named 'review'"):
+        eval_approval_directive(runtime, ApprovalDirectiveStmt(plain_value="review"), {})
 
     def handler(_request: object) -> ApprovalDecision:
         return ApprovalDecision.allow()
@@ -953,11 +952,11 @@ def test_approval_directive_and_profile_validation_errors() -> None:
             ),
             {"handler": 1},
         )
-    with pytest.raises(ValueError, match="must be 'allow' or 'deny'"):
+    with pytest.raises(TypeError, match="approval: 'handler' is a function, not a judge"):
         eval_profile_definition(
             runtime,
-            ProfileDefinition(name="invalid", members=[ProfileApprovalMember()]),
-            {},
+            ProfileDefinition(name="named", members=[ProfileApprovalMember(plain_value="handler")]),
+            {"handler": handler},
         )
 
 

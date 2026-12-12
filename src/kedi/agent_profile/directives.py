@@ -47,6 +47,7 @@ from .profile import AgentCommand, AgentProfile
 
 if TYPE_CHECKING:
     from kedi.core import KediRuntime
+    from kedi.judges import Judge
     from kedi.lang.ast import (
         AdapterDirectiveStmt,
         AgentDirectiveStmt,
@@ -505,21 +506,34 @@ def eval_approval_directive(
     stmt: ApprovalDirectiveStmt,
     env: dict[str, Any],
 ) -> AgentProfile:
-    if stmt.backtick_code is not None:
-        handler = rt.executor.evaluate_inline(rt, stmt.backtick_code, env)
+    return AgentProfile(approval=_approval_policy(rt, stmt.plain_value, stmt.backtick_code, env))
+
+
+def _approval_policy(
+    rt: KediRuntime, plain_value: str | None, backtick_code: str | None, env: dict[str, Any]
+) -> ApprovalPolicy:
+    """``allow``, ``deny``, a judge (named, or the value of a backtick), or a Python handler."""
+
+    from kedi.judges import Judge
+
+    from .guards import JudgeApproval
+
+    if backtick_code is not None:
+        handler = rt.executor.evaluate_inline(rt, backtick_code, env)
+        if isinstance(handler, Judge):
+            return ApprovalPolicy.dynamic(JudgeApproval(_checked_judge(handler, "approval")))
         if not callable(handler):
             raise TypeError(
                 "approval directive inline Python must evaluate to a callable approval handler, "
                 f"got {type(handler).__name__}"
             )
-        return AgentProfile(approval=ApprovalPolicy.dynamic(cast(ApprovalHandler, handler)))
-    if stmt.plain_value is None:
-        raise ValueError("approval directive has no value")
-    if stmt.plain_value == "allow":
-        return AgentProfile(approval=ApprovalPolicy.allow())
-    if stmt.plain_value == "deny":
-        return AgentProfile(approval=ApprovalPolicy.deny())
-    raise ValueError("approval directive must be 'allow', 'deny', or an inline Python handler")
+        return ApprovalPolicy.dynamic(cast(ApprovalHandler, handler))
+    if plain_value == "allow":
+        return ApprovalPolicy.allow()
+    if plain_value == "deny":
+        return ApprovalPolicy.deny()
+    assert plain_value is not None
+    return ApprovalPolicy.dynamic(JudgeApproval(_judge_named(rt, plain_value, env, "approval")))
 
 
 def eval_hooks_directive(
@@ -546,32 +560,47 @@ def _eval_guards(
     fields: list[GuardField] | tuple[GuardField, ...],
     env: dict[str, Any],
 ) -> GuardSettings:
-    from kedi.judges import Judge
 
     judges: dict[str, list[Judge]] = {event: [] for event in GUARD_EVENTS}
     for field in fields:
-        try:
-            judge = rt.executor.evaluate_inline(rt, field.judge, env)
-        except NameError:
-            raise NameError(f"{field.event} guard: no judge named {field.judge!r}") from None
-        if not isinstance(judge, Judge):
-            raise TypeError(
-                f"{field.event} guard: {field.judge!r} is a {type(judge).__name__}, not a judge"
-            )
-        if judge.needs_arguments:
-            raise TypeError(
-                f"{field.event} guard: judge {field.judge!r} takes arguments a guard cannot give; "
-                "give each of its parameters a default"
-            )
-        if not judge.decides_alone:
-            raise TypeError(
-                f"{field.event} guard: judge {field.judge!r} needs a > threshold: to pass or fail"
-            )
-        judges[field.event].append(judge)
+        judges[field.event].append(_judge_named(rt, field.judge, env, f"{field.event} guard"))
     return GuardSettings(
         user_prompt_submit=tuple(judges["user_prompt_submit"]),
         pre_tool_use=tuple(judges["pre_tool_use"]),
     )
+
+
+def _judge_named(rt: KediRuntime, name: str, env: dict[str, Any], boundary: str) -> Judge:
+    """The judge ``name`` binds, fit to hold ``boundary`` (a guard's event, or approval)."""
+
+    from kedi.judges import Judge
+
+    try:
+        judge = rt.executor.evaluate_inline(rt, name, env)
+    except NameError:
+        raise NameError(f"{boundary}: no judge named {name!r}") from None
+    if not isinstance(judge, Judge):
+        hint = (
+            f"; a Python handler goes in backticks: > approval: `{name}`"
+            if boundary == "approval" and callable(judge)
+            else ""
+        )
+        raise TypeError(f"{boundary}: {name!r} is a {type(judge).__name__}, not a judge{hint}")
+    return _checked_judge(judge, boundary)
+
+
+def _checked_judge(judge: Judge, boundary: str) -> Judge:
+    """A boundary gives its judge nothing but the subject, and acts on pass or fail."""
+
+    giver = "a guard" if boundary.endswith("guard") else boundary
+    if judge.needs_arguments:
+        raise TypeError(
+            f"{boundary}: judge {judge.name!r} takes arguments {giver} cannot give; give each of "
+            "its parameters a default"
+        )
+    if not judge.decides_alone:
+        raise TypeError(f"{boundary}: judge {judge.name!r} needs a > threshold: to pass or fail")
+    return judge
 
 
 def _eval_hooks_settings(
@@ -886,19 +915,9 @@ def _member_to_patch(
         )
         return AgentProfile(effort=effort)
     if member.kind == "approval":
-        if member.backtick_code is not None:
-            handler = rt.executor.evaluate_inline(rt, member.backtick_code, env)
-            if not callable(handler):
-                raise TypeError(
-                    "profile approval inline Python must evaluate to a callable approval handler, "
-                    f"got {type(handler).__name__}"
-                )
-            return AgentProfile(approval=ApprovalPolicy.dynamic(cast(ApprovalHandler, handler)))
-        if member.plain_value == "allow":
-            return AgentProfile(approval=ApprovalPolicy.allow())
-        if member.plain_value == "deny":
-            return AgentProfile(approval=ApprovalPolicy.deny())
-        raise ValueError("profile approval must be 'allow' or 'deny'")
+        return AgentProfile(
+            approval=_approval_policy(rt, member.plain_value, member.backtick_code, env)
+        )
     if member.kind == "hooks":
         return _eval_hooks_settings(
             rt,

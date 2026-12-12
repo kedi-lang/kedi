@@ -1,9 +1,12 @@
-"""Guards (#239): judges that hold a hook event's boundary.
+"""Judges at boundaries (#239): guards, and approval.
 
 ``> guards:`` maps a hook event to judges. Each judge rates the event's subject after the event's
 hooks have run: a prompt guard reads the prompt (as the hooks left it), a tool guard reads the
 call's tool name and arguments before approval. A guard that fails denies: a prompt never reaches
 the model, and a tool call never runs. A guard that cannot judge also denies.
+
+``> approval: judge`` lets a judge decide the risky calls approval decides (#389): a passing
+result allows the call, in place of a person or the default deny.
 """
 
 from __future__ import annotations
@@ -25,6 +28,7 @@ from ..agent_adapter.hooks.models import (
 )
 
 if TYPE_CHECKING:
+    from ..agent_adapter.approvals.policy import ApprovalDecision, ApprovalRequest
     from ..judges import Judge
 
 GuardEvent = Literal["user_prompt_submit", "pre_tool_use"]
@@ -109,3 +113,42 @@ class Guard:
 
 
 __all__ = ["GUARD_EVENTS", "Guard", "GuardEvent", "GuardSettings"]
+
+
+class JudgeApproval:
+    """A judge as a dynamic approval handler. It rates a risky call: the tool, its arguments,
+    its risk and description, and the model's reason when tool reasons are on, all of it
+    model-written. A passing result allows the call; a failing one denies it with the judge's
+    reason, never its score or threshold. A judge that cannot decide raises, as a handler does.
+    """
+
+    telemetry_mechanism = "judge"
+
+    def __init__(self, judge: Judge) -> None:
+        self.judge = judge
+        self.__module__ = "kedi.approvals"
+        self.__qualname__ = judge.name
+
+    def __eq__(self, other: object) -> bool:
+        return isinstance(other, JudgeApproval) and other.judge is self.judge
+
+    def __hash__(self) -> int:
+        return hash(id(self.judge))
+
+    def __call__(self, request: ApprovalRequest) -> ApprovalDecision:
+        from ..agent_adapter.approvals.policy import ApprovalDecision
+
+        subject: dict[str, Any] = {
+            "tool": request.tool_name,
+            "arguments": dict(request.arguments),
+            "risk": request.risk,
+        }
+        if request.description:
+            subject["description"] = request.description
+        if request.reason is not None:
+            subject["reason"] = request.reason
+        result = self.judge(subject)
+        said = f"judge {self.judge.name}" + (f": {result.reason}" if result.reason else "")
+        if result.passed:
+            return ApprovalDecision.allow(reason=said)
+        return ApprovalDecision.deny(reason=said)

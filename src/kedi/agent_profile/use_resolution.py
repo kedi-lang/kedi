@@ -1,6 +1,6 @@
 from __future__ import annotations
 
-from collections.abc import Callable
+from collections.abc import Callable, Collection
 from typing import TYPE_CHECKING, Any
 
 from ..errors import KediExecutionError
@@ -73,6 +73,17 @@ def eval_use_directive(
     )
 
 
+def approval_names_judge(
+    plain_value: str | None, backtick_code: str | None, judges: Collection[str]
+) -> bool:
+    """Whether an approval names a judge: by its name, or one of the program's ``judges`` in
+    backticks. A judge exists only once the program runs, so such an approval waits for it."""
+
+    from ..directive_values import names_judge
+
+    return names_judge(plain_value) or (backtick_code or "").strip() in judges
+
+
 def use_needs_lazy_capture(
     rt: KediRuntime,
     stmt: UseDirectiveStmt,
@@ -80,8 +91,10 @@ def use_needs_lazy_capture(
     env: dict[str, Any],
     *,
     available_procedures: set[str],
+    judges: Collection[str] = (),
 ) -> bool:
-    """Keep capability and conditional selection out of procedure preparation."""
+    """Keep capability and conditional selection, and the judges a guard or an approval names,
+    out of procedure preparation."""
     visited: set[int] = set()
 
     def visit(name: str, owner: ProfileDefinition | None = None) -> bool:
@@ -108,7 +121,10 @@ def use_needs_lazy_capture(
         if definition.kind == "capability":
             return True
         for member in iter_profile_members(definition.members):
-            if member.kind in ("conditional", "guards"):
+            if member.kind in ("conditional", "guards") or (
+                member.kind == "approval"
+                and approval_names_judge(member.plain_value, member.backtick_code, judges)
+            ):
                 return True
             if member.kind == "use" and visit(member.name, definition):
                 return True

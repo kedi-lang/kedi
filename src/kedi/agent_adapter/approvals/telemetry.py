@@ -12,7 +12,7 @@ from ..telemetry import current_tool_call_name
 from ..tools.records import current_tool_call_tracker
 from .policy import ApprovalDecision, ApprovalRequest
 
-ApprovalMechanism = Literal["cli", "python_handler", "native_adapter"]
+ApprovalMechanism = Literal["cli", "python_handler", "native_adapter", "judge"]
 ImmediateApprovalMode = Literal[
     "automatic_read_only",
     "default_deny",
@@ -43,8 +43,8 @@ def approval_mechanism(handler: object) -> ApprovalMechanism:
     mechanism = getattr(handler, "telemetry_mechanism", None)
     if mechanism == "cli":
         return "cli"
-    if mechanism == "native_adapter":
-        return "native_adapter"
+    if mechanism in ("native_adapter", "judge"):
+        return mechanism
     return "python_handler"
 
 

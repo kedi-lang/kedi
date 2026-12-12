@@ -5,12 +5,14 @@ from __future__ import annotations
 import keyword
 import math
 from collections.abc import Iterator
-from dataclasses import fields
+from dataclasses import dataclass, fields
 from typing import TYPE_CHECKING, Any, Optional
 
 from tree_sitter import Node
 
+from kedi.directive_values import APPROVAL_WORDS, names_judge
 from kedi.lang.ast import (
+    ApprovalDirectiveStmt,
     GuardField,
     GuardsDirectiveStmt,
     JudgeDefStmt,
@@ -34,7 +36,6 @@ if TYPE_CHECKING:
 GUARD_EVENTS = ("user_prompt_submit", "pre_tool_use")
 # A subject is the judge's first argument; a parameter cannot take its name.
 SUBJECT_PARAMETER = "subject"
-
 _JUDGE_DIRECTIVES = {
     "adapter_directive": "adapter",
     "model_directive": "model",
@@ -100,6 +101,13 @@ def walk_judge_directive(self: _Walker, node: Node) -> JudgeDefStmt:
     name = _identifier_name(self.source, name_node)
     if keyword.iskeyword(name):
         self._error(name_node, f"judge name {name!r} is a Python keyword", code="K-JUDGE-NAME")
+    elif name in APPROVAL_WORDS:
+        self._error(
+            name_node,
+            f"judge name {name!r} is an approval word, so '> approval: {name}' could not name "
+            "the judge",
+            code="K-JUDGE-NAME",
+        )
     params, annotations, type_exprs, defaults, _ = walk_params(
         self, _field(node, "params"), f"judge {name!r}"
     )
@@ -238,61 +246,79 @@ def walk_guards_directive(self: _Walker, node: Node) -> GuardsDirectiveStmt:
     return GuardsDirectiveStmt(fields=fields, loc=self._span(node))
 
 
-def check_guards(self: _Walker, prog: Program) -> None:
-    """What a guard's judge must be, as far as this source shows: not one of its procedures or
-    profiles, and, for a judge it defines, one taking nothing but the subject that passes or
-    fails alone. A name it does not define may come from an import or an earlier cell; the
-    guard checks it when it runs."""
+def check_judge_uses(self: _Walker, prog: Program) -> None:
+    """What a judge that guards or approves must be, as far as this source shows: not one of its
+    procedures or profiles, and, for a judge it defines, one taking nothing but the subject that
+    passes or fails alone. A name it does not define may come from an import or an earlier
+    cell; the boundary checks it when it runs."""
 
     judges = {stmt.name: stmt for stmt in prog.toplevel_body if isinstance(stmt, JudgeDefStmt)}
     others = {proc.name: "procedure" for proc in prog.procedures}
     others.update({name: profile.kind for name, profile in prog.profile_defs.items()})
-    for field in _guard_fields(prog):
-        judge = judges.get(field.judge)
-        loc = field.judge_loc or field.loc
-        assert loc is not None
+    for use in _judge_uses(prog):
+        judge = judges.get(use.judge)
         if judge is None:
-            if field.judge in others:
-                _span_error(
-                    self,
-                    loc,
-                    f"{field.event} guard: {field.judge!r} is a {others[field.judge]}, not a judge",
-                    "K-GUARDS-JUDGE",
-                )
+            if use.judge in others:
+                use.error(self, f"{use.judge!r} is a {others[use.judge]}, not a judge", "JUDGE")
             continue
         if any(name not in judge.param_defaults for name in judge.params):
-            _span_error(
+            use.error(
                 self,
-                loc,
-                f"{field.event} guard: judge {field.judge!r} takes arguments a guard cannot give; "
-                "give each of its parameters a default",
-                "K-GUARDS-ARGS",
+                f"judge {use.judge!r} takes arguments {use.giver} cannot give; give each of its "
+                "parameters a default",
+                "ARGS",
             )
         verdict = judge.verdict_type_expr
         if (
             judge.threshold_plain is None
             and judge.threshold_code is None
             and isinstance(verdict, TypeRef)
-            and not (isinstance(verdict, TypeRef) and verdict.name == "bool")
+            and verdict.name != "bool"
         ):
-            _span_error(
-                self,
-                loc,
-                f"{field.event} guard: judge {field.judge!r} needs a > threshold: to pass or fail",
-                "K-GUARDS-THRESHOLD",
+            use.error(
+                self, f"judge {use.judge!r} needs a > threshold: to pass or fail", "THRESHOLD"
             )
 
 
-def _guard_fields(prog: Program) -> Iterator[GuardField]:
+@dataclass(frozen=True)
+class _JudgeUse:
+    """A boundary that names a judge: a guard's event, or an approval."""
+
+    label: str
+    giver: str
+    code: str
+    judge: str
+    loc: Span
+
+    def error(self, walker: _Walker, message: str, kind: str) -> None:
+        _span_error(walker, self.loc, f"{self.label}: {message}", f"{self.code}-{kind}")
+
+
+def _judge_uses(prog: Program) -> Iterator[_JudgeUse]:
+    def guard(field: GuardField) -> _JudgeUse:
+        loc = field.judge_loc or field.loc
+        assert loc is not None
+        return _JudgeUse(f"{field.event} guard", "a guard", "K-GUARDS", field.judge, loc)
+
+    def approval(value: str | None, loc: Span | None) -> Iterator[_JudgeUse]:
+        if value is not None and names_judge(value):
+            assert loc is not None
+            yield _JudgeUse("approval", "approval", "K-APPROVAL", value, loc)
+
     for profile in prog.profile_defs.values():
         for body in iter_profile_bodies(profile):
             for entry in body.guards_members:
-                yield from entry.fields
+                yield from map(guard, entry.fields)
+            for member in body.approval_members:
+                yield from approval(member.plain_value, member.loc)
     pending: list[Any] = [*prog.toplevel_body, *prog.procedures]
     while pending:
         node = pending.pop()
         if isinstance(node, GuardsDirectiveStmt):
-            yield from node.fields
+            yield from map(guard, node.fields)
+            continue
+        if isinstance(node, ApprovalDirectiveStmt):
+            yield from approval(node.plain_value, node.loc)
             continue
         for item in fields(node):
             value = getattr(node, item.name)

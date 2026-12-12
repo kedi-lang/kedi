@@ -64,7 +64,7 @@ from kedi.lang.parser.group_conversion import (
     walk_evolve_directive,
 )
 from kedi.lang.parser.judge_conversion import (
-    check_guards,
+    check_judge_uses,
     walk_guards_directive,
     walk_judge_directive,
     walk_params,
@@ -369,7 +369,7 @@ def walk_program(self: _Walker) -> Union[Program, ProgramWithValidation]:
         else:
             self._error(child, f"unexpected top-level node {t!r}")
 
-    check_guards(self, prog)
+    check_judge_uses(self, prog)
 
     # ProgramWithValidation back-compat: expose the lists via the
     # legacy `_validation_*` attribute names too.
