@@ -778,7 +778,9 @@ class JsonRpcAdapter(HookRegistrationMixin):
         """Ask the bridge, then send Kedi's corrections, until an answer is valid."""
 
         correction: str | None = None
-        for _ in range(self._output_retries + 1):
+        guards = self.active_profile.guards
+        judges = () if guards is None else guards.output
+        for attempt in range(self._output_retries + 1):
             try:
                 result = await self._request_run(params)
             except JsonRpcError as error:
@@ -799,6 +801,12 @@ class JsonRpcAdapter(HookRegistrationMixin):
                 if run.failure is not None:
                     raise run.failure
             answer, correction = _check_answer(result, validator, required, run, accept)
+            if correction is None and judges and attempt < self._output_retries:
+                # An output guard's rejection is a correction; Kedi's final check rejects an
+                # answer the corrections did not fix.
+                from kedi.agent_profile.guards import output_guard_correction_async
+
+                correction = await output_guard_correction_async(judges, answer)
             if correction is None:
                 if (
                     commit is not None

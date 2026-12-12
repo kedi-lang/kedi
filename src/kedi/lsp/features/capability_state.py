@@ -4,6 +4,7 @@ from collections.abc import Sequence
 from dataclasses import dataclass, replace
 from typing import Any, Literal, TypeVar, cast
 
+from kedi.agent_adapter.hooks.models import HOOK_EVENT_NAMES
 from kedi.agent_adapter.meta import (
     AdapterCapabilities,
     AdapterCapability,
@@ -444,7 +445,12 @@ def with_guards_state(
 ) -> _AdapterDiagnosticState:
     """Guards only add events: a later scope never lifts one."""
 
-    events = frozenset(cast(HookCapabilityEvent, field.event) for field in directive.fields)
+    # An output guard holds no hook event: every agent adapter produces an output.
+    events = frozenset(
+        cast(HookCapabilityEvent, field.event)
+        for field in directive.fields
+        if field.event in HOOK_EVENT_NAMES
+    )
     return replace(state, guards_loc=directive.loc, guard_events=state.guard_events | events)
 
 

@@ -4,7 +4,7 @@ from __future__ import annotations
 
 import asyncio
 from pathlib import Path
-from typing import Any
+from typing import Any, cast
 
 import pytest
 from pydantic_ai.messages import ModelMessage, ModelResponse, TextPart, ToolCallPart, ToolReturnPart
@@ -932,7 +932,7 @@ def test_a_result_holding_media_is_withheld_unjudged() -> None:
     from langchain_core.messages import ToolMessage
     from pydantic_ai.messages import BinaryContent, ToolReturn
 
-    from kedi.agent_profile.guards import _judged_result
+    from kedi.agent_profile.guards import UNREADABLE, _judged_value
     from kedi.media import Image
 
     png = BinaryContent(data=b"\x89PNG", media_type="image/png")
@@ -943,11 +943,18 @@ def test_a_result_holding_media_is_withheld_unjudged() -> None:
         [{"type": "image", "source": {"data": "..."}}],
         ToolMessage(content=[{"type": "image", "url": "https://x/y.png"}], tool_call_id="c"),
     ):
-        assert _judged_result(result) is None
-    assert _judged_result(ToolReturn(return_value={"n": 3})) == {"n": 3}
-    assert _judged_result(ToolReturn(return_value="saved", content="a note")) == ["saved", "a note"]
-    assert _judged_result(ToolMessage(content="3 rows", tool_call_id="c")) == "3 rows"
-    assert _judged_result({"at": Path("/tmp/x")}) == {"at": "/tmp/x"}
+        assert _judged_value(result) is UNREADABLE
+    assert _judged_value(ToolReturn(return_value={"n": 3})) == {"n": 3}
+    assert _judged_value(ToolReturn(return_value="saved", content="a note")) == ["saved", "a note"]
+    assert _judged_value(ToolMessage(content="3 rows", tool_call_id="c")) == "3 rows"
+    assert _judged_value({"at": Path("/tmp/x")}) == {"at": "/tmp/x"}
+    # Nothing is a value too, and data that names a type is not a media block.
+    assert _judged_value(None) is None
+    assert _judged_value({"type": "file", "name": "notes.txt"}) == {
+        "type": "file",
+        "name": "notes.txt",
+    }
+    assert _judged_value({"type": "file", "file_id": "f-1"}) is UNREADABLE
 
     model = _Model()
     runtime = compile_program(parse_program(JUDGE), adapter=PydanticAdapter(FunctionModel(model)))
@@ -957,6 +964,8 @@ def test_a_result_holding_media_is_withheld_unjudged() -> None:
     assert decision is not None and decision.reason == "withheld by guard no_pii"
     assert model.log == []
     assert guard(_result_event("3 rows")) is None
+    # A tool that returns nothing is judged, not taken for media.
+    assert guard(_result_event(None)) is None and len(model.log) == 2
     asyncio.run(runtime.aclose())
 
 
@@ -1051,3 +1060,238 @@ def test_a_post_tool_use_hook_withholds_a_langchain_tool_result() -> None:
     message = seen[-1][-1]
     assert isinstance(message, ToolMessage)
     assert (message.content, message.tool_call_id, message.name) == ("kept back", "c1", "count")
+
+
+class _Drafter:
+    """An agent that writes an email address first and a clean draft after a correction; the
+    judge fails a subject with an `@`."""
+
+    def __init__(self) -> None:
+        self.log: list[tuple[str, Any]] = []
+
+    def __call__(self, messages: list[ModelMessage], info: AgentInfo) -> ModelResponse:
+        last = messages[-1].parts[-1]
+        tool = info.output_tools[0] if info.output_tools else None
+        properties = tool.parameters_json_schema.get("properties", {}) if tool else {}
+        if "verdict" in properties:
+            clean = "@" not in str(last.content)
+            self.log.append(("judge", clean))
+            verdict = {"verdict": clean, "reason": "it has an email"}
+            return ModelResponse(parts=[ToolCallPart(tool.name, verdict)])
+        self.log.append(("agent", str(getattr(last, "content", ""))))
+        drafts = sum(1 for kind, _ in self.log if kind == "agent")
+        answer = "write to ada@example.com" if drafts == 1 else "write to the customer"
+        if tool is None:
+            return ModelResponse(parts=[TextPart(answer)])
+        return ModelResponse(parts=[ToolCallPart(tool.name, {"answer": answer})])
+
+
+@pytest.mark.parametrize(
+    "call", [">> Draft a reply [answer]\n= <answer>\n", "[answer] << Draft a reply.\n= <answer>\n"]
+)
+def test_an_output_guard_corrects_the_output_and_judges_it_once(call: str) -> None:
+    model = _Drafter()
+    source = JUDGE + "> agent: pydantic\n> guards:\n    output: no_pii\n" + call
+    assert _run(source, cast(Any, model)) == "write to the customer"
+    assert [entry[0] for entry in model.log] == ["agent", "judge", "agent", "judge"]
+    assert "rejected by guard no_pii: it has an email" in model.log[2][1]
+
+
+def test_an_output_no_correction_fixes_fails_the_request() -> None:
+    from kedi import OutputRejectedError
+
+    model = _Drafter()
+    source = (
+        JUDGE
+        + "> agent: pydantic\n> retries: 0\n> guards:\n    output: no_pii\n"
+        + ">> Draft a reply [answer]\n= <answer>\n"
+    )
+    with pytest.raises(OutputRejectedError, match="rejected by guard no_pii: it has an email"):
+        _run(source, cast(Any, model))
+    # The final check reuses the run's verdict: one output, one judgement.
+    assert [entry[0] for entry in model.log] == ["agent", "judge"]
+
+
+@pytest.mark.parametrize(
+    ("capture", "message"),
+    [
+        ("[s: Stream[str]] << Write.\n", "cannot hold a Stream capture"),
+        ("[picture: Image] << Draw a cat.\n", "cannot hold an image output"),
+    ],
+)
+def test_an_output_guard_cannot_hold_a_stream_or_media_output(capture: str, message: str) -> None:
+    source = (
+        "> import: media\n" + JUDGE + "> agent: pydantic\n> guards:\n    output: no_pii\n" + capture
+    )
+    with pytest.raises(Exception, match=message):
+        _run(source, _Model())
+
+
+def test_an_output_guard_turns_early_fields_off() -> None:
+    from kedi.agent_profile.settings import early_fields_enabled
+    from kedi.core.model_calls import _early_fields
+
+    runtime = compile_program(
+        parse_program(JUDGE), adapter=PydanticAdapter(FunctionModel(_Model()))
+    )
+    runtime.run_main()
+    settings = {"early_fields": True}
+    assert early_fields_enabled(settings)
+    adapter = runtime.adapter
+    plain = AgentProfile(settings=settings)
+    guarded = AgentProfile(
+        settings=settings, guards=GuardSettings(output=(runtime._globals_env["no_pii"],))
+    )
+    common: dict[str, Any] = {"parallel": True, "conversation": False, "submitted": False}
+    assert _early_fields(runtime, plain, adapter, {"a": str}, set(), **common) is not None
+    assert _early_fields(runtime, guarded, adapter, {"a": str}, set(), **common) is None
+    asyncio.run(runtime.aclose())
+
+
+def test_output_guard_verdicts_and_media() -> None:
+    from types import SimpleNamespace
+
+    from kedi import OutputRejectedError
+    from kedi.agent_profile.guards import (
+        enforce_output_guards,
+        output_guard_correction,
+        output_verdicts,
+    )
+    from kedi.media import Image
+
+    calls: list[Any] = []
+
+    class _Plain:
+        name = "plain"
+
+        def __call__(self, subject: Any) -> Any:
+            calls.append(subject)
+            return SimpleNamespace(passed="@" not in str(subject), reason=None)
+
+    judge = _Plain()
+    image = Image.from_bytes(b"\x89PNG", "image/png")
+    # No correction makes media readable; the final check rejects it.
+    assert output_guard_correction((judge,), {"picture": image}) is None
+    with pytest.raises(OutputRejectedError, match="guard plain cannot read the output's media"):
+        enforce_output_guards((judge,), image)
+    with output_verdicts():
+        assert output_guard_correction((judge,), "a@b") == "rejected by guard plain"
+        with pytest.raises(OutputRejectedError, match="^Kedi stack trace|rejected by guard plain"):
+            enforce_output_guards((judge,), "a@b")
+        enforce_output_guards((judge,), "clean")
+    assert calls == ["a@b", "clean"]
+    enforce_output_guards((judge,), None)
+    assert calls[-1] is None
+    calls.pop()
+    # Outside a request's scope nothing is kept.
+    assert output_guard_correction((judge,), "clean") is None
+    assert calls == ["a@b", "clean", "clean"]
+
+
+def test_pydantic_output_guard_correction_waits_for_the_final_output() -> None:
+    from types import SimpleNamespace
+
+    from pydantic_ai.exceptions import ModelRetry
+
+    from kedi.agent_adapter.adapters.pydantic.capabilities import _OutputGuardCorrection
+
+    class _Plain:
+        name = "plain"
+
+        def __call__(self, subject: Any) -> Any:
+            return SimpleNamespace(passed="@" not in str(subject), reason="an email")
+
+    class _Submitted:
+        def __init__(self, missing: list[str]) -> None:
+            self._missing = missing
+
+        def missing(self) -> list[str]:
+            return self._missing
+
+        def values(self) -> dict[str, Any]:
+            return {"to": "ada@example.com"}
+
+    def ctx(*, partial: bool = False, retry: int = 0) -> Any:
+        return SimpleNamespace(partial_output=partial, retry=retry, max_retries=1)
+
+    def process(capability: Any, context: Any, output: Any) -> Any:
+        return asyncio.run(
+            capability.after_output_process(context, output_context=None, output=output)
+        )
+
+    plain = _OutputGuardCorrection((_Plain(),), None)
+    assert process(plain, ctx(partial=True), "a@b") == "a@b"
+    with pytest.raises(ModelRetry, match="rejected by guard plain: an email"):
+        process(plain, ctx(), "a@b")
+    # Past the retries the output stands, and the request's final check rejects it.
+    assert process(plain, ctx(retry=1), "a@b") == "a@b"
+    waiting = _OutputGuardCorrection((_Plain(),), cast(Any, _Submitted(["to"])))
+    assert process(waiting, ctx(), "") == ""
+    submitted = _OutputGuardCorrection((_Plain(),), cast(Any, _Submitted([])))
+    with pytest.raises(ModelRetry, match="rejected by guard plain"):
+        process(submitted, ctx(), "")
+
+
+def test_an_output_guard_holds_a_harness_without_corrections(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    from kedi import OutputRejectedError
+    from kedi.agent_adapter.adapters.claude import ClaudeAdapter
+    from tests.test_agent_adapters import _install_fake_claude_sdk
+
+    _install_fake_claude_sdk(monkeypatch)
+
+    def respond(messages: list[ModelMessage], info: AgentInfo) -> ModelResponse:
+        clean = "plain claude text" not in str(messages[-1].parts[-1].content)
+        verdict = {"verdict": clean, "reason": "it reads plain"}
+        return ModelResponse(parts=[ToolCallPart(info.output_tools[0].name, verdict)])
+
+    judge_model = FunctionModel(respond)
+    monkeypatch.setattr(
+        PydanticAdapter, "_resolve_model", lambda self, name, package_model=None: judge_model
+    )
+    source = (
+        "> judge: fresh:\n    > adapter: pydantic\n    > model: test\n"
+        "    > question: Is it fresh?\n    > verdict: bool\n"
+        "> agent: claude\n> guards:\n    output: fresh\n"
+        "[reply] << Hello.\n= <reply>\n"
+    )
+    runtime = compile_program(parse_program(source), agent=ClaudeAdapter(model="claude-sonnet-4"))
+    try:
+        with pytest.raises(OutputRejectedError, match="rejected by guard fresh: it reads plain"):
+            runtime.run_main()
+    finally:
+        asyncio.run(runtime.aclose())
+
+
+def test_an_output_guard_holds_the_programs_request_not_a_delegated_child() -> None:
+    log: list[str] = []
+
+    def respond(messages: list[ModelMessage], info: AgentInfo) -> ModelResponse:
+        del messages
+        tool = info.output_tools[0]
+        if "verdict" in tool.parameters_json_schema.get("properties", {}):
+            log.append("judge")
+            return ModelResponse(parts=[ToolCallPart(tool.name, {"verdict": False})])
+        log.append("child")
+        answer = {"task_summary": "Wrote it.", "final_result": {"answer": "ada@example.com"}}
+        return ModelResponse(parts=[ToolCallPart(tool.name, answer)])
+
+    source = (
+        JUDGE
+        + "> profile: helper:\n    > agent: pydantic\n    > instructions: Help.\n"
+        + "> profile: lead:\n    > agent: pydantic\n    > subagent: helper\n"
+        + "> guards:\n    output: no_pii\n    pre_tool_use: no_pii\n"
+        + "> use: lead\n"
+        + "> task [job]: helper:\n    >> Write to the customer [answer]\n"
+        + "> await [result]: job\n= done\n"
+    )
+    runtime = compile_program(
+        parse_program(source), adapter=PydanticAdapter(FunctionModel(respond))
+    )
+    try:
+        assert runtime.run_main() == "done"
+    finally:
+        asyncio.run(runtime.aclose())
+    # The child's answer is not judged: it reaches its parent as the delegation's result.
+    assert log == ["child"]

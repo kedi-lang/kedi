@@ -21,6 +21,7 @@ from pydantic_core import to_jsonable_python
 from typing_extensions import Self
 
 from ...agent_profile import AgentProfile, McpTransport
+from ...agent_profile.guards import output_guard_correction_async
 from ...errors import KediExecutionError
 from ...resolved_types import ResolvedKediType
 from ..approvals.policy import ToolApprovalDenied
@@ -266,6 +267,7 @@ class WebGPUAdapter(HookRegistrationMixin):
         profile = self.active_profile
         settings = self._settings(profile)
         timeout = float(settings.pop("timeout", self._timeout))
+        judges = () if profile.guards is None else profile.guards.output
 
         async with AsyncExitStack() as stack:
             tools = await self._runtime_tools(stack, profile)
@@ -309,15 +311,28 @@ class WebGPUAdapter(HookRegistrationMixin):
                     if correction is not None:
                         messages.append({"role": "user", "content": correction})
                         continue
-                    if validator is None:
-                        return _text_response(response)
                     data = response.get("data")
-                    try:
-                        return validator.validate_python(data)
-                    except ValidationError as exc:
-                        messages.append(_final_action(data))
-                        messages.append({"role": "user", "content": output_correction(exc)})
-                        continue
+                    if validator is None:
+                        answer = _text_response(response)
+                    else:
+                        try:
+                            answer = validator.validate_python(data)
+                        except ValidationError as exc:
+                            messages.append(_final_action(data))
+                            messages.append({"role": "user", "content": output_correction(exc)})
+                            continue
+                    # An output guard's rejection is a correction while steps remain; Kedi's
+                    # final check rejects an answer the corrections did not fix.
+                    rejection = (
+                        await output_guard_correction_async(judges, answer)
+                        if judges and step + 1 < self._max_tool_steps
+                        else None
+                    )
+                    if rejection is None:
+                        return answer
+                    messages.append(_final_action(answer if validator is None else data))
+                    messages.append({"role": "user", "content": rejection})
+                    continue
                 if kind == "error":
                     raise RuntimeError(str(response.get("error") or "Browser model request failed"))
                 if kind == "retry":

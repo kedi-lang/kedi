@@ -40,7 +40,7 @@ from .definitions import (
     ProfileToolMember,
     ProfileWorkflowMember,
 )
-from .guards import GUARD_EVENTS, GuardSettings
+from .guards import GUARD_BOUNDARIES, GuardSettings
 from .hooks import HookSettings, normalize_hook_settings
 from .mcp import McpServerSpec, mcp_spec_from_mapping
 from .profile import AgentCommand, AgentProfile
@@ -561,7 +561,7 @@ def _eval_guards(
     env: dict[str, Any],
 ) -> GuardSettings:
 
-    judges: dict[str, list[Judge]] = {event: [] for event in GUARD_EVENTS}
+    judges: dict[str, list[Judge]] = {boundary: [] for boundary in GUARD_BOUNDARIES}
     for field in fields:
         judges[field.event].append(_judge_named(rt, field.judge, env, f"{field.event} guard"))
     return GuardSettings(**{event: tuple(found) for event, found in judges.items()})

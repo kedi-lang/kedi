@@ -22,6 +22,7 @@ from kedi.agent_adapter.adapters.pydantic.capabilities import (
     _KediRequiredToolCapability,
     _KediTelemetryCapability,
     _KediToolResultCapability,
+    _OutputGuardCorrection,
     _SubmittedOutputValidation,
 )
 from kedi.agent_adapter.adapters.pydantic.compat import effective_model
@@ -318,6 +319,13 @@ def _run_kwargs(
             capabilities,
             _SubmittedOutputValidation,
             lambda: _SubmittedOutputValidation(submissions),
+        )
+    guards = self.active_profile.guards
+    if guards is not None and guards.output:
+        capabilities = _with_capability(
+            capabilities,
+            _OutputGuardCorrection,
+            lambda: _OutputGuardCorrection(guards.output, submissions),
         )
     if approval_resolution == "kedi" and (
         caller_toolsets or toolsets is not None or deferred or self._has_native_approval_tools()

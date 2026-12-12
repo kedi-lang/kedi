@@ -907,3 +907,47 @@ async def test_mixed_duplicate_turn_keeps_business_effect_with_zero_output_retri
     assert result == IntegerResult(answer=9)
     assert effects == [7]
     assert len(model.seen) == 2
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("output_retries", [0, 1])
+async def test_an_output_guard_rejection_is_a_correction(output_retries: int) -> None:
+    from types import SimpleNamespace
+
+    judged: list[Any] = []
+
+    class _Even:
+        name = "even"
+
+        def __call__(self, subject: Any) -> Any:
+            judged.append(subject)
+            return SimpleNamespace(passed=subject["answer"] % 2 == 0, reason="the answer is odd")
+
+    model = ScriptedModel(responses=[_reply([{"answer": 1}]), _reply([{"answer": 2}])])
+    agent = create_agent(
+        model=model,
+        response_format=Result.model_json_schema(),
+        middleware=[
+            LangChainOutputCorrectionMiddleware(
+                retries=output_retries,
+                accept=lambda value: _accept_typed_output(Result, value),
+                judges=(_Even(),),
+            ),
+            LangChainDuplicateOutputMiddleware(
+                schema=Result.model_json_schema(), output_model=Result
+            ),
+            RequestRetryMiddleware(retries=2),
+            LangChainRunMiddleware(archive=None, tool_retries=3),
+        ],
+    )
+    with langchain_run_scope(UsageLimits(request_limit=3)):
+        result = await agent.ainvoke({"messages": [("user", "Finish")]})
+    if output_retries:
+        assert result["structured_response"] == Result(answer=2)
+        # The last answer has no correction left, so Kedi's final check judges it.
+        assert judged == [{"answer": 1}]
+        assert "rejected by guard even: the answer is odd" in str(model.seen[1])
+    else:
+        # No correction left: the answer stands, and Kedi's final check rejects it.
+        assert result["structured_response"] == Result(answer=1)
+        assert judged == [] and len(model.seen) == 1

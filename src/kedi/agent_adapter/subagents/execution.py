@@ -140,6 +140,12 @@ async def _execute_run(
                     ),
                     _guard_enforcement=guard_enforcement,
                 )
+            if child_profile.guards is not None and child_profile.guards.output:
+                # An output guard holds the program's own request. A child's output reaches
+                # its parent as the delegation's result, which a post_tool_use guard holds.
+                child_profile = replace(
+                    child_profile, guards=replace(child_profile.guards, output=())
+                )
             child_profile, child_ceiling = parent_ceiling.constrain_child(child_profile)
             uses_profile_output = final_schema is None and child_profile.output_type is not None
             final_schema = effective_final_schema(child_profile, final_schema)

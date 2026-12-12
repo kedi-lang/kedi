@@ -323,11 +323,14 @@ class LangChainOutputCorrectionMiddleware(AgentMiddleware):
         retries: int,
         accept: Callable[[Any], Any] | None = None,
         required: RequiredToolCalls | None = None,
+        judges: tuple[Any, ...] = (),
     ) -> None:
         self.retries = retries
         self.accept = accept
         # Tools that must return before the answer (an agent-mode `@` capture's tool).
         self.required = required
+        # Output guards: a rejection is a correction; Kedi's final check rejects what is left.
+        self.judges = judges
 
     def _accept(self, structured: Any) -> Any:
         correction = None if self.required is None else self.required.correction()
@@ -368,7 +371,9 @@ class LangChainOutputCorrectionMiddleware(AgentMiddleware):
                     if attempt >= self.retries:
                         return _with_corrections(response, corrections)
                     failed, feedback = list(response.result), _MISSING_OUTPUT_FEEDBACK
-                elif structured is None or (self.accept is None and self.required is None):
+                elif structured is None or (
+                    self.accept is None and self.required is None and not self.judges
+                ):
                     return _with_corrections(response, corrections)
                 else:
                     try:
@@ -379,9 +384,18 @@ class LangChainOutputCorrectionMiddleware(AgentMiddleware):
                             return _with_corrections(response, corrections)
                         failed, feedback = list(response.result), str(exc)
                     else:
-                        return _with_corrections(
-                            replace(response, structured_response=accepted), corrections
+                        from kedi.agent_profile.guards import output_guard_correction_async
+
+                        rejection = (
+                            await output_guard_correction_async(self.judges, accepted)
+                            if self.judges and attempt < self.retries
+                            else None
                         )
+                        if rejection is None:
+                            return _with_corrections(
+                                replace(response, structured_response=accepted), corrections
+                            )
+                        failed, feedback = list(response.result), rejection
             business = _with_business_calls_only(failed, request.tools, feedback)
             if business is not None:
                 # Business tool calls in the rejected response run first, as on Pydantic AI; the

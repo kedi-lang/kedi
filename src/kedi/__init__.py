@@ -49,6 +49,7 @@ from .agent_adapter import (
     observe_agent_events,
 )
 from .agent_profile import Capability, CodeModeSettings, HookSettings, McpServerSpec, SkillsSettings
+from .agent_profile.guards import OutputRejectedError
 from .agent_surface import AgentSurface
 from .api import (
     AdapterLike,
@@ -152,6 +153,7 @@ __all__ = [
     "HookContext",
     "HookDecisionKind",
     "HookDeniedError",
+    "OutputRejectedError",
     "HookEvent",
     "HookEventName",
     "HookExecutionError",

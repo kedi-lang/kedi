@@ -370,6 +370,7 @@ class RealtimeTurns:
                 ("> output:", profile.output_type is not None),
                 ("> codemode:", bool(getattr(profile.codemode, "enabled", profile.codemode))),
                 ("> fallback:", bool(profile.fallback_models)),
+                ("an output guard", profile.guards is not None and bool(profile.guards.output)),
             )
             if used
         ]
