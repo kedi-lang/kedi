@@ -201,10 +201,23 @@ def _lower(
 ) -> Any:
     """Send ``request``: one direct request (``> adapter:``), or an agent run (``> agent:``)."""
     from kedi.agent_adapter.direct import lower_direct_request_sync
-    from kedi.agent_adapter.request import lower_request_sync
+    from kedi.agent_adapter.request import SubmittedOutput, lower_request_sync
 
     if not direct:
-        return lower_request_sync(adapter, request)
+        judges = _output_judges(profile)
+        if not judges:
+            return lower_request_sync(adapter, request)
+        from kedi.agent_profile.guards import enforce_output_guards, output_verdicts
+
+        # The adapter's corrections and this final check judge one output once.
+        with output_verdicts():
+            result = lower_request_sync(adapter, request)
+            output = request.output
+            enforce_output_guards(
+                judges,
+                output.fields.values() if isinstance(output, SubmittedOutput) else result,
+            )
+        return result
     return lower_direct_request_sync(
         adapter,
         request,
@@ -213,6 +226,31 @@ def _lower(
         stream=stream,
         captures=captures,
     )
+
+
+def _output_judges(profile: Any) -> tuple[Any, ...]:
+    """The judges guarding the output of an agent run under ``profile``."""
+
+    guards = getattr(profile, "guards", None)
+    return () if guards is None else guards.output
+
+
+def _refuse_unguardable_output(profile: Any, *, streamed: bool, media: str | None) -> None:
+    """An output guard reads the whole output before the program does: a stream publishes it
+    as the model writes, and a judge reads no speech or image."""
+
+    judges = _output_judges(profile)
+    if not judges:
+        return
+    if streamed:
+        raise KediExecutionError(
+            f"guard {judges[0].name} cannot hold a Stream capture: the stream publishes the "
+            "output before the guard reads it"
+        )
+    if media is not None:
+        raise KediExecutionError(
+            f"guard {judges[0].name} cannot hold an {media} output: a judge reads text and data"
+        )
 
 
 def _check_capture_tools(procedures: Mapping[str, tuple[str, ...]], tools: Sequence[Any]) -> None:
@@ -397,7 +435,8 @@ def _early_fields(
 
     if not (early_fields_enabled(profile.settings) and parallel and fields):
         return None
-    if conversation or submitted or not streams(adapter, "fields"):
+    # An output guard reads the whole output before any of its fields resolves.
+    if conversation or submitted or _output_judges(profile) or not streams(adapter, "fields"):
         return None
     return _EarlyFields(rt, fields, explicit)
 
@@ -551,6 +590,10 @@ def _invoke_text_parts(
             "A speech or image capture cannot run where CodeMode submit_outputs is enabled: "
             "the model produces that media itself, so code has nothing to submit"
         )
+    if not direct:
+        _refuse_unguardable_output(
+            block_profile, streamed=stream_kind is not None, media=output_media
+        )
     # ``[x: T] << ...``: code submits ``x``, as for a template's field.
     submitted = (
         _SubmittedCall({capture_key: output_type}, parallel=parallel)
@@ -575,7 +618,6 @@ def _invoke_text_parts(
             TextOutput,
             TypedOutput,
             compose_prompt,
-            lower_request_sync,
         )
         from kedi.agent_adapter.tools.specs import SupportsToolRegistration
 
@@ -663,7 +705,7 @@ def _invoke_text_parts(
 
             def submitted_request(request: AgentRunRequest) -> Any:
                 assert submissions is not None and capture_key is not None
-                lower_request_sync(adapter, request)
+                _lower(self, adapter, request, direct=False, profile=profile)
                 return submissions.values()[capture_key]
 
             attachments = _prepare_attachments(

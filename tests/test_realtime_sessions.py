@@ -778,6 +778,18 @@ def test_a_realtime_session_refuses_members_it_cannot_honor(
         program.run_main()
 
 
+def test_a_realtime_session_refuses_an_output_guard(voice: FakeRealtimeModel) -> None:
+    judge = "> judge: clean:\n    > question: Is it safe?\n    > verdict: bool\n"
+    guarded = VOICE.replace("  > instructions: Be brief.\n", "  > guards:\n      output: clean\n")
+    program = compile_program(
+        parse_program(judge + guarded + ONE_TURN),
+        agent=PydanticAdapter(FunctionModel(TextModel().respond)),
+        runtime_globals={"seen": []},
+    )
+    with pytest.raises(KediExecutionError, match="cannot use an output guard"):
+        program.run_main()
+
+
 def test_interrupt_needs_a_model_that_can_be_interrupted(voice: FakeRealtimeModel) -> None:
     voice._profile = {"supports_interruption": False}
     source = "> session [call]: voice:\n  >> pause\n> interrupt: call:\n  >> Hi\n= done\n"

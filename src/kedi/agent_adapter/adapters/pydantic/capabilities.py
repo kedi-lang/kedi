@@ -121,6 +121,38 @@ class _SubmittedOutputValidation(AbstractCapability[Any]):
         return output
 
 
+class _OutputGuardCorrection(AbstractCapability[Any]):
+    """Give the model an output guard's rejection as a correction, within the output retries.
+
+    The request's final check rejects an output the corrections did not fix; it reuses these
+    verdicts, so one output is judged once.
+    """
+
+    def __init__(self, judges: tuple[Any, ...], submissions: SubmittedFields | None) -> None:
+        self.judges = judges
+        self.submissions = submissions
+
+    async def after_output_process(
+        self,
+        ctx: RunContext[Any],
+        *,
+        output_context: OutputContext,
+        output: Any,
+    ) -> Any:
+        if ctx.partial_output:
+            return output
+        if self.submissions is not None and self.submissions.missing():
+            # The submissions' own correction comes first.
+            return output
+        from kedi.agent_profile.guards import output_guard_correction_async
+
+        subject = output if self.submissions is None else self.submissions.values()
+        correction = await output_guard_correction_async(self.judges, subject)
+        if correction is not None and ctx.retry < ctx.max_retries:
+            raise ModelRetry(correction)
+        return output
+
+
 class _KediTelemetryCapability(AbstractCapability[Any]):
     """Reclassify Pydantic AI's native run span with Kedi semantics."""
 

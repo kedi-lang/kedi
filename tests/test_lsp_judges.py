@@ -89,6 +89,8 @@ def test_guards_need_agent_mode_and_an_adapter_that_has_the_event() -> None:
     assert "K-ADAPTER-GUARDS" in [code for code, _ in used_under]
     harness = _codes(JUDGE + "> agent: claude\n> guards:\n    pre_tool_use: plain\n")
     assert harness == []
+    # An output guard holds no hook event: every agent adapter produces an output.
+    assert _codes(JUDGE + "> agent: acp\n> guards:\n    output: plain\n") == []
 
 
 def test_completion_offers_the_judge_directives() -> None:

@@ -303,7 +303,10 @@ model provider runs. With no handlers, `hooks` is empty and nothing is sent.
    then.
 2. After the call, `post_tool_use` with its `result`, or
    `post_tool_use_failure` with `error` `{type, message}` and `interrupted`
-   when it was cancelled.
+   when it was cancelled. The protocol has no way to replace a result, so a
+   `post_tool_use` hook or guard that withholds the result of the bridge's own
+   tool stops the run before the model reads it; Kedi's tools on a bridge
+   withhold theirs normally.
 
 A hook that fails or times out stops the run, as for Kedi tools: a failing
 hook is a failing safety or audit control. Kedi refuses `hook/invoke` from a

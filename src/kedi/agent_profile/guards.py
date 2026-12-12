@@ -7,13 +7,20 @@ result. A guard that fails denies: a prompt never reaches the model, a tool call
 a result is withheld (the model reads "withheld by guard <name>" in its place). A guard that
 cannot judge also denies.
 
+An ``output`` guard holds no hook event: it reads the output a run produced. Where the adapter
+corrects outputs, the model gets the guard's reason and answers again within the output
+retries; the run's last output must pass, or the request fails with ``OutputRejectedError``.
+
 ``> approval: judge`` lets a judge decide the risky calls approval decides (#389): a passing
 result allows the call, in place of a person or the default deny.
 """
 
 from __future__ import annotations
 
-from collections.abc import Mapping
+import json
+from collections.abc import Generator, Mapping, Sequence
+from contextlib import contextmanager
+from contextvars import ContextVar
 from dataclasses import dataclass
 from types import MappingProxyType
 from typing import TYPE_CHECKING, Any, Literal, cast
@@ -30,6 +37,7 @@ from ..agent_adapter.hooks.models import (
     UserPromptSubmitDecision,
     UserPromptSubmitRequest,
 )
+from ..errors import KediExecutionError
 
 if TYPE_CHECKING:
     from ..agent_adapter.approvals.policy import ApprovalDecision, ApprovalRequest
@@ -37,6 +45,8 @@ if TYPE_CHECKING:
 
 GuardEvent = Literal["user_prompt_submit", "pre_tool_use", "post_tool_use"]
 GUARD_EVENTS: tuple[GuardEvent, ...] = ("user_prompt_submit", "pre_tool_use", "post_tool_use")
+# What a guard can hold: the hook events, and the output a run produces.
+GUARD_BOUNDARIES: tuple[str, ...] = (*GUARD_EVENTS, "output")
 
 
 @dataclass(frozen=True, slots=True)
@@ -46,13 +56,14 @@ class GuardSettings:
     user_prompt_submit: tuple[Judge, ...] = ()
     pre_tool_use: tuple[Judge, ...] = ()
     post_tool_use: tuple[Judge, ...] = ()
+    output: tuple[Judge, ...] = ()
 
     def judges_for(self, event: str) -> tuple[Judge, ...]:
-        return cast("tuple[Judge, ...]", getattr(self, event)) if event in GUARD_EVENTS else ()
+        return cast("tuple[Judge, ...]", getattr(self, event)) if event in GUARD_BOUNDARIES else ()
 
     @property
     def active(self) -> bool:
-        return any(self.judges_for(event) for event in GUARD_EVENTS)
+        return any(self.judges_for(boundary) for boundary in GUARD_BOUNDARIES)
 
     def merge(self, other: GuardSettings) -> GuardSettings:
         """Both scopes' guards: a later scope adds judges and never removes one."""
@@ -62,8 +73,8 @@ class GuardSettings:
 
         return GuardSettings(
             **{
-                event: joined(self.judges_for(event), other.judges_for(event))
-                for event in GUARD_EVENTS
+                boundary: joined(self.judges_for(boundary), other.judges_for(boundary))
+                for boundary in GUARD_BOUNDARIES
             }
         )
 
@@ -116,8 +127,8 @@ class Guard:
         the judge reads text."""
 
         withheld = PostToolUseDecision.withhold(f"withheld by guard {self.judge.name}")
-        subject = _judged_result(event.result)
-        if subject is None:
+        subject = _judged_value(event.result)
+        if subject is UNREADABLE:
             return withheld
         result = self.judge(
             {"tool": event.tool_name, "arguments": dict(event.arguments), "result": subject}
@@ -135,15 +146,21 @@ class Guard:
         return reason + (f": {result.reason}" if result.reason else "")
 
 
+# A value holding media: the judge reads text and data.
+UNREADABLE: Any = object()
 _MEDIA_BLOCKS = frozenset(
     {"image", "image_url", "audio", "input_audio", "video", "file", "document"}
 )
+# What a content block carries its media in (LangChain, Claude, MCP, OpenAI), beside its type.
+_MEDIA_PAYLOADS = frozenset(
+    {"data", "url", "source", "base64", "image_url", "input_audio", "file_id", "file_data"}
+)
 
 
-def _judged_result(result: Any) -> Any:
-    """A tool result as the judge reads it: JSON-compatible text and data, or ``None`` when it
-    holds media. Adapters pass the result in their own form: a value, a LangChain
-    ``ToolMessage``, or content blocks (Claude, MCP, a bridge)."""
+def _judged_value(result: Any) -> Any:
+    """A tool result or an output as the judge reads it: JSON-compatible text and data, or
+    ``UNREADABLE`` when it holds media. Adapters pass it in their own form: a value or a model,
+    a LangChain ``ToolMessage``, or content blocks (Claude, MCP, a bridge)."""
 
     from pydantic_core import to_jsonable_python
 
@@ -172,9 +189,9 @@ def _judged_result(result: Any) -> Any:
                 else [result.return_value, result.content]
             )
         if _holds(result, lambda item: isinstance(item, multimodal)):
-            return None
+            return UNREADABLE
     if contains_media(result) or _holds(result, _media_block):
-        return None
+        return UNREADABLE
     return to_jsonable_python(result, fallback=str)
 
 
@@ -189,10 +206,102 @@ def _holds(value: Any, test: Any) -> bool:
 
 
 def _media_block(value: Any) -> bool:
-    return isinstance(value, Mapping) and value.get("type") in _MEDIA_BLOCKS
+    return (
+        isinstance(value, Mapping)
+        and value.get("type") in _MEDIA_BLOCKS
+        and not _MEDIA_PAYLOADS.isdisjoint(value)
+    )
 
 
-__all__ = ["GUARD_EVENTS", "Guard", "GuardEvent", "GuardSettings"]
+class OutputRejectedError(KediExecutionError):
+    """An output guard rejected the output a run produced, after any corrections."""
+
+    def __init__(self, message: str) -> None:
+        super().__init__(message=message)
+
+
+# The verdicts of one request's output guards, by judge and subject: a run's correction loop and
+# the request's final check judge one output once.
+_OUTPUT_VERDICTS: ContextVar[dict[tuple[int, str], str | None] | None] = ContextVar(
+    "kedi_output_verdicts", default=None
+)
+
+
+@contextmanager
+def output_verdicts() -> Generator[None, None, None]:
+    token = _OUTPUT_VERDICTS.set({})
+    try:
+        yield
+    finally:
+        _OUTPUT_VERDICTS.reset(token)
+
+
+def _output_verdict(judge: Judge, subject: Any) -> str | None:
+    """Why ``judge`` rejects ``subject`` (its reason included: the output is the model's own),
+    or None when it passes."""
+
+    key = (id(judge), json.dumps(subject, sort_keys=True, separators=(",", ":")))
+    verdicts = _OUTPUT_VERDICTS.get()
+    if verdicts is not None and key in verdicts:
+        return verdicts[key]
+    result = judge(subject)
+    verdict = (
+        None
+        if result.passed
+        else f"rejected by guard {judge.name}" + (f": {result.reason}" if result.reason else "")
+    )
+    if verdicts is not None:
+        verdicts[key] = verdict
+    return verdict
+
+
+def output_guard_correction(judges: Sequence[Judge], output: Any) -> str | None:
+    """What a correction tells the model about ``output``: the first failing guard's rejection.
+    None when every guard passes, and for an output holding media, which no correction makes
+    readable: the request's final check rejects it."""
+
+    subject = _judged_value(output)
+    if subject is UNREADABLE:
+        return None
+    for judge in judges:
+        verdict = _output_verdict(judge, subject)
+        if verdict is not None:
+            return verdict
+    return None
+
+
+async def output_guard_correction_async(judges: Sequence[Judge], output: Any) -> str | None:
+    """``output_guard_correction`` off the event loop: a judge makes its own request."""
+
+    from ..agent_adapter.execution import run_in_worker
+
+    return await run_in_worker(output_guard_correction, judges, output)
+
+
+def enforce_output_guards(judges: Sequence[Judge], output: Any) -> None:
+    """Raise ``OutputRejectedError`` unless every guard passes the run's output."""
+
+    subject = _judged_value(output)
+    for judge in judges:
+        if subject is UNREADABLE:
+            raise OutputRejectedError(f"guard {judge.name} cannot read the output's media")
+        verdict = _output_verdict(judge, subject)
+        if verdict is not None:
+            raise OutputRejectedError(verdict)
+
+
+__all__ = [
+    "GUARD_BOUNDARIES",
+    "GUARD_EVENTS",
+    "Guard",
+    "GuardEvent",
+    "GuardSettings",
+    "OutputRejectedError",
+    "enforce_output_guards",
+    "output_guard_correction",
+    "output_guard_correction_async",
+    "output_verdicts",
+]
 
 
 class JudgeApproval:

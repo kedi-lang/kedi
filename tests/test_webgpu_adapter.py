@@ -234,6 +234,39 @@ def test_webgpu_adapter_sends_a_withheld_result_in_place_of_the_result() -> None
     assert '"result": "kept back"' in sent and "sync:kedi" not in sent
 
 
+class _NoEmail:
+    name = "no_email"
+
+    def __call__(self, subject: Any) -> Any:
+        from types import SimpleNamespace
+
+        return SimpleNamespace(passed="@" not in str(subject), reason="an email")
+
+
+@pytest.mark.parametrize("typed", [True, False])
+def test_webgpu_adapter_corrects_an_output_a_guard_rejects(typed: bool) -> None:
+    from kedi.agent_profile import AgentProfile
+    from kedi.agent_profile.guards import GuardSettings
+
+    def final(answer: str) -> dict[str, Any]:
+        return {"kind": "final", "data": {"answer": answer}} if typed else {"text": answer}
+
+    guarded = AgentProfile(guards=GuardSettings(output=(_NoEmail(),)))
+
+    def ask(adapter: WebGPUAdapter) -> str:
+        with adapter.profile_override(guarded):
+            if typed:
+                return adapter.produce_sync(template="a", output_schema={"answer": str}).answer
+            return adapter.invoke_sync(prompt="a")
+
+    bridge = QueueBridge(final("ada@example.com"), final("the customer"))
+    assert ask(WebGPUAdapter(bridge, model="bonsai")) == "the customer"
+    assert bridge.payloads[1]["messages"][-1]["content"] == "rejected by guard no_email: an email"
+    # On the last step no correction is left: the answer stands for Kedi's final check.
+    last = QueueBridge(final("ada@example.com"))
+    assert ask(WebGPUAdapter(last, model="bonsai", max_tool_steps=1)) == "ada@example.com"
+
+
 def test_webgpu_adapter_instruments_tool_execution() -> None:
     events: list[tuple[str, Any]] = []
 

@@ -1267,6 +1267,7 @@ class LangChainAdapter(HookRegistrationMixin):
 
         # Missing submitted fields, then tools the call requires (`@` captures).
         registered = self.scoped_tool_specs
+        guards = self.active_profile.guards
         text_corrections = turn_corrections(submissions, retries=output_retries, tools=registered)
         required = required_tool_calls_for(registered)
         correction = (
@@ -1275,6 +1276,7 @@ class LangChainAdapter(HookRegistrationMixin):
                     retries=output_retries,
                     accept=accept_output,
                     required=required,
+                    judges=() if guards is None else guards.output,
                 )
             ]
             if structured

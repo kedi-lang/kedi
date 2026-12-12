@@ -1545,6 +1545,35 @@ def test_a_withheld_result_of_a_kedi_tool_never_reaches_the_bridge(adapters: lis
         assert "found-q" not in json.dumps(second.body)
 
 
+def test_an_output_guard_rejection_is_a_bridge_correction(adapters: list) -> None:
+    from types import SimpleNamespace
+
+    from kedi.agent_profile import AgentProfile
+    from kedi.agent_profile.guards import GuardSettings
+
+    judged: list[Any] = []
+
+    class _Once:
+        name = "once"
+
+        def __call__(self, subject: Any) -> Any:
+            judged.append(subject)
+            return SimpleNamespace(passed=len(judged) > 1, reason="try again")
+
+    with RecordingEndpoint() as endpoint:
+        endpoint.script = Script(final="done", text=True)
+        adapter = JsonRpcAdapter(
+            reference_bridge_command(f"{endpoint.base_url}/v1"), output_retries=1
+        )
+        adapters.append(adapter)
+        with adapter.profile_override(AgentProfile(guards=GuardSettings(output=(_Once(),)))):
+            assert asyncio.run(adapter.invoke(prompt="Say done.")) == "done"
+        _first, second = endpoint.take()
+        assert "rejected by guard once: try again" in json.dumps(second.body)
+    # The last attempt has no correction left: Kedi's final check judges that answer.
+    assert judged == ["done"]
+
+
 def test_a_failing_hook_stops_the_bridge_run(adapters: list) -> None:
     adapter = peer("hooked")
     adapters.append(adapter)
