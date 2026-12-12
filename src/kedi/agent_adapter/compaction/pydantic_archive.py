@@ -67,7 +67,9 @@ class PydanticArtifactHistoryCapability(ProcessHistory[Any]):
         ctx: RunContext[Any],
         request_context: ModelRequestContext,
     ) -> ModelRequestContext:
-        request_context = await super().before_model_request(ctx, request_context)
+        # Pydantic AI has already run this capability's process_history: the request's
+        # messages hold the checkpoint the archive wrote.
+        del ctx
         current_settings = request_context.model_settings
         if current_settings is None:
             return request_context
