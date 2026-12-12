@@ -325,6 +325,12 @@ class PydanticAdapter(HookRegistrationMixin, Agent[AgentDepsT, OutputDataT]):
             f"kedi_pydantic_profile_stack_{id(self)}",
             default=(),
         )
+        # Set while a profile has moved requests to another model: the model in force before
+        # (a native override, or None for the adapter's own model), in a 1-tuple.
+        self._model_before_profiles_var: ContextVar[tuple[object | None] | None] = ContextVar(
+            f"kedi_pydantic_model_before_profiles_{id(self)}",
+            default=None,
+        )
         self._isolated_run_depth: ContextVar[int] = ContextVar(
             f"kedi_pydantic_isolated_run_depth_{id(self)}",
             default=0,
@@ -1378,9 +1384,17 @@ class PydanticAdapter(HookRegistrationMixin, Agent[AgentDepsT, OutputDataT]):
 
     @contextmanager
     def profile_override(self, profile: AgentProfile) -> Generator[None, None, None]:
+        from .compat import native_model_override
+
         override_kwargs = self._profile_override_kwargs(profile)
         stack_var = self._profile_stack_var
         token = stack_var.set((*stack_var.get(), profile))
+        before_var = self._model_before_profiles_var
+        before_token = (
+            before_var.set((native_model_override(self),))
+            if "model" in override_kwargs and before_var.get() is None
+            else None
+        )
         try:
             if not override_kwargs:
                 yield
@@ -1388,6 +1402,8 @@ class PydanticAdapter(HookRegistrationMixin, Agent[AgentDepsT, OutputDataT]):
             with self.override(**override_kwargs):
                 yield
         finally:
+            if before_token is not None:
+                before_var.reset(before_token)
             stack_var.reset(token)
 
     def _profile_override_kwargs(self, profile: AgentProfile) -> dict[str, Any]:
@@ -1396,6 +1412,11 @@ class PydanticAdapter(HookRegistrationMixin, Agent[AgentDepsT, OutputDataT]):
             if profile.model is None:
                 raise RuntimeError("Profile requires a model override but no model is set.")
             override_kwargs["model"] = self._resolve_model(profile.model, profile.package_model)
+        elif profile.model is not None and (before := self._model_before_profiles_var.get()):
+            # The profile names the adapter's default model inside a run an enclosing profile
+            # moved to another model: it goes back to the model in force before that move.
+            [native] = before
+            override_kwargs["model"] = native if native is not None else self._agent_model_arg
         return override_kwargs
 
     def _resolve_model(self, model: str, package_model: PackageModel | None = None) -> str | Model:

@@ -64,6 +64,13 @@ def _set_profile_stack(adapter: object) -> None:
         "_profile_stack_var",
         ContextVar(f"test_profile_stack_{id(adapter)}", default=()),
     )
+    # A Pydantic adapter's profile override also reads these (built here without __init__).
+    setattr(
+        adapter,
+        "_model_before_profiles_var",
+        ContextVar(f"test_model_before_profiles_{id(adapter)}", default=None),
+    )
+    setattr(adapter, "_override_model", ContextVar(f"test_override_{id(adapter)}", default=None))
 
 
 def test_agent_profile_merge_and_override_flags() -> None:

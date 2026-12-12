@@ -17,6 +17,7 @@ from kedi.agent_adapter import LangChainAdapter, PydanticAdapter
 from kedi.agent_adapter.adapters.pydantic.compat import (
     PydanticAICompatibilityError,
     configured_prompt_model,
+    native_model_override,
 )
 from kedi.agent_adapter.models import model_template_prompt_mode
 from kedi.agent_adapter.request import KediTemplatePromptBuilder, lower_request_sync
@@ -147,6 +148,8 @@ def test_pydantic_static_model_capability_and_dynamic_selector() -> None:
 def test_pydantic_prompt_selection_reports_incompatible_layout() -> None:
     with pytest.raises(PydanticAICompatibilityError, match="unsupported Agent"):
         configured_prompt_model(object(), None)
+    with pytest.raises(PydanticAICompatibilityError, match="unsupported Agent"):
+        native_model_override(object())
 
 
 class DecisionClient:
