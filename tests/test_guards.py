@@ -7,7 +7,7 @@ from pathlib import Path
 from typing import Any
 
 import pytest
-from pydantic_ai.messages import ModelMessage, ModelResponse, ToolCallPart, ToolReturnPart
+from pydantic_ai.messages import ModelMessage, ModelResponse, TextPart, ToolCallPart, ToolReturnPart
 from pydantic_ai.models.function import AgentInfo, FunctionModel
 
 from kedi import HookDeniedError, HookExecutionError, InteractiveSession
@@ -775,3 +775,99 @@ def test_a_tool_template_on_a_decision_model_inside_an_agent_run(
     assert (result, calls) == ("done", ["ls"])
     # Decision mode: the model is asked the field, not to complete a sentence.
     assert [sorted(question) for question in questions] == [["response"]]
+
+
+def _models_in_run(
+    monkeypatch: pytest.MonkeyPatch, body: str, *, native: bool = False
+) -> list[tuple[str, str]]:
+    """Run ``body`` under an adapter whose default model is ``test/default`` and record which
+    tagged model answers each judge, tool template and agent request."""
+
+    seen: list[tuple[str, str]] = []
+
+    def tagged(tag: str) -> FunctionModel:
+        def respond(messages: list[ModelMessage], info: AgentInfo) -> ModelResponse:
+            if not info.output_tools:
+                seen.append((tag, "template"))
+                return ModelResponse(parts=[TextPart("found")])
+            tool = info.output_tools[0]
+            fields = set(tool.parameters_json_schema.get("properties", {}))
+            if "verdict" in fields:
+                seen.append((tag, "judge"))
+                return ModelResponse(
+                    parts=[ToolCallPart(tool.name, {"reason": "ok", "verdict": True})]
+                )
+            seen.append((tag, "agent"))
+            lookup = [t.name for t in info.function_tools if t.name == "lookup"]
+            if lookup and not isinstance(messages[-1].parts[-1], ToolReturnPart):
+                return ModelResponse(parts=[ToolCallPart("lookup", {"query": "q"})])
+            return ModelResponse(parts=[ToolCallPart(tool.name, {"answer": "done"})])
+
+        return FunctionModel(respond)
+
+    models = {"test/default": tagged("DEFAULT"), "test/agent": tagged("AGENT")}
+    monkeypatch.setattr(
+        PydanticAdapter, "_resolve_model", lambda self, name, package_model=None: models[name]
+    )
+    adapter = PydanticAdapter("test/default")
+    runtime = compile_program(parse_program(body), adapter=adapter)
+    try:
+        if native:
+            with adapter.override(model=tagged("NATIVE")):
+                assert runtime.run_main() == "done"
+        else:
+            assert runtime.run_main() == "done"
+    finally:
+        asyncio.run(runtime.aclose())
+    return seen
+
+
+_DEFAULT_JUDGE = (
+    "> judge: ok:\n    > adapter: pydantic\n    > model: test/default\n"
+    "    > question: Is the subject fine?\n    > verdict: bool\n"
+)
+_AGENT = "> agent: pydantic\n> model: test/agent\n"
+
+
+def test_a_judge_on_the_default_model_inside_an_agent_on_another_model(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    seen = _models_in_run(
+        monkeypatch,
+        _DEFAULT_JUDGE
+        + _AGENT
+        + "> guards:\n    user_prompt_submit: ok\n>> Say done. [answer]\n= <answer>\n",
+    )
+    assert seen == [("DEFAULT", "judge"), ("AGENT", "agent")]
+
+
+def test_a_tool_template_names_the_default_model_or_inherits_the_agent_model(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    tool = (
+        "@lookup(query: str) -> str:\n  > tool:\n      risk: read_only\n{model}"
+        "  [found] << Look up <query>.\n  = <found>\n"
+    )
+    for model, expected in (("  > model: test/default\n", "DEFAULT"), ("", "AGENT")):
+        seen = _models_in_run(
+            monkeypatch,
+            tool.format(model=model)
+            + _AGENT
+            + "> use: lookup\n>> Look it up. [answer]\n= <answer>\n",
+        )
+        assert seen == [("AGENT", "agent"), (expected, "template"), ("AGENT", "agent")]
+
+
+def test_a_default_model_judge_inside_another_model_returns_to_a_native_override(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    seen = _models_in_run(
+        monkeypatch,
+        _DEFAULT_JUDGE
+        + _AGENT
+        + "> guards:\n    user_prompt_submit: ok\n>> Say done. [answer]\n= <answer>\n",
+        native=True,
+    )
+    # The agent's own model beats the native override (#392); the judge that names the default
+    # model goes back to the model that override put in force.
+    assert seen == [("NATIVE", "judge"), ("AGENT", "agent")]
