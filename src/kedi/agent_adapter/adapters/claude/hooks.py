@@ -288,7 +288,7 @@ def _claude_post_tool_use_hook(
         call_id = tool_use_id or new_tool_call_id()
         if started_at is not None:
             started_at.pop(call_id, None)
-        await dispatch_post_tool_use(
+        withheld = await dispatch_post_tool_use(
             tool,
             arguments,
             hook_input.get("tool_response"),
@@ -297,6 +297,10 @@ def _claude_post_tool_use_hook(
             origin=origin,
             native_tool_name=tool_name,
         )
+        if withheld is not None:
+            # Claude holds the result, and keeps it when a replacement does not match the
+            # tool's own output shape: the run stops before the model reads it.
+            return _claude_stop_hook(HookDeniedError(event="post_tool_use", reason=withheld))
         return {}
 
     return _fatal_hook_guard(observe)

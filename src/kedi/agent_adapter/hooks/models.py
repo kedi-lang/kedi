@@ -189,6 +189,33 @@ class PreToolUseDecision:
         return cls(decision="edit", edit_arguments=arguments)
 
 
+@dataclass(frozen=True, slots=True, kw_only=True)
+class PostToolUseDecision:
+    """A post_tool_use hook's answer. ``withhold`` keeps the result from the model, which reads
+    ``reason`` as the call's result; the program's own record of the call keeps the result."""
+
+    decision: Literal["continue", "withhold"] = "continue"
+    reason: str | None = None
+
+    def __post_init__(self) -> None:
+        if self.decision == "continue":
+            if self.reason is not None:
+                raise ValueError("A continue hook decision cannot include a reason")
+            return
+        if self.decision != "withhold":
+            raise ValueError(f"Unknown post_tool_use decision {self.decision!r}")
+        if not isinstance(self.reason, str) or not self.reason.strip():
+            raise ValueError("A withhold hook decision requires a non-empty reason")
+
+    @classmethod
+    def continue_(cls) -> PostToolUseDecision:
+        return cls()
+
+    @classmethod
+    def withhold(cls, reason: str) -> PostToolUseDecision:
+        return cls(decision="withhold", reason=reason)
+
+
 def _validate_decision(
     *,
     decision: HookDecisionKind,
@@ -222,7 +249,7 @@ HookEvent: TypeAlias = (
     | PostToolUseFailureEvent
     | PostToolResultFailureEvent
 )
-HookResult: TypeAlias = UserPromptSubmitDecision | PreToolUseDecision | None
+HookResult: TypeAlias = UserPromptSubmitDecision | PreToolUseDecision | PostToolUseDecision | None
 HookHandler: TypeAlias = Callable[[HookEvent], HookResult | Awaitable[HookResult]]
 
 
@@ -278,6 +305,7 @@ __all__ = [
     "HookHandler",
     "HookResult",
     "HookTimeoutError",
+    "PostToolUseDecision",
     "PostToolUseEvent",
     "PostToolUseFailureEvent",
     "PostToolResultFailureEvent",

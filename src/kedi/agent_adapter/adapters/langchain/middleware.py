@@ -214,7 +214,7 @@ def _langchain_approval_middleware(
                             call_id=call_id,
                         )
                     tracker.ready()
-                    await dispatch_post_tool_use(
+                    withheld = await dispatch_post_tool_use(
                         tool,
                         final_arguments,
                         result,
@@ -239,6 +239,12 @@ def _langchain_approval_middleware(
                 if tracker.latest is not None:
                     tracker.update(destination="framework")
                 tracker.handed_off()
+                if withheld is not None:
+                    from langchain_core.messages import ToolMessage
+
+                    # The model reads why in place of the result; a Command's state update,
+                    # part of the withheld result, does not apply.
+                    return ToolMessage(content=withheld, tool_call_id=call_id, name=tool_name)
                 return result
 
     return KediToolLifecycleMiddleware()

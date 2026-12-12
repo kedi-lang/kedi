@@ -21,6 +21,7 @@ from .models import (
     HookResult,
     HookTimeoutError,
     PostToolResultFailureEvent,
+    PostToolUseDecision,
     PostToolUseEvent,
     PostToolUseFailureEvent,
     PreToolUseDecision,
@@ -304,9 +305,13 @@ def _apply_result(
             assert result.edit_arguments is not None
             return replace(event, arguments=result.edit_arguments), result, True
         return event, result, False
-    if not isinstance(
-        event, (PostToolUseEvent, PostToolUseFailureEvent, PostToolResultFailureEvent)
-    ):
+    if isinstance(event, PostToolUseEvent):
+        if result is None:
+            return event, PostToolUseDecision.continue_(), False
+        if not isinstance(result, PostToolUseDecision):
+            raise TypeError("post_tool_use handlers must return PostToolUseDecision or None")
+        return event, result, False
+    if not isinstance(event, (PostToolUseFailureEvent, PostToolResultFailureEvent)):
         raise TypeError(f"Unsupported Kedi hook event object {type(event).__name__}")
     if result is not None:
         raise TypeError(f"{event.event} handlers must return None")
@@ -314,6 +319,10 @@ def _apply_result(
 
 
 def _is_denied(result: HookResult) -> bool:
+    """Whether ``result`` ends the chain: a denial, or a withheld result."""
+
+    if isinstance(result, PostToolUseDecision):
+        return result.decision == "withhold"
     return isinstance(result, (UserPromptSubmitDecision, PreToolUseDecision)) and (
         result.decision == "deny"
     )
@@ -324,6 +333,8 @@ def _default_result(event: HookEvent) -> HookResult:
         return UserPromptSubmitDecision.continue_()
     if isinstance(event, PreToolUseRequest):
         return PreToolUseDecision.continue_()
+    if isinstance(event, PostToolUseEvent):
+        return PostToolUseDecision.continue_()
     return None
 
 
@@ -338,6 +349,8 @@ def _final_result(event: HookEvent, edited: bool) -> HookResult:
         return (
             PreToolUseDecision.edit(event.arguments) if edited else PreToolUseDecision.continue_()
         )
+    if isinstance(event, PostToolUseEvent):
+        return PostToolUseDecision.continue_()
     return None
 
 

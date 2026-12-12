@@ -113,7 +113,11 @@ class HookCapabilities:
         *,
         tool_bridge: HookBridge,
         tool_origins: frozenset[HookToolOrigin],
+        withholds_results: bool = True,
     ) -> HookCapabilities:
+        """``withholds_results``: a post_tool_use hook can keep a result from the model. Where
+        the harness holds the result, a withheld result stops the run instead."""
+
         return cls(
             user_prompt_submit=HookEventCapability(
                 bridge="kedi",
@@ -127,6 +131,7 @@ class HookCapabilities:
             post_tool_use=HookEventCapability(
                 bridge=tool_bridge,
                 origins=tool_origins,
+                supports_mutation=withholds_results,
             ),
             post_tool_use_failure=HookEventCapability(
                 bridge=tool_bridge,

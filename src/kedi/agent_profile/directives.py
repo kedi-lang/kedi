@@ -564,10 +564,7 @@ def _eval_guards(
     judges: dict[str, list[Judge]] = {event: [] for event in GUARD_EVENTS}
     for field in fields:
         judges[field.event].append(_judge_named(rt, field.judge, env, f"{field.event} guard"))
-    return GuardSettings(
-        user_prompt_submit=tuple(judges["user_prompt_submit"]),
-        pre_tool_use=tuple(judges["pre_tool_use"]),
-    )
+    return GuardSettings(**{event: tuple(found) for event, found in judges.items()})
 
 
 def _judge_named(rt: KediRuntime, name: str, env: dict[str, Any], boundary: str) -> Judge:

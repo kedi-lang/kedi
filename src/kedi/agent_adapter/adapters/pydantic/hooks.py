@@ -259,7 +259,7 @@ class _KediHookCapability(AbstractCapability[Any]):
             # Pydantic 2.54 runs after_tool_execute inside wrap_tool_execute.
             if tracker is not None:
                 tracker.ready()
-            await dispatch_post_tool_use(
+            withheld = await dispatch_post_tool_use(
                 tool,
                 final_arguments,
                 result,
@@ -292,7 +292,7 @@ class _KediHookCapability(AbstractCapability[Any]):
             if tracker.latest is not None:
                 tracker.update(destination="framework")
             tracker.handed_off()
-        return result
+        return result if withheld is None else withheld
 
     async def on_tool_execute_error(
         self,

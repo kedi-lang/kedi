@@ -290,8 +290,9 @@ def _guards_markdown(stmt: GuardsDirectiveStmt | ProfileGuardsEntry) -> str:
     return (
         f"`> guards:` {value}\n\n"
         "Judges that hold hook events in agent mode, after the event's hooks. A failing guard "
-        "denies: the prompt never reaches the model, or the tool call never runs. A guard that "
-        "cannot judge denies too."
+        "denies: the prompt never reaches the model, the tool call never runs, or the model "
+        "reads `withheld by guard <name>` in place of the call's result. A guard that cannot "
+        "judge denies too."
     )
 
 

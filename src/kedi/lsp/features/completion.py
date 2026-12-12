@@ -70,7 +70,7 @@ _DIRECTIVE_COMPLETIONS = {
     "export": "Expose module definitions to importers",
     "history": "Configure conversation history and processing",
     "hooks": "Attach callbacks to agent lifecycle events",
-    "guards": "Hold a prompt or tool call with judges",
+    "guards": "Hold a prompt, a tool call or its result with judges",
     "judge": "Define a judge: one typed request that rates a subject",
     "question": "The question a judge's verdict answers",
     "verdict": "A judge's scale: bool, Probability or a Rubric",

@@ -10,13 +10,19 @@ the run waits for each handler before it continues.
 | --- | --- | :---: | :---: |
 | `user_prompt_submit` | Immediately before the prompt enters the adapter | yes | yes |
 | `pre_tool_use` | After argument canonicalization and before approval/execution | yes | yes |
-| `post_tool_use` | After one successful tool execution | no | no |
+| `post_tool_use` | After one successful tool execution, before the model reads the result | no | withhold |
 | `post_tool_use_failure` | After one failed tool execution | no | no |
 | `post_tool_result_failure` | After a returned body encounters result preparation or handoff failure | no | no |
 
 A denied prompt is never transported to the model. A denied tool call does not
 execute and does not produce a post-failure event. Denial is policy behavior,
 not a tool execution failure.
+
+A `post_tool_use` handler may return `PostToolUseDecision.withhold(reason)`.
+The model reads `reason` as the call's result, and the chain stops there. The
+program's own record of the call keeps the result. Claude holds every tool
+result itself, and a JSON-RPC bridge holds its own tools' results. There, a
+withheld result stops the run with a `HookDeniedError` before the model reads it.
 
 `post_tool_use` and `post_tool_use_failure` describe the body lifecycle.
 `post_tool_result_failure` is a separate result lifecycle event: a body that

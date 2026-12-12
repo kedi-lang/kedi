@@ -31,9 +31,9 @@ from kedi.lang.parser.diagnostics import KediDiagnostic
 if TYPE_CHECKING:
     from kedi.lang.parser.cst_to_ast import _Walker
 
-# The boundaries a guard can hold in this release: a prompt before the model reads it, and a
-# tool call's arguments before approval and execution.
-GUARD_EVENTS = ("user_prompt_submit", "pre_tool_use")
+# The boundaries a guard can hold: a prompt before the model reads it, a tool call's arguments
+# before approval and execution, and a call's result before the model reads it.
+GUARD_EVENTS = ("user_prompt_submit", "pre_tool_use", "post_tool_use")
 # A subject is the judge's first argument; a parameter cannot take its name.
 SUBJECT_PARAMETER = "subject"
 _JUDGE_DIRECTIVES = {

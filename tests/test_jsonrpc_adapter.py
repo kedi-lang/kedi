@@ -1516,6 +1516,35 @@ def test_the_programs_hooks_run_around_a_bridges_own_tool(adapters: list) -> Non
     ]
 
 
+def test_a_withheld_result_of_a_bridges_own_tool_stops_the_run(adapters: list) -> None:
+    from kedi.agent_adapter.hooks import PostToolUseDecision
+
+    adapter = peer("hooked")
+    adapters.append(adapter)
+    hooks = adapter.capabilities.hooks
+    # The protocol has no way to replace the result of the bridge's own tool.
+    assert hooks is not None and hooks.post_tool_use is not None
+    assert hooks.post_tool_use.supports_mutation is False
+    adapter.on("post_tool_use")(lambda event: PostToolUseDecision.withhold("kept back"))
+    error = failure("> approval: allow\n[r] << Run ls.\n= <r>\n", adapter)
+    assert "Kedi hook denied post_tool_use: kept back" in f"{error} {error.__cause__}"
+
+
+def test_a_withheld_result_of_a_kedi_tool_never_reaches_the_bridge(adapters: list) -> None:
+    from kedi.agent_adapter.hooks import PostToolUseDecision
+
+    with RecordingEndpoint() as endpoint:
+        endpoint.script = Script(final="done", text=True, tool="lookup", arguments={"query": "q"})
+        adapter = JsonRpcAdapter(reference_bridge_command(f"{endpoint.base_url}/v1"))
+        adapters.append(adapter)
+        adapter.on("post_tool_use")(lambda event: PostToolUseDecision.withhold("kept back"))
+        with adapter.tool_scope((lookup_tool(),)):
+            assert asyncio.run(adapter.invoke(prompt="Look it up.")) == "done"
+        _first, second = endpoint.take()
+        assert "kept back" in json.dumps(second.body)
+        assert "found-q" not in json.dumps(second.body)
+
+
 def test_a_failing_hook_stops_the_bridge_run(adapters: list) -> None:
     adapter = peer("hooked")
     adapters.append(adapter)

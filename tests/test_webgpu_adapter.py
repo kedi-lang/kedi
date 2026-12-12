@@ -216,6 +216,24 @@ def test_webgpu_adapter_executes_sync_and_async_tools() -> None:
     assert '"result": "async:docs"' in bridge.payloads[2]["messages"][-1]["content"]
 
 
+def test_webgpu_adapter_sends_a_withheld_result_in_place_of_the_result() -> None:
+    from kedi.agent_adapter.hooks import PostToolUseDecision
+
+    bridge = QueueBridge(
+        {"kind": "tool_call", "name": "lookup", "arguments": {"query": "kedi"}},
+        {"kind": "final", "data": {"answer": "found"}},
+    )
+    adapter = WebGPUAdapter(bridge, model="bonsai")
+    adapter.on("post_tool_use")(lambda event: PostToolUseDecision.withhold("kept back"))
+    tool = ToolSpec(fn=lambda query: f"sync:{query}", name="lookup")
+    with adapter.tool_scope((tool,)):
+        assert adapter.produce_sync(template="answer", output_schema={"answer": str}).answer == (
+            "found"
+        )
+    sent = bridge.payloads[1]["messages"][-1]["content"]
+    assert '"result": "kept back"' in sent and "sync:kedi" not in sent
+
+
 def test_webgpu_adapter_instruments_tool_execution() -> None:
     events: list[tuple[str, Any]] = []
 

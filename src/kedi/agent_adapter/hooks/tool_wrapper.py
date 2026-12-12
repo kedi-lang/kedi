@@ -25,7 +25,9 @@ from ..tools.specs import ToolSpec, tool_capability_policy
 from .dispatcher import HookDispatcher, HookDispatcherSnapshot, current_hook_dispatcher
 from .models import (
     HookDeniedError,
+    HookResult,
     PostToolResultFailureEvent,
+    PostToolUseDecision,
     PostToolUseEvent,
     PostToolUseFailureEvent,
     PreToolUseDecision,
@@ -111,6 +113,12 @@ def dispatch_pre_tool_use_sync(
     return _resolve_pre_decision(tool, result, canonical)
 
 
+def _withheld(decision: HookResult) -> str | None:
+    if isinstance(decision, PostToolUseDecision) and decision.decision == "withhold":
+        return decision.reason
+    return None
+
+
 async def dispatch_post_tool_use(
     tool: ToolSpec,
     arguments: Mapping[str, Any],
@@ -120,21 +128,26 @@ async def dispatch_post_tool_use(
     tool_call_id: str,
     origin: ToolOrigin = "kedi",
     native_tool_name: str | None = None,
-) -> None:
+) -> str | None:
+    """Run the post_tool_use hooks: the text the model reads in place of a withheld result, or
+    None when the model reads ``result``."""
+
     dispatcher = tool_hook_dispatcher(tool, arguments)
     if dispatcher is None or not dispatcher.handlers_for("post_tool_use"):
-        return
-    await dispatcher.dispatch(
-        PostToolUseEvent(
-            **_tool_event_fields(
-                tool,
-                arguments,
-                adapter_shortname=adapter_shortname,
-                tool_call_id=tool_call_id,
-                origin=origin,
-                native_tool_name=native_tool_name,
-            ),
-            result=result,
+        return None
+    return _withheld(
+        await dispatcher.dispatch(
+            PostToolUseEvent(
+                **_tool_event_fields(
+                    tool,
+                    arguments,
+                    adapter_shortname=adapter_shortname,
+                    tool_call_id=tool_call_id,
+                    origin=origin,
+                    native_tool_name=native_tool_name,
+                ),
+                result=result,
+            )
         )
     )
 
@@ -148,21 +161,23 @@ def dispatch_post_tool_use_sync(
     tool_call_id: str,
     origin: ToolOrigin = "kedi",
     native_tool_name: str | None = None,
-) -> None:
+) -> str | None:
     dispatcher = tool_hook_dispatcher(tool, arguments)
     if dispatcher is None or not dispatcher.handlers_for("post_tool_use"):
-        return
-    dispatcher.dispatch_sync(
-        PostToolUseEvent(
-            **_tool_event_fields(
-                tool,
-                arguments,
-                adapter_shortname=adapter_shortname,
-                tool_call_id=tool_call_id,
-                origin=origin,
-                native_tool_name=native_tool_name,
-            ),
-            result=result,
+        return None
+    return _withheld(
+        dispatcher.dispatch_sync(
+            PostToolUseEvent(
+                **_tool_event_fields(
+                    tool,
+                    arguments,
+                    adapter_shortname=adapter_shortname,
+                    tool_call_id=tool_call_id,
+                    origin=origin,
+                    native_tool_name=native_tool_name,
+                ),
+                result=result,
+            )
         )
     )
 
@@ -417,7 +432,7 @@ def with_hook_lifecycle(
                     raise
                 tracker.ready()
                 try:
-                    await dispatch_post_tool_use(
+                    withheld = await dispatch_post_tool_use(
                         tool,
                         final_arguments,
                         result,
@@ -446,7 +461,7 @@ def with_hook_lifecycle(
                     adapter_shortname=adapter_shortname,
                     origin=origin,
                 )
-                return result
+                return result if withheld is None else withheld
 
         return replace(tool, fn=hooked_async_tool, metadata=metadata)
 
@@ -501,7 +516,7 @@ def with_hook_lifecycle(
                             raise
                         tracker.ready()
                         try:
-                            await dispatch_post_tool_use(
+                            withheld = await dispatch_post_tool_use(
                                 tool,
                                 final_arguments,
                                 resolved,
@@ -530,12 +545,12 @@ def with_hook_lifecycle(
                             adapter_shortname=adapter_shortname,
                             origin=origin,
                         )
-                        return resolved
+                        return resolved if withheld is None else withheld
 
                 return await_hooked_result()
             tracker.ready()
             try:
-                dispatch_post_tool_use_sync(
+                withheld = dispatch_post_tool_use_sync(
                     tool,
                     final_arguments,
                     result,
@@ -564,7 +579,7 @@ def with_hook_lifecycle(
                 adapter_shortname=adapter_shortname,
                 origin=origin,
             )
-            return result
+            return result if withheld is None else withheld
 
     return replace(tool, fn=hooked_tool, metadata=metadata)
 
