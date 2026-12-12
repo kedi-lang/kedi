@@ -683,3 +683,95 @@ def test_a_rubric_judge_cannot_guard() -> None:
             runtime.run_main()
     finally:
         asyncio.run(runtime.aclose())
+
+
+def _decision_in_run(
+    monkeypatch: pytest.MonkeyPatch, body: str
+) -> tuple[Any, list[Any], list[str]]:
+    """Run ``body`` with a Pydantic agent whose judge or template names a decision model."""
+
+    from kedi_typesafe import TypeSafeModel
+
+    from tests.test_judges import _DecisionClient
+
+    client = _DecisionClient()
+    decision = TypeSafeModel(client=client)
+    calls: list[str] = []
+
+    def respond(messages: list[ModelMessage], info: AgentInfo) -> ModelResponse:
+        tool = info.output_tools[0].name
+        if isinstance(messages[-1].parts[-1], ToolReturnPart) or not info.function_tools:
+            return ModelResponse(parts=[ToolCallPart(tool, {"answer": "done"})])
+        return ModelResponse(parts=[ToolCallPart(info.function_tools[0].name, {"command": "ls"})])
+
+    agent = FunctionModel(respond)
+    monkeypatch.setattr(
+        PydanticAdapter,
+        "_resolve_model",
+        lambda self, name, package_model=None: decision if "jev" in str(name) else agent,
+    )
+    runtime = compile_program(
+        parse_program(body), adapter=PydanticAdapter(agent), runtime_globals={"calls": calls}
+    )
+    try:
+        try:
+            result: Any = runtime.run_main()
+        except Exception as exc:  # noqa: BLE001 - the outcome is what the test reads.
+            result = exc
+    finally:
+        asyncio.run(runtime.aclose())
+    return result, client.questions, calls
+
+
+DECISION_JUDGE = (
+    "> judge: safe:\n    > adapter: pydantic\n    > model: typesafe/jev-latest\n"
+    "    > question: Is it safe?\n    > verdict: bool\n"
+)
+RUN_TOOL = (
+    "@run(command: str) -> str:\n  > tool:\n      risk: mutating\n"
+    "  `calls.append(command)`\n  = ran <command>\n"
+)
+
+
+def test_a_decision_model_judge_guards_inside_an_agent_run(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    # Jev answers 0.7, under the 0.85 decision threshold: the guard denies. The agent's own
+    # model is not a decision model, and the judge is still asked as one: only its verdict.
+    result, questions, _ = _decision_in_run(
+        monkeypatch,
+        DECISION_JUDGE
+        + "> agent: pydantic\n> model: agent\n> guards:\n    user_prompt_submit: safe\n"
+        + ">> Say hi [answer]\n= <answer>\n",
+    )
+    assert isinstance(result, HookDeniedError)
+    assert [sorted(question) for question in questions] == [["verdict"]]
+
+
+def test_a_decision_model_judge_approves_inside_an_agent_run(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    result, questions, calls = _decision_in_run(
+        monkeypatch,
+        DECISION_JUDGE
+        + RUN_TOOL
+        + "> agent: pydantic\n> model: agent\n> approval: safe\n> use: run\n"
+        + ">> Run ls [answer]\n= <answer>\n",
+    )
+    assert (result, calls) == ("done", [])
+    assert [sorted(question) for question in questions] == [["verdict"]]
+
+
+def test_a_tool_template_on_a_decision_model_inside_an_agent_run(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    result, questions, calls = _decision_in_run(
+        monkeypatch,
+        "@run(command: str) -> str:\n  > tool:\n      risk: read_only\n"
+        "  > model: typesafe/jev-latest\n  `calls.append(command)`\n"
+        "  [ok: bool] << Is <command> a read-only command?\n  = <ok>\n"
+        "> agent: pydantic\n> model: agent\n> use: run\n>> Run ls [answer]\n= <answer>\n",
+    )
+    assert (result, calls) == ("done", ["ls"])
+    # Decision mode: the model is asked the field, not to complete a sentence.
+    assert [sorted(question) for question in questions] == [["response"]]

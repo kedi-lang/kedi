@@ -251,7 +251,10 @@ class PydanticAdapter(HookRegistrationMixin, Agent[AgentDepsT, OutputDataT]):
     def template_prompt_mode(self, profile: AgentProfile) -> TemplatePromptMode:
         from .compat import configured_prompt_model
 
-        model = configured_prompt_model(self, profile.model)
+        # The model this profile's request runs on: the one its own override selects (a judge or
+        # a tool's template inside an agent run names its model), else the one already in force.
+        override = self._profile_override_kwargs(profile).get("model")
+        model = override if override is not None else configured_prompt_model(self, profile.model)
         if isinstance(model, str) and not is_decision_model_id(model):
             # An embedding's resolver (a notebook's) may build a custom model for this id, and
             # that model's own `kedi_prompt_mode` decides.
