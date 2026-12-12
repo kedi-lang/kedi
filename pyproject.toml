@@ -80,7 +80,7 @@ langchain-aws = [
     "langchain-aws==1.10.0",
 ]
 notebook = [
-    "kedi-notebook>=0.1.6,<0.2",
+    "kedi-notebook>=0.1.8,<0.2",
 ]
 playground = [
     "basedpyright>=1.40.2,<1.41",
