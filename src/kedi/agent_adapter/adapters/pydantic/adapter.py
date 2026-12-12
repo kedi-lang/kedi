@@ -104,6 +104,7 @@ from kedi.agent_adapter.models import (
     model_template_prompt_mode,
 )
 from kedi.agent_adapter.output_schema import build_output_model
+from kedi.agent_adapter.pydantic_decisions import adopt_decision_model
 from kedi.agent_adapter.request.context import tool_media_scope
 from kedi.agent_adapter.request.media import (
     media_validation_context,
@@ -386,6 +387,8 @@ class PydanticAdapter(HookRegistrationMixin, Agent[AgentDepsT, OutputDataT]):
         logical_model = model if isinstance(model, str) else None
         if isinstance(model, str):
             model = self._resolve_model(model)
+        else:
+            model = adopt_decision_model(model)
         self._agent_model_arg = model
         self._default_model = logical_model
         if model_settings:

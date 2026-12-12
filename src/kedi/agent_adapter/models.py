@@ -65,6 +65,15 @@ def _typesafe(adapter: ModelAdapter) -> Callable[[str], Any]:
     )
 
 
+def _pydantic_decisions(adapter: ModelAdapter) -> Callable[[str], Any]:
+    def build(model_id: str) -> Any:
+        from .pydantic_decisions import pydantic_decision_model
+
+        return pydantic_decision_model(model_id, adapter)
+
+    return build
+
+
 BUILTIN_MODEL_PROVIDERS: Mapping[str, ModelProvider] = {
     provider.prefix: provider
     for provider in (
@@ -79,6 +88,18 @@ BUILTIN_MODEL_PROVIDERS: Mapping[str, ModelProvider] = {
                 prefix, {"pydantic": _laya("pydantic"), "langchain": _laya("langchain")}, True
             )
             for prefix in ("laya", "laya-mlx")
+        ),
+        # The Decisions endpoints Pydantic AI has a decision model for.
+        *(
+            ModelProvider(
+                prefix,
+                {
+                    "pydantic": _pydantic_decisions("pydantic"),
+                    "langchain": _pydantic_decisions("langchain"),
+                },
+                True,
+            )
+            for prefix in ("openai-decisions", "google-decisions", "cloudflare-decisions")
         ),
     )
 }
@@ -143,7 +164,7 @@ def model_factory(
 
 
 def is_decision_model_id(model_id: str) -> bool:
-    """Select hosted Jev or an optional local Laya decision model."""
+    """Select a decision model: hosted Jev, local Laya, or one of the Decisions endpoints."""
     provider = model_provider(model_id)
     return provider is not None and provider.decision
 

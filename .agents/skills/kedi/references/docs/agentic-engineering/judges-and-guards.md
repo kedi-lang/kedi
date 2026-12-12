@@ -96,7 +96,7 @@ The call returns a `JudgeResult` (a built-in type: `[check: JudgeResult] = ...`)
 - `passed` — for a `bool`, the answer; for a `Probability`, `verdict >= threshold`. Reading it
   on a rubric, or on a probability without a threshold, raises an error naming the judge.
 - `reason` — one sentence on the verdict. Generative models give it; decision models (Jev,
-  Laya) give no text, so it is `None` there.
+  Laya, the Decisions endpoints) give no text, so it is `None` there.
 - `confidence` — a decision model's confidence (for a `bool` verdict, its probability).
 - `threshold` — the probability's threshold, or `None`.
 
@@ -116,8 +116,8 @@ hooks, guards, history or artifacts. It is an ordinary managed request, so `> bu
 it, request observers and telemetry see it, and a decision model leaves decision evidence.
 
 For a decision model the question becomes the field's question and the rubric's levels its
-criteria; a `bool` verdict on Jev passes over `decision_boolean_threshold`, which the judge's own
-`> settings:` may set. A generative model
+criteria; a `bool` verdict on a decision model passes over `decision_boolean_threshold` (`0.85`
+unless the judge's own `> settings:` sets it). A generative model
 reads the question, the levels with their numbers, and the subject, and answers the verdict
 and the reason.
 

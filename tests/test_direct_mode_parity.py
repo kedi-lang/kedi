@@ -99,22 +99,23 @@ def test_retries_send_a_text_answers_error_back_in_every_output_mode(mode: str) 
     assert "three" in corrections[0] or "JSON" in corrections[0]
 
 
-def test_a_claim_on_an_upstream_typesafe_model_is_refused_before_http(
+def test_a_claim_on_an_upstream_typesafe_model_holds_at_kedis_threshold(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
     from pydantic_ai.models.typesafe import TypeSafeModel as UpstreamModel
-    from typesafe_sdk import AsyncTypeSafeClient
+    from typesafe_sdk import AsyncTypeSafeClient, NoulAnswer, SystemOneResponse, Usage
 
-    async def forbidden(*args: Any, **kwargs: Any) -> Any:
-        raise AssertionError("the claim reached the upstream model")
+    async def system_one(self: Any, state: Any, questions: Any, **kwargs: Any) -> Any:
+        answers = {key: NoulAnswer(noul=0.8) for key in questions}
+        return SystemOneResponse(
+            model="jev-latest", answers=answers, usage=Usage(input_tokens=1, output_tokens=1)
+        )
 
     monkeypatch.setenv("TYPESAFE_API_KEY", "test-key")
-    monkeypatch.setattr(AsyncTypeSafeClient, "system_one", forbidden)
-    with pytest.raises(KediExecutionError, match="enforce decision_boolean_threshold"):
-        _run(
-            "> if: A claim\n  = yes\n> else:\n  = no\n",
-            PydanticAdapter(UpstreamModel("jev-latest")),
-        )
+    monkeypatch.setattr(AsyncTypeSafeClient, "system_one", system_one)
+    # A yes 0.8 likely is under Kedi's 0.85 threshold, though over the model's own 0.5.
+    source = "> if: A claim\n  = yes\n> else:\n  = no\n"
+    assert _run(source, PydanticAdapter(UpstreamModel("jev-latest"))) == "no"
 
 
 def test_a_request_budget_refuses_hidden_provider_retries() -> None:
