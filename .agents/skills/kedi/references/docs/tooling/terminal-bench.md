@@ -44,7 +44,7 @@ uv build
 kedi-terminal-bench manifest \
   --output runs/pilot.json \
   --harbor-revision 389bd4f8ce796ef4a97de4b62675021e262c8e76 \
-  --model openrouter/openai/gpt-6-luna \
+  --model openrouter/openai/gpt-5.6-luna \
   --effort high \
   --kedi-wheel dist/kedi-0.2.4-py3-none-any.whl \
   --timeout-multiplier 1 \
@@ -125,7 +125,7 @@ To compare adapters, generate separate manifests and change only `--adapter`:
 kedi-terminal-bench manifest \
   --output runs/pydantic.json \
   --harbor-revision "$HARBOR_REVISION" \
-  --model codex/gpt-6-luna \
+  --model codex/gpt-5.6-luna \
   --adapter pydantic \
   --effort high \
   --concurrency 2 \
@@ -138,7 +138,7 @@ kedi-terminal-bench manifest \
 kedi-terminal-bench manifest \
   --output runs/langchain.json \
   --harbor-revision "$HARBOR_REVISION" \
-  --model codex/gpt-6-luna \
+  --model codex/gpt-5.6-luna \
   --adapter langchain \
   --effort high \
   --concurrency 2 \
@@ -249,7 +249,7 @@ compaction is opt-in:
 kedi-terminal-bench manifest \
   --output runs/compacted.json \
   --harbor-revision 389bd4f8ce796ef4a97de4b62675021e262c8e76 \
-  --model openrouter/openai/gpt-6-luna \
+  --model openrouter/openai/gpt-5.6-luna \
   --task task-a \
   --compaction-mode native \
   --compaction-threshold 100000
