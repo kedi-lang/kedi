@@ -18,6 +18,7 @@ from kedi_decisions.contracts import DecisionMedia
 from kedi_decisions.integrations.langchain import DecisionChatModel
 from kedi_decisions.integrations.pydantic import DecisionModel as KediDecisionModel
 from openai import AsyncOpenAI
+from pydantic_ai.exceptions import UserError
 from pydantic_ai.models import decision as protocol
 from pydantic_ai.models.openai_decisions import OpenAIDecisionsModel
 from pydantic_ai.models.test import TestModel
@@ -62,6 +63,8 @@ class _Endpoint(protocol.DecisionModel[Any]):
     async def decide(
         self, request: protocol.DecisionRequest, model_settings: protocol.DecisionModelSettings
     ) -> protocol.DecisionResponse:
+        if request.images and not self.supports_image_input:
+            raise UserError("This endpoint does not support image input.")
         self.requests.append(request)
         answers: dict[str, protocol.DecisionAnswer] = {}
         for name, question in request.questions.items():
@@ -230,7 +233,9 @@ def test_an_image_subject_goes_as_image_evidence_and_audio_is_refused(
     assert len(endpoint.requests) == 1
 
 
-def test_an_endpoint_without_images_takes_text_only(monkeypatch: pytest.MonkeyPatch) -> None:
+def test_an_endpoint_without_images_judges_text_and_refuses_an_image(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
     model = _TextOnlyEndpoint()
     monkeypatch.setattr(pydantic_decisions, "infer_model", lambda model_id: model)
     source = (
@@ -238,9 +243,11 @@ def test_an_endpoint_without_images_takes_text_only(monkeypatch: pytest.MonkeyPa
         + JUDGES.format(adapter="pydantic")
         + "[r: JudgeResult] = `clean(subject)`\n= `r.verdict`\n"
     )
-    with pytest.raises(Exception, match="text-only"):
+    # A judge's prompt arrives in parts; a model that reads no images still takes it.
+    assert _run(source, PydanticAdapter(TestModel()), subject="The meeting moved.") is True
+    with pytest.raises(Exception, match="does not support image input"):
         _run(source, PydanticAdapter(TestModel()), subject=Image.from_bytes(PNG, "image/png"))
-    assert model.requests == []
+    assert len(model.requests) == 1
 
 
 def test_an_image_needs_its_media_type() -> None:

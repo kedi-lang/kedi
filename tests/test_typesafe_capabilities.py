@@ -272,6 +272,31 @@ def test_plain_upstream_model_claims_at_kedis_threshold(monkeypatch):
         assert runtime.run_main() == expected
 
 
+def test_a_judge_runs_on_the_plain_upstream_model(monkeypatch):
+    """A judge's prompt arrives in parts; Pydantic AI's own Jev model, which reads no images,
+    still takes it, and the verdict holds over Kedi's threshold."""
+    from pydantic_ai.models.typesafe import TypeSafeModel as UpstreamModel
+    from typesafe_sdk import AsyncTypeSafeClient
+
+    async def system_one(self, state, questions, **kwargs):
+        answers = {key: NoulAnswer(noul=0.9) for key in questions}
+        return SystemOneResponse(
+            model="jev-latest", answers=answers, usage=Usage(input_tokens=1, output_tokens=1)
+        )
+
+    monkeypatch.setenv("TYPESAFE_API_KEY", "test-key")
+    monkeypatch.setattr(AsyncTypeSafeClient, "system_one", system_one)
+    source = (
+        "> judge: clean:\n    > question: Is the subject free of personal data?\n"
+        "    > verdict: bool\n"
+        '[r: JudgeResult] = `clean("The meeting moved.")`\n= `[r.verdict, r.score]`\n'
+    )
+    runtime = compile_program(
+        parse_program(source), agent=PydanticAdapter(UpstreamModel("jev-latest"))
+    )
+    assert runtime.run_main() == [True, 0.9]
+
+
 def test_a_native_override_with_the_plain_upstream_model_refuses_a_claim(monkeypatch):
     """Kedi wraps the models it is given; one a native override puts in force answers with its own
     fixed policy, so a claim on it fails before HTTP."""
