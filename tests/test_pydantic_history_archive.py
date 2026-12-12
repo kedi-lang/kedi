@@ -370,14 +370,15 @@ def test_history_archive_capability_rotates_cache_key_once_per_checkpoint(
             minimum_reduction_tokens=500,
         )
     )
-    request = ModelRequestContext(
-        model=TestModel(),
-        messages=messages,
-        model_settings=cast("ModelSettings", {"openai_prompt_cache_key": "stable"}),
-        model_request_parameters=ModelRequestParameters(),
-    )
     with artifact_admission_scope(manager=manager, policy=_policy(tmp_path)):
         ctx = cast("RunContext[Any]", SimpleNamespace(messages=list(messages)))
+        # As Pydantic AI does: the capability's process_history, then its before_model_request.
+        request = ModelRequestContext(
+            model=TestModel(),
+            messages=asyncio.run(capability.process_history(ctx, messages)),
+            model_settings=cast("ModelSettings", {"openai_prompt_cache_key": "stable"}),
+            model_request_parameters=ModelRequestParameters(),
+        )
         first = asyncio.run(capability.before_model_request(ctx, request))
         assert first.model_settings is not None
         first_key = cast("dict[str, Any]", first.model_settings)["openai_prompt_cache_key"]
