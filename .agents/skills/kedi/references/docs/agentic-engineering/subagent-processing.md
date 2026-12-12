@@ -9,11 +9,11 @@ result wait behind an earlier, slower child.
 ```kedi
 > profile: reviewer:
     > agent: pydantic
-    > model: openai:gpt-6-luna
+    > model: openai/gpt-6-luna
 
 > profile: coordinator:
     > agent: pydantic
-    > model: openai:gpt-6-luna
+    > model: openai/gpt-6-luna
     > subagent: reviewer
     > max_agents: 2
 

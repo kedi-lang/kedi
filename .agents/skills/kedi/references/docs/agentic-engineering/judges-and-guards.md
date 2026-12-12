@@ -133,7 +133,7 @@ procedures, profiles), except in a capability, and belongs to agent mode:
 ```kedi
 > judge: no_pii:
     > adapter: pydantic
-    > model: openai/gpt-5-mini
+    > model: openai/gpt-6-luna
     > question: Is the subject free of personal data such as emails or phone numbers?
     > verdict: bool
 
@@ -181,7 +181,7 @@ question or the default deny; `read_only` calls stay allowed without it:
 ```kedi
 > judge: safe_action:
     > adapter: pydantic
-    > model: openai/gpt-5-mini
+    > model: openai/gpt-6-luna
     > question: Is this tool call bounded, reversible and clearly within the task?
     > verdict: bool
 

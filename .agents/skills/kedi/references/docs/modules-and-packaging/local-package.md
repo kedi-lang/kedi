@@ -50,7 +50,7 @@ consumer.kedi
 > import: release_labels:
   release_label
 
-= <release_label(Kedi, 0.4.0)>
+= <release_label(Kedi, 0.2.4)>
 ```
 
 ## Install and Run
@@ -63,7 +63,7 @@ kedi install release_labels/package.kedi
 kedi consumer.kedi
 ```
 
-The consumer returns `Kedi v0.4.0`. The explicit absolute Kedi home keeps this
+The consumer returns `Kedi v0.2.4`. The explicit absolute Kedi home keeps this
 exercise separate from the normal user registry. Installation copies the
 declared source; edits to the original need reinstallation. The receipt records
 provenance but does not make the package trusted.

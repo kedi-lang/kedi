@@ -27,7 +27,7 @@ changing its own override semantics.
     Reviews one change against repository evidence.
     ###
     > adapter: pydantic
-    > model: openai:gpt-6-luna
+    > model: openai/gpt-6-luna
     > effort: medium
     > instructions: Cite the evidence used for every finding.
     > settings:
@@ -63,11 +63,11 @@ same expression in each field:
 > profile: reviewer:
     > adapter: pydantic
     > if: `detailed_review`:
-        > model: openai:gpt-6.1-sol
+        > model: openai/gpt-6.1-sol
         > effort: high
         > instructions: Explain each finding using repository evidence.
     > else:
-        > model: openai:gpt-6-luna
+        > model: openai/gpt-6-luna
         > effort: medium
         > instructions: Return only actionable findings supported by evidence.
 
@@ -175,7 +175,7 @@ Pydantic AI and LangChain, not harness adapters or capability bundles. See
     Reviews supplied evidence and returns actionable findings.
     ###
     > agent: pydantic
-    > model: openai:gpt-6-luna
+    > model: openai/gpt-6-luna
     > instructions: Base findings only on the evidence supplied in the task.
     > output: list[Finding]
 ```
@@ -199,7 +199,7 @@ Profiles are module values and can be explicitly exported:
 ```kedi
 > profile: reviewer:
     > adapter: pydantic
-    > model: openai:gpt-6-luna
+    > model: openai/gpt-6-luna
 
 > export:
   reviewer

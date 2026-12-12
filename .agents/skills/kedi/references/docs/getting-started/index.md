@@ -13,7 +13,7 @@ short structured brief, and returns the captured text:
 
 ```kedi
 > adapter: pydantic
-> model: openai:gpt-6-luna
+> model: openai/gpt-6-luna
 
 @brief(topic: str) -> str:
   >> A two-sentence brief for a software engineer about <topic> is [summary: str].

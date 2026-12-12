@@ -14,7 +14,7 @@ Other providers may require their own LangChain integration package.
 
 ```kedi
 > adapter: langchain
-> model: openai:gpt-6-luna
+> model: openai/gpt-6-luna
 ```
 
 String models are passed through `langchain.chat_models.init_chat_model`.
@@ -30,8 +30,8 @@ through `> fallback:` or the adapter constructor:
 from kedi.agent_adapter import LangChainAdapter
 
 adapter = LangChainAdapter(
-    "openai:gpt-6-luna",
-    fallback_models=["openai:gpt-6.1-sol"],
+    "openai/gpt-6-luna",
+    fallback_models=["openai/gpt-6.1-sol"],
     request_retries=2,
 )
 ```

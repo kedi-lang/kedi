@@ -19,7 +19,7 @@ runs a Pydantic AI agent, `> adapter: pydantic` sends one Pydantic AI model requ
 
 ```kedi
 > adapter: pydantic
-> model: openai:gpt-6-luna
+> model: openai/gpt-6-luna
 
 >> A summary of <document> is [summary: str].
 ```
@@ -301,7 +301,7 @@ directives remain in scope; select a compatible model when switching kinds:
 
 ```kedi
 > adapter: pydantic
-> model: openai:gpt-6-luna
+> model: openai/gpt-6-luna
 >> Summarize the repository requirements.
 
 > agent: codex

@@ -19,7 +19,7 @@ Select the adapter and a Pydantic-style or LiteLLM-style model:
 
 ```kedi
 > adapter: pydantic
-> model: openai:gpt-6-luna
+> model: openai/gpt-6-luna
 ```
 
 Strings using `vendor/model` are normalized to Pydantic's model naming form.
@@ -43,8 +43,8 @@ through `> fallback:` or the adapter constructor:
 from kedi.agent_adapter import PydanticAdapter
 
 adapter = PydanticAdapter(
-    "openai:gpt-6-luna",
-    fallback_models=["openai:gpt-6.1-sol"],
+    "openai/gpt-6-luna",
+    fallback_models=["openai/gpt-6.1-sol"],
     request_retries=2,
 )
 ```
