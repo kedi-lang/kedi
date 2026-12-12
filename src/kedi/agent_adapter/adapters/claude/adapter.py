@@ -125,6 +125,7 @@ class ClaudeAdapter(HookRegistrationMixin):
         hooks=HookCapabilities.full(
             tool_bridge="native",
             tool_origins=frozenset({"kedi", "mcp", "provider_builtin"}),
+            withholds_results=False,
         ),
         settings=CLAUDE_AGENT_SETTING_KEYS,
     )

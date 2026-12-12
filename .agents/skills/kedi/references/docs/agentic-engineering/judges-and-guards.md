@@ -151,6 +151,14 @@ procedures, profiles), except in a capability, and belongs to agent mode:
   event's hooks and before approval. A failing guard denies the call: the tool never runs, and
   the model reads the guard's name and reason as the denied call's result, never its score or
   threshold.
+- `post_tool_use` — the judge rates the call with its result,
+  `{"tool": name, "arguments": {...}, "result": ...}`, after the event's hooks and before the
+  model reads it. A failing guard withholds the result: the model reads
+  `withheld by guard <name>` in its place, without the judge's reason, which may quote the
+  result. The program's own record of the call keeps the result. A result that holds media is
+  withheld too, as a prompt with attachments is denied. Claude holds every tool result itself,
+  and a JSON-RPC bridge holds its own tools' results: there a failing result stops the run
+  before the model reads it, with a `HookDeniedError`.
 
 Guards run after every hook of their event, tool-local ones included, and `> hooks: disabled`
 does not lift them. A run a hook handler starts skips its hooks, which would recurse into the

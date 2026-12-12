@@ -1179,7 +1179,18 @@ class JsonRpcAdapter(HookRegistrationMixin):
                 if arguments != call.arguments:
                     reply = {"decision": "edit", "arguments": to_jsonable_python(arguments)}
             elif call.event == "post_tool_use":
-                await dispatch_post_tool_use(call.spec, call.arguments, call.result, **fields)
+                withheld = await dispatch_post_tool_use(
+                    call.spec, call.arguments, call.result, **fields
+                )
+                if withheld is not None:
+                    # The bridge holds its own tool's result, and the protocol has no way to
+                    # replace it: the run stops before the model reads it.
+                    self._stop(
+                        request_id,
+                        run,
+                        HookDeniedError(event="post_tool_use", reason=withheld),
+                    )
+                    return
             else:
                 error = call.error if isinstance(call.error, dict) else {}
                 await dispatch_post_tool_use_failure(
@@ -1659,6 +1670,8 @@ def _negotiate(handshake: JsonObject) -> _Peer:
         hooks=HookCapabilities.full(
             tool_bridge="native" if origins else "kedi",
             tool_origins=frozenset({"kedi", *origins}),
+            # The protocol has no way to replace the result of the bridge's own tool.
+            withholds_results=not origins,
         ),
         supports_mcp=bool(transports),
         # A bridge with tools of its own admits their results with artifact/admit.

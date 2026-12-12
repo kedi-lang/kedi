@@ -1,4 +1,4 @@
-"""Guards (#239): judges that hold a prompt or a tool call."""
+"""Guards (#239): judges that hold a prompt, a tool call, or its result."""
 
 from __future__ import annotations
 
@@ -19,6 +19,7 @@ from kedi.agent_adapter.hooks import (
     HookDispatcher,
     HookDispatcherSnapshot,
     PostToolUseEvent,
+    PostToolUseFailureEvent,
     PreToolUseRequest,
     UserPromptSubmitRequest,
     bind_hook_dispatcher,
@@ -46,9 +47,12 @@ LOOKUP = """@lookup(email: str) -> str:
 class _Model:
     """A model that judges by an `@` in the subject and calls `lookup` as the agent."""
 
-    def __init__(self, *, judge_fails: bool = False) -> None:
+    def __init__(
+        self, *, judge_fails: bool = False, call: tuple[str, dict[str, Any]] | None = None
+    ) -> None:
         self.log: list[tuple[str, Any]] = []
         self.judge_fails = judge_fails
+        self.call = call or ("lookup", {"email": "ada@example.com"})
 
     def __call__(self, messages: list[ModelMessage], info: AgentInfo) -> ModelResponse:
         tool = info.output_tools[0].name if info.output_tools else None
@@ -75,8 +79,8 @@ class _Model:
             self.log.append(("tool result", str(last.content)))
             return ModelResponse(parts=[ToolCallPart(tool, {"answer": "done"})])
         self.log.append(("agent", None))
-        if "lookup" in {t.name for t in info.function_tools}:
-            return ModelResponse(parts=[ToolCallPart("lookup", {"email": "ada@example.com"})])
+        if self.call[0] in {t.name for t in info.function_tools}:
+            return ModelResponse(parts=[ToolCallPart(*self.call)])
         return ModelResponse(parts=[ToolCallPart(tool, {"answer": "done"})])
 
 
@@ -178,9 +182,9 @@ def test_a_prompt_with_attachments_does_not_pass_a_guard() -> None:
     decision = guard(event)
     assert decision is not None and decision.decision == "deny"
     assert decision.reason == "guard no_pii cannot read the prompt's attachments"
-    with pytest.raises(TypeError, match="a guard holds .* not post_tool_use"):
+    with pytest.raises(TypeError, match="a guard holds .* not post_tool_use_failure"):
         guard(
-            PostToolUseEvent(
+            PostToolUseFailureEvent(
                 run_id="r",
                 sequence=1,
                 adapter_shortname="pydantic",
@@ -188,7 +192,8 @@ def test_a_prompt_with_attachments_does_not_pass_a_guard() -> None:
                 tool_name="lookup",
                 origin="kedi",
                 arguments={},
-                result="x",
+                error_type="ValueError",
+                error_message="x",
             )
         )
     assert guard == Guard(runtime._globals_env["no_pii"]) and guard != object()
@@ -871,3 +876,178 @@ def test_a_default_model_judge_inside_another_model_returns_to_a_native_override
     # The agent's own model beats the native override (#392); the judge that names the default
     # model goes back to the model that override put in force.
     assert seen == [("NATIVE", "judge"), ("AGENT", "agent")]
+
+
+COUNT = """@count() -> str:
+  > tool:
+    risk: read_only
+  = 3 open tickets
+"""
+
+
+def _result_event(result: Any, tool: str = "read") -> PostToolUseEvent:
+    return PostToolUseEvent(
+        run_id="r",
+        sequence=1,
+        adapter_shortname="pydantic",
+        tool_call_id="c",
+        tool_name=tool,
+        origin="kedi",
+        arguments={},
+        result=result,
+    )
+
+
+def test_a_result_guard_withholds_the_result_without_its_reason() -> None:
+    model = _Model()
+    source = (
+        LOOKUP
+        + JUDGE
+        + "> agent: pydantic\n> guards:\n    post_tool_use: no_pii\n> use: lookup\n"
+        + ">> Look up the customer [answer]\n= <answer>\n"
+    )
+    assert _run(source, model) == "done"
+    assert [kind for kind, _ in model.log] == ["agent", "judge", "tool result"]
+    judged = model.log[1][1]
+    assert '"tool":"lookup"' in judged and '"result":"record for ada@example.com"' in judged
+    # The judge's reason may quote the result, so the model reads only the guard's name.
+    assert model.log[2][1] == "withheld by guard no_pii"
+
+
+def test_a_result_guard_passes_a_clean_result_and_fails_closed() -> None:
+    source = (
+        COUNT
+        + JUDGE
+        + "> agent: pydantic\n> guards:\n    post_tool_use: no_pii\n> use: count\n"
+        + ">> Count the tickets [answer]\n= <answer>\n"
+    )
+    model = _Model(call=("count", {}))
+    assert _run(source, model) == "done"
+    assert model.log[-1] == ("tool result", "3 open tickets")
+    with pytest.raises(HookExecutionError, match="no_pii"):
+        _run(source, _Model(judge_fails=True, call=("count", {})))
+
+
+def test_a_result_holding_media_is_withheld_unjudged() -> None:
+    from langchain_core.messages import ToolMessage
+    from pydantic_ai.messages import BinaryContent, ToolReturn
+
+    from kedi.agent_profile.guards import _judged_result
+    from kedi.media import Image
+
+    png = BinaryContent(data=b"\x89PNG", media_type="image/png")
+    for result in (
+        Image.from_bytes(b"\x89PNG", "image/png"),
+        {"shot": png},
+        ToolReturn(return_value="saved", content=[png]),
+        [{"type": "image", "source": {"data": "..."}}],
+        ToolMessage(content=[{"type": "image", "url": "https://x/y.png"}], tool_call_id="c"),
+    ):
+        assert _judged_result(result) is None
+    assert _judged_result(ToolReturn(return_value={"n": 3})) == {"n": 3}
+    assert _judged_result(ToolReturn(return_value="saved", content="a note")) == ["saved", "a note"]
+    assert _judged_result(ToolMessage(content="3 rows", tool_call_id="c")) == "3 rows"
+    assert _judged_result({"at": Path("/tmp/x")}) == {"at": "/tmp/x"}
+
+    model = _Model()
+    runtime = compile_program(parse_program(JUDGE), adapter=PydanticAdapter(FunctionModel(model)))
+    runtime.run_main()
+    guard = Guard(runtime._globals_env["no_pii"])
+    decision = guard(_result_event(Image.from_bytes(b"\x89PNG", "image/png")))
+    assert decision is not None and decision.reason == "withheld by guard no_pii"
+    assert model.log == []
+    assert guard(_result_event("3 rows")) is None
+    asyncio.run(runtime.aclose())
+
+
+def test_a_result_guard_on_claude_stops_the_run() -> None:
+    from kedi.agent_adapter.adapters.claude.hooks import (
+        _claude_post_tool_use_hook,
+        fatal_hook_errors,
+    )
+    from kedi.agent_adapter.events import bind_agent_run
+
+    model = _Model()
+    runtime = compile_program(parse_program(JUDGE), adapter=PydanticAdapter(FunctionModel(model)))
+    runtime.run_main()
+    dispatcher = HookDispatcher(
+        HookDispatcherSnapshot.compose(
+            None, None, guards=GuardSettings(post_tool_use=(runtime._globals_env["no_pii"],))
+        )
+    )
+
+    async def call(response: str) -> tuple[dict[str, Any], list[str]]:
+        replies: list[dict[str, Any]] = []
+        stopped: list[str] = []
+        try:
+            with bind_agent_run("run"), bind_hook_dispatcher(dispatcher), fatal_hook_errors():
+                replies.append(
+                    await _claude_post_tool_use_hook(tools=())(
+                        {
+                            "tool_name": "Read",
+                            "tool_input": {"path": "a.txt"},
+                            "tool_response": response,
+                        },
+                        "c1",
+                        None,
+                    )
+                )
+        except HookDeniedError as exc:
+            stopped.append(exc.reason)
+        return replies[0], stopped
+
+    # Claude keeps a result whose replacement does not match the tool's own output shape, so
+    # Kedi stops the run before the model reads a failing result.
+    reply, stopped = asyncio.run(call("ada@example.com"))
+    assert reply["continue_"] is False and stopped == ["withheld by guard no_pii"]
+    assert asyncio.run(call("3 rows")) == ({}, [])
+    asyncio.run(runtime.aclose())
+
+
+def test_result_guards_merge_and_count_as_active() -> None:
+    runtime = compile_program(
+        parse_program(JUDGE), adapter=PydanticAdapter(FunctionModel(_Model()))
+    )
+    runtime.run_main()
+    judge = runtime._globals_env["no_pii"]
+    merged = GuardSettings(pre_tool_use=(judge,)).merge(GuardSettings(post_tool_use=(judge,)))
+    assert merged.active and merged.post_tool_use == (judge,) and merged.pre_tool_use == (judge,)
+    assert GuardSettings(post_tool_use=(judge,)).active and not GuardSettings().active
+    assert set(merged.handlers()) == {"pre_tool_use", "post_tool_use"}
+    asyncio.run(runtime.aclose())
+
+
+def test_a_post_tool_use_hook_withholds_a_langchain_tool_result() -> None:
+    from langchain_core.language_models.fake_chat_models import FakeMessagesListChatModel
+    from langchain_core.messages import AIMessage, ToolMessage
+
+    from kedi import PostToolUseDecision
+    from kedi.agent_adapter import LangChainAdapter
+
+    seen: list[list[Any]] = []
+
+    class _Chat(FakeMessagesListChatModel):
+        def bind_tools(self, tools: Any, **kwargs: Any) -> Any:
+            return self
+
+        def _generate(self, messages: Any, *args: Any, **kwargs: Any) -> Any:
+            seen.append(list(messages))
+            return super()._generate(messages, *args, **kwargs)
+
+    model = _Chat(
+        responses=[
+            AIMessage(content="", tool_calls=[{"name": "count", "args": {}, "id": "c1"}]),
+            AIMessage(content="done"),
+        ]
+    )
+    adapter = LangChainAdapter(model=model)
+    adapter.on("post_tool_use")(lambda event: PostToolUseDecision.withhold("kept back"))
+    source = COUNT + "> approval: allow\n> use: count\n[reply] << Count the tickets.\n= <reply>\n"
+    runtime = compile_program(parse_program(source), agent=adapter)
+    try:
+        assert runtime.run_main() == "done"
+    finally:
+        asyncio.run(runtime.aclose())
+    message = seen[-1][-1]
+    assert isinstance(message, ToolMessage)
+    assert (message.content, message.tool_call_id, message.name) == ("kept back", "c1", "count")

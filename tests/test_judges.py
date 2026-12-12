@@ -471,7 +471,10 @@ GUARDED = (
 @pytest.mark.parametrize(
     ("guards", "message"),
     [
-        ("post_tool_use: ok", "K-GUARDS-EVENT: a guard holds user_prompt_submit or pre_tool_use"),
+        (
+            "post_tool_use_failure: ok",
+            "K-GUARDS-EVENT: a guard holds user_prompt_submit or pre_tool_use or post_tool_use",
+        ),
         ("pre_tool_use: p", "K-GUARDS-JUDGE: pre_tool_use guard: 'p' is a procedure, not a judge"),
         ("pre_tool_use: needs", "K-GUARDS-ARGS"),
         ("pre_tool_use: loose", "K-GUARDS-THRESHOLD"),

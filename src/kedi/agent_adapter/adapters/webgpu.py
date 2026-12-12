@@ -467,7 +467,7 @@ class WebGPUAdapter(HookRegistrationMixin):
                     raise
                 content = {"ok": False, "error": _tool_error(exc)}
             else:
-                await dispatch_post_tool_use(
+                withheld = await dispatch_post_tool_use(
                     spec,
                     final_arguments,
                     result,
@@ -476,7 +476,7 @@ class WebGPUAdapter(HookRegistrationMixin):
                     origin=origin,
                     native_tool_name=name,
                 )
-                content = {"ok": True, "result": result}
+                content = {"ok": True, "result": result if withheld is None else withheld}
         return (
             name,
             content["ok"] is True,

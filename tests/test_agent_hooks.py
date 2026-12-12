@@ -27,6 +27,7 @@ from kedi import (
     HookDeniedError,
     HookExecutionError,
     HookTimeoutError,
+    PostToolUseDecision,
     PostToolUseEvent,
     PostToolUseFailureEvent,
     PreToolUseDecision,
@@ -213,7 +214,8 @@ def test_adapter_hook_capability_matrix_matches_declared_bridges() -> None:
         assert hooks.pre_tool_use is not None
         assert hooks.pre_tool_use.supports_mutation is True
         assert hooks.post_tool_use is not None
-        assert hooks.post_tool_use.supports_mutation is False
+        # Claude holds a tool's result itself: a withheld result stops the run there.
+        assert hooks.post_tool_use.supports_mutation is (adapter_type is not ClaudeAdapter)
 
     assert ACPAdapter.capabilities.hooks is not None
     assert ACPAdapter.capabilities.hooks.user_prompt_submit is not None
@@ -700,7 +702,19 @@ def test_dispatcher_validates_timeout_and_default_results() -> None:
         arguments={},
         result="done",
     )
-    assert asyncio.run(dispatcher.dispatch(post)) is None
+    assert asyncio.run(dispatcher.dispatch(post)) == PostToolUseDecision.continue_()
+    failed = PostToolUseFailureEvent(
+        run_id="run",
+        sequence=0,
+        adapter_shortname="fake",
+        tool_call_id="call",
+        tool_name="tool",
+        origin="kedi",
+        arguments={},
+        error_type="ValueError",
+        error_message="failure",
+    )
+    assert dispatcher.dispatch_sync(failed) is None
 
 
 def test_dispatcher_sync_recursion_is_suspended_and_denial_stops_chain() -> None:
@@ -2274,3 +2288,73 @@ def test_webgpu_hook_bridge_handles_mcp_denial_validation_and_cancellation() -> 
                 )
 
     asyncio.run(broken_hook())
+
+
+def test_a_post_tool_use_hook_withholds_a_result_and_ends_the_chain() -> None:
+    from kedi import PostToolUseDecision
+
+    with pytest.raises(ValueError, match="continue hook decision cannot include a reason"):
+        PostToolUseDecision(reason="unexpected")
+    with pytest.raises(ValueError, match="withhold hook decision requires a non-empty reason"):
+        PostToolUseDecision(decision="withhold", reason=" ")
+    with pytest.raises(ValueError, match="Unknown post_tool_use decision"):
+        PostToolUseDecision(decision=cast(Any, "redact"))
+    seen: list[str] = []
+
+    def withhold(event: Any) -> Any:
+        seen.append("withhold")
+        return PostToolUseDecision.withhold(f"kept back: {event.tool_name}")
+
+    def later(event: Any) -> None:
+        seen.append("later")
+
+    dispatcher = HookDispatcher(
+        HookDispatcherSnapshot.compose(
+            AdapterHookSnapshot.empty(),
+            HookSettings(post_tool_use=(withhold, later)),
+        )
+    )
+    observed: list[Any] = []
+    observer = HookDispatcher(
+        HookDispatcherSnapshot.compose(
+            AdapterHookSnapshot.empty(), HookSettings(post_tool_use=(observed.append,))
+        )
+    )
+
+    async def double(*, value: int) -> int:
+        return value * 2
+
+    def triple(*, value: int) -> int:
+        return value * 3
+
+    def awaitable(*, value: int) -> Any:
+        async def resolve() -> int:
+            return value * 4
+
+        return resolve()
+
+    tools = [
+        with_hook_lifecycle(
+            ToolSpec(fn=fn, name=fn.__name__, risk="read_only"), adapter_shortname="fake"
+        )
+        for fn in (double, triple, awaitable)
+    ]
+
+    async def exercise() -> list[Any]:
+        with bind_agent_run("run"), bind_hook_dispatcher(dispatcher):
+            withheld = [
+                await tools[0].fn(value=1),
+                tools[1].fn(value=1),
+                await tools[2].fn(value=1),
+            ]
+        with bind_agent_run("run"), bind_hook_dispatcher(observer):
+            # A hook that returns nothing lets the model read the result.
+            kept = [await tools[0].fn(value=1), tools[1].fn(value=1), await tools[2].fn(value=1)]
+        return [withheld, kept]
+
+    withheld, kept = asyncio.run(exercise())
+    assert withheld == ["kept back: double", "kept back: triple", "kept back: awaitable"]
+    assert kept == [2, 3, 4]
+    # A withheld result ends the chain: later handlers do not observe it.
+    assert seen == ["withhold"] * 3
+    assert [event.result for event in observed] == [2, 3, 4]

@@ -11,7 +11,7 @@ provides the points where they run and declares which events it supports.
 |---|---|---|---|
 | `user_prompt_submit` | before the request is assembled | continue, deny, or edit the prompt text | `UserPromptSubmitRequest` (`content`, read-only `media`) |
 | `pre_tool_use` | before a tool runs, after argument validation | continue, deny, or edit the arguments | `PreToolUseRequest` (`tool_name`, `tool_call_id`, `origin`, `arguments`, ...) |
-| `post_tool_use` | after a tool returned | observe | `PostToolUseEvent` (`result`) |
+| `post_tool_use` | after a tool returned | continue, or withhold the result | `PostToolUseEvent` (`result`) |
 | `post_tool_use_failure` | after a tool raised | observe | `PostToolUseFailureEvent` (`error_type`, `error_message`, `interrupted`) |
 | `post_tool_result_failure` | after a returned result could not be admitted | observe | `PostToolResultFailureEvent` |
 
