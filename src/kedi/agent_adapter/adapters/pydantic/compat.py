@@ -155,6 +155,15 @@ def effective_model(
         raise _unsupported_layout(exc) from exc
 
 
+def native_model_override(agent: Agent[Any, Any]) -> object | None:
+    """The model an ``agent.override(model=...)`` has put in force, or None."""
+    try:
+        override = agent._override_model.get()
+    except AttributeError as exc:
+        raise _unsupported_layout(exc) from exc
+    return None if override is None else override.value
+
+
 def configured_prompt_model(agent: Agent[Any, Any], model: str | None) -> object:
     """Inspect static bindings without loading a provider or invoking a dynamic selector."""
     try:
