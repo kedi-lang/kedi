@@ -35,11 +35,12 @@ from ...agent_profile.directives import (
 from ...agent_profile.scope import current_block_agent_profile, replace_block_agent_profile_scope
 from ...agent_profile.telemetry import merge_profile_with_telemetry
 from ...agent_profile.use_resolution import eval_use_directive
+from ...candidates import candidate_prediction, candidate_prefix
 from ...core import KediRuntime
 from ...core.expressions import ValueEnv
 from ...debugging import checkpoint
 from ...errors import KediTraceFrame
-from ...groups import group_member, group_scope
+from ...groups import current_group_member, group_member, group_scope
 from ...resolved_types import described_annotation
 from ...streams import is_stream_type, shown_stream
 from ..ast import (
@@ -146,7 +147,8 @@ class StatementCompiler:
                 group_member(member),
             ):
                 # If an override is provided, short-circuit LLM invocation and inject values.
-                if stmt.optimized_output_override is not None:
+                override = candidate_prediction() or stmt.optimized_output_override
+                if override is not None:
                     env = self.rt._current_env.get()
                     if env is None:
                         raise RuntimeError("Template override requires active runtime environment")
@@ -158,7 +160,7 @@ class StatementCompiler:
                         for segment in stmt.segments
                         if isinstance(segment, OutputSegment)
                     }
-                    for key, value in stmt.optimized_output_override.items():
+                    for key, value in override.items():
                         contract = contracts.get(key)
                         if contract is not None and not contract.is_none():
                             value = contract.validate(self.rt, env, value)
@@ -170,18 +172,16 @@ class StatementCompiler:
                             source=stmt.loc,
                         )
                         kwargs[key] = value
-                    return stmt.optimized_output_override
+                    return override
 
-                # If there's an optimized prompt prefix, prepend it to the segments
-                # This allows GEPA to output plain text while preserving type annotations
                 segments_to_use = stmt.segments
-                if stmt.optimized_prompt_prefix:
+                prefix = stmt.optimized_prompt_prefix
+                if active := current_group_member():
+                    prefix = candidate_prefix(active.group, prefix)
+                if prefix:
                     from ..ast import TextSegment
 
-                    # Prepend optimized text, then original seed prompt with types
-                    # Use two newlines for better separation between optimized and seed prompts
-                    optimized_text = TextSegment(text=stmt.optimized_prompt_prefix + "\n\n")
-                    segments_to_use = [optimized_text] + stmt.segments
+                    segments_to_use = [TextSegment(text=prefix + "\n\n"), *stmt.segments]
 
                 expr, _ = prepare_segments(self.rt, segments_to_use, kwargs)
                 return self.rt.m(expr)

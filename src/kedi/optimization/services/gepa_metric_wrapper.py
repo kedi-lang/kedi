@@ -11,6 +11,7 @@ from typing import Any, Optional
 import dspy
 from dspy.teleprompt.gepa.gepa_utils import ScoreWithFeedback
 
+from ...candidates import candidate_scope
 from ...reporter import CliReporter, Reporter
 from ..dspy_introspection import (
     extract_signature_instructions,
@@ -29,15 +30,7 @@ class GEPAMetricWrapper:
     metric directly. The metric calls the procedure normally, which uses
     the optimized prompt injected into the span's template.
 
-    Note on concurrency: applying overrides/prefix mutates ``TemplateLine``
-    fields on the shared span AST. DSPy's evaluator runs metric callbacks
-    on a ``ThreadPoolExecutor`` (default ``dspy.settings.num_threads == 8``),
-    so two concurrent callbacks can interleave apply/restore and leak the
-    wrong override into the next callback (or the post-compile scoring
-    pass). We serialize the entire apply→evaluate→restore region with
-    ``_span_lock`` to keep the mutation atomic; the lock is fast because
-    the heavy lifting (LM calls) already happened before ``gepa_metric``
-    runs.
+    Serialize evaluations because rows share the runtime's procedure registry.
     """
 
     def __init__(self, *, reporter: Reporter | None = None) -> None:
@@ -51,9 +44,8 @@ class GEPAMetricWrapper:
         # which would then read the dead prediction's score. Lookups compare
         # identity, so a stale entry never hits.
         self._prediction_id_cache: dict[int, tuple[Any, tuple[float, Optional[str]]]] = {}
-        # Serializes apply/restore of span.template_lines mutations across
-        # concurrent metric callbacks. See class docstring.
-        self._span_lock = threading.Lock()
+        self._cache_lock = threading.Lock()
+        self._evaluation_lock = threading.Lock()
 
     def wrap_metric(
         self,
@@ -62,6 +54,8 @@ class GEPAMetricWrapper:
         *,
         span: Any = None,
         module_ref: Any = None,
+        locator: str = "",
+        accepted: dict[str, str] | None = None,
     ) -> Callable:
         """Wrap Kedi metric for GEPA.
 
@@ -89,7 +83,7 @@ class GEPAMetricWrapper:
             **context: Any,
         ):
             """GEPA metric function."""
-            with self._span_lock:
+            with self._cache_lock:
                 progress["count"] += 1
                 cnt = progress["count"]
             # Not compared to max_metric_calls: GEPA's budget counts internal eval units;
@@ -99,14 +93,11 @@ class GEPAMetricWrapper:
             try:
                 example_obj = context.get("module_inputs", gold)
                 prediction_obj = context.get("module_outputs", pred)
-                # The apply/restore region must be atomic with the kedi_metric
-                # call (which reads the just-applied prefix/override); otherwise
-                # parallel DSPy evaluator threads race and leak overrides past
-                # their own restore. See class docstring.
-                with self._span_lock:
-                    cached = self._lookup_cached_feedback(
-                        prediction_obj
-                    ) or self._lookup_cached_feedback(pred)
+                with self._evaluation_lock:
+                    with self._cache_lock:
+                        cached = self._lookup_cached_feedback(
+                            prediction_obj
+                        ) or self._lookup_cached_feedback(pred)
                     if cached is not None:
                         cached_score, cached_feedback = cached
                         payload = ScoreWithFeedback(
@@ -117,30 +108,21 @@ class GEPAMetricWrapper:
                     else:
                         input_val = self._extract_input(example_obj, proc_params)
                         expected_output = getattr(example_obj, "_expected", None)
-                        prompt_handle = None
-                        output_override_handle = None
-                        try:
-                            # Extract outputs from DSPy prediction and inject them into the span.
-                            # This ensures the Kedi procedure uses the DSPy-generated outputs.
-                            if span and prediction_obj:
-                                output_override = self._extract_prediction_outputs(
-                                    prediction_obj,
-                                    span,
+                        outputs = self._extract_prediction_outputs(prediction_obj, span)
+                        prefixes = dict(accepted or {})
+                        if module_ref and span:
+                            instructions = self._extract_current_instructions(module_ref)
+                            if instructions is not None:
+                                prefixes[locator] = normalize_optimized_prompt_prefix(
+                                    span, instructions
                                 )
-                                if output_override:
-                                    output_override_handle = self._apply_output_override(
-                                        span,
-                                        output_override,
-                                    )
-
-                            if module_ref:
-                                optimized_prompt = self._extract_current_instructions(module_ref)
-                                prompt_handle = self._apply_prompt_prefix(span, optimized_prompt)
-
+                        with candidate_scope(
+                            prefixes, prediction=(locator, outputs) if outputs else None
+                        ):
                             score, feedback = kedi_metric(input_val, expected_output)
-                            score_float = float(score)
-                            feedback_text = self._stringify_feedback(feedback)
-
+                        score_float = float(score)
+                        feedback_text = self._stringify_feedback(feedback)
+                        with self._cache_lock:
                             progress["total_score"] += score_float
                             avg = progress["total_score"] / cnt
                             elapsed = time.monotonic() - progress["start_time"]
@@ -157,16 +139,13 @@ class GEPAMetricWrapper:
                             )
                             self._store_cached_feedback(prediction_obj, score_float, feedback_text)
                             self._store_cached_feedback(pred, score_float, feedback_text)
-                        finally:
-                            self._restore_prompt_prefix(prompt_handle)
-                            self._restore_output_override(output_override_handle)
                 self._reporter.emit(report_message, flush=True)
                 return payload
             except Exception:
                 import traceback
 
                 error_msg = traceback.format_exc()
-                with self._span_lock:
+                with self._cache_lock:
                     avg = progress["total_score"] / cnt
                     elapsed = time.monotonic() - progress["start_time"]
                     payload = ScoreWithFeedback(
@@ -206,23 +185,6 @@ class GEPAMetricWrapper:
             return getattr(gold, proc_params[0])
         return tuple(getattr(gold, param) for param in proc_params)
 
-    def _apply_prompt_prefix(self, span: Any, instructions: str | None):
-        """Temporarily apply optimized instructions to the span's first line."""
-        if instructions is None or not span or not getattr(span, "template_lines", None):
-            return None
-        first_line = span.template_lines[0]
-        original = first_line.optimized_prompt_prefix
-        first_line.optimized_prompt_prefix = (
-            normalize_optimized_prompt_prefix(span, instructions) or None
-        )
-        return first_line, original
-
-    def _restore_prompt_prefix(self, handle: Any) -> None:
-        if not handle:
-            return
-        line, original = handle
-        line.optimized_prompt_prefix = original
-
     def _extract_prediction_outputs(
         self,
         prediction: Any,
@@ -246,32 +208,6 @@ class GEPAMetricWrapper:
                 outputs[field_name] = getattr(prediction, field_name)
 
         return outputs if outputs else None
-
-    def _apply_output_override(self, span: Any, outputs: dict[str, Any]) -> Any:
-        """Apply output override to ALL template lines in the span."""
-        if not span or not outputs:
-            return None
-        if not hasattr(span, "template_lines") or not span.template_lines:
-            return None
-
-        # Store original values for all lines and set override on all of them
-        # This is necessary because a span can have multiple template lines
-        originals = []
-        for line in span.template_lines:
-            originals.append((line, line.optimized_output_override))
-            line.optimized_output_override = outputs
-
-        return originals
-
-    def _restore_output_override(self, handle: Any) -> None:
-        """Restore original output override for all lines."""
-        if not handle:
-            return
-        # Handle is now a list of (line, original) tuples
-        for line, original in handle:
-            line.optimized_output_override = original
-
-    # Removed prediction-based output override; metric evaluates Kedi directly
 
     def _stringify_feedback(self, feedback: Any) -> Optional[str]:
         """Convert arbitrary feedback into a printable string."""

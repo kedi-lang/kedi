@@ -11,6 +11,7 @@ from typing import (
     Sequence,
 )
 
+from kedi.candidates import SpanCall, current_span_trace
 from kedi.debugging import checkpoint, execution_frame, execution_observed, observation_only
 from kedi.errors import KediExecutionError
 
@@ -28,6 +29,33 @@ if TYPE_CHECKING:
     from kedi.agent_adapter.tools.specs import ToolSpec
     from kedi.agent_profile import AgentProfile
     from kedi.core.runtime import KediRuntime
+
+
+_PUBLISHED: ContextVar[dict[str, str] | None] = ContextVar("kedi_published_fields", default=None)
+
+
+def snapshot_published_field(name: str, value: Any) -> None:
+    fields = _PUBLISHED.get()
+    if fields is not None and current_span_trace() is not None:
+        fields[name] = repr(value)
+
+
+@contextmanager
+def _trace_call() -> Generator[SpanCall | None, None, None]:
+    trace = current_span_trace()
+    if trace is None:
+        yield None
+        return
+    call = SpanCall("", ())
+    trace.calls.append(call)
+    token = _PUBLISHED.set({})
+    try:
+        yield call
+    except Exception as exc:
+        call.error = str(exc)
+        raise
+    finally:
+        _PUBLISHED.reset(token)
 
 
 def _run_conversation_call(
@@ -50,8 +78,20 @@ def _run_conversation_call(
                 payload["media"] = [asdict(item.summary) for item in prompt.media]
             checkpoint(self, "model_input", payload=payload)
         try:
-            with observation_only():
-                result = _execute_conversation_call(self, adapter, prompt, call, **kwargs)
+            with observation_only(), _trace_call() as recorded:
+                result = _execute_conversation_call(
+                    self, adapter, prompt, call, recorded=recorded, **kwargs
+                )
+                if recorded is not None:
+                    fields = _PUBLISHED.get()
+                    if fields and isinstance(result, dict):
+                        items = (
+                            f"{k!r}: {fields[k] if k in fields else repr(v)}"
+                            for k, v in result.items()
+                        )
+                        recorded.output = "{" + ", ".join(items) + "}"
+                    else:
+                        recorded.output = str(result)
         except KediExecutionError as exc:
             # Nested tool failures were observed inside the transaction. Stop
             # only after its lock and other request-owned resources are released.
@@ -68,6 +108,7 @@ def _execute_conversation_call(
     prompt: PromptDraft,
     call: Callable[[AgentRunRequest], Any],
     *,
+    recorded: SpanCall | None = None,
     instructions: Sequence[InstructionPart] = (),
     tools: Sequence[ToolSpec] = (),
     profile: AgentProfile,
@@ -139,6 +180,10 @@ def _execute_conversation_call(
             else:
                 active_prompt = prompt.with_content(prepared.content)
                 run_id = prepared.identity.run_id
+
+            if recorded is not None:
+                recorded.prompt = active_prompt.content
+                recorded.media = media_summaries(active_prompt.media)
 
             if state is None:
                 request = assembler.assemble(
