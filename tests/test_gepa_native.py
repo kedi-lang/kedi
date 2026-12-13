@@ -732,3 +732,18 @@ def test_gepa_uses_eval_runtime_for_typed_rows_and_history():
         assert "Choose for second" in prompts[-1][2]
     finally:
         asyncio.run(rt.aclose())
+
+
+def test_gepa_redacts_signed_urls_when_a_metric_fails_before_the_target():
+    def metric(value, expected):
+        raise ValueError(
+            "Download failed at https://cdn.example.com/user's-photo?token=SECRET#PRIVATE"
+        )
+
+    adapter = KediGEPAAdapter(
+        make_optimize_span(), KEY, {}, metric, OptimizerConfig(), NullReporter()
+    )
+    batch = adapter.evaluate([(1, None)], {KEY: ""}, True)
+    (step,) = batch.trajectories
+    assert "Download failed" in step.feedback
+    assert "SECRET" not in step.feedback and "PRIVATE" not in step.feedback

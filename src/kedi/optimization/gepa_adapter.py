@@ -9,7 +9,7 @@ from typing import Any
 
 from gepa.core.adapter import EvaluationBatch, GEPAAdapter
 
-from kedi.candidates import SpanCall, candidate_scope, span_trace, trace_media
+from kedi.candidates import SpanCall, candidate_scope, span_trace, trace_error, trace_media
 from kedi.lang.ast import OptimizeSpan
 from kedi.reporter import Reporter
 
@@ -61,7 +61,7 @@ class KediGEPAAdapter(GEPAAdapter[Example, Trajectory, Summary]):
                     if not math.isfinite(score):
                         raise ValueError(f"Non-finite metric score: {score}")
                 except Exception as exc:
-                    score, feedback = 0.0, f"{type(exc).__name__}: {exc}"
+                    score, feedback = 0.0, f"{type(exc).__name__}: {trace_error(exc)}"
             # GEPA persists seed outputs even with best-output tracking disabled.
             # Detailed calls belong only to the in-memory reflection trajectory.
             outputs.append(

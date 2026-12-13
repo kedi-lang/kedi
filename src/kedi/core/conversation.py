@@ -11,7 +11,7 @@ from typing import (
     Sequence,
 )
 
-from kedi.candidates import SpanCall, current_span_trace, trace_value
+from kedi.candidates import SpanCall, current_span_trace, trace_error, trace_value
 from kedi.debugging import checkpoint, execution_frame, execution_observed, observation_only
 from kedi.errors import KediExecutionError
 
@@ -52,7 +52,7 @@ def _trace_call() -> Generator[SpanCall | None, None, None]:
     try:
         yield call
     except Exception as exc:
-        call.error = str(exc)
+        call.error = trace_error(exc)
         raise
     finally:
         _PUBLISHED.reset(token)

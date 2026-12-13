@@ -234,18 +234,14 @@ def test_jev_candidate_trace_includes_image_summary(workspace, monkeypatch):
     assert image.kind == "image" and image.size == len(png_bytes())
 
 
-@pytest.mark.parametrize("adapter_name", ["pydantic", "langchain"])
-def test_gepa_jev_image_without_token_override(workspace, monkeypatch, adapter_name):
-    from kedi.optimization.config import OptimizerConfig
-    from kedi.optimization.gepa_adapter import KediGEPAAdapter
+def _gepa_receipt(monkeypatch, adapter_name, parameter, image):
     from kedi.optimization.services import MetricFactory
-    from kedi.reporter import NullReporter
 
     source = (
-        SOURCE.format(adapter=adapter_name, image="image(receipt.png)")
+        SOURCE.format(adapter=adapter_name, image=image)
         .replace(
             ">> The receipt",
-            "@read(x: int) -> bool:\n  > optimize: check_image:\n    >> The receipt",
+            f"@read({parameter}) -> bool:\n  > optimize: check_image:\n    >> The receipt",
         )
         .replace("\nThe check", "\n    The check")
         .replace("\n= `check.legible`", "\n  = `check.legible`")
@@ -271,6 +267,18 @@ def test_gepa_jev_image_without_token_override(workspace, monkeypatch, adapter_n
     rt = compile_program(program, adapter=cls(model))
     proc = program.procedures[0]
     metric = MetricFactory(rt).create_metric(program.evals[0].metrics[0], proc, "rows")
+    return rt, proc, metric, client
+
+
+@pytest.mark.parametrize("adapter_name", ["pydantic", "langchain"])
+def test_gepa_jev_image_without_token_override(workspace, monkeypatch, adapter_name):
+    from kedi.optimization.config import OptimizerConfig
+    from kedi.optimization.gepa_adapter import KediGEPAAdapter
+    from kedi.reporter import NullReporter
+
+    rt, proc, metric, client = _gepa_receipt(
+        monkeypatch, adapter_name, "x: int", "image(receipt.png)"
+    )
     key = "kedi:group:main:read.check_image"
     adapter = KediGEPAAdapter(
         proc.optimize_spans[0], key, {}, metric, OptimizerConfig(), NullReporter()
@@ -284,3 +292,58 @@ def test_gepa_jev_image_without_token_override(workspace, monkeypatch, adapter_n
         assert "Inspect carefully" in str(client.calls[1][0])
     finally:
         rt.artifacts.close()
+
+
+@pytest.mark.parametrize("adapter_name", ["pydantic", "langchain"])
+def test_gepa_redacts_failed_media_downloads(workspace, monkeypatch, adapter_name):
+    import asyncio
+    from types import SimpleNamespace
+
+    import httpx2
+    from pydantic_ai import _ssrf
+
+    from kedi.optimization.config import OptimizerConfig
+    from kedi.optimization.gepa import GEPAOptimizer
+    from kedi.optimization.gepa_adapter import KediGEPAAdapter
+    from kedi.reporter import NullReporter
+
+    async def forbidden(url, **kwargs):
+        response = httpx2.Response(403, request=httpx2.Request("GET", url))
+        return await _ssrf._read_final_response(response, None)
+
+    prompts = []
+
+    def reflect(*, prompt):
+        prompts.append(prompt)
+        return "```Check the receipt```"
+
+    monkeypatch.setattr("pydantic_ai.models.safe_download", forbidden)
+    monkeypatch.setattr(
+        "kedi.optimization.reflection.build_adapter",
+        lambda *args, **kwargs: SimpleNamespace(invoke_sync=reflect),
+    )
+    rt, proc, metric, client = _gepa_receipt(monkeypatch, adapter_name, "photo: Image", "photo")
+    photo = Image.from_url("https://example.com/invoice.png?token=SECRET#PRIVATE")
+    config = OptimizerConfig(
+        max_metric_calls=3, reflection_minibatch_size=1, reflection_model="fake"
+    )
+    key = "kedi:group:main:read.check_image"
+    rows = [(photo, None)]
+    adapter = KediGEPAAdapter(proc.optimize_spans[0], key, {}, metric, config, NullReporter())
+    try:
+        batch = adapter.evaluate(rows, {key: ""}, True)
+        assert batch.scores == [0]
+        (step,) = batch.trajectories
+        optimizer = GEPAOptimizer(config, rt, workspace / "receipt.kedi", NullReporter())
+        optimizer.optimize_procedure(
+            "read", proc.params, {}, proc.optimize_spans, rows, None, metric
+        )
+        assert prompts and not client.calls
+        for text in [step.calls[0].error, step.feedback, *prompts]:
+            assert "403" in text and "image/png" in text
+            assert "SECRET" not in text and "PRIVATE" not in text and "invoice.png" not in text
+        for prompt in prompts:
+            outputs, feedback = prompt.split("## Feedback")
+            assert "403" in outputs and "403" in feedback
+    finally:
+        asyncio.run(rt.aclose())

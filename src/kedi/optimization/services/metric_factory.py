@@ -5,6 +5,7 @@ from __future__ import annotations
 from collections.abc import Callable
 from typing import Any
 
+from ...candidates import trace_error
 from ...lang.ast import EvalMetric, ProcedureDef
 from ...lang.compiler import _eval_python_inline, _execute_python_block
 from ...lang.compiler.environment import KediRuntime
@@ -92,6 +93,6 @@ class MetricFactory:
 
             except Exception as e:
                 # Metric execution failed - return 0.0 score with error
-                return (0.0, f"error: {e}")
+                return (0.0, f"error: {trace_error(e)}")
 
         return metric_fn

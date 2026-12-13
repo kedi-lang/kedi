@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import re
 from collections.abc import Generator, Mapping
 from contextlib import contextmanager
 from contextvars import ContextVar
@@ -127,6 +128,32 @@ def span_trace(
         yield trace
     finally:
         _TRACE.reset(token)
+
+
+def trace_error(exc: Exception) -> str:
+    """Keep download diagnostics useful without sending signed URLs to reflection."""
+    text = str(exc)
+    trace = _TRACE.get()
+    if trace is None:
+        return text
+
+    # A client may omit the fragment or rewrite the query. Redirects and
+    # failures before the target may also mention URLs absent from the trace.
+    def base(url: str) -> str:
+        return url.partition("?")[0].partition("#")[0]
+
+    summaries = {
+        base(media.url): str(trace_media(media))
+        for call in trace.calls
+        for media in call.media
+        if media.url
+    }
+
+    def redact(match: re.Match[str]) -> str:
+        url = base(match.group())
+        return summaries.get(url, url)
+
+    return re.sub(r"""(?i)\b[a-z][a-z0-9+.-]*://[^\s<>"]+(?<!')""", redact, text)
 
 
 def current_span_trace() -> SpanTrace | None:
