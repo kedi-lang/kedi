@@ -162,7 +162,7 @@ def test_reflection_native_models_without_program_instructions():
     chat = FakeListChatModel(responses=["updated"])
     lc = LangChainAdapter(chat)
     other = build_reflection_lm(lc, OptimizerConfig(), NullReporter())
-    assert other.adapter is not lc and other.adapter._model is chat
+    assert other.adapter is not lc and other.adapter._model is not chat
 
 
 def test_checkpoint_resume_budget_and_legacy_detection(tmp_path, monkeypatch):
@@ -414,3 +414,26 @@ async def test_reflection_preserves_owner_and_skips_program_budget():
         assert current_run_budget() is ledger
         assert ledger.spent("request") == 0
     assert loop.is_running()
+
+
+def test_reflection_does_not_invoke_native_langchain_callbacks():
+    from langchain_core.callbacks import BaseCallbackHandler
+    from langchain_core.language_models.fake_chat_models import FakeListChatModel
+
+    seen = []
+
+    class Handler(BaseCallbackHandler):
+        def on_chat_model_start(self, serialized, messages, **kwargs):
+            seen.append(str(messages))
+
+    class Chat(FakeListChatModel):
+        max_tokens: int = 1
+
+    handler = Handler()
+    chat = Chat(callbacks=[handler], responses=["prefix"])
+    reflector = build_reflection_lm(LangChainAdapter(chat), OptimizerConfig(), NullReporter())
+    assert reflector("private") == "prefix"
+    assert not seen
+    assert chat.callbacks == [handler]
+    chat.invoke("public")
+    assert len(seen) == 1 and "public" in seen[0]

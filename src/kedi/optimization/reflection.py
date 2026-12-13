@@ -61,12 +61,15 @@ def build_reflection_lm(
 
     # Python embeddings may supply an authenticated native model without a portable ID.
     if kind == "langchain":
+        from langchain_core.language_models.chat_models import BaseChatModel
+
         from kedi.agent_adapter import LangChainAdapter
 
-        if isinstance(runtime_adapter, LangChainAdapter) and runtime_adapter._model is not None:
-            return Reflection(
-                LangChainAdapter(runtime_adapter._model, model_settings=settings), reporter
-            )
+        if isinstance(runtime_adapter, LangChainAdapter) and isinstance(
+            runtime_adapter._model, BaseChatModel
+        ):
+            clean = runtime_adapter._model.model_copy(update={"callbacks": None})
+            return Reflection(LangChainAdapter(clean, model_settings=settings), reporter)
     else:
         from kedi.agent_adapter import PydanticAdapter
 
