@@ -705,3 +705,76 @@ def test_rows_preserve_module_history_boundaries(tmp_path, explicit):
         asyncio.run(rt.aclose())
         if state is not None:
             state.close()
+
+
+def test_cli_carries_other_procedure_prefixes_into_scores_and_checkpoints(tmp_path, monkeypatch):
+    from pydantic_ai.messages import UserPromptPart
+
+    from kedi import app
+
+    proposals = iter(["A", "B", "C"])
+
+    def reflect(*, prompt):
+        return f"```{next(proposals)}```"
+
+    async def answer(messages, info):
+        prompt = next(
+            str(p.content) for m in messages for p in m.parts if isinstance(p, UserPromptPart)
+        )
+        letter = next((letter for letter in "ABC" if letter in prompt.splitlines()), "")
+        return ModelResponse(parts=[ToolCallPart(info.output_tools[0].name, {"result": letter})])
+
+    monkeypatch.setattr(
+        "kedi.optimization.reflection.build_adapter",
+        lambda *args, **kwargs: SimpleNamespace(invoke_sync=reflect),
+    )
+    monkeypatch.setattr(
+        app, "_build_runtime_adapter", lambda *_: PydanticAdapter(FunctionModel(answer))
+    )
+    file = tmp_path / "main.kedi"
+    file.write_text("""
+@helper(x: int) -> str:
+  > optimize: first:
+    >> First <x> [result]
+  = `result`
+
+@solve(x: int) -> str:
+  > optimize: second:
+    >> Second <x> [result]
+  = `helper(x) + result`
+
+@eval: helper:
+  > data: rows:
+    = `[(1, None)]`
+  > metric: exact(rows):
+    = `(float(helper(rows) == "A"), None)`
+
+@eval: solve:
+  > data: rows:
+    = `[(1, None)]`
+  > metric: score(rows):
+    = `({"B": 0.95, "AB": 0.55, "AC": 0.90}.get(solve(rows), 0.05), None)`
+""")
+
+    def run(budget):
+        return app.run_optimization_cli(
+            str(file),
+            optimizer="gepa",
+            reflection_model="fake",
+            max_metric_calls=budget,
+            reflection_minibatch_size=1,
+            quiet=True,
+        )
+
+    code, message = run(4)
+    assert code == 0, message
+    assert json.loads((tmp_path / "main.kedi.optimized.json").read_text()) == {
+        "helper": {"first": "A"},
+        "solve": {"second": "B"},
+    }
+    assert json.loads((tmp_path / "main.kedi.optimized_scores.json").read_text())["solve"] == 0.55
+    other = tmp_path / "main.kedi.gepa" / "solve__second" / "other_prefixes.json"
+    assert json.loads(other.read_text()) == {"kedi:group:main:helper.first": "A"}
+    # On reload, B is now effective during helper's search, invalidating its checkpoint.
+    code, message = run(7)
+    assert code == 1 and "--optimizer-fresh" in message

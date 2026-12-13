@@ -20,6 +20,14 @@ from .reflection import build_reflection_lm
 from .utils import extract_output_fields
 
 
+def _saved_prefixes(module: str, procedure: str, spans: list[OptimizeSpan]) -> dict[str, str]:
+    return {
+        group_locator(module, f"{procedure}.{span.name}"): prefix
+        for span in spans
+        if span.template_lines and (prefix := span.template_lines[0].optimized_prompt_prefix)
+    }
+
+
 class GEPAOptimizer(OptimizerAdapter):
     """Optimize one template at a time, carrying earlier winners forward."""
 
@@ -41,6 +49,14 @@ class GEPAOptimizer(OptimizerAdapter):
         self.runtime = runtime
         self.source_path = source_path
         self._reporter = reporter or CliReporter()
+        # One optimizer covers the CLI's procedure loop. Even a procedure we
+        # haven't reached yet may already have a prefix from the results file.
+        self._accepted: dict[str, str] = {}
+        if runtime is not None and runtime._program is not None:
+            for proc in runtime._program.procedures:
+                self._accepted.update(
+                    _saved_prefixes(runtime.module_name, proc.name, proc.optimize_spans)
+                )
 
         if source_path:
             from .services import OptimizationResultWriter
@@ -85,12 +101,8 @@ class GEPAOptimizer(OptimizerAdapter):
         )
         session = GEPASession(train_list, validation, reflection, self._reporter)
         optimized: dict[str, str] = {}
-        # Later spans may already have saved prefixes from an earlier search.
-        accepted = {
-            group_locator(module, f"{proc_name}.{other.name}"): prefix
-            for other in spans
-            if other.template_lines and (prefix := other.template_lines[0].optimized_prompt_prefix)
-        }
+        accepted = self._accepted
+        accepted.update(_saved_prefixes(module, proc_name, spans))
         scores = []
         for index, span in enumerate(spans, 1):
             self._reporter.emit(f"GEPA Optimization: Span {index}/{len(spans)} - '{span.name}'")
