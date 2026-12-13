@@ -64,6 +64,11 @@ an inherited policy. Conversation state changes only when an explicit
 
 ## Sync and Async Context Managers
 
+Each entry into a `context()` restores its caller's configuration on exit, also
+when the same scope object is nested or entered by concurrent tasks. A
+`session()` owns its conversation while active and cannot be entered again
+until it exits.
+
 The same object supports both forms:
 
 ```python
