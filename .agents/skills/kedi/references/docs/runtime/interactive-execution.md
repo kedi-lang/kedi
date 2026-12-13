@@ -57,6 +57,9 @@ with kedi.interactive() as session:
 Interactive-root returns, including those in root
 branches or loops, are rejected before any fragment side effect. Procedures
 defined or called in a session retain normal typed returns.
+A fragment rejected this way leaves no trace: its source name stays free for a
+corrected cell and the session can still be saved. A fragment that fails after
+compilation has started can leave partial state, and then blocks saving.
 
 Display evaluates once and does not replay earlier cells or introduce model
 calls. Resolving a pending capture keeps its normal computation. Existing
