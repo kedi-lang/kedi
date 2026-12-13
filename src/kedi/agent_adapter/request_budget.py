@@ -8,6 +8,8 @@ from dataclasses import asdict, dataclass, replace
 from threading import RLock
 from typing import Any, Callable, Generator, Iterable, Mapping, Protocol, runtime_checkable
 
+from kedi.utils import is_integer
+
 from .invocation import InvocationUsage
 
 _DEFAULT_CONTEXT_LIMIT_TOKENS = 200_000
@@ -107,16 +109,14 @@ class ModelRequestBudgetLimits:
     request_limit: int = _DEFAULT_REQUEST_LIMIT
 
     def __post_init__(self) -> None:
-        if self.context_limit_tokens <= 0:
-            raise ValueError("context_limit_tokens must be positive")
+        for name in ("context_limit_tokens", "cumulative_input_tokens", "request_limit"):
+            value = getattr(self, name)
+            if not is_integer(value) or value <= 0:
+                raise ValueError(f"{name} must be a positive integer")
         if not 0 < self.safe_context_utilization <= 1:
             raise ValueError("safe_context_utilization must be between zero and one")
-        if self.output_reserve_tokens < 0:
-            raise ValueError("output_reserve_tokens must not be negative")
-        if self.cumulative_input_tokens <= 0:
-            raise ValueError("cumulative_input_tokens must be positive")
-        if self.request_limit <= 0:
-            raise ValueError("request_limit must be positive")
+        if not is_integer(self.output_reserve_tokens) or self.output_reserve_tokens < 0:
+            raise ValueError("output_reserve_tokens must be a non-negative integer")
         if self.safe_input_tokens <= 0:
             raise ValueError("output_reserve_tokens leaves no safe input context")
 

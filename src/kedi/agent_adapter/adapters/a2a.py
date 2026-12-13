@@ -58,6 +58,7 @@ from kedi.agent_profile import (
 from kedi.agent_profile.settings import media_limit_bytes
 from kedi.media import MediaError
 from kedi.resolved_types import ResolvedKediType
+from kedi.utils import is_integer
 
 if TYPE_CHECKING:
     from kedi.agent_adapter.hooks import HookHandler
@@ -120,7 +121,7 @@ class A2AAdapter(HookRegistrationMixin):
         if kwargs:
             names = ", ".join(sorted(kwargs))
             raise TypeError(f"Unsupported A2A adapter setting(s): {names}")
-        if isinstance(max_response_bytes, bool) or max_response_bytes < 1:
+        if not is_integer(max_response_bytes) or max_response_bytes < 1:
             raise ValueError("max_response_bytes must be a positive integer")
         self._connection = connection
         self._max_response_bytes = max_response_bytes

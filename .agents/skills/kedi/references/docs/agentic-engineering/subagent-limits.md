@@ -19,6 +19,8 @@ the others, and a profile cannot remove a runtime safety ceiling.
 The model/tool/token limits are configured through `SubagentUsageLimits`, not
 `> settings: max_tokens`. The latter is a model-generation setting and does not
 replace the whole-child budget. See [Python Embedding](subagent-python.md).
+Request and tool-call counts must be positive integers. The three token limits
+are positive integers or `None`. Boolean and fractional values are invalid.
 
 ## Shared Run Budget
 

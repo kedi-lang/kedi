@@ -29,6 +29,7 @@ from concurrent.futures import Future, ThreadPoolExecutor
 from typing import Any, Callable, Sequence
 
 from .promise import when_all
+from .utils import is_integer
 
 __all__ = [
     "Engine",
@@ -90,6 +91,8 @@ class ThreadEngine(Engine):
     parallel = True
 
     def __init__(self, max_workers: int = 8) -> None:
+        if not is_integer(max_workers) or max_workers < 1:
+            raise ValueError("max_workers must be a positive integer")
         global _ROUTING_CHECKED
         if not _ROUTING_CHECKED:
             # Refuse parallel mode loudly if lazy promise resolution can't work on this interpreter.
@@ -99,9 +102,7 @@ class ThreadEngine(Engine):
 
             assert_kedienv_routing()
             _ROUTING_CHECKED = True
-        self._pool = ThreadPoolExecutor(
-            max_workers=max(1, max_workers), thread_name_prefix="kedi-llm"
-        )
+        self._pool = ThreadPoolExecutor(max_workers=max_workers, thread_name_prefix="kedi-llm")
         self._local = threading.local()
         self._ready_work: deque[Callable[[], None]] = deque()
         self._work_condition = threading.Condition()

@@ -5,6 +5,8 @@ from __future__ import annotations
 from dataclasses import dataclass
 from typing import TYPE_CHECKING
 
+from kedi.utils import is_integer
+
 if TYPE_CHECKING:
     from .runs import SubagentRun
 
@@ -26,9 +28,9 @@ class SubagentUsageLimits:
     def __post_init__(self) -> None:
         _validate_limit("request_limit", self.request_limit)
         _validate_limit("tool_calls_limit", self.tool_calls_limit)
-        _validate_limit("input_tokens_limit", self.input_tokens_limit)
-        _validate_limit("output_tokens_limit", self.output_tokens_limit)
-        _validate_limit("total_tokens_limit", self.total_tokens_limit)
+        for name in ("input_tokens_limit", "output_tokens_limit", "total_tokens_limit"):
+            if getattr(self, name) is not None:
+                _validate_limit(name, getattr(self, name))
 
     def capped(self) -> SubagentUsageLimits:
         return SubagentUsageLimits(
@@ -78,8 +80,8 @@ def _remaining_optional(limit: int | None, used: int) -> int | None:
     return None if limit is None else max(0, limit - used)
 
 
-def _validate_limit(name: str, value: int | None) -> None:
-    if value is not None and value < 1:
+def _validate_limit(name: str, value: int) -> None:
+    if not is_integer(value) or value < 1:
         raise ValueError(f"{name} must be at least 1")
 
 

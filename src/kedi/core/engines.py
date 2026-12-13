@@ -8,6 +8,8 @@ from typing import (
     Dict,
 )
 
+from kedi.utils import is_integer
+
 _SHARED_PARALLEL_ENGINES: Dict[int, Any] = {}
 
 
@@ -27,6 +29,8 @@ def shared_thread_engine(max_workers: int = 8) -> Any:
     keeps concurrency capped while still honoring a different ``max_workers`` request (the engine's
     own ``__init__`` runs the interpreter routing self-check).
     """
+    if not is_integer(max_workers) or max_workers < 1:
+        raise ValueError("max_workers must be a positive integer")
     with _SHARED_PARALLEL_LOCK:
         engine = _SHARED_PARALLEL_ENGINES.get(max_workers)
         if engine is None:
