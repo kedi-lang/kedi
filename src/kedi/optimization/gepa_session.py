@@ -9,6 +9,8 @@ from typing import Any, cast
 
 import dspy
 
+from ..candidates import candidate_scope
+from ..groups import group_locator
 from ..lang.ast import OptimizeSpan
 from ..reporter import Reporter
 from ..resolved_types import ResolvedKediType
@@ -36,6 +38,7 @@ class GEPASession:
         self,
         *,
         proc_name: str,
+        module: str,
         proc_params: list[str],
         param_types: dict[str, ResolvedKediType],
         train_list: list[tuple[Any, Any]],
@@ -53,6 +56,7 @@ class GEPASession:
         save_prompts: Callable[[str, dict[str, str]], None],
     ) -> None:
         self._proc_name = proc_name
+        self._module = module
         self._proc_params = proc_params
         self._param_types = param_types
         self._train_list = train_list
@@ -82,27 +86,33 @@ class GEPASession:
         self._reporter.emit(f"{'=' * 80}")
 
         self._reporter.emit("📊 Preparing datasets...")
-        train_examples = self._example_formatter.format_examples(
-            self._train_list,
-            self._proc_params,
-            span=span,
-            proc_name=self._proc_name,
-        )
-
-        if self._test_list is not None:
-            test_list_full = list(self._test_list)
-            if self._config.max_validation_examples is not None:
-                test_list_full = test_list_full[: self._config.max_validation_examples]
-            val_examples = self._example_formatter.format_examples(
-                test_list_full,
+        locator = group_locator(self._module, f"{self._proc_name}.{span.name}")
+        accepted = {
+            group_locator(self._module, f"{self._proc_name}.{name}"): prefix
+            for name, prefix in optimized_prompts.items()
+        }
+        with candidate_scope(accepted):
+            train_examples = self._example_formatter.format_examples(
+                self._train_list,
                 self._proc_params,
                 span=span,
                 proc_name=self._proc_name,
             )
-        elif len(train_examples) >= 4:
-            val_examples = train_examples[: max(1, len(train_examples) // 4)]
-        else:
-            val_examples = train_examples
+
+            if self._test_list is not None:
+                test_list_full = list(self._test_list)
+                if self._config.max_validation_examples is not None:
+                    test_list_full = test_list_full[: self._config.max_validation_examples]
+                val_examples = self._example_formatter.format_examples(
+                    test_list_full,
+                    self._proc_params,
+                    span=span,
+                    proc_name=self._proc_name,
+                )
+            elif len(train_examples) >= 4:
+                val_examples = train_examples[: max(1, len(train_examples) // 4)]
+            else:
+                val_examples = train_examples
 
         self._reporter.emit(f"   Training examples: {len(train_examples)}")
         self._reporter.emit(f"   Validation examples: {len(val_examples)}")
@@ -116,6 +126,8 @@ class GEPASession:
             self._metric,
             self._proc_params,
             span=span,
+            accepted=accepted,
+            locator=locator,
             module_ref=dspy_module,
         )
 
@@ -208,10 +220,8 @@ class GEPASession:
         optimized_prompt = normalize_optimized_prompt_prefix(span, raw_prompt)
 
         optimized_prompts[span.name] = optimized_prompt
-        if span.template_lines:
-            span.template_lines[0].optimized_prompt_prefix = optimized_prompt or None
-
-        effective_instruction = span_to_instruction(span)
+        base = span_to_instruction(span, include_optimized_prefix=False)
+        effective_instruction = f"{optimized_prompt}\n{base}" if optimized_prompt else base
         self._reporter.emit(f"   Previous seed length: {len(previous_instruction)} chars")
         self._reporter.emit(f"   Optimized prefix length: {len(optimized_prompt)} chars")
         self._reporter.emit(f"   Effective prompt length: {len(effective_instruction)} chars")
@@ -229,10 +239,13 @@ class GEPASession:
         self._save_prompts(self._proc_name, optimized_prompts)
 
         self._reporter.emit("\n📈 Calculating final score on training set...")
+        accepted[locator] = optimized_prompt
         scoring_metric = self._metric_wrapper.wrap_metric(
             self._metric,
             self._proc_params,
             span=span,
+            accepted=accepted,
+            locator=locator,
             module_ref=optimized_module,
         )
         span_score = self._score_calculator.calculate_score(

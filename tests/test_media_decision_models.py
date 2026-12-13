@@ -209,3 +209,26 @@ def test_image_size_reads_png_and_jpeg_headers():
     assert image_size(b"\xff\xd8\x00") is None
     assert image_size(b"\xff\xd8" + b"\x00" * 12) is None
     assert image_size(b"GIF89a") is None
+
+
+def test_jev_candidate_trace_includes_image_summary(workspace, monkeypatch):
+    from kedi.candidates import candidate_scope, span_trace
+
+    source = (
+        SOURCE.replace(
+            ">> The receipt", "@read() -> bool:\n  > optimize: check_image:\n    >> The receipt"
+        )
+        .replace("\nThe check", "\n    The check")
+        .replace("\n= `check.legible`", "\n  = `check.legible`\n= `read()`")
+    )
+    monkeypatch.setattr("tests.test_media_decision_models.SOURCE", source)
+    locator = "kedi:group:main:read.check_image"
+    with candidate_scope({locator: "Inspect carefully"}), span_trace(locator) as trace:
+        result, client = _run(monkeypatch, "pydantic", "image(receipt.png)")
+    assert result is True
+    assert "Inspect carefully" in str(client.calls[0][0])
+    (call,) = trace.calls
+    assert call.output["check"].legible
+    assert "Inspect carefully" in call.prompt
+    (image,) = call.media
+    assert image.kind == "image" and image.size == len(png_bytes())
