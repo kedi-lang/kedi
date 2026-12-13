@@ -848,11 +848,9 @@ class KediRuntime:
 
     @staticmethod
     def _concrete_adapter(adapter: AgentAdapter[Any]) -> AgentAdapter[Any]:
-        from kedi.agent_adapter.adapters.lazy import LazyAdapter
+        from kedi.agent_adapter.adapters.lazy import concrete_adapter
 
-        if isinstance(adapter, LazyAdapter):
-            return cast("AgentAdapter[Any]", adapter.resolve())
-        return adapter
+        return cast("AgentAdapter[Any]", concrete_adapter(adapter))
 
     def _direct_tool_specs(self, profile: Any) -> tuple[Any, ...]:
         """The tools a direct-mode call offers: the ones it names, approved per call."""

@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import inspect
 import os
 from collections.abc import Mapping, Sequence
 from dataclasses import replace
@@ -105,6 +106,33 @@ def _agent_profile_overrides(
 Selection = tuple[str, AgentAdapterKind, "AdapterLike | None", CallMode]
 
 
+_REQUEST_METHODS = ("invoke_sync", "produce_sync", "invoke", "produce")
+
+
+def _check_request_methods(value: object, parameter: str) -> None:
+    """An adapter instance serves at least one kind of request.
+
+    Raw text uses ``invoke_sync``/``invoke``; templates and typed output use
+    ``produce_sync``/``produce``; direct mode (``adapter=``) can also use ``direct_sync``.
+    One request method that may be callable is enough: a method a request does not need may
+    be missing or a placeholder. Nothing is called or read here; a descriptor (a property, a
+    slot, a ``partialmethod``) is judged when a request uses it.
+    """
+
+    from kedi.agent_adapter.meta import implements_method
+
+    names = (*_REQUEST_METHODS, "direct_sync") if parameter == "adapter" else _REQUEST_METHODS
+    if not any(implements_method(value, name) and _may_be_callable(value, name) for name in names):
+        raise TypeError(f"{parameter} instances must implement one of {', '.join(names)}")
+
+
+def _may_be_callable(value: object, name: str) -> bool:
+    member = inspect.getattr_static(value, name, None)
+    if member is None or hasattr(type(member), "__get__"):
+        return True  # forwarded, a function, or a descriptor whose value appears on binding
+    return callable(member)
+
+
 def _selection_metadata(
     value: str | AdapterLike,
     *,
@@ -131,6 +159,7 @@ def _selection_metadata(
             raise TypeError(
                 f"{parameter} instances must implement AgentAdapter and define kind and shortname"
             )
+        _check_request_methods(value, parameter)
         instance = value
     if parameter == "adapter" and kind == "agent-harness":
         raise ValueError(

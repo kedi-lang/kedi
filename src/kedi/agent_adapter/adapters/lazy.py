@@ -31,6 +31,22 @@ class _SupportsTelemetryModelName(Protocol):
     def telemetry_model_name(self) -> str | None: ...
 
 
+def concrete_adapter(adapter: Any) -> Any:
+    """The adapter that serves requests: every lazy wrapper resolved.
+
+    A lazy wrapper forwards every protocol, so check capabilities and protocols on this
+    object, not on the wrapper.
+    """
+
+    seen: set[int] = set()
+    while isinstance(adapter, LazyAdapter):
+        if id(adapter) in seen:
+            raise RuntimeError(f"Lazy adapter {adapter.shortname!r} resolves to itself")
+        seen.add(id(adapter))
+        adapter = adapter.resolve()
+    return adapter
+
+
 class LazyAdapter(HookRegistrationMixin):
     """Builds the real adapter on first LLM use so the program runs exactly once.
 

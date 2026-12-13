@@ -116,7 +116,8 @@ servers, skills, CodeMode, artifacts or capabilities needs agent mode. See
 
 Passing both is an error, and so is a harness passed as `adapter=`: a harness
 only runs agents. `AdapterLike` instances must expose `kind` and `shortname`
-metadata. A program's own `> adapter:` or `> agent:` overrides the configured
+metadata and at least one request method (`invoke_sync`, `produce_sync`,
+`invoke` or `produce`; `direct_sync` for `adapter=`), or selection fails. A program's own `> adapter:` or `> agent:` overrides the configured
 mode for its scope.
 
 

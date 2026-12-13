@@ -86,6 +86,27 @@ AdapterCapability = Literal[
 ]
 
 
+def implements_method(value: object, name: str) -> bool:
+    """Whether ``value`` provides ``name``, without calling or reading it.
+
+    A method inherited from one of Kedi's own adapter protocols is that protocol's stub, not
+    an implementation, so it does not count. Anything else does: an instance attribute, a
+    class attribute (including a user protocol's default), or a proxy that forwards through
+    ``__getattr__``, which is never probed.
+    """
+
+    if name in getattr(value, "__dict__", ()):
+        return True
+    for owner in type(value).__mro__:
+        if name in vars(owner):
+            return not _is_kedi_protocol(owner)
+    return any("__getattr__" in vars(owner) for owner in type(value).__mro__[:-1])
+
+
+def _is_kedi_protocol(owner: type) -> bool:
+    return bool(getattr(owner, "_is_protocol", False)) and owner.__module__.startswith("kedi.")
+
+
 def adapter_capability_names() -> frozenset[str]:
     """Return the public requirement vocabulary from the canonical capability type."""
 

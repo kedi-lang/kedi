@@ -76,9 +76,17 @@ call then fails before its request (`K-AGENT-ONLY`) instead of dropping them.
 
 ## The Surface
 
-Only the first row is required. Every other protocol is optional and is
-switched on by an `AdapterCapabilities` flag; Kedi checks the flag before it
-relies on the protocol, and the LSP uses the same flags for diagnostics.
+Only the first row is required, and an adapter instance needs at least one of
+its request methods (raw text uses `invoke_sync`/`invoke`, templates and typed
+output `produce_sync`/`produce`; direct mode can use `direct_sync`). The other
+protocols are optional. Capability flags declare what an adapter supports, and
+the LSP uses them for diagnostics. An explicit requirement for profile
+overrides, tool registration, stateful history or subagents also needs the
+protocol's methods on the adapter that serves the request; a method inherited
+from Kedi's protocol stub does not count. Some optional methods are used
+without a flag: an empty `tool_scope` isolates a call from its parent's tools.
+A `LazyAdapter` forwards every protocol, so check capabilities on the object its
+`resolve()` returns; Kedi resolves nested lazy wrappers before a request.
 
 | Protocol | Methods | Capability | Page |
 |---|---|---|---|

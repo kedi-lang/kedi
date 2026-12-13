@@ -9,6 +9,7 @@ from typing import TYPE_CHECKING, Any, cast
 
 from pydantic import TypeAdapter
 
+from kedi.agent_adapter.adapters.lazy import concrete_adapter
 from kedi.agent_adapter.events import bind_agent_run, current_agent_run_identity
 from kedi.agent_adapter.hooks import prepared_prompt
 from kedi.agent_adapter.invocation import observe_invocations
@@ -157,7 +158,8 @@ async def _execute_run(
                 "kedi.subagent.structured_output",
                 final_schema is not None,
             )
-            child_adapter = self._deps.resolve_adapter(child_profile)
+            # The child runs on the adapter a lazy wrapper resolves to; check that one (K17).
+            child_adapter = concrete_adapter(self._deps.resolve_adapter(child_profile))
             if not isinstance(child_adapter, SupportsSubagentExecution):
                 raise KediExecutionError(
                     f"Adapter {getattr(child_adapter, 'shortname', type(child_adapter).__name__)!r} "
