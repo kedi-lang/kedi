@@ -108,6 +108,16 @@ def current_run_budget() -> RunBudgetLedger | None:
 
 
 @contextmanager
+def without_run_budget() -> Generator[None, None, None]:
+    """Suspend only the caller's run ledger, preserving the execution context."""
+    token = _ledger.set(None)
+    try:
+        yield
+    finally:
+        _ledger.reset(token)
+
+
+@contextmanager
 def run_budget_scope(budget: RunBudget | None) -> Generator[RunBudgetLedger | None, None, None]:
     parent = _ledger.get()
     if budget is None and parent is not None:

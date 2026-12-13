@@ -393,3 +393,24 @@ def test_checkpoint_rejects_changed_other_span_prefix(tmp_path, monkeypatch):
     b.template_lines[0].optimized_prompt_prefix = "B"
     with pytest.raises(ValueError, match="--optimizer-fresh"):
         run()
+
+
+@pytest.mark.asyncio
+async def test_reflection_preserves_owner_and_skips_program_budget():
+    from kedi.run_budget import RunBudget, current_run_budget, run_budget_scope
+
+    loop = asyncio.get_running_loop()
+
+    async def answer(messages, info):
+        assert asyncio.get_running_loop() is loop
+        assert current_run_budget() is None
+        return ModelResponse(parts=[TextPart("prefix")])
+
+    reflector = build_reflection_lm(
+        PydanticAdapter(FunctionModel(answer)), OptimizerConfig(), NullReporter()
+    )
+    with use_async_owner_loop(), run_budget_scope(RunBudget(request_limit=0)) as ledger:
+        assert await asyncio.to_thread(reflector, "improve") == "prefix"
+        assert current_run_budget() is ledger
+        assert ledger.spent("request") == 0
+    assert loop.is_running()

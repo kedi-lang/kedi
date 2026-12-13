@@ -9,6 +9,7 @@ from kedi.agent_adapter import AgentAdapter
 from kedi.agent_adapter.invocation import InvocationUsage, observe_invocations
 from kedi.agent_adapter.registry import build_adapter
 from kedi.reporter import Reporter
+from kedi.run_budget import without_run_budget
 
 from .config import OptimizerConfig
 
@@ -39,7 +40,7 @@ class Reflection:
         if not isinstance(prompt, str):
             raise TypeError("Kedi reflection expects a text prompt")
         self.calls += 1
-        with observe_invocations(self._observe):
+        with without_run_budget(), observe_invocations(self._observe):
             result = self.adapter.invoke_sync(prompt=prompt)
         self.reporter.emit(
             f"   Reflection calls: {self.calls}, tokens: {self.usage.total_tokens}, "
