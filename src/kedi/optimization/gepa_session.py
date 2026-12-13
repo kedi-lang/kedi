@@ -6,7 +6,7 @@ import json
 import warnings
 from dataclasses import dataclass
 from pathlib import Path
-from typing import cast
+from typing import Any, cast
 
 from gepa.api import optimize
 from gepa.core.state import GEPAState
@@ -31,6 +31,35 @@ def _check_checkpoint(directory: Path, locator: str, context: str) -> None:
     metadata = directory / "other_prefixes.json"
     if not metadata.is_file() or metadata.read_text(encoding="utf-8") != context:
         raise ValueError(f"Other span prefixes changed or are unknown. {message}")
+
+
+@dataclass
+class _SpanReflection:
+    """GEPA retries proposal failures internally and can return a seed after all fail."""
+
+    reflect: Reflection
+    directory: Path | None
+    succeeded: bool = False
+    last_error: Exception | None = None
+    retry_state: GEPAState | None = None
+
+    def __call__(self, prompt: str | list[dict[str, Any]]) -> str:
+        try:
+            result = self.reflect(prompt)
+        except Exception as exc:
+            self.last_error = exc
+            # GEPA saves the pre-iteration state before calling the reflector.
+            if self.directory is not None and self.retry_state is None:
+                self.retry_state = GEPAState.load(str(self.directory))
+            raise
+        self.succeeded = True
+        return result
+
+    def check(self) -> None:
+        if self.last_error is not None and not self.succeeded:
+            if self.retry_state is not None:
+                self.retry_state.save(str(self.directory))
+            raise self.last_error
 
 
 @dataclass
@@ -60,12 +89,13 @@ class GEPASession:
         self.log(
             f"Training examples: {len(self.train)}, validation examples: {len(self.validation)}, budget: {config.max_metric_calls}"
         )
+        reflection = _SpanReflection(self.reflection, directory)
         result = optimize(
             seed_candidate={locator: seed},
             trainset=self.train,
             valset=self.validation,
             adapter=adapter,
-            reflection_lm=self.reflection,
+            reflection_lm=reflection,
             reflection_prompt_template=KEDI_PREFIX_TEMPLATE,
             max_metric_calls=config.max_metric_calls,
             reflection_minibatch_size=config.reflection_minibatch_size,
@@ -75,6 +105,7 @@ class GEPASession:
             # Only the component texts and search state need to persist.
             track_best_outputs=False,
         )
+        reflection.check()
         best = cast(dict[str, str], result.best_candidate)
         if locator not in best:
             warnings.warn(f"No optimized prompt found for {locator}", UserWarning)

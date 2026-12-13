@@ -437,3 +437,82 @@ def test_reflection_does_not_invoke_native_langchain_callbacks():
     assert chat.callbacks == [handler]
     chat.invoke("public")
     assert len(seen) == 1 and "public" in seen[0]
+
+
+def test_failed_reflection_is_visible_and_same_budget_can_retry(monkeypatch, tmp_path):
+    from kedi import app
+
+    calls = []
+    broken = True
+
+    def reflect(*, prompt):
+        calls.append(prompt)
+        if broken:
+            raise RuntimeError(f"invalid API key {len(calls)}")
+        return "```improve```"
+
+    monkeypatch.setattr(
+        "kedi.optimization.reflection.build_adapter",
+        lambda *args, **kwargs: SimpleNamespace(invoke_sync=reflect),
+    )
+
+    async def answer(messages, info):
+        return ModelResponse(parts=[ToolCallPart(info.output_tools[0].name, {"value": 5})])
+
+    monkeypatch.setattr(
+        app, "_build_runtime_adapter", lambda *_: PydanticAdapter(FunctionModel(answer))
+    )
+    file = tmp_path / "p.kedi"
+    file.write_text(SOURCE.replace("= `[]`", "= `[(1, 0)]`"))
+
+    def run():
+        return app.run_optimization_cli(
+            str(file),
+            optimizer="gepa",
+            reflection_model="fake",
+            max_metric_calls=3,
+            reflection_minibatch_size=1,
+            quiet=True,
+        )
+
+    code, message = run()
+    assert calls and code == 1 and f"invalid API key {len(calls)}" in message
+    assert not (tmp_path / "p.kedi.optimized.json").exists()
+    checkpoint = tmp_path / "p.kedi.gepa" / "pick__choose"
+    assert GEPAState.load(str(checkpoint)).total_num_evals < 3
+    failed = len(calls)
+    broken = False
+    assert run()[0] == 0
+    assert len(calls) > failed
+
+
+def test_reflection_failure_is_per_span_and_perfect_seed_needs_none(monkeypatch):
+    calls = []
+
+    def reflect(*, prompt):
+        calls.append(prompt)
+        if len(calls) == 1:
+            return "```improve```"
+        raise RuntimeError("second span unavailable")
+
+    monkeypatch.setattr(
+        "kedi.optimization.reflection.build_adapter",
+        lambda *args, **kwargs: SimpleNamespace(invoke_sync=reflect),
+    )
+    optimizer = GEPAOptimizer(
+        OptimizerConfig(max_metric_calls=3, reflection_minibatch_size=1, reflection_model="fake"),
+        reporter=NullReporter(),
+    )
+    a, b = make_optimize_span("a"), make_optimize_span("b")
+    with pytest.warns(UserWarning, match="unchanged"):
+        assert (
+            optimizer.optimize_procedure("p", [], {}, [a], [(1, None)], None, lambda *_: (1, None))[
+                1
+            ]
+            == 1
+        )
+    assert not calls
+    with pytest.raises(RuntimeError, match="second span unavailable"):
+        optimizer.optimize_procedure(
+            "p", [], {}, [a, b], [(1, None)], None, lambda *_: (0.2, "wrong")
+        )
