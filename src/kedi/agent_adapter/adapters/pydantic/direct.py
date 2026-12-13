@@ -125,20 +125,22 @@ async def direct_request(
         except DirectAnswerError as exc:
             if attempts > retries:
                 raise DirectRetriesExhausted(exc, attempts=attempts) from exc
-            call = next((part for part in response.parts if isinstance(part, ToolCallPart)), None)
-            retry = (
+            feedback = retry_message(exc)
+            replies = [
                 ToolReturnPart(
                     tool_name=call.tool_name,
-                    content=retry_message(exc),
+                    content=feedback,
                     tool_call_id=call.tool_call_id,
                     outcome="retried",
                 )
-                if call is not None
-                else RetryFeedbackPart(
-                    content=retry_message(exc), retry=RetryInfo(cause="validation_error")
-                )
+                for call in response.parts
+                if isinstance(call, ToolCallPart)
+            ]
+            retry = ModelRequest(
+                parts=replies
+                or [RetryFeedbackPart(content=feedback, retry=RetryInfo(cause="validation_error"))]
             )
-            messages = [*messages, response, ModelRequest(parts=[retry])]
+            messages = [*messages, response, retry]
             continue
         break
     _capture_typesafe_decision_evidence(_Answered(response))

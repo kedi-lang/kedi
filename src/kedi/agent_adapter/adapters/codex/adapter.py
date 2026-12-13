@@ -352,7 +352,7 @@ class CodexAdapter(HookRegistrationMixin):
                 self._conversation_var.reset(token)
 
     @staticmethod
-    def subagent_run_kwargs(_limits: SubagentUsageLimits) -> dict[str, Any]:
+    def subagent_run_kwargs(limits: SubagentUsageLimits) -> dict[str, Any]:
         return {}
 
     async def _run_async(

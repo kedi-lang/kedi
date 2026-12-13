@@ -179,6 +179,22 @@ def test_an_invalid_answer_fails_without_retries() -> None:
     assert len(model.requests) == 1
 
 
+def test_retry_replies_to_every_output_call() -> None:
+    def invalid(messages, info):
+        return ModelResponse(
+            parts=[
+                ToolCallPart(OUTPUT_NAME, {"count": "many"}, tool_call_id=key)
+                for key in ("first", "second")
+            ]
+        )
+
+    model = Model(invalid, {"count": 3})
+    source = ">> Count them: [count: int].\n= `count`\n"
+    assert run(source, model, default_agent_profile=AgentProfile(retries=1)) == 3
+    retry = model.requests[1][0][-1]
+    assert [part.tool_call_id for part in retry.parts] == ["first", "second"]
+
+
 def test_retries_send_the_validation_error_back() -> None:
     model = Model({"count": "many"}, {"count": 3})
     source = ">> Count them: [count: int].\n= `count`\n"

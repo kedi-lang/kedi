@@ -183,7 +183,7 @@ class A2AAdapter(HookRegistrationMixin):
             self._conversation_var.reset(conversation_token)
 
     @staticmethod
-    def subagent_run_kwargs(_limits: SubagentUsageLimits) -> dict[str, Any]:
+    def subagent_run_kwargs(limits: SubagentUsageLimits) -> dict[str, Any]:
         return {}
 
     def tool_scope(self, tools: Sequence[Any] = ()) -> AbstractContextManager[None]:

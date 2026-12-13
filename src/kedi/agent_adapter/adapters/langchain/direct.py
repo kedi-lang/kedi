@@ -106,13 +106,16 @@ async def direct_request(
         except DirectAnswerError as exc:
             if attempts > retries:
                 raise DirectRetriesExhausted(exc, attempts=attempts) from exc
-            call = (raw.tool_calls or [None])[0] if isinstance(raw, AIMessage) else None
-            correction = (
-                ToolMessage(content=retry_message(exc), tool_call_id=call["id"])
-                if call is not None and call.get("id")
-                else HumanMessage(content=retry_message(exc))
+            feedback = retry_message(exc)
+            output_calls = (
+                [*raw.tool_calls, *raw.invalid_tool_calls] if isinstance(raw, AIMessage) else []
             )
-            sent = [*sent, raw, correction]
+            replies = [
+                ToolMessage(content=feedback, tool_call_id=call["id"])
+                for call in output_calls
+                if call["id"]
+            ]
+            sent = [*sent, raw, *(replies or [HumanMessage(content=feedback)])]
             continue
         break
     _capture_langchain_typesafe_decision_evidence({"messages": [raw]})

@@ -226,7 +226,9 @@ def _chat(replies: list[Any], *, structured_output: bool = False) -> Any:
             if isinstance(reply, Exception):
                 raise reply
             message = (
-                AIMessage(content=reply)
+                reply
+                if isinstance(reply, AIMessage)
+                else AIMessage(content=reply)
                 if isinstance(reply, (str, list))
                 else AIMessage(
                     content="", tool_calls=[{"name": "final_result", "args": reply, "id": "c1"}]
@@ -244,6 +246,22 @@ def _langchain(chat: Any) -> Any:
     from kedi.agent_adapter.adapters import LangChainAdapter
 
     return LangChainAdapter(chat)
+
+
+def test_langchain_retry_replies_to_every_output_call() -> None:
+    from langchain_core.messages import AIMessage
+
+    invalid = AIMessage(
+        content="",
+        tool_calls=[
+            {"name": "final_result", "args": {"count": "many"}, "id": key}
+            for key in ("first", "second")
+        ],
+    )
+    chat = _chat([invalid, {"count": 3}])
+    source = ">> Count them: [count: int].\n= `count`\n"
+    assert _run(source, _langchain(chat), default_agent_profile=AgentProfile(retries=1)) == 3
+    assert [reply.tool_call_id for reply in chat.received[1][-2:]] == ["first", "second"]
 
 
 def test_langchain_answers_through_its_output_call_and_retries_with_the_error() -> None:
