@@ -89,30 +89,12 @@ class _PortableOutputModel(BaseModel):
     model_config = ConfigDict(json_schema_extra=_portable_output_json_schema)
 
 
-def build_output_model(
-    output_schema: dict[str, ResolvedKediType],
-    *,
-    request: Any = None,
-) -> type[BaseModel]:
-    """The output model for template fields; ``request`` defaults to the current request."""
+def build_output_model(output_schema: dict[str, ResolvedKediType]) -> type[BaseModel]:
+    """The output model for template fields: their types and descriptions, no model
+    description (how to fill a template is in the request's instructions)."""
 
     if not output_schema:
         raise ValueError("Output schema cannot be empty.")
-    from .request.context import current_agent_run_request
-
-    request = request if request is not None else current_agent_run_request()
-    description = (
-        "Return only the replacement values for the corresponding bracketed template "
-        "fields, excluding fixed surrounding text. Preserve full sentences when a field "
-        "requests them."
-        if request is not None
-        and request.prompt.kind == "template"
-        and any(part.identity == "template.instructions" for part in request.instructions)
-        else None
-    )
     return build_dynamic_model(
-        "_OutputModel",
-        _PortableOutputModel,
-        output_model_fields(output_schema),
-        __doc__=description,
+        "_OutputModel", _PortableOutputModel, output_model_fields(output_schema)
     )

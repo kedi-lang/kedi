@@ -608,9 +608,7 @@ class JsonRpcAdapter(HookRegistrationMixin):
             else None
         )
         # A child's result is checked against its JSON Schema by Kedi's subagent validator.
-        validator = (
-            None if accept is not None else output_validator(request.output, request=request)
-        )
+        validator = None if accept is not None else output_validator(request.output)
         # The program's history processor runs before each of the bridge's model requests.
         processing = self._uses_transcript() and (child is not None or conversation is not None)
         processor, condition = self._history_policy() if processing else (None, None)

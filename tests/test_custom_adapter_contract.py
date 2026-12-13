@@ -260,5 +260,5 @@ def test_documented_json_schema_recipe_covers_captures_and_claims() -> None:
     assert claim_schema["type"] == "boolean"
     assert set(capture_schema["properties"]) == {"city", "count"}
     assert capture_schema["properties"]["count"]["type"] == "integer"
-    # Kedi's output-model description reaches the backend with the schema.
-    assert "replacement values" in capture_schema["description"]
+    # How to fill the fields is in the request's instructions, not in the schema.
+    assert "description" not in capture_schema

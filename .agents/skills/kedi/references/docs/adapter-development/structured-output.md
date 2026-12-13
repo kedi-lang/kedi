@@ -36,11 +36,10 @@ else:
   `model_...`, or a `BaseModel` member) become internal field names with the
   Kedi name as the alias, so the JSON property is still the Kedi name;
 - fixed-length tuples are expressed with `items` instead of `prefixItems`,
-  which most model APIs reject;
-- for template captures in completion mode, a model description that tells
-  the model to return only the replacement values.
+  which most model APIs reject.
 
-Call it inside `produce`: the description depends on the active request.
+The model has no description of its own: how to fill a template's fields is
+part of the request's instructions.
 
 ## Non-Object Roots
 
@@ -187,7 +186,6 @@ assert population == 2_100_000
 schema = request.output_schema
 assert list(schema["properties"]) == ["city", "airports", "population"]
 assert schema["properties"]["population"]["type"] == "integer"
-assert "replacement values" in schema["description"]
 ```
 
 A missing field fails the call:

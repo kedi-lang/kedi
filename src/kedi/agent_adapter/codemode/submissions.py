@@ -59,7 +59,7 @@ class _Field:
     def __init__(self, name: str, type_: Any, type_text: str) -> None:
         self.name = name
         # The same one-field model the structured answer is validated with.
-        self.model = build_output_model({name: type_}, request=None)
+        self.model = build_output_model({name: type_})
         self.required = not _accepts_none(self.model, name)
         self.type_text = type_text
 

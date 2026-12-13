@@ -163,10 +163,6 @@ Kedi builds a dynamic Pydantic model from each output field:
 
 Field descriptions from `Annotated[T, "description"]` are preserved. Pydantic
 AI produces and validates the result before Kedi publishes captured fields.
-For completion templates, the generated output schema reinforces that captures
-contain replacement values rather than the completed template. This preserves
-the provider's output mode and does not trim or otherwise rewrite returned
-strings. Raw invokes and decision-model templates do not receive this rule.
 
 
 ## Python and Procedure Tools
