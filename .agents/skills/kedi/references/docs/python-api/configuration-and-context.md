@@ -118,9 +118,10 @@ Passing both is an error, and so is a harness passed as `adapter=`: a harness
 only runs agents. `AdapterLike` instances must expose `kind` and `shortname`
 metadata and at least one request method (`invoke_sync`, `produce_sync`,
 `invoke` or `produce`; `direct_sync` for `adapter=`), or selection fails. A
-JSON-RPC bridge is selected only in Kedi source, with `> agent: rpc:` and a
-`command:`: `agent="rpc"` and `adapter="rpc"` are rejected when they are
-given. A program's own `> adapter:` or `> agent:` overrides the configured
+JSON-RPC bridge has no name to select it by from Python: `agent="rpc"` and
+`adapter="rpc"` are rejected when they are given. Pass a
+`JsonRpcAdapter(command)` instance instead, or select it in Kedi source with
+`> agent: rpc:` and a `command:`. A program's own `> adapter:` or `> agent:` overrides the configured
 mode for its scope.
 
 

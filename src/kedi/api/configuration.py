@@ -150,8 +150,9 @@ def _selection_metadata(
         if value == "rpc":
             # A bridge is a process Kedi launches from the program's own `command:` (K18).
             raise ValueError(
-                "Python configuration cannot start a JSON-RPC bridge: select it in Kedi source "
-                "with `> agent: rpc:` and an indented `command:` field. A program that already "
+                "A JSON-RPC bridge has no name to select it by from Python: pass a "
+                "JsonRpcAdapter(command) instance, or select it in Kedi source with "
+                "`> agent: rpc:` and an indented `command:` field. A program that already "
                 f'does needs no {parameter}="rpc".'
             )
         try:
