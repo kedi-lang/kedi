@@ -219,11 +219,8 @@ class Stmt:
 @dataclass
 class TemplateLine(Stmt):
     segments: Expr = field(default_factory=list)
-    # Set by the GEPA optimizer when this line is the target of an
-    # `> optimize:` span; either an extra prompt prefix or a dict of
-    # deterministic output overrides.
+    # Saved literal instructions, prepended when rendering the typed template.
     optimized_prompt_prefix: Optional[str] = None
-    optimized_output_override: Optional[dict[str, Any]] = None
 
 
 @dataclass

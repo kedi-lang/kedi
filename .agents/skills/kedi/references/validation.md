@@ -39,7 +39,7 @@ During optimization, test_data participates in candidate selection and is not un
 
 `> optimize: stable_name:` belongs in a procedure and contains one `>>` template block. Each optimized procedure needs a same-named eval with training data and a metric. Kedi stores a prefix while retaining source captures/types. Name changes detach old artifact keys.
 
-`--optimize` defaults to the **mock** optimizer; explicitly select `--optimizer gepa` for GEPA and configure its separate model/budget. `--optimizer-fresh` removes optimized JSON/scores/checkpoints; it is unrelated to `--no-cache`. Inspect corrupted optimized state rather than hiding it. Use [prompt optimization](docs/evals-and-optimization/prompt-optimization.md) and [GEPA](docs/evals-and-optimization/gepa.md).
+`--optimize` defaults to the **mock** optimizer; install `kedi[gepa]` and select `--optimizer gepa` for native GEPA. The target keeps its normal model unless you pass `--optimizer-model`. Reflection runs separately and defaults to the runtime model. Set `--optimizer-reflection-model` to change it. `--optimizer-fresh` removes optimized JSON/scores/checkpoints; it is unrelated to `--no-cache`. Inspect corrupted optimized state rather than hiding it. Use [prompt optimization](docs/evals-and-optimization/prompt-optimization.md) and [GEPA](docs/evals-and-optimization/gepa.md).
 
 ## Generated procedures
 

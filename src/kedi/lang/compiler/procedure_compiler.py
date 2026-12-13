@@ -52,10 +52,6 @@ class ProcedureCompiler:
                 with group_member(None), execution_frame(self.rt, proc.name, closure_env, proc.loc):
                     last_return = self.executor.execute(proc, closure_env)
 
-                observer = self.rt._procedure_env_observer.get()
-                if observer is not None:
-                    observer(closure_env)
-
                 # Enforce return type
                 return self._enforce_return_type(proc, last_return, closure_env)
             finally:

@@ -88,14 +88,7 @@ class OptimizedPromptLoader:
                     span, proc_optimized[span.name]
                 )
                 # NEW APPROACH: Store optimized prompt as prefix, keep original seed prompt intact
-                # This way:
-                # 1. GEPA can output plain text without needing correct type names
-                # 2. Original prompt with proper type annotations is preserved
-                # 3. At evaluation time, optimized text is prepended to seed prompt
-
-                # Store the optimized prompt text in the first template line's prefix.
-                # Keep all original template lines so typed output placeholders remain
-                # available for DSPy signature extraction and execution.
+                # Preserve typed captures on every line of the original template.
                 if span.template_lines:
                     # Modify the existing TemplateLine object in place
                     # This automatically updates proc.body since they reference the same object

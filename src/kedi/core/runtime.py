@@ -133,10 +133,6 @@ class KediRuntime:
         self._current_env: ContextVar[Optional[ValueEnv]] = ContextVar(
             "kedi_current_env", default=None
         )
-        self._procedure_env_observer: ContextVar[Callable[[ValueEnv], None] | None] = ContextVar(
-            "kedi_procedure_env_observer",
-            default=None,
-        )
         self._trace_stack: ContextVar[Tuple[KediTraceFrame, ...]] = ContextVar(
             "kedi_trace_stack", default=()
         )

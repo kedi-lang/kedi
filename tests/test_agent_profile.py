@@ -879,7 +879,7 @@ def test_adapter_registry_helpers(monkeypatch: pytest.MonkeyPatch) -> None:
     )
     assert build_adapter("langchain", "langchain-model", temperature=0.2).model == "langchain-model"
 
-    with pytest.raises(Exception, match="DSPy runtime adapter moved.*GEPA still uses DSPy"):
+    with pytest.raises(Exception, match="DSPy runtime adapter moved.*pydantic.*langchain"):
         build_adapter("dspy")
     with pytest.raises(Exception, match="Unknown agent adapter"):
         adapter_factory("missing")

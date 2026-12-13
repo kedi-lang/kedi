@@ -79,7 +79,7 @@ installation sequence:
 ```bash
 uv add "kedi[claude]"
 uv add "kedi[codex-model]"
-uv add "kedi[dspy]"
+uv add "kedi[gepa]"
 uv add "kedi[groq]"
 uv add "kedi[langchain]"
 uv add "kedi[langchain-aws]"
@@ -92,7 +92,7 @@ uv add "kedi[a2a]"
 uv add "kedi[a2a-persistence]"
 ```
 
-`dspy` installs DSPy for GEPA optimization, not a runtime adapter. `langchain`
+`gepa` installs GEPA for native optimization without DSPy or LiteLLM. `langchain`
 installs the LangChain adapter's common OpenAI, OpenRouter, and MCP
 integrations; add `langchain-aws` only for Bedrock. `groq` installs the provider
 SDK used by Groq-backed Pydantic AI models. `claude` and `codex-model` install

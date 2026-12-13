@@ -7,7 +7,7 @@ from collections.abc import Generator, Mapping
 from contextlib import contextmanager
 from contextvars import ContextVar
 from dataclasses import dataclass, field
-from typing import TYPE_CHECKING, Any
+from typing import TYPE_CHECKING
 
 from kedi.groups import current_group_member
 
@@ -15,35 +15,20 @@ if TYPE_CHECKING:
     from kedi.agent_adapter.request.media import MediaSummary
 
 _PREFIXES: ContextVar[Mapping[str, str]] = ContextVar("kedi_candidate_prefixes", default={})
-_PREDICTION: ContextVar[tuple[str, dict[str, Any]] | None] = ContextVar(
-    "kedi_prediction", default=None
-)
 
 
 @contextmanager
-def candidate_scope(
-    prefixes: Mapping[str, str], *, prediction: tuple[str, dict[str, Any]] | None = None
-) -> Generator[None]:
+def candidate_scope(prefixes: Mapping[str, str]) -> Generator[None]:
     """An empty prefix explicitly restores the source template, even over a saved result."""
     token = _PREFIXES.set(dict(prefixes))
-    prediction_token = _PREDICTION.set(prediction)
     try:
         yield
     finally:
-        _PREDICTION.reset(prediction_token)
         _PREFIXES.reset(token)
 
 
 def candidate_prefix(locator: str, saved: str | None) -> str | None:
     return _PREFIXES.get().get(locator, saved)
-
-
-def candidate_prediction() -> dict[str, Any] | None:
-    prediction = _PREDICTION.get()
-    member = current_group_member()
-    if prediction and member and member.group == prediction[0]:
-        return prediction[1]
-    return None
 
 
 @dataclass(slots=True)

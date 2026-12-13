@@ -282,10 +282,6 @@ def _invoke_procedure(self: KediRuntime, fn: Callable[..., Any], args: Sequence[
             )
             with frame_ctx:
                 result = fn(*args)
-            observer = self._procedure_env_observer.get()
-            observed_env = self._current_env.get()
-            if observer is not None and observed_env is not None:
-                observer(observed_env)
             final = (
                 self._evaluate_value(result, local_env)
                 if isinstance(result, (InputExpr, CallExpr))

@@ -232,15 +232,15 @@ def test_merge_template_block_lines_edge_cases() -> None:
         [
             TemplateLine(
                 segments=[OutputSegment(name="a")],
-                optimized_output_override={"a": 1},
+                optimized_prompt_prefix="first",
             ),
             TemplateLine(
                 segments=[InputSegment(name="a")],
-                optimized_output_override={"b": 2},
+                optimized_prompt_prefix="second",
             ),
         ]
     )
-    assert merged.optimized_output_override == {"a": 1, "b": 2}
+    assert merged.optimized_prompt_prefix == "first"
     assert any(isinstance(seg, InputSegment) and seg.name == "a" for seg in merged.segments)
 
 

@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Mirror the Kedi documentation into references/docs/ for offline use.
+"""Mirror the Kedi documentation and language specification into references/.
 
     python scripts/sync_docs.py [--docs PATH]      # rewrite references/docs/ and docs.md
     python scripts/sync_docs.py --check            # exit 1 if either is stale
@@ -22,12 +22,15 @@ from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[1]
 REFERENCES = ROOT / "references"
+DSL = ROOT.parents[2] / "docs" / "KEDI_DSL.md"
 DEFAULT_DOCS = ROOT.parents[2] / "kedi-docs" / "docs"
 LINK = re.compile(r"\]\(([^)#\s]+)")
 
 
 def build(docs: Path, references: Path) -> None:
     out = references / "docs"
+    if DSL.is_file():
+        shutil.copyfile(DSL, references / DSL.name)
     pages = sorted(docs.rglob("*.md"))
     if not pages:
         raise SystemExit(f"No documentation pages under {docs}")
@@ -92,9 +95,12 @@ def main() -> int:
         fresh = Path(tmp)
         build(args.docs, fresh)
         problems = differences(fresh / "docs", REFERENCES / "docs")
-        index = REFERENCES / "docs.md"
-        if not index.exists() or index.read_bytes() != (fresh / "docs.md").read_bytes():
-            problems.append("changed: docs.md (index)")
+        for name in ("docs.md", DSL.name):
+            target = REFERENCES / name
+            if (fresh / name).is_file() and (
+                not target.is_file() or target.read_bytes() != (fresh / name).read_bytes()
+            ):
+                problems.append(f"changed: {name}")
     for problem in problems:
         print(problem, file=sys.stderr)
     if problems:

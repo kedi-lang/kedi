@@ -425,7 +425,7 @@ def test_gepa_reports_missing_dependency(tmp_path: Path, monkeypatch: Any) -> No
     _patch_optimizer_services(monkeypatch)
     monkeypatch.setitem(__import__("sys").modules, "kedi.optimization.gepa", None)
     code, error = app.run_optimization_cli(str(source), optimizer="gepa")
-    assert code == 1 and "kedi[dspy]" in error
+    assert code == 1 and "kedi[gepa]" in error
 
 
 @pytest.mark.parametrize("backend", ["pydantic", "langchain"])

@@ -8,6 +8,7 @@ reference and development notes; it is not a second copy of the cookbook.
 | --- | --- |
 | [KEDI_DSL.md](KEDI_DSL.md) | Language syntax, semantics, runtime boundaries, and Python API |
 | [GEPA_GUIDE.md](GEPA_GUIDE.md) | Optimizer integration and configuration |
+| [RELEASE_NOTES.md](RELEASE_NOTES.md) | Unreleased changes and migration steps |
 | [RELEASE_VALIDATION.md](RELEASE_VALIDATION.md) | Distribution, platform, and release checks |
 | [LOCAL_PACKAGE_REGISTRY.md](LOCAL_PACKAGE_REGISTRY.md) | Run and test the development registry |
 | [EVENT_LOOPS.md](EVENT_LOOPS.md) | Design record: which event loop synchronous Kedi work runs on, and why |
@@ -18,12 +19,10 @@ reference and development notes; it is not a second copy of the cookbook.
 For a complete optimization example, use [Knapsack](../examples/knapsack/README.md).
 Its data, scoring, limitations, and verification results are kept beside the code.
 
-## Background references
+## GEPA exercises
 
-[gepa_aime.md](gepa_aime.md), [gepa_papillon.md](gepa_papillon.md), and
-[gepa_structured.md](gepa_structured.md) are external DSPy/GEPA reference material.
-They are not current Kedi examples, Kedi benchmark results, or instructions for
-the current Kedi API. Prefer the maintained guide and executable example above.
+Try [integer answers](gepa_aime.md), [typed support routing](gepa_structured.md)
+and [feedback design](gepa_papillon.md) with synthetic examples.
 
 ## Updating examples
 

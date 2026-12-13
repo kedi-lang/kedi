@@ -12,9 +12,7 @@ from ..resolved_types import ResolvedKediType
 class OptimizerAdapter(Protocol):
     """Interface for optimizers that can optimize prompts in procedures.
 
-    The interface follows the DSPy GEPA pattern where optimizers orchestrate
-    training loops using metrics to score candidates. Optimizers are
-    implementation-agnostic and receive clean data/metadata.
+    The metric runs the procedure and returns a score and optional feedback.
     """
 
     def optimize_procedure(

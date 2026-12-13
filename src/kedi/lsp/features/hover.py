@@ -860,7 +860,7 @@ def _describe_ast_node(node) -> Optional[str]:
     if isinstance(node, AutoSpec):
         return "**`> auto:`** — AI-generated procedure prompt; body is the spec."
     if isinstance(node, OptimizeSpan):
-        return f"**`> optimize: {node.name}:`** — GEPA / DSPy optimisation target."
+        return f"**`> optimize: {node.name}:`** — GEPA optimisation target."
     if isinstance(node, ModelDirectiveStmt):
         return _model_directive_markdown(node)
     if isinstance(node, (FallbackDirectiveStmt, ProfileFallbackEntry)):

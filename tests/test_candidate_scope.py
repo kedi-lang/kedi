@@ -125,8 +125,7 @@ def test_failed_call_is_traced_and_scope_resets():
         asyncio.run(runtime.aclose())
 
 
-def test_candidate_prediction_is_scoped():
-    from kedi.candidates import candidate_prediction
+def test_nested_traces_restore_target():
     from kedi.groups import group_member, group_scope
 
     program = parse_program(SOURCE)
@@ -141,9 +140,12 @@ def test_candidate_prediction_is_scoped():
         ),
         group_member(group.body[0]),
     ):
-        with candidate_scope({TARGET: "test"}, prediction=(TARGET, {"b": 4})):
-            assert candidate_prediction() == {"b": 4}
-        assert candidate_prediction() is None
+        with span_trace(TARGET) as outer:
+            assert current_span_trace() is outer
+            with span_trace("other"):
+                assert current_span_trace() is None
+            assert current_span_trace() is outer
+        assert current_span_trace() is None
 
 
 def test_trace_snapshots_outputs_before_program_mutation():

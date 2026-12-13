@@ -235,7 +235,7 @@ def run_optimization_cli(
         except ImportError:
             return (
                 1,
-                "GEPA optimizer requires the optional package. Install with: uv add 'kedi[dspy]'",
+                "GEPA optimizer requires the optional package. Install with: uv add 'kedi[gepa]'",
             )
 
     adapter_for_runtime = _build_runtime_adapter(adapter, adapter_model or "openai/gpt-6-luna")

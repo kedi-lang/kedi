@@ -1,32 +1,9 @@
-"""Tests for provider model id normalization (LiteLLM vs Pydantic-style)."""
+"""Tests for provider model id normalization."""
 
 from kedi.model_normalization import (
     normalize_for_langchain,
-    normalize_for_litellm,
     normalize_for_pydantic_ai,
 )
-
-
-def test_colon_to_slash_for_litellm() -> None:
-    assert normalize_for_litellm("acme:google/gemini-3-flash-preview") == (
-        "acme/google/gemini-3-flash-preview"
-    )
-    assert normalize_for_litellm("groq:qwen/qwen3-32b") == "groq/qwen/qwen3-32b"
-
-
-def test_slash_form_unchanged_for_litellm() -> None:
-    assert normalize_for_litellm("acme/foo/bar-baz") == "acme/foo/bar-baz"
-    assert normalize_for_litellm("groq/llama-3-8b") == "groq/llama-3-8b"
-    assert normalize_for_litellm("acme/foo:bar-baz") == "acme/foo:bar-baz"
-
-
-def test_openai_chat_maps_back_to_openai_for_litellm() -> None:
-    # B16: LiteLLM's canonical provider is "openai", so a Pydantic-AI "openai-chat:"/"openai-responses:"
-    # id must normalize to "openai/...", not the unrecognized "openai-chat/...".
-    assert normalize_for_litellm("openai-chat:gpt-4o") == "openai/gpt-4o"
-    assert normalize_for_litellm("openai-responses:gpt-4o") == "openai/gpt-4o"
-    # Round-trips with the Pydantic-AI normalization.
-    assert normalize_for_litellm(normalize_for_pydantic_ai("openai/gpt-4o")) == "openai/gpt-4o"
 
 
 def test_slash_to_colon_for_pydantic() -> None:
@@ -42,16 +19,8 @@ def test_colon_form_unchanged_for_pydantic() -> None:
     assert normalize_for_pydantic_ai("openai-responses:gpt-4o") == ("openai-responses:gpt-4o")
 
 
-def test_round_trip_multi_segment_provider() -> None:
-    lit = "acme/foo/bar-baz"
-    pyd = normalize_for_pydantic_ai(lit)
-    assert pyd == "acme:foo/bar-baz"
-    assert normalize_for_litellm(pyd) == lit
-
-
 def test_urls_untouched() -> None:
     u = "https://example.com/v1"
-    assert normalize_for_litellm(u) == u
     assert normalize_for_pydantic_ai(u) == u
 
 

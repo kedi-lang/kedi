@@ -1,41 +1,6 @@
-"""Normalize model id strings between LiteLLM (DSPy) and Pydantic AI.
-
-The same logical id is often written two ways (any vendor, not one provider):
-
-- **LiteLLM / DSPy**: ``<provider>/<rest>`` — first slash separates the routing
-  name from the rest, e.g. ``openai/gpt-6-luna``. Additional slashes in the
-  model name are preserved, as in ``openrouter/openai/gpt-6-luna``.
-
-- **Pydantic AI** (and similar): ``<provider>:<rest>`` — first colon separates the
-  same two parts, e.g. ``openrouter:openai/gpt-6-luna``. OpenAI chat-completions models
-  use Pydantic AI's explicit ``openai-chat:`` provider to avoid the deprecated
-  ambiguous ``openai:`` prefix.
-
-Kedi normalizes at each boundary so either spelling works in CLI and env.
-
-Strings without a first ``provider/rest`` or ``provider:rest`` split (no slash, or
-already in one canonical form) are left unchanged. URLs containing ``://`` are never
-modified.
-"""
+"""Normalize provider/model identifiers for Kedi runtime adapters."""
 
 from __future__ import annotations
-
-
-def normalize_for_litellm(model: str) -> str:
-    """Use the first slash between provider and rest (LiteLLM-style)."""
-    if not model or ":" not in model or "://" in model:
-        return model
-    ci = model.find(":")
-    si = model.find("/")
-    if si != -1 and si < ci:
-        return model
-    provider = model[:ci]
-    rest = model[ci + 1 :]
-    # LiteLLM's canonical OpenAI provider is "openai"; map back the Pydantic-AI-specific
-    # "openai-chat"/"openai-responses" so a pydantic→litellm round-trip stays "openai/...".
-    if provider in ("openai-chat", "openai-responses"):
-        provider = "openai"
-    return provider + "/" + rest
 
 
 def normalize_for_pydantic_ai(model: str) -> str:

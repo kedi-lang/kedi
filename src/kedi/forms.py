@@ -285,7 +285,7 @@ def _parse(key: str, group: GroupStmt, form: Form) -> tuple[list[Stmt], str]:
 def _optimizer_result(group: GroupStmt) -> bool:
     block = group.body[0] if group.body else None
     return isinstance(block, TemplateBlock) and any(
-        line.optimized_prompt_prefix or line.optimized_output_override for line in block.lines
+        line.optimized_prompt_prefix for line in block.lines
     )
 
 

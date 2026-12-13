@@ -37,31 +37,47 @@ def test_metric_factory_inline_error_and_normalization_edges() -> None:
     assert normalize_metric_result(True) == (1.0, None)
 
 
-def test_gepa_signature_builder_uses_native_dspy_types(
-    monkeypatch: pytest.MonkeyPatch,
-) -> None:
-    import dspy
+@pytest.mark.asyncio
+async def test_gepa_native_types_and_type_errors(monkeypatch: pytest.MonkeyPatch) -> None:
+    from pydantic_ai.models.test import TestModel
 
-    from kedi.optimization.services.dspy_module_builder import DSPyModuleBuilder
+    from kedi.agent_adapter import PydanticAdapter
+    from kedi.optimization.config import OptimizerConfig
+    from kedi.optimization.gepa_adapter import KediGEPAAdapter
+    from kedi.reporter import NullReporter
 
-    runtime = compile_program(parse_program("= ok\n"), adapter=None)
-    builder = DSPyModuleBuilder(runtime)
-    signature = builder._create_signature(
-        ["query"], [("plain", None), ("count", "int"), ("items", "list[int]")], {}
+    program = parse_program("""@p(query):
+  > optimize: s:
+    >> For <query> return [plain], [count: int], [items: list[int]]
+  = `str((plain, count, items))`
+@eval: p:
+  > data: rows:
+    = `[]`
+  > metric: match(rows):
+    = `p(rows) == expected`
+""")
+    output = {"plain": "ok", "count": 2, "items": [1, 2]}
+    runtime = compile_program(
+        program, adapter=PydanticAdapter(TestModel(custom_output_args=output))
     )
-    assert issubclass(signature, dspy.Signature)
-    assert tuple(signature.input_fields) == ("query",)
-    assert signature.output_fields["plain"].annotation is str
-    assert signature.output_fields["count"].annotation is int
-    assert signature.output_fields["items"].annotation == list[int]
-    assert builder.runtime is runtime
+    proc = program.procedures[0]
+    key = "kedi:group:main:p.s"
+    metric = MetricFactory(runtime).create_metric(program.evals[0].metrics[0], proc, "rows")
+    adapter = KediGEPAAdapter(
+        proc.optimize_spans[0], key, {}, metric, OptimizerConfig(), NullReporter()
+    )
+    rows = [("hello", str(tuple(output.values())))]
+    try:
+        batch = adapter.evaluate(rows, {key: ""}, capture_traces=True)
+        assert batch.scores == [1]
+        assert batch.trajectories[0].calls[0].output == str(output)
 
-    with pytest.raises(TypeError, match="Unknown type annotation MissingType"):
-        builder._create_signature(["query"], [("missing", "MissingType")], {})
+        def fail_resolve(*args, **kwargs):
+            raise RuntimeError("bad type")
 
-    def fail_resolve(self: Any, runtime: Any, env: Any, metadata: bool = False) -> object:
-        raise RuntimeError("bad type")
-
-    monkeypatch.setattr("kedi.lang.compiler.type_system.KediType.resolve", fail_resolve)
-    with pytest.raises(RuntimeError, match="bad type"):
-        builder._create_signature(["query"], [("broken", "int")], {})
+        monkeypatch.setattr("kedi.lang.compiler.type_system.KediType.resolve", fail_resolve)
+        failed = adapter.evaluate(rows, {key: ""}, True)
+        assert failed.scores == [0]
+        assert "bad type" in failed.trajectories[0].feedback
+    finally:
+        await runtime.aclose()

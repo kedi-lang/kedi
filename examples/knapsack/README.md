@@ -66,16 +66,16 @@ a successful CLI invocation is not proof of an optimal answer.
 Install the optional optimizer dependency in the same environment:
 
 ```sh
-python -m pip install -e '.[dspy]'
+python -m pip install -e '.[gepa]'
 kedi examples/knapsack/main.kedi \
   --adapter pydantic \
   --adapter-model openai:gpt-6-luna \
   --optimize --eval --optimizer gepa \
-  --optimizer-model openai/gpt-6-luna \
   --optimizer-reflection-model openai/gpt-6.1-sol \
   --optimizer-max-metric-calls 30
 ```
 
+The target keeps its runtime model. Use `--optimizer-model` only to override the current span.
 GEPA uses the four training cases and the metric's feedback to revise the
 `selection` template. The two `test_data` cases participate in validation and
 candidate selection, so they are **not an untouched test set**. Use additional
@@ -105,7 +105,7 @@ They test the example's behavior, not a live model's problem-solving ability.
 ### Verification notes
 
 The example was checked on September 30, 2026, with Pydantic AI 2.45.0.
-The offline checks also cover the GEPA signature and dataset conversion, and
+The offline checks also cover typed inputs and media summaries during native GEPA evaluation, and
 the optimizer interface using a mock optimizer.
 
 A live smoke run used `gpt-5.6-luna` at medium effort through

@@ -145,8 +145,7 @@ def adapter_factory(shortname: str) -> AdapterFactory:
     if shortname == "dspy":
         raise KediExecutionError(
             "The DSPy runtime adapter moved to https://github.com/kedi-lang/dspy-adapter. "
-            "Use 'pydantic' or 'langchain' for built-in runtime execution. "
-            "GEPA still uses DSPy through kedi[dspy]."
+            "Use 'pydantic' or 'langchain' for built-in runtime execution."
         )
     try:
         return _ADAPTERS[shortname]

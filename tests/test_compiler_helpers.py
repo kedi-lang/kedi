@@ -836,21 +836,6 @@ def test_statement_compiler_initialization_template_and_single_statement_edges(
     rt = KediRuntime()
     compiler = StatementCompiler(rt)
 
-    template = TemplateLine(
-        segments=[TextSegment(text="ignored")],
-        optimized_output_override={"answer": "ok"},
-    )
-    with pytest.raises(RuntimeError, match="active runtime environment"):
-        compiler.compile_template_line(template)()
-
-    env: dict[str, Any] = {}
-    token = rt._current_env.set(env)
-    try:
-        assert compiler.compile_template_line(template)() == {"answer": "ok"}
-    finally:
-        rt._current_env.reset(token)
-    assert env["answer"] == "ok"
-
     class RecordingRuntime(KediRuntime):
         def __init__(self) -> None:
             super().__init__()

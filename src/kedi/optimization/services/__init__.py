@@ -1,9 +1,4 @@
-"""Service layer for optimizer operations.
-
-Keep this package initializer lightweight. Normal `kedi file.kedi` execution
-imports `program_loader`, so eager DSPy service imports here would initialize
-DSPy/LiteLLM even when optimization is not being used.
-"""
+"""Optimization services shared by the mock and GEPA optimizers."""
 
 from .data_loader import OptimizationDataLoader
 from .metric_factory import MetricFactory

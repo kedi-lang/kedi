@@ -2,30 +2,22 @@
 
 from __future__ import annotations
 
-import asyncio
 import json
 import tempfile
 from pathlib import Path
-from typing import Any, cast
+from typing import Any
 
-import dspy
 import pytest
 
 from kedi.lang import compile_program, parse_program
-from kedi.lang.ast import EvalSuite, ProcedureDef
-from kedi.optimization.config import OptimizerConfig
+from kedi.lang.ast import EvalSuite, OptimizeSpan, ProcedureDef, Program
 from kedi.optimization.services import (
     MetricFactory,
     OptimizationDataLoader,
     OptimizationResultWriter,
+    OptimizedPromptLoader,
     TypeResolver,
 )
-from kedi.optimization.services.dspy_config import DSPyConfigurationService
-from kedi.optimization.services.dspy_example_formatter import DSPyExampleFormatter
-from kedi.optimization.services.dspy_module_builder import DSPyModuleBuilder
-from kedi.optimization.services.dspy_prompt_extractor import DSPyPromptExtractor
-from kedi.optimization.services.dspy_score_calculator import DSPyScoreCalculator
-from kedi.optimization.services.gepa_metric_wrapper import GEPAMetricWrapper
 from kedi.optimization.services.program_loader import (
     load_program_with_optimized_prompts,
 )
@@ -534,8 +526,7 @@ def test_program_loader_preserves_output_fields_with_optimized_prefix():
     """Loading optimized prompts must not drop later template lines.
 
     Multi-line optimize spans often put output placeholders on later lines.
-    Those placeholders must survive prompt injection so DSPy can still
-    extract a valid signature for GEPA.
+    Those placeholders must survive prompt injection so Kedi can validate each typed output.
     """
     with tempfile.TemporaryDirectory() as tmpdir:
         source_path = Path(tmpdir) / "test.kedi"
@@ -686,263 +677,61 @@ def test_program_loader_debug_output_with_stale_optimized_prompts() -> None:
         assert "AFTER injection" not in output
 
 
-# ==================== DSPy Signature Tests ====================
-
-
-def test_dspy_module_builder_simple_signature():
-    """Test creating simple DSPy signature."""
-    src = """
-@test(x: int) -> int:
-  = `x * 2`
-"""
-    prog = parse_program(src)
-    rt = compile_program(prog, adapter=None)
-
-    builder = DSPyModuleBuilder(rt)
-
-    inputs = ["x"]
-    outputs = [("result", "int")]
-
-    signature = builder._create_signature(inputs, outputs, {})
-
-    assert issubclass(signature, dspy.Signature)
-    assert "x" in signature.input_fields
-    assert signature.output_fields["result"].annotation is int
-
-
-def test_dspy_module_builder_multi_output():
-    """Test signature with multiple outputs."""
-    src = "@test(x: int) -> int:\n  = `x * 2`"
-    prog = parse_program(src)
-    rt = compile_program(prog, adapter=None)
-
-    builder = DSPyModuleBuilder(rt)
-
-    inputs = ["x"]
-    outputs = [("result1", "int"), ("result2", "str")]
-
-    signature = builder._create_signature(inputs, outputs, {})
-
-    assert signature.output_fields["result1"].annotation is int
-    assert signature.output_fields["result2"].annotation is str
-
-
-def test_dspy_module_builder_signature_works_inside_running_loop():
-    src = "@test(x: int) -> int:\n  = `x * 2`"
-    prog = parse_program(src)
-    rt = compile_program(prog, adapter=None)
-    builder = DSPyModuleBuilder(rt)
-
-    async def run() -> type[dspy.Signature]:
-        return builder._create_signature(["x"], [("result", "int")], {})
-
-    signature = asyncio.run(run())
-
-    assert "x" in signature.input_fields
-    assert signature.output_fields["result"].annotation is int
-
-
-# ==================== DSPy-Dependent Service Tests ====================
-
-
-def test_dspy_module_builder_basic():
-    """Test building a basic DSPy module."""
-    src = """
-@test(x: int) -> int:
-  > optimize: compute:
-    >> Compute the result: <x>
-    [result: int]
-  = `result`
-"""
-    prog = parse_program(src)
-    rt = compile_program(prog, adapter=None)
-
-    builder = DSPyModuleBuilder(runtime=rt)
-    proc = prog.procedures[0]
-    span = proc.optimize_spans[0]
-
-    module = builder.build_module(span, ["x"], {"x": int})
-
-    assert module is not None
-    assert hasattr(module, "predictor")
-
-
-def test_dspy_example_formatter_single_param():
-    """Test formatting examples with single parameter."""
-    from kedi.lang import compile_program, parse_program
-
-    # Create a minimal runtime for the formatter
-    src = "@dummy(x: int) -> int:\n  = `x`"
-    rt = compile_program(parse_program(src), adapter=None)
-    formatter = DSPyExampleFormatter(runtime=rt)
-
-    data = [(1, 2), (2, 4), (3, 6)]
-    examples = formatter.format_examples(data, ["x"])
-
-    assert len(examples) == 3
-    assert examples[0].x == 1
-    assert examples[0]._expected == 2
-
-
-def test_dspy_example_formatter_multi_param():
-    """Test formatting examples with multiple parameters."""
-    from kedi.lang import compile_program, parse_program
-
-    # Create a minimal runtime for the formatter
-    src = "@dummy(a: int, b: int) -> int:\n  = `a + b`"
-    rt = compile_program(parse_program(src), adapter=None)
-    formatter = DSPyExampleFormatter(runtime=rt)
-
-    data = [((1, 2), 3), ((2, 3), 5)]
-    examples = formatter.format_examples(data, ["a", "b"])
-
-    assert len(examples) == 2
-    assert examples[0].a == 1
-    assert examples[0].b == 2
-    assert examples[0]._expected == 3
-
-
-def test_gepa_metric_wrapper_basic():
-    """Test wrapping a basic metric."""
-    wrapper = GEPAMetricWrapper()
-
-    def simple_metric(input_val, expected):
-        return (1.0 if input_val * 2 == expected else 0.0, None)
-
-    gepa_metric = wrapper.wrap_metric(simple_metric, ["x"])
-
-    # Create mock Example and Prediction
-    gold = dspy.Example(x=2, _expected=4).with_inputs("x")
-    pred = dspy.Prediction(result=4)
-
-    score = gepa_metric(gold, pred)
-
-    assert score == 1.0 or (hasattr(score, "score") and score.score == 1.0)
-
-
-def test_gepa_metric_wrapper_string_extraction():
-    """Test metric wrapper with properly typed DSPy outputs."""
-    wrapper = GEPAMetricWrapper()
-
-    # Metric compares procedure output with expected output
-    def simple_metric(input_val, expected):
-        # In real usage, metric calls procedure and compares its output
-        # For this test, we simulate by comparing expected with itself
-        # (procedure override returns pred_output which equals expected)
-        return (1.0 if expected == expected else 0.0, None)
-
-    gepa_metric = wrapper.wrap_metric(simple_metric, ["x"])
-
-    gold = dspy.Example(x=2, _expected=4).with_inputs("x")
-    # DSPy returns properly typed outputs when using structured signatures
-    pred = dspy.Prediction(result=4)
-
-    result = gepa_metric(gold, pred)
-    # pred_output (4) equals expected_output (4), so metric should return 1.0
-    assert (hasattr(result, "score") and result.score == 1.0) or result == 1.0
-
-
-def test_dspy_prompt_extractor():
-    """Test extracting prompts from optimized module."""
-    extractor = DSPyPromptExtractor()
-
-    src = """
-@test(x: int) -> int:
-  > optimize: compute:
-    >> Original prompt: <x>
-    [result: int]
-  = `result`
-"""
-    prog = parse_program(src)
-    span = prog.procedures[0].optimize_spans[0]
-
-    # Create a mock optimized module
-    class MockModule(dspy.Module):
-        def __init__(self):
-            super().__init__()
-            sig = cast(Any, dspy).Signature("x -> result")
-            self.predictor = dspy.Predict(sig.with_instructions("Optimized prompt: <x>"))
-
-    module = MockModule()
-    prompts = extractor.extract_prompts(module, [span])
-
-    assert span.name in prompts
-    assert prompts[span.name] == "Optimized prompt: <x>"
-
-
-def test_dspy_prompt_extractor_strips_repeated_seed_suffix():
-    """Extractor should persist only the optimized prefix, not prefix+base(+base)."""
-    extractor = DSPyPromptExtractor()
-
-    src = """
-@test(x: int) -> int:
-  > optimize: compute:
-    >> Original prompt: <x>
-    [result: int]
-  = `result`
-"""
-    prog = parse_program(src)
-    span = prog.procedures[0].optimize_spans[0]
-    base = "Original prompt: <x>\n[result: int]"
-
-    class MockModule(dspy.Module):
-        def __init__(self):
-            super().__init__()
-            sig = cast(Any, dspy).Signature("x -> result")
-            self.predictor = dspy.Predict(
-                sig.with_instructions(f"Use the exact identifier.\n{base}\n{base}")
-            )
-
-    module = MockModule()
-    prompts = extractor.extract_prompts(module, [span])
-
-    assert prompts[span.name] == "Use the exact identifier."
-
-
-def test_dspy_score_calculator():
-    """Test calculating training scores."""
-    calculator = DSPyScoreCalculator()
-
-    # Create simple module
-    class SimpleModule(dspy.Module):
-        def forward(self, **kwargs):
-            return dspy.Prediction(result=kwargs.get("x", 0) * 2)
-
-    module = SimpleModule()
-
-    # Create examples
-    examples = [
-        dspy.Example(x=1, _expected=2).with_inputs("x"),
-        dspy.Example(x=2, _expected=4).with_inputs("x"),
-    ]
-
-    # Simple metric
-    def metric(gold, pred):
-        expected = gold._expected
-        actual = pred.result if hasattr(pred, "result") else 0
-        return 1.0 if expected == actual else 0.0
-
-    score = calculator.calculate_score(module, examples, metric, sample_size=2)
-
-    # Both examples should be correct
-    assert score == 1.0
-
-
-def test_dspy_config_service_basic():
-    """Test DSPy configuration service."""
-    config = OptimizerConfig(
-        optimizer_model="openai/gpt-4o",
-        optimizer_model_max_tokens=2000,
-    )
-
-    service = DSPyConfigurationService(config)
-
-    # Should not raise
-    try:
-        service.configure_main_lm("openai/gpt-4o")
-        # Verify configured
-        assert dspy.settings.lm is not None
-    except Exception as e:
-        # Skip if model requires actual API keys
-        if "API key" not in str(e) and "provider" not in str(e).lower():
-            raise
+def test_prompt_loader_edges(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    source = tmp_path / "sample.kedi"
+    source.write_text("@p():\n  = ok\n", encoding="utf-8")
+    loader = OptimizedPromptLoader(source)
+
+    assert loader.load_optimized_prompts() == {}
+    # Invalid optimized JSON must fail loud, not silently degrade to {}.
+    loader.optimized_path.write_text("{bad json", encoding="utf-8")
+    with pytest.raises(ValueError, match="Invalid optimized prompt file"):
+        loader.load_optimized_prompts()
+    with pytest.raises(ValueError, match="Invalid optimized prompt file"):
+        loader.inject_optimized_prompts(Program(procedures=[ProcedureDef("p", [])]))
+
+    loader.optimized_path.write_text('{"other": {"s": "optimized"}}', encoding="utf-8")
+    program = Program(procedures=[ProcedureDef("p", [])])
+    loader.inject_optimized_prompts(program)
+
+    span = OptimizeSpan("s", [])
+    program = Program(procedures=[ProcedureDef("p", [], optimize_spans=[span])])
+    loader.optimized_path.write_text(json_text := '{"p": {"other": "optimized"}}', encoding="utf-8")
+    assert json_text
+    loader.inject_optimized_prompts(program)
+    assert span.template_lines == []
+
+    loader.optimized_path.write_text('{"p": {"s": "optimized"}}', encoding="utf-8")
+    loader.inject_optimized_prompts(program)
+    assert span.template_lines[0].optimized_prompt_prefix == "optimized"
+
+    class FakePath:
+        suffix = ".kedi"
+
+        def __init__(self, value: object, parent: Path | None = None) -> None:
+            self._parent = parent or Path("/source")
+
+        def resolve(self) -> "FakePath":
+            return self
+
+        @property
+        def parent(self) -> Path:
+            return self._parent
+
+        def with_suffix(self, suffix: str) -> "FakePath":
+            assert suffix == ".kedi.optimized.json"
+            return FakePath("optimized", Path("/different"))
+
+    monkeypatch.setattr("kedi.optimization.services.prompt_loader.Path", FakePath)
+    with pytest.raises(RuntimeError, match="Path resolution"):
+        OptimizedPromptLoader(source)
+
+
+def test_prefix_normalization_strips_repeated_seed_suffix():
+    from kedi.optimization.utils import normalize_optimized_prompt_prefix, span_to_instruction
+    from tests.optimization_helpers import make_optimize_span
+
+    span = make_optimize_span()
+    seed = span_to_instruction(span)
+    assert normalize_optimized_prompt_prefix(span, f"Do better.\n{seed}\n{seed}") == "Do better."
+    assert normalize_optimized_prompt_prefix(span, seed) == ""

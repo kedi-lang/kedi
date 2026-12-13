@@ -12,8 +12,6 @@ from kedi.agent_adapter import PydanticAdapter
 from kedi.lang import compile_program, parse_program
 from kedi.optimization.mock import MockOptimizer
 from kedi.optimization.services import MetricFactory, OptimizationDataLoader, TypeResolver
-from kedi.optimization.services.dspy_example_formatter import DSPyExampleFormatter
-from kedi.optimization.services.dspy_module_builder import DSPyModuleBuilder
 from kedi.tests_runner import run_evals
 
 EXAMPLE = Path(__file__).resolve().parents[1] / "examples" / "knapsack" / "main.kedi"
@@ -137,16 +135,22 @@ def test_optimizer_can_consume_example_types_data_and_metric(program):
     proc = program.procedures[0]
     suite = program.evals[0]
     loader = OptimizationDataLoader(runtime)
-    module = DSPyModuleBuilder(runtime).build_module(
-        proc.optimize_spans[0], proc.params, TypeResolver(runtime).resolve_param_types(proc)
-    )
-    assert module.predictor.signature.output_fields["selected"].annotation == list[str]
-    examples = DSPyExampleFormatter(runtime).format_examples(
-        loader.load_training_data(suite, "problems"), proc.params, proc.optimize_spans[0], proc.name
-    )
+    from kedi.optimization.config import OptimizerConfig
+    from kedi.optimization.gepa_adapter import KediGEPAAdapter
+    from kedi.reporter import NullReporter
+
+    span = proc.optimize_spans[0]
+    key = "kedi:group:main:solve_knapsack.selection"
+    metric = MetricFactory(runtime).create_metric(suite.metrics[0], proc, "problems")
+    adapter = KediGEPAAdapter(span, key, {}, metric, OptimizerConfig(), NullReporter())
+    examples = list(loader.load_training_data(suite, "problems"))
     assert len(examples) == 4
-    assert "'A': (2, 3)" in examples[0]["items"]
-    assert examples[0]["capacity"] == "10"
+    batch = adapter.evaluate(examples, {key: ""}, capture_traces=True)
+    call = batch.trajectories[0].calls[0]
+    assert call.output == str({"selected": []})
+    assert examples[0][0][0]["A"] == (2, 3)
+    assert call.media[0].name == "items"
+    assert "within 10" in call.prompt
     prompts, score = MockOptimizer().optimize_procedure(
         proc_name=proc.name,
         proc_params=proc.params,

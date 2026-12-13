@@ -160,9 +160,8 @@ budget.
 
 ## Installation
 
-Install the optional dependency with `uv add 'kedi[dspy]'`. This transition
-release obtains GEPA through the existing extra. The optimizer calls GEPA
-directly and evaluates the program through Kedi.
+Install the optional dependency with `uv add 'kedi[gepa]'`. This replaces
+`kedi[dspy]` and installs GEPA without DSPy or LiteLLM.
 
 GEPA also requires valid credentials for the selected optimizer and reflection
 models. Use `--quiet` to suppress progress reporting, not errors.

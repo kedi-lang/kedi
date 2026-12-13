@@ -100,7 +100,7 @@ def span_to_instruction(
 
     If ``include_optimized_prefix`` is true and the first template line has
     ``optimized_prompt_prefix`` (from a prior run's ``.optimized.json``), it is
-    prepended so DSPy/GEPA seed from the last saved prompt.
+    prepended so GEPA seeds from the last saved prompt.
 
     Args:
         span: The optimize span to convert
@@ -120,10 +120,10 @@ def span_to_instruction(
 
 
 def normalize_optimized_prompt_prefix(span: OptimizeSpan, instructions: str) -> str:
-    """Convert a full DSPy instruction string into the stored prefix form.
+    """Convert a full instruction string into the stored prefix form.
 
     Kedi persists only the optimized prefix and keeps the original span lines as the
-    canonical typed seed prompt. GEPA/DSPy often surface a full instruction string
+    canonical typed seed prompt. GEPA can return a full instruction string
     that ends with that canonical seed prompt. Strip any trailing copies of the seed
     so reloading the saved prompt does not duplicate the base instructions.
 

@@ -137,7 +137,6 @@ def merge_template_block_lines(
         return TemplateLine(
             segments=line.segments,
             optimized_prompt_prefix=line.optimized_prompt_prefix,
-            optimized_output_override=line.optimized_output_override,
             loc=loc,
         )
 
@@ -147,14 +146,6 @@ def merge_template_block_lines(
             merged_segments.append(TextSegment(text="\n"))
         merged_segments.extend(line.segments)
 
-    merged_override: dict[str, Any] | None = None
-    for line in lines:
-        if line.optimized_output_override:
-            merged_override = {
-                **(merged_override or {}),
-                **line.optimized_output_override,
-            }
-
     prefix = next(
         (line.optimized_prompt_prefix for line in lines if line.optimized_prompt_prefix),
         None,
@@ -163,7 +154,6 @@ def merge_template_block_lines(
     return TemplateLine(
         segments=merged_segments,
         optimized_prompt_prefix=prefix,
-        optimized_output_override=merged_override,
         loc=loc or lines[0].loc,
     )
 

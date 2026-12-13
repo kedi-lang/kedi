@@ -35,7 +35,7 @@ from ...agent_profile.directives import (
 from ...agent_profile.scope import current_block_agent_profile, replace_block_agent_profile_scope
 from ...agent_profile.telemetry import merge_profile_with_telemetry
 from ...agent_profile.use_resolution import eval_use_directive
-from ...candidates import candidate_prediction, candidate_prefix
+from ...candidates import candidate_prefix
 from ...core import KediRuntime
 from ...core.expressions import ValueEnv
 from ...debugging import checkpoint
@@ -66,7 +66,6 @@ from ..ast import (
     LoopStmt,
     McpDirectiveStmt,
     ModelDirectiveStmt,
-    OutputSegment,
     ProcedureDef,
     PythonBlock,
     RawInvokeStmt,
@@ -146,34 +145,6 @@ class StatementCompiler:
                 self.rt.trace_frame(KediTraceFrame(kind="template", label=label, span=stmt.loc)),
                 group_member(member),
             ):
-                # If an override is provided, short-circuit LLM invocation and inject values.
-                override = candidate_prediction() or stmt.optimized_output_override
-                if override is not None:
-                    env = self.rt._current_env.get()
-                    if env is None:
-                        raise RuntimeError("Template override requires active runtime environment")
-                    contracts = {
-                        segment.name: KediType.from_node(
-                            segment.type_expr,
-                            segment.type_annotation,
-                        )
-                        for segment in stmt.segments
-                        if isinstance(segment, OutputSegment)
-                    }
-                    for key, value in override.items():
-                        contract = contracts.get(key)
-                        if contract is not None and not contract.is_none():
-                            value = contract.validate(self.rt, env, value)
-                        self._declare_value(
-                            key,
-                            value,
-                            env,
-                            kedi_type=contract,
-                            source=stmt.loc,
-                        )
-                        kwargs[key] = value
-                    return override
-
                 segments_to_use = stmt.segments
                 prefix = stmt.optimized_prompt_prefix
                 if active := current_group_member():
