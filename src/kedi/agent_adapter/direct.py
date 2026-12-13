@@ -512,6 +512,31 @@ def answer_text(value: Any) -> str:
         return str(value)
 
 
+def one_output_call(arguments: Sequence[Any], *, answer: str) -> None:
+    """Several output calls in one answer are one answer only when their arguments are the same
+    JSON. Kedi never picks one of different answers: they fail as one invalid answer, which
+    ``> retries:`` may send back. This is the rule LangChain's agent mode applies to duplicate
+    structured outputs: wire values are compared (``"4"`` and ``4`` differ), so a valid and an
+    invalid candidate conflict too."""
+
+    if len({_wire_value(value) for value in arguments}) > 1:
+        raise DirectAnswerError(
+            f"The answer has {len(arguments)} output calls with different arguments; "
+            "give exactly one",
+            answer=answer,
+        )
+
+
+def _wire_value(value: Any) -> str:
+    """A call's arguments as canonical JSON; arguments that are not JSON stay their text."""
+    if isinstance(value, str):
+        try:
+            value = json.loads(value)
+        except json.JSONDecodeError:
+            return value
+    return json.dumps(value, sort_keys=True, separators=(",", ":"), default=repr)
+
+
 def retry_message(error: DirectAnswerError) -> str:
     return f"The answer did not validate: {error}. Answer again with a corrected object."
 

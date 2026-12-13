@@ -166,6 +166,13 @@ a small bound based on provider rate limits and workload, not CPU count alone.
 transient-error retries with exponential backoff and jitter, and a circuit
 breaker. It is not selected by the public `parallel()` helper.
 
+The circuit breaker counts every failed retryable attempt and opens after
+`breaker_threshold` consecutive ones. It is checked when a job is admitted: an
+open breaker refuses new jobs with `CircuitOpenError`, while jobs already
+running keep their own retries (up to `max_attempts`). Any success closes it
+again; there is no time-based reset, so a breaker that opens when no job
+succeeds stays open for that engine.
+
 Construct it explicitly through `compile_program(engine=...)` when operating a
 rate-limited backend and when retry semantics are acceptable. Do not enable
 automatic retries for non-idempotent external effects without a deduplication

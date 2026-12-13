@@ -4,6 +4,7 @@ import importlib
 from pathlib import Path
 from typing import Any
 
+import pytest
 from click.testing import CliRunner
 
 import kedi.cli as cli_module
@@ -433,3 +434,28 @@ def test_cli_validation_codegen_program_and_no_cache_paths(
     assert result.exit_code == 5
     assert "program bad" in result.output
     assert not cache.exists()
+
+
+def test_cli_version_prints_the_kedi_version() -> None:
+    from kedi import __version__
+
+    result = CliRunner().invoke(cli_module.main, ["--version"])
+
+    assert result.exit_code == 0
+    assert result.output.strip() == f"kedi {__version__}"
+
+
+@pytest.mark.parametrize(
+    ("arguments", "expected"),
+    [
+        (["-c", "= `args.version`", "--version", "1.2"], "1.2"),
+        (["-c", "= `args.version`", "--version"], "True"),
+    ],
+)
+def test_cli_version_after_a_source_belongs_to_the_program(
+    arguments: list[str], expected: str
+) -> None:
+    result = CliRunner().invoke(cli_module.main, arguments)
+
+    assert result.exit_code == 0, result.output
+    assert result.output.strip() == expected

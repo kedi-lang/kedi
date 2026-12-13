@@ -24,6 +24,7 @@ from kedi.agent_adapter.direct import (
     DirectOutput,
     DirectRetriesExhausted,
     answer_text,
+    one_output_call,
     read_answer,
     retry_message,
     run_tool_calls,
@@ -374,16 +375,14 @@ def _read(output: DirectOutput, response: ModelResponse) -> tuple[Any, list[Any]
     text = "".join(part.content for part in response.parts if isinstance(part, TextPart))
     if output.text:
         return text, []
-    call = next(
-        (
-            part
-            for part in response.parts
-            if isinstance(part, ToolCallPart) and part.tool_name == OUTPUT_NAME
-        ),
-        None,
-    )
-    if call is not None:
-        return read_answer(output, call.args_as_dict(), answer=str(call.args))
+    calls = [
+        part
+        for part in response.parts
+        if isinstance(part, ToolCallPart) and part.tool_name == OUTPUT_NAME
+    ]
+    if calls:
+        one_output_call([call.args for call in calls], answer=str([c.args for c in calls]))
+        return read_answer(output, calls[0].args_as_dict(), answer=str(calls[0].args))
     return read_answer(output, text, answer=text)
 
 

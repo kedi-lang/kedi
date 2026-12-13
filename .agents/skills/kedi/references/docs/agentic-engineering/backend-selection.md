@@ -35,6 +35,12 @@ claim is one request:
   text after that fence is ignored, and a missing closing fence is tolerated. Text before the JSON
   makes the answer invalid. Validation follows Pydantic's lax mode, so `true` is accepted for an
   `int` as 1.
+- **One answer.** An answer may repeat its output tool call. Calls whose arguments are the same
+  JSON are one answer. Calls with different arguments are an invalid answer, even when only one
+  of them validates (`"4"` and `4` differ): Kedi never picks one. With `> retries:` the model is
+  asked again; without, the statement fails. One exception: with `early_fields`, a field that
+  settled while the first call streamed was already handed to the program, so it keeps that value
+  through the retry.
 - **No hidden retries.** An answer that does not validate fails the statement, with the model's
   answer and the validation error. Nothing is sent again, unless `> retries: n` (at the top, in
   a scope or in a profile) sends the answer back with its error and asks again, up to `n` times.
