@@ -784,13 +784,18 @@ class KediRuntime:
 
         from kedi.agent_adapter.registry import adapter_factory, build_adapter, owns_connection
 
-        if owns_connection(shortname):
-            return self._connection_adapter(shortname, profile)
         adapter_shortname = (
             getattr(self.adapter, "shortname", None) if self.adapter is not None else None
         )
-        if self.adapter is not None and shortname == adapter_shortname:
-            return self.adapter
+        selected_instance = self.adapter is not None and shortname == adapter_shortname
+        if owns_connection(shortname) and not (
+            selected_instance and getattr(profile, "agent_command", None) is None
+        ):
+            # A program's own `command:` launches its bridge; without one, a bridge instance
+            # passed from Python (agent=JsonRpcAdapter(...)) serves it.
+            return self._connection_adapter(shortname, profile)
+        if selected_instance:
+            return cast("AgentAdapter[Any]", self.adapter)
 
         model = getattr(profile, "model", None)
         if getattr(profile, "package_model", None) is not None:

@@ -208,7 +208,7 @@ def test_python_refuses_rpc_selection_with_the_kedi_source_alternative() -> None
     ):
         with pytest.raises(ValueError, match="> agent: rpc:"):
             select()
-    with pytest.raises(ValueError, match='needs no agent="rpc"'):
+    with pytest.raises(ValueError, match=r"JsonRpcAdapter\(command\) instance"):
 
         @kedi.query(agent="rpc")
         def ask() -> str:
@@ -292,3 +292,48 @@ def test_a_getattribute_proxy_with_placeholders_is_not_judged_by_them() -> None:
             return value
 
     kedi.configure(agent=Overridable(ApiAdapter()))
+
+
+# --- A bridge instance passed from Python serves a program that gives no command --------------
+
+
+def test_a_bridge_instance_serves_queries_and_a_program_command_still_launches_its_own(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    import sys
+
+    from kedi.agent_adapter import JsonRpcAdapter
+    from kedi.core.runtime import KediRuntime
+
+    launched: list[object] = []
+    original = KediRuntime._connection_adapter
+
+    def recording(self: KediRuntime, shortname: str, profile: Any) -> Any:
+        launched.append(getattr(profile, "agent_command", None))
+        return original(self, shortname, profile)
+
+    monkeypatch.setattr(KediRuntime, "_connection_adapter", recording)
+    command = [sys.executable, "tests/fixtures/jsonrpc_peer.py", "default"]
+    with JsonRpcAdapter(command) as bridge:
+
+        @kedi.query(agent=bridge)
+        def ask() -> str:
+            """kedi
+            [reply] << Hi
+            = <reply>
+            """
+
+        assert ask() == "echo: Hi"
+        assert launched == []  # the instance served it
+
+        @kedi.query(agent=bridge)
+        def own(command: list[str]) -> str:
+            """kedi
+            > agent: rpc:
+              command: `command`
+            [reply] << Hi
+            = <reply>
+            """
+
+        assert own(command) == "echo: Hi"
+        assert len(launched) == 1  # the program's own command launched its bridge

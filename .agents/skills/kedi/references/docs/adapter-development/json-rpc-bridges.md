@@ -25,8 +25,12 @@ with JsonRpcAdapter(["node", "my_bridge.mjs"], model="my-model") as adapter:
     runtime.run_main()
 ```
 
-From Kedi source, `> agent: rpc:` with a `command:` body launches a bridge (see
-[Direct and Agent Mode](../agentic-engineering/backend-selection.md#json-rpc-bridges)).
+The same instance can be passed as `agent=` to `kedi.configure`, `kedi.context`,
+`@kedi.query` or `@kedi.bind`. From Kedi source, `> agent: rpc:` with a
+`command:` body launches a bridge (see
+[Direct and Agent Mode](../agentic-engineering/backend-selection.md#json-rpc-bridges));
+a program's own `command:` launches its own bridge even when an instance is
+configured.
 
 The adapter launches the command and owns the process. Readiness is
 structural: the constructor is the handshake, so an adapter object always has
