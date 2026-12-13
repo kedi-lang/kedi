@@ -51,7 +51,7 @@ def test_candidate_propagates_through_engine_and_run_sync(monkeypatch):
         assert "literal <x>" not in seen[0][2]
         (call,) = trace.calls
         assert prefix in call.prompt and "saved" not in call.prompt and "for 3" in call.prompt
-        assert call.output == {"b": 3}
+        assert call.output == "{'b': 3}"
         with candidate_scope({TARGET: ""}), span_trace(TARGET) as baseline:
             runtime.run_main()
         assert "saved" not in baseline.calls[0].prompt
@@ -144,3 +144,25 @@ def test_candidate_prediction_is_scoped():
         with candidate_scope({TARGET: "test"}, prediction=(TARGET, {"b": 4})):
             assert candidate_prediction() == {"b": 4}
         assert candidate_prediction() is None
+
+
+def test_trace_snapshots_outputs_before_program_mutation():
+    async def respond(messages, info):
+        return ModelResponse(parts=[ToolCallPart(info.output_tools[0].name, {"nums": [1, 2]})])
+
+    runtime = compile_program(
+        parse_program("""@solve() -> int:
+  > optimize: pick:
+    >> List [nums: list[int]]
+  `nums.clear()`
+  = `len(nums)`
+= `solve()`
+"""),
+        adapter=PydanticAdapter(FunctionModel(respond)),
+    )
+    try:
+        with span_trace(TARGET) as trace:
+            assert runtime.run_main() == 0
+        assert str(trace.calls[0].output) == "{'nums': [1, 2]}"
+    finally:
+        asyncio.run(runtime.aclose())

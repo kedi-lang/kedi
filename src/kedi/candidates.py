@@ -49,7 +49,7 @@ def candidate_prediction() -> dict[str, Any] | None:
 class SpanCall:
     prompt: str
     media: tuple[MediaSummary, ...]
-    output: Any = None
+    output: str | None = None
     error: str | None = None
 
 

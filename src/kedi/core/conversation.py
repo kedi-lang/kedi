@@ -71,7 +71,7 @@ def _run_conversation_call(
                     self, adapter, prompt, call, recorded=recorded, **kwargs
                 )
                 if recorded is not None:
-                    recorded.output = result
+                    recorded.output = str(result)
         except KediExecutionError as exc:
             # Nested tool failures were observed inside the transaction. Stop
             # only after its lock and other request-owned resources are released.
