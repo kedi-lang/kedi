@@ -269,7 +269,7 @@ class KediRuntime:
 
         selected_profile = (profile or self.default_agent_profile).frozen_copy()
         selected_adapter = self._concrete_adapter(
-            adapter or self._resolve_adapter(selected_profile)
+            adapter if adapter is not None else self._resolve_adapter(selected_profile)
         )
         self._assert_profile_override_supported(selected_profile, selected_adapter)
         tool_specs = cast(
