@@ -22,6 +22,7 @@ from pydantic import Field, TypeAdapter
 
 from kedi.agent_adapter.tools.capture_results import ToolResults, procedure_name, recorded_tools
 from kedi.agent_adapter.tools.scope import validate_required_tool_calls
+from kedi.candidates import SpanCall, current_span_trace
 from kedi.core.expressions import (
     CallExpr,
     ComputedExpr,
@@ -51,6 +52,7 @@ from kedi.promise import KediPromise
 if TYPE_CHECKING:
     from kedi.agent_adapter.request import AgentRunRequest, MediaAttachment, PromptDraft
     from kedi.agent_adapter.tools.specs import ToolSpec
+    from kedi.agent_profile import AgentProfile
     from kedi.core.runtime import KediRuntime
 
 
@@ -491,6 +493,34 @@ def _runs_in_parallel(self: KediRuntime) -> bool:
     return bool(getattr(self._engine, "parallel", False)) and not _INLINE_REQUESTS.get()
 
 
+def _template_profile(runtime: KediRuntime) -> AgentProfile:
+    from kedi.agent_profile import current_block_agent_profile
+    from kedi.agent_profile.directives import model_profile
+
+    profile = current_block_agent_profile().frozen_copy()
+    trace = current_span_trace()
+    if trace and trace.model:
+        profile = profile.merge(model_profile(runtime, trace.model))
+    return profile
+
+
+@contextmanager
+def _trace_call(prompt: PromptDraft) -> Generator[SpanCall | None, None, None]:
+    trace = current_span_trace()
+    if trace is None:
+        yield None
+        return
+    from kedi.agent_adapter.request.media import media_summaries
+
+    call = SpanCall(prompt.content, media_summaries(prompt.media))
+    trace.calls.append(call)
+    try:
+        yield call
+    except Exception as exc:
+        call.error = str(exc)
+        raise
+
+
 def _invoke_text_parts(
     self: KediRuntime,
     parts: Sequence[Any],
@@ -515,9 +545,7 @@ def _invoke_text_parts(
         assert_not_cli_args_identifier(capture_key)
     parallel = _runs_in_parallel(self)
 
-    from kedi.agent_profile import current_block_agent_profile
-
-    block_profile = current_block_agent_profile().frozen_copy()
+    block_profile = _template_profile(self)
     adapter = self._concrete_adapter(self._resolve_adapter(block_profile))
     direct = self.call_mode(block_profile, adapter) == "direct"
     if direct:
@@ -727,15 +755,17 @@ def _invoke_text_parts(
                 if stream is None or stream_kind is None
                 else publish_stream(stream, stream_kind, output_type)
             )
+            draft = RawPromptBuilder(content=prompt).build().with_media(attachments)
             with (
+                _trace_call(draft) as call,
                 override_ctx,
                 streaming as sink,
                 nullcontext() if submitted is None else submitted.no_rerun_after_acceptance(),
             ):
                 field_sink = sink if isinstance(sink, FieldSink) else None
-                return self._run_conversation_call(
+                response = self._run_conversation_call(
                     adapter,
-                    RawPromptBuilder(content=prompt).build().with_media(attachments),
+                    draft,
                     capture_request
                     if captures
                     else invoke_request
@@ -763,6 +793,9 @@ def _invoke_text_parts(
                     lane_identity=lane_identity,
                     retain_failed_turn=parallel,
                 )
+                if call is not None:
+                    call.output = response
+                return response
 
     if not parallel:
         try:
@@ -1032,9 +1065,7 @@ def _kedi_run(
     # deferred job runs after the defining scope (e.g. a nested-procedure tool) has exited, so
     # re-resolving by name from rt._procedures then would bind the wrong procedure. Building
     # the spec here captures the compiled procedure fn for both registration AND invocation.
-    from kedi.agent_profile import current_block_agent_profile
-
-    block_profile = current_block_agent_profile().frozen_copy()
+    block_profile = _template_profile(self)
     adapter = self._concrete_adapter(self._resolve_adapter(block_profile))
     direct = self.call_mode(block_profile, adapter) == "direct"
     if direct:
@@ -1213,6 +1244,7 @@ def _kedi_run(
                 instruction_parts = (*instruction_parts, _media_output_instruction())
 
             with (
+                _trace_call(prompt) as call,
                 override_ctx,
                 nullcontext() if submitted is None else submitted.no_rerun_after_acceptance(),
                 nullcontext()
@@ -1244,6 +1276,8 @@ def _kedi_run(
                     lane_identity=lane_identity,
                     retain_failed_turn=parallel,
                 )
+                if call is not None:
+                    call.output = result_map
         if not captured_evidence:
             record_future.set_result(None)
             return result_map

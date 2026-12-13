@@ -85,13 +85,6 @@ def test_gepa_metric_wrapper_helper_edges() -> None:
         2,
     )
 
-    assert wrapper._apply_prompt_prefix(None, "x") is None
-    assert wrapper._apply_prompt_prefix(span, None) is None
-    handle = wrapper._apply_prompt_prefix(span, "optimized\nAnswer [answer]")
-    assert span.template_lines[0].optimized_prompt_prefix == "optimized\nAnswer"
-    wrapper._restore_prompt_prefix(handle)
-    assert span.template_lines[0].optimized_prompt_prefix is None
-
     assert wrapper._extract_prediction_outputs(None, span) is None
     assert wrapper._extract_prediction_outputs(SimpleNamespace(answer=1), None) is None
     assert wrapper._extract_prediction_outputs(SimpleNamespace(answer=1), span) == {"answer": 1}
@@ -104,14 +97,6 @@ def test_gepa_metric_wrapper_helper_edges() -> None:
     )
     x_span = make_optimize_span("x_out", [OutputSegment(name="x")])
     assert wrapper._extract_prediction_outputs(SimpleNamespace(x=1), x_span) == {"x": 1}
-
-    assert wrapper._apply_output_override(None, {"x": 1}) is None
-    assert wrapper._apply_output_override(span, {}) is None
-    assert wrapper._apply_output_override(SimpleNamespace(template_lines=[]), {"x": 1}) is None
-    output_handle = wrapper._apply_output_override(span, {"answer": "ok"})
-    assert span.template_lines[0].optimized_output_override == {"answer": "ok"}
-    wrapper._restore_output_override(output_handle)
-    assert span.template_lines[0].optimized_output_override is None
 
     assert wrapper._stringify_feedback(None) is None
     assert wrapper._stringify_feedback("ok") == "ok"
@@ -503,3 +488,30 @@ def test_gepa_optimizer_reflection_and_proc_helpers(
             None,
             lambda *_: (1.0, None),
         )
+
+
+def test_dspy_metric_scopes_prefix_without_mutating_the_span():
+    from kedi.candidates import candidate_prefix
+    from kedi.optimization.utils import span_to_instruction
+
+    key = "kedi:group:main:p.s"
+    span = make_optimize_span("s")
+    line = span.template_lines[0]
+    line.optimized_prompt_prefix = "saved"
+    module = SimpleNamespace(predictor=SimpleNamespace(signature=SimpleNamespace()))
+    observed = []
+
+    def metric(value, expected):
+        observed.append(candidate_prefix(key, line.optimized_prompt_prefix))
+        assert line.optimized_prompt_prefix == "saved"
+        return value, None
+
+    wrapped = GEPAMetricWrapper().wrap_metric(
+        metric, ["x"], span=span, module_ref=module, locator=key
+    )
+    assert wrapped(dspy.Example(x=1), None).score == 1
+    base = span_to_instruction(span, include_optimized_prefix=False)
+    module.predictor.signature.instructions = f"candidate\n{base}"
+    assert wrapped(dspy.Example(x=0), None).score == 0
+    assert observed == ["saved", "candidate"]
+    assert candidate_prefix(key, line.optimized_prompt_prefix) == "saved"

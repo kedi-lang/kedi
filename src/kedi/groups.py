@@ -129,10 +129,9 @@ def group_member(statement: Stmt) -> Generator[None]:
     """Attribute the model call a statement makes to the active group, if it belongs to it."""
     group = _GROUP.get()
     ordinal = None if group is None else group.ordinals.get(id(statement))
-    if group is None or ordinal is None:
-        yield
-        return
-    token = _MEMBER.set(GroupMember(group.locator, ordinal))
+    # A nested procedure or tool can issue its own calls while a member is active.
+    member = None if group is None or ordinal is None else GroupMember(group.locator, ordinal)
+    token = _MEMBER.set(member)
     try:
         yield
     finally:
