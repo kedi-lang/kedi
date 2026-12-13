@@ -122,6 +122,10 @@ mode for its scope.
 
 ## Models, Instructions, Effort, and Settings
 
+A scope that does not name a model keeps the model its enclosing scope chose,
+also for an adapter instance: `context(system=...)` changes only the
+instructions.
+
 These profile fields merge from configuration, context, callable decorator,
 and DSL directives:
 

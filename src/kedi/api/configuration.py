@@ -294,11 +294,18 @@ def _build_config(
         artifacts=normalize_artifact_policy(artifacts),
     )
     profile = base_profile.merge(profile_patch)
-    if selected_instance is not None and model is _UNSET:
-        # A configured model, or KEDI_ADAPTER_MODEL, is for the adapters Kedi builds: an adapter
-        # instance keeps its own model unless this call names one. It stays configured for
-        # the adapters Kedi builds later.
+    if model is None or (
+        selection_is_explicit and selected_instance is not None and model is _UNSET
+    ):
+        # An explicit model=None clears the model. A configured model, or KEDI_ADAPTER_MODEL,
+        # is for the adapters Kedi builds: a newly supplied instance keeps its own model
+        # unless this call names one. The model stays configured for adapters built later.
         profile = replace(profile, model=None, package_model=None)
+    elif selected_instance is not None and model is _UNSET:
+        # An inherited instance keeps the model its scope chose, whatever else this scope changes.
+        profile = replace(
+            profile, model=base_profile.model, package_model=base_profile.package_model
+        )
     return _APIConfig(
         adapter=adapter_obj,
         adapter_kind=kind,
