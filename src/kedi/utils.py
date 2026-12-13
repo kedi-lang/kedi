@@ -69,7 +69,7 @@ def parse_args(args: list[str]) -> AttrDict[str, ArgType]:
 
         key = arg.lstrip("--").replace("-", "_")
         next_arg = args[index + 1] if index + 1 < len(args) else None
-        if next_arg and not next_arg.startswith("--"):
+        if next_arg is not None and not next_arg.startswith("--"):
             data.setdefault(key, next_arg)
             index += 2
         else:
