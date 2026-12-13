@@ -280,7 +280,7 @@ class WebGPUAdapter(HookRegistrationMixin):
             )
             # Kedi renders the browser model's whole task text, MCP tools included.
             rendered = request.render(tools=tuple(tool_definition(tool.spec) for tool in tools))
-            validator = output_validator(request.output, request=request)
+            validator = output_validator(request.output)
             messages: list[dict[str, Any]] = [{"role": "user", "content": rendered.user}]
             tool_contracts = [_tool_contract(tool) for tool in tools]
             required = required_groups([tool.spec for tool in tools])

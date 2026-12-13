@@ -1,32 +1,41 @@
-"""Template output tools describe capture values without rewriting returned data."""
+"""A template's output schema holds its fields only: how to fill them is in the instructions."""
 
+import pytest
 from pydantic import BaseModel
 from pydantic_ai.messages import ModelResponse, ToolCallPart
 from pydantic_ai.models.function import FunctionModel
+from pydantic_ai.tools import ToolDefinition
 
 from kedi.agent_adapter import PydanticAdapter
 from kedi.lang import compile_program, parse_program
 
+# What Pydantic AI writes on an output tool whose type has no description.
+PYDANTIC_AI_DEFAULT = "The final response which ends this conversation"
 
-def test_template_tool_requests_replacements_and_keeps_intentional_sentences():
-    descriptions = []
+
+@pytest.mark.parametrize("mode", ["agent", "adapter"])
+def test_a_template_states_its_rules_in_the_instructions_not_the_schema(mode: str) -> None:
+    seen: list[tuple[ToolDefinition, str]] = []
 
     def respond(messages, info):
-        descriptions.append(info.output_tools[0].description)
-        return ModelResponse(
-            [ToolCallPart(info.output_tools[0].name, {"message": "The message is a sentence."})]
-        )
+        tool = info.output_tools[0]
+        seen.append((tool, info.instructions or ""))
+        return ModelResponse([ToolCallPart(tool.name, {"message": "The message is a sentence."})])
 
+    adapter = PydanticAdapter(FunctionModel(respond))
     runtime = compile_program(
-        parse_program(">> The message is [message: str].\n= `message`\n"),
-        agent=PydanticAdapter(FunctionModel(respond)),
+        parse_program(">> The message is [message: str].\n= `message`\n"), **{mode: adapter}
     )
     try:
+        # A value that is a full sentence is kept as the model returned it.
         assert runtime.run_main() == "The message is a sentence."
     finally:
         runtime.artifacts.close()
-    assert "replacement values" in descriptions[0]
-    assert "Preserve full sentences" in descriptions[0]
+    tool, instructions = seen[0]
+    assert "<TemplateInstructions>" in instructions
+    assert "description" not in tool.parameters_json_schema
+    # Kedi describes no output tool; an agent run's carries Pydantic AI's own default.
+    assert tool.description == (PYDANTIC_AI_DEFAULT if mode == "agent" else None)
 
 
 def test_direct_python_produce_keeps_native_output_description():
@@ -36,7 +45,7 @@ def test_direct_python_produce_keeps_native_output_description():
         message: str
 
     def respond(messages, info):
-        assert "replacement values" not in (info.output_tools[0].description or "")
+        assert info.output_tools[0].description == "An ordinary application result."
         return ModelResponse([ToolCallPart(info.output_tools[0].name, {"message": "ready"})])
 
     result = PydanticAdapter(FunctionModel(respond)).produce_sync(
@@ -45,13 +54,12 @@ def test_direct_python_produce_keeps_native_output_description():
     assert result.message == "ready"
 
 
-def test_decision_template_does_not_receive_completion_output_guidance():
+def test_decision_template_does_not_receive_completion_instructions():
     class DecisionModel(FunctionModel):
         kedi_prompt_mode = "decision"
 
     def respond(messages, info):
         assert "TemplateInstructions" not in (info.instructions or "")
-        assert "replacement values" not in (info.output_tools[0].description or "")
         return ModelResponse([ToolCallPart(info.output_tools[0].name, {"approved": True})])
 
     runtime = compile_program(

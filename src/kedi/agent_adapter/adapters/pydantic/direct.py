@@ -231,12 +231,7 @@ def _parameters(model: Model, output: DirectOutput) -> ModelRequestParameters:
         return ModelRequestParameters(
             output_mode="tool",
             output_tools=[
-                ToolDefinition(
-                    name=OUTPUT_NAME,
-                    parameters_json_schema=schema,
-                    description="The answer's fields.",
-                    kind="output",
-                )
+                ToolDefinition(name=OUTPUT_NAME, parameters_json_schema=schema, kind="output")
             ],
             allow_text_output=False,
         )

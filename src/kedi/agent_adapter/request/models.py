@@ -258,11 +258,7 @@ class AgentRunRequest:
         from .protocol import OUTPUT_TOOL_NAME, protocol_parts
 
         definitions = self.tool_definitions if tools is None else tuple(tools)
-        schema = (
-            output_json_schema(self.output, request=self)
-            if output_schema is None
-            else dict(output_schema)
-        )
+        schema = output_json_schema(self.output) if output_schema is None else dict(output_schema)
         parts = (
             *self.instructions,
             *protocol_parts(
@@ -285,9 +281,7 @@ class AgentRunRequest:
         )
 
 
-def output_validator(
-    output: OutputContract, *, request: AgentRunRequest | None = None
-) -> TypeAdapter[Any] | None:
+def output_validator(output: OutputContract) -> TypeAdapter[Any] | None:
     """How an adapter validates the model's answer for an output contract; ``None`` for text
     and for submitted fields, which are validated as code submits them."""
 
@@ -298,7 +292,7 @@ def output_validator(
     from ..output_schema import build_output_model
 
     if isinstance(output, SchemaOutput):
-        return TypeAdapter(build_output_model(dict(output.schema), request=request))
+        return TypeAdapter(build_output_model(dict(output.schema)))
     if isinstance(output, JsonSchemaOutput):
         return TypeAdapter(Annotated[Any, AfterValidator(_json_schema_check(output.schema))])
     return TypeAdapter(output.output_type)
@@ -319,14 +313,11 @@ def _json_schema_check(schema: Mapping[str, Any]) -> Callable[[Any], Any]:
     return check
 
 
-def output_json_schema(
-    output: OutputContract, *, request: AgentRunRequest | None = None
-) -> Mapping[str, Any] | None:
+def output_json_schema(output: OutputContract) -> Mapping[str, Any] | None:
     """The JSON Schema Kedi builds for an output contract, or ``None`` for text and for
     submitted fields, which the request's prompt lists instead.
 
-    A template's fields go through ``build_output_model``, so the model docstring and field
-    descriptions are included.
+    A template's fields go through ``build_output_model``, so their descriptions are included.
     """
 
     if isinstance(output, (TextOutput, SubmittedOutput)):
@@ -336,7 +327,7 @@ def output_json_schema(
     from ..output_schema import build_output_model
 
     if isinstance(output, SchemaOutput):
-        return build_output_model(dict(output.schema), request=request).model_json_schema()
+        return build_output_model(dict(output.schema)).model_json_schema()
     if isinstance(output, JsonSchemaOutput):
         return thaw_json(output.schema)
     output_type = output.output_type
