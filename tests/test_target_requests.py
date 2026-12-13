@@ -44,3 +44,47 @@ def test_substitution_uses_its_own_model(monkeypatch, helper):
         assert "Say get hello" in call.prompt
     finally:
         asyncio.run(rt.aclose())
+
+
+@pytest.mark.parametrize("deny", [False, True])
+def test_trace_uses_only_the_submitted_prompt(deny):
+    from kedi.agent_adapter.hooks import UserPromptSubmitDecision
+
+    seen = []
+
+    async def respond(messages, info):
+        seen.append(str(messages))
+        return ModelResponse(parts=[ToolCallPart(info.output_tools[0].name, {"result": "ok"})])
+
+    adapter = PydanticAdapter(FunctionModel(respond))
+
+    @adapter.on("user_prompt_submit")
+    def redact(event):
+        if deny:
+            return UserPromptSubmitDecision.deny("blocked by policy")
+        return UserPromptSubmitDecision.edit(event.content.replace("SECRET", "REDACTED"))
+
+    rt = compile_program(
+        parse_program("""@solve(x):
+  > optimize: t:
+    >> Say <x> [result]
+  = <result>
+= <solve("SECRET")>
+"""),
+        adapter=adapter,
+    )
+    try:
+        with span_trace(TARGET) as trace:
+            if deny:
+                with pytest.raises(Exception, match="blocked by policy"):
+                    rt.run_main()
+            else:
+                assert rt.run_main() == "ok"
+        (call,) = trace.calls
+        assert "SECRET" not in repr(call)
+        if deny:
+            assert not seen and not call.prompt and "blocked by policy" in call.error
+        else:
+            assert "REDACTED" in seen[0] and "REDACTED" in call.prompt
+    finally:
+        asyncio.run(rt.aclose())
