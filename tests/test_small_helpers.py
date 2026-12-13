@@ -139,6 +139,13 @@ def test_utils_parse_args_and_attrdict() -> None:
     assert parsed.name == "Ada"
     assert parsed.missing is None
 
+    # An explicit empty value stays a string; a name that matches a dict method reads by key.
+    edge = parse_args(["--name", "", "--items", "two", "--dry-run"])
+    assert edge.name == ""
+    assert edge.dry_run is True
+    assert edge["items"] == "two"
+    assert callable(edge.items)
+
     plain = AttrDict({"present": "ok"})
     assert plain.present == "ok"
     with pytest.raises(AttributeError):

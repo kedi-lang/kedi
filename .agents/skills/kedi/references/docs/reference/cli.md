@@ -136,7 +136,9 @@ kedi report.kedi --incident-id 42 --dry-run
 
 Hyphens normalize to underscores. `--key value` stores a string; a flag without
 a value stores `True`. The first duplicate option wins. Non-option extra tokens
-are ignored. Missing attributes read as `None`.
+are ignored. An explicit empty value such as `--name ""` stays an empty string.
+Missing attributes read as `None`. A name that matches a dictionary method, such
+as `--items` or `--keys`, reads by key: `args["items"]`.
 
 ## Package Commands
 
