@@ -49,8 +49,8 @@ class ModelProvider:
     decision: bool = False
 
 
-def _codex_pydantic(model_id: str) -> Any:
-    return codex_responses_model(model_id, adapter="pydantic")
+def _codex(adapter: ModelAdapter) -> Callable[[str], Any]:
+    return lambda model_id: codex_responses_model(model_id, adapter=adapter)
 
 
 def _laya(adapter: ModelAdapter) -> Callable[[str], Any]:
@@ -77,7 +77,7 @@ def _pydantic_decisions(adapter: ModelAdapter) -> Callable[[str], Any]:
 BUILTIN_MODEL_PROVIDERS: Mapping[str, ModelProvider] = {
     provider.prefix: provider
     for provider in (
-        ModelProvider("codex", {"pydantic": _codex_pydantic}),
+        ModelProvider("codex", {"pydantic": _codex("pydantic"), "langchain": _codex("langchain")}),
         ModelProvider(
             "typesafe",
             {"pydantic": _typesafe("pydantic"), "langchain": _typesafe("langchain")},
