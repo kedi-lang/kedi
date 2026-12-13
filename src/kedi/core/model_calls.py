@@ -22,7 +22,7 @@ from pydantic import Field, TypeAdapter
 
 from kedi.agent_adapter.tools.capture_results import ToolResults, procedure_name, recorded_tools
 from kedi.agent_adapter.tools.scope import validate_required_tool_calls
-from kedi.candidates import SpanCall, current_span_trace
+from kedi.candidates import current_span_trace
 from kedi.core.expressions import (
     CallExpr,
     ComputedExpr,
@@ -504,23 +504,6 @@ def _template_profile(runtime: KediRuntime) -> AgentProfile:
     return profile
 
 
-@contextmanager
-def _trace_call(prompt: PromptDraft) -> Generator[SpanCall | None, None, None]:
-    trace = current_span_trace()
-    if trace is None:
-        yield None
-        return
-    from kedi.agent_adapter.request.media import media_summaries
-
-    call = SpanCall(prompt.content, media_summaries(prompt.media))
-    trace.calls.append(call)
-    try:
-        yield call
-    except Exception as exc:
-        call.error = str(exc)
-        raise
-
-
 def _invoke_text_parts(
     self: KediRuntime,
     parts: Sequence[Any],
@@ -757,7 +740,6 @@ def _invoke_text_parts(
             )
             draft = RawPromptBuilder(content=prompt).build().with_media(attachments)
             with (
-                _trace_call(draft) as call,
                 override_ctx,
                 streaming as sink,
                 nullcontext() if submitted is None else submitted.no_rerun_after_acceptance(),
@@ -793,8 +775,6 @@ def _invoke_text_parts(
                     lane_identity=lane_identity,
                     retain_failed_turn=parallel,
                 )
-                if call is not None:
-                    call.output = response
                 return response
 
     if not parallel:
@@ -1244,7 +1224,6 @@ def _kedi_run(
                 instruction_parts = (*instruction_parts, _media_output_instruction())
 
             with (
-                _trace_call(prompt) as call,
                 override_ctx,
                 nullcontext() if submitted is None else submitted.no_rerun_after_acceptance(),
                 nullcontext()
@@ -1276,8 +1255,6 @@ def _kedi_run(
                     lane_identity=lane_identity,
                     retain_failed_turn=parallel,
                 )
-                if call is not None:
-                    call.output = result_map
         if not captured_evidence:
             record_future.set_result(None)
             return result_map
