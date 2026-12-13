@@ -23,6 +23,7 @@ from kedi.agent_adapter.direct import (
     DirectOutput,
     DirectRetriesExhausted,
     answer_text,
+    one_output_call,
     read_answer,
     retry_message,
     run_tool_calls,
@@ -194,6 +195,13 @@ def _read(output: DirectOutput, raw: Any, parsed: Any) -> tuple[Any, list[Any]]:
     text = _text(raw)
     if output.text:
         return text, []
+    # LangChain's structured-output parser reads only the first output call.
+    candidates = [
+        call.get("args")
+        for call in (*getattr(raw, "tool_calls", ()), *getattr(raw, "invalid_tool_calls", ()))
+        if call.get("name") == OUTPUT_NAME
+    ]
+    one_output_call(candidates, answer=json.dumps(candidates, default=str))
     if parsed is not None:
         return read_answer(output, parsed, answer=json.dumps(parsed, default=str))
     return read_answer(output, text, answer=text)

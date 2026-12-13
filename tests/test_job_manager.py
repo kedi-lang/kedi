@@ -288,3 +288,26 @@ def test_stolen_work_reuses_the_workers_permit(
     finally:
         queued.set()
         engine.shutdown()
+
+
+def test_breaker_counts_attempts_but_only_stops_new_jobs() -> None:
+    # Documented semantics (K27): every failed attempt counts, the breaker is checked when a job
+    # is admitted, and an admitted job keeps its own retries.
+    eng = JobManagerEngine(
+        max_workers=1, max_attempts=3, breaker_threshold=1, _sleep=lambda _d: None
+    )
+    attempts = {"n": 0}
+
+    def throttled() -> str:
+        attempts["n"] += 1
+        raise RateLimitError()
+
+    with pytest.raises(RateLimitError):
+        eng.schedule([], throttled).result()
+    assert attempts["n"] == 3  # the breaker opened after attempt 1; attempts 2-3 still ran
+
+    ran = threading.Event()
+    with pytest.raises(CircuitOpenError):
+        eng.schedule([], ran.set).result()
+    assert not ran.is_set()  # the next job is refused before it runs
+    eng.shutdown()

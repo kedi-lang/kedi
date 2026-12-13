@@ -5,6 +5,7 @@
 ```text
 kedi SOURCE [OPTIONS] [PROGRAM_OPTIONS]
 kedi -c SOURCE_TEXT [OPTIONS] [PROGRAM_OPTIONS]
+kedi --version
 kedi --idle [RUNTIME_BACKEND_OPTIONS] [--record] [--load SESSION_PATH] [--no-color]
 kedi parse SOURCE
 kedi SOURCE --parse
@@ -18,7 +19,7 @@ kedi notebook [--host HOST] [--port PORT] [--python PATH] [--cwd PATH] [--token 
 ```
 
 Use `kedi --help`, `kedi install --help`, or `kedi add --help` for the relevant
-usage surface.
+usage surface. `kedi --version` prints the installed Kedi version.
 
 `-c/--command` supports direct execution and `--parse` only. It cannot be
 combined with tests, evals, or optimization because those modes require a

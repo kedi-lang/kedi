@@ -548,6 +548,13 @@ def main(
     parse_only: bool = False,
     show_help: bool = False,
 ):
+    # `kedi --version` alone prints the version. It is not a declared option: after a
+    # source, `--version` belongs to the program's `args`.
+    if source == "--version" and command_source is None and not ctx.args:
+        from kedi import __version__
+
+        click.echo(f"kedi {__version__}")
+        return 0
     # Help never depends on the selection the environment makes.
     if show_help:
         if source == "debug" and command_source is None:
