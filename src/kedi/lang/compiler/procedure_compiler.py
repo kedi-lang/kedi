@@ -11,6 +11,7 @@ from ...agent_adapter.tools.retry import ToolRetryPolicy, resolve_retry_on
 from ...core import KediRuntime
 from ...debugging import execution_frame
 from ...errors import KediTraceFrame, KediTypeExecutionError
+from ...groups import group_member
 from ...streams import is_stream_type
 from ..ast import ProcDefStmt, ProcedureDef, TypeRef
 from ..procedure_introspection import attach_procedure_metadata
@@ -47,8 +48,8 @@ class ProcedureCompiler:
 
             token = self.rt._current_env.set(closure_env)
             try:
-                # Execute body (nested procedures handled dynamically during execution)
-                with execution_frame(self.rt, proc.name, closure_env, proc.loc):
+                # Both ordinary calls and agent tools start outside the caller’s group.
+                with group_member(None), execution_frame(self.rt, proc.name, closure_env, proc.loc):
                     last_return = self.executor.execute(proc, closure_env)
 
                 observer = self.rt._procedure_env_observer.get()

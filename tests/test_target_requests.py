@@ -88,3 +88,42 @@ def test_trace_uses_only_the_submitted_prompt(deny):
             assert "REDACTED" in seen[0] and "REDACTED" in call.prompt
     finally:
         asyncio.run(rt.aclose())
+
+
+def test_tool_procedure_does_not_inherit_target_request(monkeypatch):
+    seen = []
+
+    def model(name):
+        async def respond(messages, info):
+            seen.append(name)
+            if len(seen) == 1:
+                return ModelResponse(parts=[ToolCallPart("inner", {})])
+            (tool,) = info.output_tools
+            (field,) = tool.parameters_json_schema["properties"]
+            return ModelResponse(parts=[ToolCallPart(tool.name, {field: "hello"})])
+
+        return FunctionModel(respond)
+
+    monkeypatch.setattr(
+        PydanticAdapter, "_resolve_model", lambda self, name, package_model=None: model(name)
+    )
+    program = parse_program("""@inner():
+  = Private [word]
+@solve():
+  > approval: allow
+  > use: inner
+  > optimize: t:
+    >> Say [result]
+  = <result>
+= <solve()>
+""")
+    rt = compile_program(program, agent=PydanticAdapter(model("ordinary")))
+    try:
+        with span_trace(TARGET, model="OVERRIDE") as trace:
+            assert rt.run_main() == "hello"
+        assert seen == ["OVERRIDE", "ordinary", "OVERRIDE"]
+        (call,) = trace.calls
+        assert "Say [result]" in call.prompt
+        assert "Private" not in repr(call)
+    finally:
+        asyncio.run(rt.aclose())
