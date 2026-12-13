@@ -515,3 +515,53 @@ def test_dspy_metric_scopes_prefix_without_mutating_the_span():
     assert wrapped(dspy.Example(x=0), None).score == 0
     assert observed == ["saved", "candidate"]
     assert candidate_prefix(key, line.optimized_prompt_prefix) == "saved"
+
+
+def test_distinct_predictions_serialize_nested_procedures():
+    from threading import Event
+
+    from kedi.lang import compile_program, parse_program
+    from kedi.optimization.services import MetricFactory
+
+    entered, other, released = Event(), Event(), Event()
+
+    def pause(row):
+        if row == "a":
+            entered.set()
+            other.wait(0.5)
+        else:
+            other.set()
+            released.wait(3)
+
+    program = parse_program("""@solve(x):
+  > optimize: t:
+    >> Say <x> [answer]
+  @inner():
+    = <answer>
+  `pause(x)`
+  = <inner()>
+@eval: solve:
+  > data: rows:
+    = `[]`
+  > metric: exact(rows):
+    = `solve(rows) == expected`
+""")
+    runtime = compile_program(program, adapter=None, runtime_globals={"pause": pause})
+    proc = program.procedures[0]
+    metric = MetricFactory(runtime).create_metric(program.evals[0].metrics[0], proc, "rows")
+    wrapped = GEPAMetricWrapper().wrap_metric(
+        metric, ["x"], span=proc.optimize_spans[0], locator="kedi:group:main:solve.t"
+    )
+
+    def run(row):
+        return wrapped(dspy.Example(x=row, _expected=row), dspy.Prediction(answer=row)).score
+
+    with ThreadPoolExecutor(2) as pool:
+        first = pool.submit(run, "a")
+        assert entered.wait(3)
+        second = pool.submit(run, "b")
+        try:
+            assert first.result(timeout=3) == 1
+        finally:
+            released.set()
+        assert second.result(timeout=3) == 1

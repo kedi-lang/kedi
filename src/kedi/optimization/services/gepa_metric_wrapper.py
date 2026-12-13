@@ -30,8 +30,7 @@ class GEPAMetricWrapper:
     metric directly. The metric calls the procedure normally, which uses
     the optimized prompt injected into the span's template.
 
-    DSPy can request the same prediction's feedback concurrently. Coalesce
-    those callbacks without serializing evaluations of different predictions.
+    Serialize evaluations because rows share the runtime's procedure registry.
     """
 
     def __init__(self, *, reporter: Reporter | None = None) -> None:
@@ -46,9 +45,7 @@ class GEPAMetricWrapper:
         # identity, so a stale entry never hits.
         self._prediction_id_cache: dict[int, tuple[Any, tuple[float, Optional[str]]]] = {}
         self._cache_lock = threading.Lock()
-        self._pending: weakref.WeakValueDictionary[int, threading.Lock] = (
-            weakref.WeakValueDictionary()
-        )
+        self._evaluation_lock = threading.Lock()
 
     def wrap_metric(
         self,
@@ -96,9 +93,7 @@ class GEPAMetricWrapper:
             try:
                 example_obj = context.get("module_inputs", gold)
                 prediction_obj = context.get("module_outputs", pred)
-                with self._cache_lock:
-                    pending = self._pending.setdefault(id(prediction_obj), threading.Lock())
-                with pending:
+                with self._evaluation_lock:
                     with self._cache_lock:
                         cached = self._lookup_cached_feedback(
                             prediction_obj
