@@ -93,6 +93,40 @@ def check_adapter_requirements(
     return tuple(checks)
 
 
+def _declared_protocols() -> dict[str, Any]:
+    from .conversation import SupportsConversationState
+    from .meta import SupportsProfileOverride
+    from .subagents import SupportsSubagentExecution
+    from .tools.specs import SupportsToolRegistration
+
+    return {
+        "profile_override": SupportsProfileOverride,
+        "tool_registration": SupportsToolRegistration,
+        "stateful_history": SupportsConversationState,
+        "subagents": SupportsSubagentExecution,
+    }
+
+
+def _implements_declared_protocol(adapter: Any, requirement: str) -> bool:
+    """A requirement whose capability is declared also needs the protocol's methods on the
+    adapter that serves requests. Subclassing the protocol provides its defaults."""
+
+    from typing_extensions import get_protocol_members
+
+    from .adapters.lazy import LazyAdapter
+    from .meta import implements_method
+
+    protocol = _declared_protocols().get(requirement)
+    if protocol is None or isinstance(adapter, LazyAdapter):
+        # A lazy wrapper is not built to answer this. Model calls resolve it first and check
+        # the adapter they run on; a lazy subagent child reports a missing protocol on use.
+        return True
+    return all(
+        implements_method(adapter, name, protocol_stubs=True)
+        for name in get_protocol_members(protocol)
+    )
+
+
 def validate_adapter_requirements(
     *,
     adapter: Any,
@@ -107,6 +141,12 @@ def validate_adapter_requirements(
     )
     adapter_name = getattr(adapter, "shortname", type(adapter).__name__)
     for check in checks:
+        if check.status == "satisfied" and not _implements_declared_protocol(adapter, check.name):
+            raise MissingAdapterCapabilityError(
+                adapter_name=adapter_name,
+                requirement=check.name,
+                source_location=check.source_location,
+            )
         if (
             check.status == "unresolved"
             and isinstance(capabilities, AdapterCapabilities)

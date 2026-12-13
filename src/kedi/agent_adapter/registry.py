@@ -64,7 +64,13 @@ def _rpc(model: str | None, kwargs: Mapping[str, Any]) -> AgentAdapter[Any]:
 
     # Agent mode takes a framework bridge as well as a harness bridge (#172).
     options = dict(kwargs)
-    return JsonRpcAdapter(options.pop("command"), model=model, **options)
+    command = options.pop("command", None)
+    if command is None:
+        raise ValueError(
+            "The rpc bridge needs a command: select it in Kedi source with `> agent: rpc:` "
+            "and an indented `command:` field."
+        )
+    return JsonRpcAdapter(command, model=model, **options)
 
 
 def _pydantic_capabilities() -> AdapterCapabilities:
