@@ -140,7 +140,9 @@ def _decorate_kedi_program(
             # The configured model is for the adapters Kedi builds: an adapter instance keeps
             # its own unless this query or binding names one.
             profile = replace(profile, model=None, package_model=None)
-        active_adapter = adapter_override or _build_adapter(config)
+        active_adapter = (
+            adapter_override if adapter_override is not None else _build_adapter(config)
+        )
         current_span().set_attribute("kedi.adapter.name", active_adapter.shortname)
         conversation = (
             config.conversation

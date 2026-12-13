@@ -495,7 +495,9 @@ def prepare_a2a_program(
                 f"Injected adapter {adapter.shortname!r} does not match entry adapter "
                 f"{profile.adapter_shortname!r}"
             )
-        runtime_adapter = adapter or build_adapter(selected_shortname, selected_model)
+        runtime_adapter = (
+            adapter if adapter is not None else build_adapter(selected_shortname, selected_model)
+        )
         runtime.adapter = runtime_adapter
         # The program's own calls run agent mode too, whichever way the adapter came.
         runtime.default_mode = "agent"
