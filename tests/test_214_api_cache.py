@@ -52,14 +52,10 @@ def _key_for(args: tuple[object, ...]) -> str:
         inner=lambda: None,
         source_id="s",
         source_hash="h",
-        args=args,
-        kwargs={},
-        config_env={},
-        env={},
+        runtime_globals={f"a{index}": value for index, value in enumerate(args)},
         adapter_identity=("pydantic", "pydantic"),
         adapter_kwargs={},
         profile=AgentProfile.empty(),
-        tools={},
     )
 
 
@@ -78,7 +74,9 @@ def test_stable_repr_still_keys_plain_values_by_value() -> None:
     assert _stable_repr(1) == _stable_repr(1)
     assert _stable_repr(1) != _stable_repr(True)
     assert _stable_repr([1, "x"]) == _stable_repr([1, "x"])
-    assert _stable_repr({"a": 1, "b": [2]}) == _stable_repr({"b": [2], "a": 1})
+    # A program sees a dict's insertion order, so the key keeps it (K06); sets have none.
+    assert _stable_repr({"a": 1, "b": [2]}) != _stable_repr({"b": [2], "a": 1})
+    assert _stable_repr({"a": 1, "b": [2]}) == _stable_repr({"a": 1, "b": [2]})
     assert _stable_repr({1, 2}) == _stable_repr({2, 1})
     assert _stable_repr((1, 2)) != _stable_repr([1, 2])
 
@@ -104,7 +102,7 @@ def test_stable_repr_falls_back_when_repr_is_broken() -> None:
 
     rendered = _stable_repr(BrokenRepr())
     assert "<unrepresentable>" in rendered
-    assert "label='kept'" in rendered
+    assert "'label'" in rendered and "'kept'" in rendered
 
 
 def test_stable_repr_covers_string_slots_unset_slots_and_weird_slots() -> None:
@@ -189,9 +187,10 @@ def test_stable_repr_handles_slots_and_reference_cycles() -> None:
     cyclic.append(cyclic)
     other: list[object] = []
     other.append(other)
-    # No RecursionError, and two distinct cyclic lists do not collide.
-    assert _stable_repr(cyclic) != _stable_repr(other)
-    assert _stable_repr(cyclic) == _stable_repr(cyclic)
+    # No RecursionError. Two cyclic lists of the same shape cannot be told apart by a program
+    # that receives one of them, so they share a key; a different shape does not.
+    assert _stable_repr(cyclic) == _stable_repr(other) == "list(['ref:0'])"
+    assert _stable_repr(cyclic) != _stable_repr([[]])
 
 
 def test_response_cache_key_distinguishes_distinct_arg_objects() -> None:

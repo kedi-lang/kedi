@@ -473,7 +473,6 @@ def test_response_cache_key_normalizes_memory_addresses() -> None:
         "adapter_identity": ("agent-framework", "test", "tests", "ApiAdapter", 1),
         "adapter_kwargs": {},
         "profile": AgentProfile.empty(),
-        "tools": {},
     }
     assert repr(kwargs_a["value"]) != repr(kwargs_b["value"])
     assert api_cache_module._response_cache_key(
@@ -481,20 +480,14 @@ def test_response_cache_key_normalizes_memory_addresses() -> None:
         inner=sample,
         source_id="sample",
         source_hash="hash",
-        args=(),
-        kwargs=kwargs_a,
-        config_env={},
-        env={},
+        runtime_globals=kwargs_a,
         **identity,
     ) == api_cache_module._response_cache_key(
         kind="query",
         inner=sample,
         source_id="sample",
         source_hash="hash",
-        args=(),
-        kwargs=kwargs_b,
-        config_env={},
-        env={},
+        runtime_globals=kwargs_b,
         **identity,
     )
 

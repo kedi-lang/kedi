@@ -148,11 +148,12 @@ def report(topic: str) -> str:
     ...
 ```
 
-With `reload=True`, the file's current source hash is part of the key, so a
-source edit produces a cache miss. The key also includes arguments,
-environment, backend/profile configuration, and tool names. An argument
-counts by its `repr`; one whose `repr` names an object by memory address hits
-only when the same object is passed again.
+With `reload=True`, the bound file's current source hash is part of the key, so
+a source edit produces a cache miss. Editing only a module the file imports
+leaves that hash unchanged: call `kedi.clear_cache()` after such an edit, or
+use `cache=False` while developing. The rest of the key follows the response
+cache contract in [Cache Control](cache-control.md): the bound arguments with
+their defaults, the environment, tools and the resolved profile.
 
 ## Missing and Invalid Files
 

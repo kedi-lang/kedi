@@ -59,10 +59,11 @@ def test_container_subclass_recursive_state_has_a_stable_cache_key():
     class RecursiveList(list):
         pass
 
-    first, second = RecursiveList(), RecursiveList()
-    first.owner, second.owner = first, second
-    assert cache._stable_repr(first) == cache._stable_repr(first)
-    assert cache._stable_repr(first) != cache._stable_repr(second)
+    first, second, other = RecursiveList(), RecursiveList(), RecursiveList()
+    first.owner, second.owner, other.owner = first, second, []
+    # The same shape cannot be told apart by the program that receives one: one key.
+    assert cache._stable_repr(first) == cache._stable_repr(second)
+    assert cache._stable_repr(first) != cache._stable_repr(other)
 
 
 @pytest.mark.parametrize("container_type", [list, tuple, dict, set, frozenset])
@@ -156,7 +157,7 @@ def test_non_weak_referenceable_cache_identities_are_bounded_and_never_recycled(
     try:
         for _ in range(cache._MAX_RESPONSE_CACHE_ENTRIES + 100):
             cache._object_identity(object())
-        assert len(cache._IDENTITIES) <= cache._MAX_RESPONSE_CACHE_ENTRIES
+        assert len(cache._RETAINED_IDENTITIES) == cache._MAX_RESPONSE_CACHE_ENTRIES
         assert cache._object_identity(first) != token
         assert cache._object_identity(first) == cache._object_identity(first)
     finally:
