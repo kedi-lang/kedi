@@ -31,6 +31,9 @@ def build(docs: Path, references: Path) -> None:
     out = references / "docs"
     if DSL.is_file():
         shutil.copyfile(DSL, references / DSL.name)
+        for link in LINK.findall(DSL.read_text(encoding="utf-8")):
+            if link.endswith(".md") and Path(link).name == link:
+                shutil.copyfile(DSL.parent / link, references / link)
     pages = sorted(docs.rglob("*.md"))
     if not pages:
         raise SystemExit(f"No documentation pages under {docs}")
@@ -95,12 +98,10 @@ def main() -> int:
         fresh = Path(tmp)
         build(args.docs, fresh)
         problems = differences(fresh / "docs", REFERENCES / "docs")
-        for name in ("docs.md", DSL.name):
-            target = REFERENCES / name
-            if (fresh / name).is_file() and (
-                not target.is_file() or target.read_bytes() != (fresh / name).read_bytes()
-            ):
-                problems.append(f"changed: {name}")
+        for source in fresh.glob("*.md"):
+            target = REFERENCES / source.name
+            if not target.is_file() or target.read_bytes() != source.read_bytes():
+                problems.append(f"changed: {source.name}")
     for problem in problems:
         print(problem, file=sys.stderr)
     if problems:
