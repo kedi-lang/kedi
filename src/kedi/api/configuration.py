@@ -147,13 +147,21 @@ def _selection_metadata(
     and takes a framework or a harness (#172)."""
     mode: CallMode = "agent" if parameter == "agent" else "direct"
     if isinstance(value, str):
+        if value == "rpc":
+            # A bridge is a process Kedi launches from the program's own `command:` (K18).
+            raise ValueError(
+                "Python configuration cannot start a JSON-RPC bridge: select it in Kedi source "
+                "with `> agent: rpc:` and an indented `command:` field. A program that already "
+                f'does needs no {parameter}="rpc".'
+            )
         try:
             factory = adapter_factory(value)
         except KediExecutionError as exc:
             known = ", ".join(
                 name
                 for name in known_adapter_shortnames()
-                if parameter == "agent" or adapter_factory(name).kind == "agent-framework"
+                if name != "rpc"
+                and (parameter == "agent" or adapter_factory(name).kind == "agent-framework")
             )
             raise ValueError(f"unknown {parameter} {value!r}; expected one of: {known}") from exc
         shortname, kind, instance = value, factory.kind, None

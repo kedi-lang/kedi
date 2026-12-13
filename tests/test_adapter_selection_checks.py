@@ -200,18 +200,28 @@ def test_an_rpc_bridge_without_a_command_says_what_is_missing() -> None:
         build_adapter("rpc", None)
 
 
-def test_python_rpc_selection_without_a_command_fails_with_that_message() -> None:
-    kedi.configure(agent="rpc")
+def test_python_refuses_rpc_selection_with_the_kedi_source_alternative() -> None:
+    for select in (
+        lambda: kedi.configure(agent="rpc"),
+        lambda: kedi.configure(adapter="rpc"),
+        lambda: kedi.context(agent="rpc").__enter__(),
+    ):
+        with pytest.raises(ValueError, match="> agent: rpc:"):
+            select()
+    with pytest.raises(ValueError, match='needs no agent="rpc"'):
 
-    @kedi.query
-    def ask() -> str:
-        """kedi
-        [x] << Hi
-        = <x>
-        """
+        @kedi.query(agent="rpc")
+        def ask() -> str:
+            """kedi
+            [x] << Hi
+            = <x>
+            """
 
-    with pytest.raises(Exception, match="needs a connection with 'command'"):
-        ask()
+
+def test_unknown_names_do_not_suggest_rpc() -> None:
+    with pytest.raises(ValueError, match="expected one of") as raised:
+        kedi.configure(agent="nope")
+    assert "rpc" not in str(raised.value)
 
 
 def test_an_instance_attribute_counts_as_a_request_method() -> None:
