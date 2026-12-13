@@ -743,6 +743,7 @@ async def download_image_urls(
 async def download_media(media: Media) -> Media:
     """Fetch an http(s) media URL as data through Pydantic AI's SSRF-protected download."""
 
+    from httpx2 import HTTPStatusError
     from pydantic_ai.messages import AudioUrl, DocumentUrl, ImageUrl, VideoUrl
     from pydantic_ai.models import download_item
 
@@ -763,7 +764,15 @@ async def download_media(media: Media) -> Media:
         if media.media_type is None
         else url_type(media.url, media_type=media.media_type)
     )
-    downloaded = await download_item(item, data_format="bytes")
+    try:
+        downloaded = await download_item(item, data_format="bytes")
+    except HTTPStatusError as exc:
+        # A redirect may fail at a different signed URL. Only the downloader
+        # knows that the request on this exception belongs to this attachment.
+        from kedi.candidates import remember_media
+
+        remember_media(MediaAttachment("download", media), redirected=str(exc.request.url))
+        raise
     return type(media)(
         # A downloaded clip keeps its settings: the bytes replace only the source.
         **{name: getattr(media, name) for name in media._SETTINGS},

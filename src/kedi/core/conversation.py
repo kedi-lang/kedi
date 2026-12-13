@@ -11,7 +11,7 @@ from typing import (
     Sequence,
 )
 
-from kedi.candidates import SpanCall, current_span_trace, trace_error, trace_value
+from kedi.candidates import SpanCall, current_span_trace, remember_media, trace_error, trace_value
 from kedi.debugging import checkpoint, execution_frame, execution_observed, observation_only
 from kedi.errors import KediExecutionError
 
@@ -153,6 +153,8 @@ def _execute_conversation_call(
     if prompt.media:
         from kedi.agent_adapter.request.media import require_media_input
 
+        for attachment in prompt.media:
+            remember_media(attachment)
         require_media_input(adapter)
     runtime_adapter: Any = adapter
     if isinstance(runtime_adapter, HookRegistrationMixin):

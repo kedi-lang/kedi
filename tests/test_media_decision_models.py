@@ -295,7 +295,7 @@ def test_gepa_jev_image_without_token_override(workspace, monkeypatch, adapter_n
 
 
 @pytest.mark.parametrize("adapter_name", ["pydantic", "langchain"])
-@pytest.mark.parametrize("failure", ["403", "无法读取"])
+@pytest.mark.parametrize("failure", ["403", "redirect", "无法读取"])
 def test_gepa_redacts_failed_media_downloads(workspace, monkeypatch, adapter_name, failure):
     import asyncio
     from types import SimpleNamespace
@@ -309,7 +309,9 @@ def test_gepa_redacts_failed_media_downloads(workspace, monkeypatch, adapter_nam
     from kedi.reporter import NullReporter
 
     async def forbidden(url, **kwargs):
-        if failure != "403":
+        if failure == "redirect":
+            url = "https://cdn.example.com/asset?signature=REDIRECTED#DOWNLOAD"
+        elif failure != "403":
             raise ValueError(f"图片{url}无法读取")
         response = httpx2.Response(403, request=httpx2.Request("GET", url))
         return await _ssrf._read_final_response(response, None)
@@ -342,11 +344,14 @@ def test_gepa_redacts_failed_media_downloads(workspace, monkeypatch, adapter_nam
             "read", proc.params, {}, proc.optimize_spans, rows, None, metric
         )
         assert prompts and not client.calls
+        diagnostic = "403" if failure == "redirect" else failure
         for text in [step.calls[0].error, step.feedback, *prompts]:
-            assert failure in text and "image/png" in text
+            assert diagnostic in text
+            assert "REDIRECTED" not in text and "DOWNLOAD" not in text
+            assert "image/png" in text
             assert "SECRET" not in text and "PRIVATE" not in text and "invoice.png" not in text
         for prompt in prompts:
             outputs, feedback = prompt.split("## Feedback")
-            assert failure in outputs and failure in feedback
+            assert diagnostic in outputs and diagnostic in feedback
     finally:
         asyncio.run(rt.aclose())

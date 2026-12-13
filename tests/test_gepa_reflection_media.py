@@ -179,3 +179,42 @@ def check(photo):
     for prompt in _reflect(monkeypatch, "pydantic", "Image", "photo", "check(pick(rows))", prelude):
         feedback = prompt.split("## Feedback")[1]
         assert "图片" in feedback and "无法读取" in feedback
+
+
+def test_reflection_preserves_non_media_links(monkeypatch):
+    from tests.optimization_helpers import make_optimize_span
+
+    message = "Expected 'https://docs.example/#setup',got='install' — see https://docs.example/search?q=setup&lang=en."
+    prompts = []
+
+    def reflect(*, prompt):
+        prompts.append(prompt)
+        return "```improve```"
+
+    def metric(value, expected):
+        raise ValueError(message)
+
+    monkeypatch.setattr(
+        "kedi.optimization.reflection.build_adapter",
+        lambda *args, **kwargs: SimpleNamespace(invoke_sync=reflect),
+    )
+    optimizer = GEPAOptimizer(
+        OptimizerConfig(max_metric_calls=3, reflection_minibatch_size=1, reflection_model="fake"),
+        reporter=NullReporter(),
+    )
+    optimizer.optimize_procedure(
+        "pick", ["x"], {}, [make_optimize_span()], [(1, None)], None, metric
+    )
+    assert prompts
+    for prompt in prompts:
+        assert message in prompt.split("## Feedback")[1]
+
+
+def test_only_row_media_urls_are_replaced(monkeypatch):
+    prelude = """
+def check(photo):
+    raise ValueError(f"Expected 'https://docs.example/#setup',got='install' while checking {photo.url}")
+"""
+    for prompt in _reflect(monkeypatch, "pydantic", "Image", "photo", "check(pick(rows))", prelude):
+        feedback = prompt.split("## Feedback")[1]
+        assert "Expected 'https://docs.example/#setup',got='install'" in feedback

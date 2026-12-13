@@ -58,6 +58,7 @@ class KediGEPAAdapter(GEPAAdapter[Example, Trajectory, Summary]):
                 candidate_scope(prefixes),
                 span_trace(
                     self.locator,
+                    row=(value, expected),
                     model=self.config.optimizer_model,
                     max_tokens=self.config.optimizer_model_max_tokens,
                 ) as trace,

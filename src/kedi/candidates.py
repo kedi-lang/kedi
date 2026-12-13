@@ -12,7 +12,7 @@ from typing import TYPE_CHECKING, Any
 from kedi.groups import current_group_member
 
 if TYPE_CHECKING:
-    from kedi.agent_adapter.request.media import MediaSummary
+    from kedi.agent_adapter.request.media import MediaAttachment, MediaSummary
 
 _PREFIXES: ContextVar[Mapping[str, str]] = ContextVar("kedi_candidate_prefixes", default={})
 _PREDICTION: ContextVar[tuple[str, dict[str, Any]] | None] = ContextVar(
@@ -95,7 +95,9 @@ def trace_value(value: object, name: str = "output", *, depth: int = 0) -> objec
     if isinstance(value, str):
         return str.__str__(value)
     if (media := as_media(value)) is not None:
-        return trace_media(MediaAttachment(name, media).summary)
+        attachment = MediaAttachment(name, media)
+        remember_media(attachment)
+        return trace_media(attachment.summary)
     if isinstance(value, (bytes, bytearray, memoryview)):
         return {"bytes": len(value)}
     if isinstance(value, BaseModel):
@@ -131,6 +133,8 @@ class SpanTrace:
     model: str | None
     max_tokens: int | None
     calls: list[SpanCall] = field(default_factory=list)
+    row: tuple[object, ...] = field(default=(), repr=False)
+    urls: dict[str, MediaSummary] = field(default_factory=dict, repr=False)
 
 
 _TRACE: ContextVar[SpanTrace | None] = ContextVar("kedi_span_trace", default=None)
@@ -138,15 +142,30 @@ _TRACE: ContextVar[SpanTrace | None] = ContextVar("kedi_span_trace", default=Non
 
 @contextmanager
 def span_trace(
-    locator: str, *, model: str | None = None, max_tokens: int | None = None
+    locator: str,
+    *,
+    model: str | None = None,
+    max_tokens: int | None = None,
+    row: tuple[object, ...] = (),
 ) -> Generator[SpanTrace]:
     """Collect every invocation of the target during one metric evaluation."""
-    trace = SpanTrace(locator, model, max_tokens)
+    trace = SpanTrace(locator, model, max_tokens, row=row)
     token = _TRACE.set(trace)
     try:
         yield trace
     finally:
         _TRACE.reset(token)
+        trace.row = ()
+        trace.urls.clear()
+
+
+def remember_media(attachment: MediaAttachment, *, redirected: str = "") -> None:
+    """Keep row-local URL identities for diagnostics, separate from the target calls."""
+    trace = _TRACE.get()
+    if trace is not None and attachment.media.url:
+        summary = trace.urls.setdefault(attachment.media.url, attachment.summary)
+        if redirected:
+            trace.urls[redirected] = summary
 
 
 def _diagnostic(exc: BaseException) -> str:
@@ -182,38 +201,23 @@ def trace_error(exc: Exception) -> str:
         return str(exc)
 
     text = _diagnostic(exc)
+    # A metric can fail before it submits a prompt. Inspect the original row
+    # only on failure, without putting its values into the reflection record.
+    trace_value(trace.row, "row")
     replacements = {}
-    for call in trace.calls:
-        for media in call.media:
-            if media.url:
-                summary = str(trace_media(media))
-                url, _, fragment = media.url.partition("#")
-                query = url.partition("?")[2]
-                for part in (media.url, url, query, fragment):
-                    if part:
-                        replacements[part] = summary
-    if replacements:
-        # Match complete URLs before shorter pieces and never rewrite a replacement.
-        pattern = "|".join(map(re.escape, sorted(replacements, key=len, reverse=True)))
-        text = re.sub(pattern, lambda match: replacements[match.group()], text)
+    for source, media in trace.urls.items():
+        summary = str(trace_media(media))
+        url, _, fragment = source.partition("#")
+        query = url.partition("?")[2]
+        for part in (source, url, query, fragment):
+            if part:
+                replacements[part] = summary
+    if not replacements:
+        return text
 
-    # A client may omit the fragment or rewrite the query. Redirects and
-    # failures before the target may also mention URLs absent from the trace.
-    def base(url: str) -> str:
-        return url.partition("?")[0].partition("#")[0]
-
-    summaries = {
-        base(media.url): str(trace_media(media))
-        for call in trace.calls
-        for media in call.media
-        if media.url
-    }
-
-    def redact(match: re.Match[str]) -> str:
-        url = base(match.group())
-        return summaries.get(url, url)
-
-    return re.sub(r"""(?i)\b[a-z][a-z0-9+.-]*://[^\s<>"]+(?<!')""", redact, text)
+    # Match complete URLs before shorter pieces and never rewrite a replacement.
+    pattern = "|".join(map(re.escape, sorted(replacements, key=len, reverse=True)))
+    return re.sub(pattern, lambda match: replacements[match.group()], text)
 
 
 def current_span_trace() -> SpanTrace | None:
