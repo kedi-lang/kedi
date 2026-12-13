@@ -35,6 +35,8 @@ row, Kedi runs your metric once with the original input and expected value.
 Your metric calls the procedure. Computed inputs, native types, images, tools
 and output validation follow the same path as in normal execution. Duplicate
 rows stay separate. A failed row scores zero and its error becomes feedback.
+As in an eval, rows share the program’s runtime state, so a history-enabled
+program sees earlier rows.
 
 By default the target keeps the model selected by its profile, `> model:` or
 `--adapter-model`. To try another model on the current span only, set

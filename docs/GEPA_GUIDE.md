@@ -17,6 +17,8 @@
 ## Overview
 
 This document covers debugging the Kedi GEPA (Generative Prompt Optimization with Adaptive Prompting) optimizer integration with DSPy.
+As in an eval, rows share the program’s runtime state, so a history-enabled
+program sees earlier rows.
 
 ### Multi-Line Template Spans
 

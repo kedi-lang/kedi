@@ -283,7 +283,7 @@ _SESSION_CONVERSATION: ContextVar[ConversationState | None] = ContextVar(
 
 
 @contextmanager
-def session_conversation(state: ConversationState | None) -> Generator[None, None, None]:
+def session_conversation(state: ConversationState) -> Generator[None, None, None]:
     """Run the calls made in this scope in ``state``, a session's own conversation."""
 
     token = _SESSION_CONVERSATION.set(state)

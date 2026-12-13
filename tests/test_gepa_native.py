@@ -307,40 +307,6 @@ def test_missing_langchain_model_requires_explicit_reflector():
         )
 
 
-def test_rows_isolate_history_without_breaking_turns_or_callers():
-    seen = []
-
-    async def answer(messages, info):
-        seen.append(str(messages))
-        return ModelResponse(parts=[ToolCallPart(info.output_tools[0].name, {"value": 5})])
-
-    prog = parse_program("> history: enabled\n" + SOURCE)
-    proc = prog.procedures[0]
-    rt = compile_program(prog, adapter=PydanticAdapter(FunctionModel(answer)))
-    metric = MetricFactory(rt).create_metric(prog.evals[0].metrics[0], proc, "rows")
-
-    def two_turns(value, expected):
-        metric(value, expected)
-        return metric(value + 10, expected)
-
-    adapter = KediGEPAAdapter(
-        proc.optimize_spans[0], KEY, {}, two_turns, OptimizerConfig(), NullReporter()
-    )
-    try:
-        assert metric(99, 5)[0] == 1
-        assert adapter.evaluate([(1, 5), (2, 5)], {KEY: "FIRST"}).scores == [1, 1]
-        assert adapter.evaluate([(3, 5)], {KEY: "SECOND"}).scores == [1]
-        assert metric(88, 5)[0] == 1
-        assert "Choose for 99" not in seen[1]
-        assert "Choose for 1" in seen[2] and "Choose for 11" in seen[2]
-        assert "Choose for 1" not in seen[3]
-        assert "FIRST" not in seen[5] and "SECOND" in seen[5]
-        assert "Choose for 99" in seen[7]
-        assert "FIRST" not in seen[7] and "SECOND" not in seen[7]
-    finally:
-        asyncio.run(rt.aclose())
-
-
 def test_target_keeps_program_token_limit_by_default():
     seen = []
 
@@ -573,147 +539,6 @@ from pydantic_ai.messages import ImageUrl
         asyncio.run(rt.aclose())
 
 
-@pytest.mark.parametrize("explicit", [False, True])
-def test_rows_own_tool_artifacts(explicit):
-    from pydantic_ai.messages import ToolReturnPart, UserPromptPart
-
-    from kedi import ArtifactPolicy
-    from kedi.agent_adapter.conversation import ConversationState
-
-    searches = []
-    stored = []
-
-    async def answer(messages, info):
-        parts = [part for msg in messages for part in msg.parts]
-        last = parts[-1]
-        if isinstance(last, UserPromptPart):
-            name = "produce_text" if "Choose for 1 " in str(last.content) else "search_artifacts"
-            return ModelResponse(parts=[ToolCallPart(name, {})])
-        assert isinstance(last, ToolReturnPart)
-        if last.tool_name == "produce_text":
-            stored.append(last.content["ref_id"])
-            return ModelResponse(parts=[ToolCallPart("read_artifact", {"ref_id": stored[-1]})])
-        if last.tool_name == "read_artifact":
-            assert "ROW_ONE_ONLY" in str(last.content)
-        else:
-            assert last.tool_name == "search_artifacts"
-            searches.append(last.content)
-        return ModelResponse(parts=[ToolCallPart(info.output_tools[0].name, {"value": 5})])
-
-    prog = parse_program(
-        """
-> history: enabled
-> approval: allow
-> artifacts:
-  enabled: true
-  threshold: 32b
-
-@produce_text() -> str:
-  = `"ROW_ONE_ONLY " * 40`
-
-> use: produce_text
-"""
-        + SOURCE
-    )
-    proc = prog.procedures[-1]
-    state = ConversationState() if explicit else None
-    rt = compile_program(
-        prog, agent=PydanticAdapter(FunctionModel(answer)), conversation_state=state
-    )
-    metric = MetricFactory(rt).create_metric(prog.evals[0].metrics[0], proc, "rows")
-    adapter = KediGEPAAdapter(
-        proc.optimize_spans[0], KEY, {}, metric, OptimizerConfig(), NullReporter()
-    )
-    try:
-        rt.artifacts.artifactize(
-            "caller only " * 40, policy=ArtifactPolicy.patch({"enabled": True, "threshold": 32})
-        )
-        before = rt.artifacts.search()
-        assert len(before) == 1
-        batch = adapter.evaluate([(1, 5), (2, 5)], {KEY: ""}, True)
-        assert batch.scores == [1, 1], batch.trajectories
-        assert len(stored) == 1
-        assert searches == ["[]"]
-        assert rt.artifacts.search() == before
-        assert metric(3, 5)[0] == 1
-        assert searches[-1] == [before[0].model_dump(mode="json")]
-    finally:
-        asyncio.run(rt.aclose())
-        if state is not None:
-            state.close()
-
-
-@pytest.mark.parametrize("explicit", [False, True])
-def test_rows_preserve_module_history_boundaries(tmp_path, explicit):
-    from pydantic_ai.messages import UserPromptPart
-
-    from kedi.agent_adapter.conversation import ConversationState
-    from kedi.core.conversation import session_conversation
-
-    seen = []
-
-    async def answer(messages, info):
-        prompts = [
-            str(p.content) for m in messages for p in m.parts if isinstance(p, UserPromptPart)
-        ]
-        seen.append(prompts)
-        field = "a" if "Private" in prompts[-1] else "value"
-        answer = "done" if len(prompts) == 1 else "shared"
-        return ModelResponse(parts=[ToolCallPart(info.output_tools[0].name, {field: answer})])
-
-    (tmp_path / "helpers.kedi").write_text("""
-> export:
-  helper
-> history: enabled
-@helper(x: str) -> str:
-  >> Private <x> [a]
-  = <a>
-""")
-    prog = parse_program(
-        """
-> import: helpers
-> history: enabled
-@pick(x: str) -> str:
-  [v] = `helper(x)`
-  > optimize: choose:
-    >> Choose for <v> [value]
-  = <value>
-@eval: pick:
-  > data: rows:
-    = `[]`
-  > metric: exact(rows):
-    = `(pick(rows) == expected, None)`
-""",
-        source_path=str(tmp_path / "main.kedi"),
-    )
-    proc = prog.procedures[0]
-    state = ConversationState() if explicit else None
-    rt = compile_program(
-        prog, adapter=PydanticAdapter(FunctionModel(answer)), conversation_state=state
-    )
-    metric = MetricFactory(rt).create_metric(prog.evals[0].metrics[0], proc, "rows")
-    adapter = KediGEPAAdapter(
-        proc.optimize_spans[0], KEY, {}, metric, OptimizerConfig(), NullReporter()
-    )
-    try:
-        row = ("same", "shared" if explicit else "done")
-        score, feedback = metric(*row)
-        assert score == 1, (feedback, seen)
-        parent = ConversationState()
-        try:
-            with session_conversation(parent):
-                batch = adapter.evaluate([row, row], {KEY: ""}, True)
-            assert parent.snapshot() == ()
-        finally:
-            parent.close()
-        assert batch.scores == [1, 1], batch.trajectories
-        assert seen == seen[:2] * 3
-    finally:
-        asyncio.run(rt.aclose())
-        if state is not None:
-            state.close()
-
-
 def test_cli_carries_other_procedure_prefixes_into_scores_and_checkpoints(tmp_path, monkeypatch):
     from pydantic_ai.messages import UserPromptPart
 
@@ -862,3 +687,48 @@ def test_trace_summarizes_nested_media_in_keys_records_and_binary_values():
     recursive = []
     recursive.append(recursive)
     assert "..." in str(trace_value(recursive))
+
+
+def test_gepa_uses_eval_runtime_for_typed_rows_and_history():
+    from pydantic_ai.messages import UserPromptPart
+
+    from kedi.optimization.services import OptimizationDataLoader
+
+    program = parse_program("""
+> history: enabled
+~Item(name: str)
+@pick(n: Item) -> int:
+  > optimize: choose:
+    >> Choose for <`n.name`> [value: int]
+  = `value`
+
+@eval: pick:
+  > data: rows:
+    = `[(Item(name=name), Item(name="5")) for name in ("first", "second")]`
+  > metric: exact(rows):
+    = `Item(name=str(pick(rows))) == expected`
+""")
+    prompts = []
+
+    async def answer(messages, info):
+        prompts.append(
+            [p.content for m in messages for p in m.parts if isinstance(p, UserPromptPart)]
+        )
+        return ModelResponse(parts=[ToolCallPart(info.output_tools[0].name, {"value": 5})])
+
+    rt = compile_program(program, adapter=PydanticAdapter(FunctionModel(answer)))
+    try:
+        proc, suite = program.procedures[0], program.evals[0]
+        rows = OptimizationDataLoader(rt).load_training_data(suite, "rows")
+        metric = MetricFactory(rt).create_metric(suite.metrics[0], proc, "rows")
+        adapter = KediGEPAAdapter(
+            proc.optimize_spans[0], KEY, {}, metric, OptimizerConfig(), NullReporter()
+        )
+        assert metric(*rows[0])[0] == 1
+        batch = adapter.evaluate(rows, {KEY: ""}, True)
+        assert batch.scores == [1, 1], batch.trajectories
+        assert [len(turns) for turns in prompts] == [1, 2, 3]
+        assert "Choose for first" in prompts[-1][1]
+        assert "Choose for second" in prompts[-1][2]
+    finally:
+        asyncio.run(rt.aclose())
