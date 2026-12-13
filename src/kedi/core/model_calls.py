@@ -504,6 +504,12 @@ def _template_profile(runtime: KediRuntime) -> AgentProfile:
     trace = current_span_trace()
     if trace and trace.model:
         profile = profile.merge(model_profile(runtime, trace.model))
+    if trace and trace.max_tokens is not None:
+        kind = profile.adapter_shortname or getattr(runtime.adapter, "shortname", None)
+        if kind in ("pydantic", "langchain"):
+            profile = replace(
+                profile, settings={**profile.settings, "max_tokens": trace.max_tokens}
+            )
     return profile
 
 

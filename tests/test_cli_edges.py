@@ -325,7 +325,24 @@ def test_cli_optimize_success_and_failure_paths(
     assert result.exit_code == 0
     assert "optimized" in result.output
     assert "program" in result.output
-    assert optimize_calls[0]["reflection_model"] is not None
+    assert optimize_calls[0]["optimizer_model"] is None
+    assert optimize_calls[0]["reflection_model"] is None
+    result = CliRunner().invoke(
+        cli_module.main,
+        [
+            str(source),
+            "--optimize",
+            "--optimizer",
+            "gepa",
+            "--optimizer-model",
+            "target",
+            "--optimizer-reflection-model",
+            "reflect",
+        ],
+    )
+    assert result.exit_code == 0
+    assert optimize_calls[1]["optimizer_model"] == "target"
+    assert optimize_calls[1]["reflection_model"] == "reflect"
 
     monkeypatch.setattr(cli_module, "run_optimization_cli", lambda *args, **kwargs: (4, "bad opt"))
     result = CliRunner().invoke(cli_module.main, [str(source), "--optimize"])

@@ -1,0 +1,302 @@
+"""Native GEPA evaluates the same metric and model calls as normal Kedi."""
+
+from __future__ import annotations
+
+import asyncio
+import json
+from decimal import Decimal
+from types import SimpleNamespace
+
+import pytest
+from gepa.core.state import GEPAState
+from pydantic_ai.messages import ModelResponse, TextPart, ToolCallPart
+from pydantic_ai.models.function import FunctionModel
+
+from kedi.agent_adapter import LangChainAdapter, PydanticAdapter
+from kedi.agent_adapter.execution import use_async_owner_loop
+from kedi.agent_adapter.invocation import InvocationUsage, report_invocation
+from kedi.candidates import candidate_prefix
+from kedi.lang import compile_program, parse_program
+from kedi.optimization.config import OptimizerConfig
+from kedi.optimization.gepa import GEPAOptimizer
+from kedi.optimization.gepa_adapter import KediGEPAAdapter
+from kedi.optimization.reflection import build_reflection_lm
+from kedi.optimization.services import MetricFactory
+from kedi.optimization.utils import span_to_instruction
+from kedi.reporter import NullReporter
+from tests.gepa_fakes import Recorder, install_reflector
+from tests.optimization_helpers import make_optimize_span
+
+SOURCE = """@pick(n: int) -> int:
+  > optimize: choose:
+    >> Choose for <n> [value: int]
+  = `value`
+
+@eval: pick:
+  > data: rows:
+    = `[]`
+  > metric: exact(rows):
+    = `(pick(rows) == expected, "row " + str(rows))`
+"""
+KEY = "kedi:group:main:pick.choose"
+
+
+@pytest.mark.asyncio
+async def test_native_batch_runs_once_in_order_and_reflects_errors():
+    seen = []
+    loop = asyncio.get_running_loop()
+
+    async def answer(messages, info):
+        assert asyncio.get_running_loop() is loop
+        seen.append((str(messages), info.model_settings))
+        if len(seen) == 2:
+            raise ValueError("no answer")
+        (tool,) = info.output_tools
+        return ModelResponse(parts=[ToolCallPart(tool.name, {"value": 5})])
+
+    prog = parse_program(SOURCE)
+    proc = prog.procedures[0]
+    rt = compile_program(prog, adapter=PydanticAdapter(FunctionModel(answer)))
+    metric = MetricFactory(rt).create_metric(prog.evals[0].metrics[0], proc, "rows")
+    span = proc.optimize_spans[0]
+    adapter = KediGEPAAdapter(
+        span, KEY, {}, metric, OptimizerConfig(optimizer_model_max_tokens=111), NullReporter()
+    )
+    candidate = {KEY: "Carefully.\n" + span_to_instruction(span)}
+    try:
+        with use_async_owner_loop():
+            batch = await asyncio.to_thread(
+                adapter.evaluate, [(4, 5), (6, 88), (4, 5), (7, 9)], candidate, True
+            )
+        assert batch.scores == [1, 0, 1, 0]
+        assert len(seen) == 4
+        for (prompt, settings), n in zip(seen, [4, 6, 4, 7], strict=True):
+            assert f"Choose for {n}" in prompt and "88" not in prompt
+            assert prompt.count("Carefully.") == 1
+            assert settings["max_tokens"] == 111
+        records = adapter.make_reflective_dataset(candidate, batch, [KEY])[KEY]
+        assert "Choose for 4" in str(records[0]["Inputs"])
+        assert "value" in str(records[0]["Generated Outputs"])
+        assert "row 4" in records[0]["Feedback"]
+        assert "no answer" in records[1]["Generated Outputs"][0]
+        assert "no answer" in records[1]["Feedback"]
+        assert "Score: 0.0" in records[-1]["Feedback"]
+        assert candidate_prefix(KEY, None) is None
+    finally:
+        await rt.aclose()
+
+
+def test_missing_span_metric_exception_and_nonfinite_scores():
+    def metric(value, expected):
+        if value == 0:
+            raise RuntimeError("before target")
+        return float("nan"), None
+
+    adapter = KediGEPAAdapter(
+        make_optimize_span(), KEY, {}, metric, OptimizerConfig(), NullReporter()
+    )
+    batch = adapter.evaluate([(0, None), (1, None)], {KEY: ""}, True)
+    assert batch.scores == [0, 0]
+    records = adapter.make_reflective_dataset({}, batch, [KEY])[KEY]
+    assert "before target" in records[0]["Feedback"]
+    assert "not reached" in str(records[0]["Generated Outputs"])
+    assert "Non-finite" in records[1]["Feedback"]
+    assert adapter.evaluate([], {KEY: ""}).trajectories is None
+
+
+@pytest.mark.parametrize("kind", ["pydantic", "langchain", "codex", "claude", "acp", "a2a", "rpc"])
+def test_separate_reflector_kind_settings_and_usage(kind, monkeypatch):
+    selected = []
+
+    def invoke(*, prompt):
+        report_invocation(InvocationUsage(requests=1, total_tokens=11, cost_usd=Decimal("0.02")))
+        return "prefix"
+
+    def build(name, model, **kwargs):
+        selected.append((name, model, kwargs))
+        return SimpleNamespace(invoke_sync=invoke)
+
+    monkeypatch.setattr("kedi.optimization.reflection.build_adapter", build)
+    runtime = SimpleNamespace(
+        shortname=kind, default_model=lambda: "runtime", tools=["private"], history=["secret"]
+    )
+    for model in [None, "explicit"]:
+        reflection = build_reflection_lm(
+            runtime,
+            OptimizerConfig(
+                reflection_model=model, optimizer_model="target", reflection_model_max_tokens=9000
+            ),
+            NullReporter(),
+        )
+        assert selected[-1] == (
+            "langchain" if kind == "langchain" else "pydantic",
+            model or "runtime",
+            {"model_settings": {"max_tokens": 9000}},
+        )
+        assert reflection.adapter is not runtime
+        assert reflection("prompt") == reflection("other") == "prefix"
+        assert reflection.calls == 2 and reflection.usage.total_tokens == 22
+        assert reflection.usage.cost_usd == Decimal("0.04")
+        with pytest.raises(TypeError, match="text prompt"):
+            reflection([])
+    with pytest.raises(ValueError, match="--optimizer-reflection-model"):
+        build_reflection_lm(None, OptimizerConfig(), NullReporter())
+
+
+def test_reflection_native_models_without_program_instructions():
+    from langchain_core.language_models.fake_chat_models import FakeListChatModel
+
+    seen = []
+
+    async def answer(messages, info):
+        seen.append((messages, info))
+        return ModelResponse(parts=[TextPart("new prefix")])
+
+    program = PydanticAdapter(FunctionModel(answer), instructions="SECRET")
+    reflection = build_reflection_lm(program, OptimizerConfig(), NullReporter())
+    assert reflection("improve") == "new prefix"
+    messages, info = seen[0]
+    assert "SECRET" not in str(messages)
+    assert not info.function_tools and info.model_settings["max_tokens"] == 32000
+    assert reflection.usage.requests == 1
+    chat = FakeListChatModel(responses=["updated"])
+    lc = LangChainAdapter(chat)
+    other = build_reflection_lm(lc, OptimizerConfig(), NullReporter())
+    assert other.adapter is not lc and other.adapter._model is chat
+
+
+def test_checkpoint_resume_budget_and_legacy_detection(tmp_path, monkeypatch):
+    install_reflector(monkeypatch)
+    Recorder.reset()
+    source = tmp_path / "p.kedi"
+    config = OptimizerConfig(
+        reflection_model="mock/reflection", max_metric_calls=3, reflection_minibatch_size=1
+    )
+    optimizer = GEPAOptimizer(config, None, source, NullReporter())
+    span = make_optimize_span("s")
+
+    def run():
+        return optimizer.optimize_procedure(
+            "p", ["x"], {}, [span], [(1, None)], None, lambda *_: (0.25, "TOO_LOW")
+        )
+
+    directory = tmp_path / "p.kedi.gepa" / "p__s"
+    with pytest.warns(UserWarning, match="unchanged"):
+        assert run() == ({"s": ""}, 0.25)
+        first = len(Recorder.reflections)
+        assert first > 0
+        run()
+        assert len(Recorder.reflections) == first
+        config.max_metric_calls = 8
+        run()
+    assert len(Recorder.reflections) > first
+    state = GEPAState.load(str(directory))
+    state.program_candidates[0] = {"predictor": "old"}
+    state.save(str(directory))
+    with pytest.raises(ValueError, match="--optimizer-fresh"):
+        run()
+
+    def missing(_):
+        raise ModuleNotFoundError("dspy")
+
+    monkeypatch.setattr(GEPAState, "load", missing)
+    with pytest.raises(ValueError, match="--optimizer-fresh"):
+        run()
+
+
+def test_partial_write_seed_validation_and_final_score(tmp_path, monkeypatch):
+    install_reflector(monkeypatch)
+    config = OptimizerConfig(max_validation_examples=1, reflection_model="mock/reflection")
+    optimizer = GEPAOptimizer(config, None, tmp_path / "p.kedi", NullReporter())
+    path = tmp_path / "p.kedi.optimized.json"
+    path.write_text('{"other":{"s":"keep"}}')
+    spans = [make_optimize_span(name) for name in ("a", "b")]
+    spans[0].template_lines[0].optimized_prompt_prefix = "saved"
+    rows = [(i, None) for i in range(12)]
+    called = []
+
+    def metric(i, _):
+        called.append(i)
+        assert candidate_prefix("kedi:group:main:p.a", None) == "one"
+        return (2 if candidate_prefix("kedi:group:main:p.b", None) else -1), None
+
+    def search(**kwargs):
+        (key,) = kwargs["seed_candidate"]
+        if key.endswith(".a"):
+            assert kwargs["seed_candidate"][key].startswith("saved")
+            assert kwargs["valset"] == rows[:3]
+            prefix = "one"
+        else:
+            assert json.loads(path.read_text()) == {"p": {"a": "one"}, "other": {"s": "keep"}}
+            prefix = "two"
+        return SimpleNamespace(best_candidate={key: prefix})
+
+    monkeypatch.setattr("kedi.optimization.gepa_session.optimize", search)
+    assert optimizer.optimize_procedure("p", [], {}, spans, iter(rows), None, metric) == (
+        {"a": "one", "b": "two"},
+        0.5,
+    )
+    assert called == list(range(10)) * 2
+    assert spans[0].template_lines[0].optimized_prompt_prefix == "saved"
+
+    def missing(**kwargs):
+        assert kwargs["valset"] == rows[:1]
+        return SimpleNamespace(best_candidate={})
+
+    monkeypatch.setattr("kedi.optimization.gepa_session.optimize", missing)
+    with pytest.warns(UserWarning, match="No optimized prompt"):
+        assert optimizer.optimize_procedure("p", [], {}, spans, rows, rows, metric) == ({}, 0.0)
+
+
+def test_image_in_target_is_native_and_reflection_gets_only_summary():
+    from pydantic_ai.messages import ImageUrl, UserPromptPart
+
+    seen = []
+
+    async def answer(messages, info):
+        for message in messages:
+            for part in message.parts:
+                if isinstance(part, UserPromptPart):
+                    seen.extend(item for item in part.content if isinstance(item, ImageUrl))
+        (output,) = info.output_tools
+        return ModelResponse(parts=[ToolCallPart(output.name, {"value": 5})])
+
+    program = parse_program("""```
+from pydantic_ai.messages import ImageUrl
+```
+@pick(photo: ImageUrl) -> int:
+  > optimize: choose:
+    >> Count objects in <<photo>> as [value: int]
+  = `value`
+
+@eval: pick:
+  > data: rows:
+    = `[]`
+  > metric: exact(rows):
+    = `(pick(rows) == expected, "check objects")`
+""")
+    runtime = compile_program(program, adapter=PydanticAdapter(FunctionModel(answer)))
+    proc = program.procedures[0]
+    metric = MetricFactory(runtime).create_metric(program.evals[0].metrics[0], proc, "rows")
+    adapter = KediGEPAAdapter(
+        proc.optimize_spans[0], KEY, {}, metric, OptimizerConfig(), NullReporter()
+    )
+    photo = ImageUrl("https://example.com/private.png")
+    try:
+        batch = adapter.evaluate([(photo, 5)], {KEY: "Be precise"}, True)
+        assert batch.scores == [1.0] and len(seen) == 1 and seen[0].url == photo.url
+        records = adapter.make_reflective_dataset({}, batch, [KEY])[KEY]
+        text = json.dumps(records)
+        assert "Be precise" in text and "Count objects" in text and "image" in text
+        assert records[0]["Inputs"][0]["Media"][0]["kind"] == "image"
+        assert "private.png" not in text
+        assert "check objects" in text and "value" in text
+    finally:
+        asyncio.run(runtime.aclose())
+
+
+def test_missing_langchain_model_requires_explicit_reflector():
+    with pytest.raises(ValueError, match="--optimizer-reflection-model"):
+        build_reflection_lm(
+            SimpleNamespace(shortname="langchain"), OptimizerConfig(), NullReporter()
+        )

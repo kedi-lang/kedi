@@ -144,7 +144,7 @@ def run_tests_cli(
 
 
 def _gepa_checkpoint_root(source_path: Path) -> Path:
-    """Directory where DSPy GEPA stores ``gepa_state.bin`` (resume)."""
+    """Directory where GEPA stores ``gepa_state.bin`` (resume)."""
     return source_path.parent / f"{source_path.name}.gepa"
 
 
@@ -226,18 +226,16 @@ def run_optimization_cli(
         max_validation_examples=max_validation_examples,
     )
 
+    gepa_class = None
     if optimizer == "gepa":
         try:
-            from .optimization.services.dspy_config import DSPyConfigurationService
+            from .optimization.gepa import GEPAOptimizer
 
-            dspy_config_service = DSPyConfigurationService(config)
-            main_model = config.optimizer_model or "openai/gpt-6-luna"
-            config.optimizer_model = main_model
-            dspy_config_service.configure_main_lm(main_model)
+            gepa_class = GEPAOptimizer
         except ImportError:
             return (
                 1,
-                "DSPy is required for GEPA optimizer. Install with: uv add 'kedi[dspy]'",
+                "GEPA optimizer requires the optional package. Install with: uv add 'kedi[dspy]'",
             )
 
     adapter_for_runtime = _build_runtime_adapter(adapter, adapter_model or "openai/gpt-6-luna")
@@ -270,11 +268,10 @@ def run_optimization_cli(
     metric_factory = MetricFactory(rt)
 
     # Get optimizer instance
-    if optimizer == "gepa":
-        from .optimization.gepa import GEPAOptimizer
+    if gepa_class is not None:
         from .reporter import CliReporter
 
-        opt = GEPAOptimizer(
+        opt = gepa_class(
             config=config,
             runtime=rt,
             source_path=source_path,
@@ -406,7 +403,6 @@ def run_evals_cli(
         if code != 0:
             return code, msg
 
-    # Run codegen AFTER optimizer (if optimizer ran, DSPy is already configured with optimizer model)
     try:
         ok, err = maybe_run_codegen(source, model=codegen_model, use_cache=use_cache, quiet=quiet)
         if not ok:

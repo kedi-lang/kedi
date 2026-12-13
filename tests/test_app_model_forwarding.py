@@ -315,7 +315,6 @@ def test_run_optimization_cli_validation_adapter_and_fresh_paths(
     monkeypatch: Any,
 ) -> None:
     import kedi.optimization as optimization_module
-    import kedi.optimization.services.dspy_config as dspy_config_module
 
     source = tmp_path / "prog.kedi"
     source.write_text("= ok\n", encoding="utf-8")
@@ -373,21 +372,14 @@ def test_run_optimization_cli_validation_adapter_and_fresh_paths(
         "Unknown optimizer: unknown",
     )
 
-    class RaisingDSPyConfigurationService:
-        def __init__(self, config: object) -> None:
-            raise ImportError("missing dspy")
-
-    _patch_optimizer_services(monkeypatch)
-    monkeypatch.setattr(
-        dspy_config_module, "DSPyConfigurationService", RaisingDSPyConfigurationService
-    )
-    assert (
-        "DSPy is required for GEPA optimizer"
-        in app.run_optimization_cli(
-            str(source),
-            optimizer="gepa",
-        )[1]
-    )
+    # Missing optional dependency must fail before a fresh run deletes results.
+    with monkeypatch.context() as patch:
+        _patch_optimizer_services(patch)
+        patch.setitem(__import__("sys").modules, "kedi.optimization.gepa", None)
+        assert (
+            "GEPA optimizer requires"
+            in app.run_optimization_cli(str(source), optimizer="gepa", optimizer_fresh=True)[1]
+        )
 
     state = _patch_optimizer_services(monkeypatch)
     checkpoint = app._gepa_checkpoint_root(source)
@@ -426,24 +418,14 @@ def test_run_optimization_cli_validation_adapter_and_fresh_paths(
     assert app.run_optimization_cli(str(source))[0] == 0
 
 
-def test_gepa_reports_missing_dspy_dependency(tmp_path: Path, monkeypatch: Any) -> None:
+def test_gepa_reports_missing_dependency(tmp_path: Path, monkeypatch: Any) -> None:
     source = tmp_path / "prog.kedi"
     source.write_text("= ok\n", encoding="utf-8")
 
-    class MissingDSPyConfigurationService:
-        def __init__(self, config: object) -> None:
-            raise ImportError("dspy unavailable")
-
-    import kedi.optimization.services.dspy_config as dspy_config_module
-
     _patch_optimizer_services(monkeypatch)
-    monkeypatch.setattr(
-        dspy_config_module, "DSPyConfigurationService", MissingDSPyConfigurationService
-    )
-    assert (
-        "DSPy is required for GEPA optimizer"
-        in app.run_optimization_cli(str(source), optimizer="gepa")[1]
-    )
+    monkeypatch.setitem(__import__("sys").modules, "kedi.optimization.gepa", None)
+    code, error = app.run_optimization_cli(str(source), optimizer="gepa")
+    assert code == 1 and "kedi[dspy]" in error
 
 
 @pytest.mark.parametrize("backend", ["pydantic", "langchain"])
@@ -452,14 +434,12 @@ def test_gepa_preserves_optimizer_lm_and_uses_selected_runtime(
 ) -> None:
     from pydantic_ai.models.test import TestModel
 
-    import kedi.optimization.services.dspy_config as dspy_config_module
     from kedi.agent_adapter import PydanticAdapter
 
     source = tmp_path / "prog.kedi"
     source.write_text("= ok\n", encoding="utf-8")
     selected_runtime = PydanticAdapter(TestModel())
     built = []
-    configured = []
     compiled = []
     original_compile = app.compile_program
 
@@ -471,13 +451,6 @@ def test_gepa_preserves_optimizer_lm_and_uses_selected_runtime(
         compiled.append(adapter)
         return original_compile(program, adapter=adapter, **kwargs)
 
-    class FakeDSPyConfigurationService:
-        def __init__(self, config):
-            self.config = config
-
-        def configure_main_lm(self, model):
-            configured.append(model)
-
     class FakeGEPAOptimizer:
         def __init__(self, *, config, runtime, source_path, reporter=None):
             assert config.optimizer_model == "openai/gpt-6.1-sol"
@@ -488,9 +461,6 @@ def test_gepa_preserves_optimizer_lm_and_uses_selected_runtime(
     _patch_optimizer_services(monkeypatch)
     monkeypatch.setattr(app, "_build_runtime_adapter", build_runtime)
     monkeypatch.setattr(app, "compile_program", compile_runtime)
-    monkeypatch.setattr(
-        dspy_config_module, "DSPyConfigurationService", FakeDSPyConfigurationService
-    )
     monkeypatch.setitem(
         __import__("sys").modules,
         "kedi.optimization.gepa",
@@ -505,7 +475,6 @@ def test_gepa_preserves_optimizer_lm_and_uses_selected_runtime(
     )
     assert code == 0
     assert "gepa prompt" in message
-    assert configured == ["openai/gpt-6.1-sol"]
     assert built == [(backend, "openai/gpt-6-luna")]
     assert compiled == [selected_runtime]
 

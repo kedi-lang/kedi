@@ -401,14 +401,14 @@ DIRECT_ADAPTER_CHOICES = tuple(
 @click.option(
     "--optimizer-model",
     envvar="KEDI_OPTIMIZER_MODEL",
-    default="openai/gpt-6-luna",
-    help="Model for optimizer (main model for GEPA)",
+    default=None,
+    help="Override only the current GEPA target span (default: its program model)",
 )
 @click.option(
     "--optimizer-reflection-model",
     envvar="KEDI_OPTIMIZER_REFLECTION_MODEL",
-    default="openai/gpt-6.1-sol",
-    help="Reflection model for GEPA optimizer",
+    default=None,
+    help="GEPA reflection model (default: runtime model)",
 )
 @click.option(
     "--optimizer-max-metric-calls",
@@ -422,7 +422,7 @@ DIRECT_ADAPTER_CHOICES = tuple(
     type=int,
     envvar="KEDI_OPTIMIZER_MODEL_MAX_TOKENS",
     default=8000,
-    help="Max tokens for the main optimizer model",
+    help="Max tokens for the current GEPA target on Pydantic or LangChain",
 )
 @click.option(
     "--optimizer-reflection-model-max-tokens",
@@ -527,8 +527,8 @@ def main(
     test: bool = False,
     do_eval: bool = False,
     optimizer: str = "mock",
-    optimizer_model: str = "openai/gpt-6-luna",
-    optimizer_reflection_model: str = "openai/gpt-6.1-sol",
+    optimizer_model: str | None = None,
+    optimizer_reflection_model: str | None = None,
     optimizer_max_metric_calls: int = 100,
     optimizer_model_max_tokens: int = 8000,
     optimizer_reflection_model_max_tokens: int = 32000,

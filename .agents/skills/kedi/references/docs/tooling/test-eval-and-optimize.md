@@ -48,7 +48,10 @@ kedi program.kedi --optimize --optimizer gepa \
   --optimizer-reflection-model openai/gpt-6.1-sol
 ```
 
-Each option has a matching `KEDI_OPTIMIZER_*` environment variable.
+Both flags are optional. The first overrides only the current target span.
+The second sets the model for a separate reflection adapter and defaults to
+the runtime model. See [GEPA](../evals-and-optimization/gepa.md) for model
+selection, scoring and the corresponding environment variables.
 
 ## Configure Budgets
 

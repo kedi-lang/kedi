@@ -19,7 +19,7 @@ from kedi.lang.ast import ProgramWithValidation
 from kedi.optimization.config import OptimizerConfig
 from kedi.optimization.gepa import GEPAOptimizer
 from kedi.optimization.services import MetricFactory, TypeResolver
-from tests.dspy_mocks import RangeAwareAdapter, Recorder, install_mock_dspy
+from tests.gepa_fakes import RangeAwareAdapter, Recorder, install_reflector
 
 
 @pytest.fixture(autouse=True)
@@ -51,7 +51,7 @@ def test_two_spans_in_one_procedure_both_optimized(monkeypatch: pytest.MonkeyPat
     Uses an asymmetric ``x + 2*y`` combination with a high continuous-gradient
     target so the mock GEPA actually converges each span to a distinct RANGE
     (otherwise the seed prompts collapse to identical empty prefixes)."""
-    install_mock_dspy(monkeypatch)
+    install_reflector(monkeypatch)
     Recorder.reset()
 
     src = """
@@ -117,7 +117,7 @@ def test_two_spans_in_one_procedure_both_optimized(monkeypatch: pytest.MonkeyPat
 def test_two_procedures_independent_optimization(monkeypatch: pytest.MonkeyPatch):
     """Optimize proc_a and proc_b separately. Each targets a different range.
     Results should not interfere with each other."""
-    install_mock_dspy(monkeypatch)
+    install_reflector(monkeypatch)
 
     src = """
 @pa(seed: str) -> int:
@@ -238,7 +238,7 @@ def test_spans_produce_distinct_optimized_prompts(monkeypatch: pytest.MonkeyPatc
     Uses the same asymmetric weighted-sum + continuous-gradient pattern as
     ``test_two_spans_in_one_procedure_both_optimized`` so the mock GEPA can
     actually adopt new candidates and produce non-empty prefixes per span."""
-    install_mock_dspy(monkeypatch)
+    install_reflector(monkeypatch)
     Recorder.reset()
 
     src = """
@@ -299,10 +299,10 @@ def test_spans_produce_distinct_optimized_prompts(monkeypatch: pytest.MonkeyPatc
     assert isinstance(optimized["second_step"], str)
 
     # Each span ran its own optimization pass: its distinctive seed instruction
-    # must have reached the Predict mock. We don't assert that both end up with
+    # must have reached the target adapter. We don't assert that both end up with
     # non-empty optimized prefixes — once GEPA brings one span close to the
     # target, the other span's baseline (combined with the first's optimized
     # prefix) may already be at-optimum and have no candidate to adopt.
-    seen = "\n".join(c.instructions for c in Recorder.calls)
-    assert "Compute the initial" in seen, "first_step's seed should reach the Predict mock"
-    assert "Refine to get" in seen, "second_step's seed should reach the Predict mock"
+    seen = "\n".join(c.prompt for c in Recorder.calls)
+    assert "Compute the initial" in seen, "first_step's seed should reach the target adapter"
+    assert "Refine to get" in seen, "second_step's seed should reach the target adapter"

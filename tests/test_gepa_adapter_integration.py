@@ -1,7 +1,7 @@
 """End-to-end integration tests for GEPA optimizer convergence.
 
 Tests the full chain: Evaluator -> Reflection -> Optimizer -> Evaluator.
-Uses real dspy.GEPA with injected MockLM to verify that:
+Uses real gepa.optimize with injected FakeReflector to verify that:
   1. Scores improve over iterations
   2. Reflection feedback drives range adjustments in the right direction
   3. Textual feedback content is propagated to the reflection model
@@ -20,11 +20,11 @@ from kedi.lang.ast import ProgramWithValidation
 from kedi.optimization.config import OptimizerConfig
 from kedi.optimization.gepa import GEPAOptimizer
 from kedi.optimization.services import MetricFactory, TypeResolver
-from tests.dspy_mocks import (
+from tests.gepa_fakes import (
     RangeAwareAdapter,
     Recorder,
     dist_to_target,
-    install_mock_dspy,
+    install_reflector,
 )
 
 
@@ -85,7 +85,7 @@ def test_optimization_converges_score_improves(monkeypatch: pytest.MonkeyPatch):
       (b) last RANGE closer to target than first RANGE
       (c) multiple distinct ranges in trace (proving iteration happened)
     """
-    install_mock_dspy(monkeypatch)
+    install_reflector(monkeypatch)
     Recorder.reset()
 
     prog, rt, proc, param_types, _, metric = _prepare(_CONVERGENCE_SRC)
@@ -108,7 +108,7 @@ def test_optimization_converges_score_improves(monkeypatch: pytest.MonkeyPatch):
         metric=metric,
     )
 
-    assert Recorder.calls, "Predict should be invoked by GEPA + scoring"
+    assert Recorder.calls, "Target adapter should be invoked by GEPA + scoring"
 
     ranges = Recorder.predict_ranges()
     first_lo, first_hi = ranges[0]
@@ -136,7 +136,7 @@ def test_optimization_converges_score_improves(monkeypatch: pytest.MonkeyPatch):
 def test_feedback_text_reaches_reflection_lm(monkeypatch: pytest.MonkeyPatch):
     """The evaluator returns feedback strings like 'TOO_LOW' or 'TOO_HIGH'.
     Verify these strings appear in the reflection LM's input prompts."""
-    install_mock_dspy(monkeypatch)
+    install_reflector(monkeypatch)
     Recorder.reset()
 
     prog, rt, proc, param_types, _, metric = _prepare(_CONVERGENCE_SRC)
@@ -159,13 +159,9 @@ def test_feedback_text_reaches_reflection_lm(monkeypatch: pytest.MonkeyPatch):
         metric=metric,
     )
 
-    reflection_prompts = [c.prompt for c in Recorder.reflection_calls()]
-    if reflection_prompts:
-        all_text = " ".join(reflection_prompts)
-        feedback_found = "TOO_LOW" in all_text or "TOO_HIGH" in all_text or "OK" in all_text
-        assert feedback_found, (
-            "Expected feedback text (TOO_LOW/TOO_HIGH/OK) in at least one reflection prompt"
-        )
+    reflection_prompts = Recorder.reflections
+    assert reflection_prompts
+    assert "TOO_LOW" in reflection_prompts[0]
 
 
 # ── Inverted feedback diverges or stalls ─────────────────────────────
@@ -174,7 +170,7 @@ def test_feedback_text_reaches_reflection_lm(monkeypatch: pytest.MonkeyPatch):
 def test_inverted_feedback_hinders_convergence(monkeypatch: pytest.MonkeyPatch):
     """With TOO_LOW and TOO_HIGH swapped, the optimizer should NOT converge
     to the target range [40,60]. Compare against correct-feedback run."""
-    install_mock_dspy(monkeypatch)
+    install_reflector(monkeypatch)
     Recorder.reset()
 
     inverted_src = """
@@ -296,7 +292,7 @@ def test_inverted_feedback_hinders_convergence(monkeypatch: pytest.MonkeyPatch):
 def test_ok_feedback_stabilizes_range(monkeypatch: pytest.MonkeyPatch):
     """When the evaluator always returns OK (score=1.0), the reflection model
     should not shift the range, and the range should remain stable."""
-    install_mock_dspy(monkeypatch)
+    install_reflector(monkeypatch)
     Recorder.reset()
 
     src = """
@@ -357,7 +353,7 @@ def test_ok_feedback_stabilizes_range(monkeypatch: pytest.MonkeyPatch):
 def test_gradual_metric_drives_incremental_improvement(monkeypatch: pytest.MonkeyPatch):
     """A gradual metric (partial credit for proximity) should drive the
     optimizer closer to the target over iterations, not just binary pass/fail."""
-    install_mock_dspy(monkeypatch)
+    install_reflector(monkeypatch)
     Recorder.reset()
 
     src = """

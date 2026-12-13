@@ -427,3 +427,54 @@ def test_prompt_loader_edges(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) ->
     monkeypatch.setattr("kedi.optimization.services.prompt_loader.Path", FakePath)
     with pytest.raises(RuntimeError, match="Path resolution"):
         OptimizedPromptLoader(source)
+
+
+def test_bridge_can_still_run_independently(monkeypatch):
+    # The optimizer no longer drives the old services. Exercise their contract
+    # directly until the bridge is removed.
+    from kedi.lang import compile_program, parse_program
+    from kedi.optimization.services.gepa_metric_wrapper import GEPAMetricWrapper
+
+    program = parse_program(
+        "@p(x):\n  [tag] = pre-<x>\n  > optimize: s:\n    >> Name <tag> [answer]\n  = <answer>\n"
+    )
+    from tests.gepa_fakes import RangeAwareAdapter
+
+    runtime = compile_program(program, agent=RangeAwareAdapter())
+    span = program.procedures[0].optimize_spans[0]
+    formatter = DSPyExampleFormatter(runtime)
+    assert formatter._compute_span_inputs(make_optimize_span(), "p", {"x": "x"}) == {}
+    assert formatter._compute_span_inputs(span, "p", {"x": "x"}) == {"tag": "pre-x"}
+    module = DSPyModuleBuilder(runtime).build_module(span, ["x"], {})
+    monkeypatch.setattr(module, "predictor", lambda **kwargs: kwargs)
+    assert module.forward(tag="hello") == {"tag": "hello"}
+    from kedi.candidates import candidate_scope
+    from kedi.groups import group_locator
+    from kedi.lang.ast import EvalMetric
+    from kedi.optimization.services import MetricFactory
+
+    typed = parse_program(
+        "@p(x):\n  > optimize: s:\n    >> Name <x> [answer: int]\n  = `str(answer)`\n"
+    )
+    rt = compile_program(typed, agent=RangeAwareAdapter())
+    metric_def = EvalMetric(
+        name="check", code="p(rows) == '42'", is_block=False, dataset_name="rows"
+    )
+    score = MetricFactory(rt).create_metric(metric_def, typed.procedures[0], "rows")
+    with candidate_scope({}, prediction=(group_locator(rt.module_name, "p.s"), {"answer": 42})):
+        assert score("foo", None) == (1, None)
+
+    with dspy.context(lm=object()):
+        DSPyConfigurationService(OptimizerConfig()).verify_configured()
+    wrapper = GEPAMetricWrapper()
+    metric = wrapper.wrap_metric(
+        lambda x, y: (0.8, None), ["x"], span=span, module_ref=SimpleNamespace()
+    )
+    example = dspy.Example(x=1)
+    assert metric(example, None).score == metric(example, None).score == 0.8
+
+    class Prediction:
+        __slots__ = ("__weakref__",)
+
+    pred = Prediction()
+    assert metric(example, pred).score == metric(example, pred).score == 0.8

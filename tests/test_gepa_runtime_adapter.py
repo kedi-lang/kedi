@@ -1,4 +1,4 @@
-"""GEPA predictions and non-optimized model calls use independent backends."""
+"""Native GEPA and ordinary calls share the selected adapter."""
 
 import json
 from pathlib import Path
@@ -9,16 +9,27 @@ from pydantic_ai.models.function import FunctionModel
 
 from kedi import app
 from kedi.agent_adapter import PydanticAdapter
-from tests.dspy_mocks import MockLM, Recorder, install_mock_dspy
+from tests.gepa_fakes import install_reflector
 
 
 def test_gepa_keeps_media_calls_on_the_selected_runtime(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     monkeypatch.chdir(tmp_path)
-    install_mock_dspy(monkeypatch)
-    monkeypatch.setattr("kedi.optimization.services.dspy_config.ThinkingStrippingLM", MockLM)
-    Recorder.reset()
+    install_reflector(monkeypatch)
+    targets = []
+
+    def target(messages, info):
+        (output,) = info.output_tools
+        assert tuple(output.parameters_json_schema["properties"]) == ("count",)
+        targets.append(messages)
+        return ModelResponse(parts=[ToolCallPart(output.name, {"count": -1})])
+
+    def resolve(self, name, package_model=None):
+        assert name == "mock/optimizer"
+        return FunctionModel(target)
+
+    monkeypatch.setattr(PydanticAdapter, "_resolve_model", resolve)
     requests = []
 
     def respond(messages, info):
@@ -75,7 +86,7 @@ def test_gepa_keeps_media_calls_on_the_selected_runtime(
     assert code == 0, message
     assert selected == [("pydantic", "test:media-runtime")]
     assert requests and all(image.url == "https://example.com/cat.png" for image in requests)
-    assert Recorder.calls, "GEPA must execute its native DSPy predictor"
+    assert len(targets) == len(requests)
     assert source.with_suffix(".kedi.optimized.json").exists()
     scores = json.loads(source.with_suffix(".kedi.optimized_scores.json").read_text())
     assert scores["solve"] == 1.0

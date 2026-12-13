@@ -1,4 +1,4 @@
-">> Span isolation tests for the GEPA optimizer.\n\n>> The most critical bug-prevention tests in the suite. A span inside a procedure\nmust be treated as its own unit for optimization -- its input fields come from\nthe span's <references>, NOT the enclosing procedure's parameter list.\nSimilarly, its output fields come from the span's [outputs], not the\nprocedure's return type.\n"
+"""Only rendered inputs and target output fields reach the native adapter."""
 
 from __future__ import annotations
 
@@ -11,7 +11,7 @@ from kedi.lang.ast import ProgramWithValidation
 from kedi.optimization.config import OptimizerConfig
 from kedi.optimization.gepa import GEPAOptimizer
 from kedi.optimization.services import MetricFactory, TypeResolver
-from tests.dspy_mocks import RangeAwareAdapter, Recorder, install_mock_dspy
+from tests.gepa_fakes import RangeAwareAdapter, Recorder, install_reflector
 
 
 @pytest.fixture(autouse=True)
@@ -34,7 +34,7 @@ def _prepare(src: str):
 
 
 def _run_optimization(monkeypatch, src, train_data, max_calls=10):
-    install_mock_dspy(monkeypatch)
+    install_reflector(monkeypatch)
     Recorder.reset()
     prog, rt, proc, param_types, _, metric = _prepare(src)
     optimizer = GEPAOptimizer(
@@ -77,20 +77,15 @@ def test_span_inputs_keys_are_span_level(monkeypatch: pytest.MonkeyPatch):
     ```
   > metric: noop(cases):
     = ```
-    _ = proc(cases)
+    _ = proc(*cases)
     return (1.0, None)
     ```
 """
     _run_optimization(monkeypatch, src, [(((1, 2, 3)), None)])
 
-    assert Recorder.calls, "Predict should be called"
+    assert Recorder.calls, "Target adapter should be called"
     for call in Recorder.calls:
-        assert set(call.kwargs.keys()) == {"p"}, (
-            f"Span only references <p>; got kwargs keys {set(call.kwargs.keys())}"
-        )
-        assert "a" not in call.kwargs
-        assert "b" not in call.kwargs
-        assert "c" not in call.kwargs
+        assert "pre-1-2" in call.prompt and "3" not in call.prompt
 
 
 def test_span_input_values_are_computed_correctly(monkeypatch: pytest.MonkeyPatch):
@@ -109,26 +104,19 @@ def test_span_input_values_are_computed_correctly(monkeypatch: pytest.MonkeyPatc
     ```
   > metric: noop(cases):
     = ```
-    _ = proc(cases)
+    _ = proc(*cases)
     return (1.0, None)
     ```
 """
     _run_optimization(monkeypatch, src, [(((1, 2, 3)), None)])
 
-    assert Recorder.calls, "Predict should be called"
-    first = Recorder.calls[0]
-    assert "p" in first.kwargs
-    assert first.kwargs["p"] == "pre-1-2", (
-        f"Expected computed span input 'pre-1-2', got '{first.kwargs['p']}'"
-    )
+    assert Recorder.calls, "Target adapter should be called"
+    assert "Using pre-1-2 produce" in Recorder.calls[0].prompt
 
 
 def test_span_input_from_template_resolved_under_parallel(
     monkeypatch: pytest.MonkeyPatch,
 ):
-    # Review #1: under KEDI_PARALLEL the intermediate span input is a KediPromise in the runtime
-    # env. The formatter must force() it; otherwise str() raises KediPromiseLeak, the surrounding
-    # except swallows it, and it silently falls back to PROC-input keys (here "a", not "p").
     monkeypatch.setenv("KEDI_PARALLEL", "1")
     src = """
 @proc(a: int, b: int, c: int) -> int:
@@ -144,20 +132,14 @@ def test_span_input_from_template_resolved_under_parallel(
     ```
   > metric: noop(cases):
     = ```
-    _ = proc(cases)
+    _ = proc(*cases)
     return (1.0, None)
     ```
 """
     _run_optimization(monkeypatch, src, [(((1, 2, 3)), None)])
 
-    assert Recorder.calls, "Predict should be called"
-    first = Recorder.calls[0]
-    # The span input keyed by its own name 'p' (resolved), not the swallowed-fallback proc input.
-    assert "p" in first.kwargs
-    assert "a" not in first.kwargs
-
-
-# ── Multiple training examples all use span inputs ───────────────────
+    assert Recorder.calls, "Target adapter should be called"
+    assert "Using -75.0 produce" in Recorder.calls[0].prompt
 
 
 def test_all_training_examples_use_span_inputs(monkeypatch: pytest.MonkeyPatch):
@@ -177,7 +159,7 @@ def test_all_training_examples_use_span_inputs(monkeypatch: pytest.MonkeyPatch):
     ```
   > metric: noop(cases):
     = ```
-    _ = proc(cases)
+    _ = proc(*cases)
     return (1.0, None)
     ```
 """
@@ -191,15 +173,9 @@ def test_all_training_examples_use_span_inputs(monkeypatch: pytest.MonkeyPatch):
     assert len(Recorder.calls) >= 3, (
         f"Expected at least 3 Predict calls (one per training example), got {len(Recorder.calls)}"
     )
-    for i, call in enumerate(Recorder.calls):
-        assert set(call.kwargs.keys()) == {"tag"}, (
-            f"Predict call {i} kwargs keys should be {{'tag'}}, got {set(call.kwargs.keys())}"
-        )
-        assert "a" not in call.kwargs
-        assert "b" not in call.kwargs
-
-
-# ── Span with direct parameter reference ─────────────────────────────
+    for value in (10, 30, 50):
+        assert any(f"Given val-{value} produce" in call.prompt for call in Recorder.calls)
+    assert all("val-" in call.prompt for call in Recorder.calls)
 
 
 def test_span_uses_direct_param_still_isolated(monkeypatch: pytest.MonkeyPatch):
@@ -220,7 +196,7 @@ def test_span_uses_direct_param_still_isolated(monkeypatch: pytest.MonkeyPatch):
     ```
   > metric: noop(cases):
     = ```
-    _ = proc(cases)
+    _ = proc(*cases)
     return (1.0, None)
     ```
 """
@@ -230,14 +206,10 @@ def test_span_uses_direct_param_still_isolated(monkeypatch: pytest.MonkeyPatch):
         [(("What is 2+2?", "math", "simple"), None)],
     )
 
-    assert Recorder.calls, "Predict should be called"
+    assert Recorder.calls, "Target adapter should be called"
     for call in Recorder.calls:
-        assert "question" in call.kwargs, "Span references <question>"
-        assert "context" not in call.kwargs, "Span does NOT reference <context>"
-        assert "mode" not in call.kwargs, "Span does NOT reference <mode>"
-
-
-# ── Span outputs differ from procedure return ────────────────────────
+        assert "What is 2+2?" in call.prompt
+        assert "math" not in call.prompt and "simple" not in call.prompt
 
 
 def test_span_outputs_listed_in_instructions(monkeypatch: pytest.MonkeyPatch):
@@ -262,18 +234,13 @@ def test_span_outputs_listed_in_instructions(monkeypatch: pytest.MonkeyPatch):
 """
     _run_optimization(monkeypatch, src, [("alpha", None)])
 
-    assert Recorder.calls, "Predict should be called"
-    first = Recorder.calls[0]
-    instructions = first.instructions.lower()
-    assert "x" in instructions or "label" in instructions, (
-        "Span instructions should reference span output fields x and/or label"
-    )
+    assert Recorder.calls, "Target adapter should be called"
+    assert Recorder.calls[0].schema == {"x": float, "label": str}
 
 
 def test_a_failing_run_for_span_inputs_is_reported(monkeypatch: pytest.MonkeyPatch) -> None:
     # An adapter that cannot make direct requests fails the run that computes <p>; GEPA says
     # so instead of optimizing against the procedure's arguments (#359).
-    from kedi.errors import KediExecutionError
 
     src = """
 @proc(a: int, b: int, c: int) -> int:
@@ -289,7 +256,7 @@ def test_a_failing_run_for_span_inputs_is_reported(monkeypatch: pytest.MonkeyPat
     ```
   > metric: noop(cases):
     = ```
-    _ = proc(cases)
+    _ = proc(*cases)
     return (1.0, None)
     ```
 """
@@ -299,5 +266,7 @@ def test_a_failing_run_for_span_inputs_is_reported(monkeypatch: pytest.MonkeyPat
         return agent_only(prog, adapter=agent, **kwargs)
 
     monkeypatch.setitem(globals(), "compile_program", direct)
-    with pytest.raises(KediExecutionError, match="to compute the inputs of its span"):
-        _run_optimization(monkeypatch, src, [(((1, 2, 3)), None)])
+    _, score, _ = _run_optimization(monkeypatch, src, [((1, 2, 3), None)])
+    assert score == 0
+    assert "direct" in Recorder.reflections[0]
+    assert not Recorder.calls

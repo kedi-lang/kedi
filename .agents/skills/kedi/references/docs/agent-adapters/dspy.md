@@ -38,9 +38,8 @@ DSPy-only `> settings:` keys such as `model_type`, `cache`, `num_retries`, and
 
 <span id="gepa-integration"></span>
 
-## GEPA Is Unchanged
+## GEPA optimization
 
-`kedi[dspy]` still installs DSPy for [GEPA optimization](../evals-and-optimization/gepa.md).
-GEPA's DSPy modules, optimizer LM, and reflection LM remain in Kedi and do not
-depend on the external runtime adapter. Calls outside an optimized span use
-the selected runtime `--adapter` or `--agent`, and `--adapter-model`.
+[GEPA](../evals-and-optimization/gepa.md) evaluates the real Kedi template
+through the selected runtime adapter. It works independently of this external
+adapter.

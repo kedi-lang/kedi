@@ -82,7 +82,7 @@ details are adapter-specific and remain documented on each adapter page.
 - [LangChain](langchain.md)
 
 The former [DSPy runtime adapter](dspy.md) is an unmaintained external package.
-GEPA still uses DSPy internally and works with the selected runtime adapter.
+GEPA evaluates the program through the selected runtime adapter.
 
 **Agent Harnesses**
 

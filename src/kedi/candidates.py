@@ -57,6 +57,7 @@ class SpanCall:
 class SpanTrace:
     locator: str
     model: str | None
+    max_tokens: int | None
     calls: list[SpanCall] = field(default_factory=list)
 
 
@@ -64,9 +65,11 @@ _TRACE: ContextVar[SpanTrace | None] = ContextVar("kedi_span_trace", default=Non
 
 
 @contextmanager
-def span_trace(locator: str, *, model: str | None = None) -> Generator[SpanTrace]:
+def span_trace(
+    locator: str, *, model: str | None = None, max_tokens: int | None = None
+) -> Generator[SpanTrace]:
     """Collect every invocation of the target during one metric evaluation."""
-    trace = SpanTrace(locator, model)
+    trace = SpanTrace(locator, model, max_tokens)
     token = _TRACE.set(trace)
     try:
         yield trace

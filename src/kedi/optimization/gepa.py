@@ -1,36 +1,27 @@
-"""GEPA optimizer for prompt optimization using DSPy."""
+"""GEPA optimizer for prompt optimization using native Kedi evaluation."""
 
 from __future__ import annotations
 
 import json
 from collections.abc import Callable, Iterable
 from pathlib import Path
-from typing import Any, cast
+from typing import Any
 
+from ..groups import group_locator
 from ..lang.ast import OptimizeSpan
 from ..lang.compiler.environment import KediRuntime
 from ..reporter import CliReporter, Reporter
 from ..resolved_types import ResolvedKediType
 from .config import OptimizerConfig
-from .gepa_reflection import build_reflection_lm
+from .gepa_adapter import KediGEPAAdapter
 from .gepa_session import GEPASession
 from .interfaces import OptimizerAdapter
-from .services.dspy_config import DSPyConfigurationService
-from .services.dspy_example_formatter import DSPyExampleFormatter
-from .services.dspy_module_builder import DSPyModuleBuilder
-from .services.dspy_prompt_extractor import DSPyPromptExtractor
-from .services.dspy_score_calculator import DSPyScoreCalculator
-from .services.gepa_metric_wrapper import GEPAMetricWrapper
+from .reflection import build_reflection_lm
+from .utils import extract_output_fields
 
 
 class GEPAOptimizer(OptimizerAdapter):
-    """GEPA optimizer using DSPy's GEPA for reflective prompt evolution.
-
-    GEPA uses LLM reflection to evolve prompts based on execution traces
-    and feedback. This optimizer bridges Kedi procedures to DSPy modules.
-
-    Uses OptimizerConfig and service layer for all operations.
-    """
+    """Optimize one template at a time, carrying earlier winners forward."""
 
     def __init__(
         self,
@@ -51,16 +42,6 @@ class GEPAOptimizer(OptimizerAdapter):
         self.source_path = source_path
         self._reporter = reporter or CliReporter()
 
-        self.dspy_config_service = DSPyConfigurationService(config, reporter=self._reporter)
-        self.module_builder = DSPyModuleBuilder(runtime=cast(KediRuntime, runtime))
-        self.example_formatter = DSPyExampleFormatter(
-            cast(KediRuntime, runtime),
-            reporter=self._reporter,
-        )
-        self.metric_wrapper = GEPAMetricWrapper(reporter=self._reporter)
-        self.prompt_extractor = DSPyPromptExtractor()
-        self.score_calculator = DSPyScoreCalculator()
-
         if source_path:
             from .services import OptimizationResultWriter
 
@@ -69,7 +50,7 @@ class GEPAOptimizer(OptimizerAdapter):
             self.result_writer = None
 
     def _gepa_log_dir(self, proc_name: str, span_name: str) -> Path | None:
-        """Per-span directory for DSPy GEPA ``log_dir`` (``gepa_state.bin`` resume)."""
+        """Per-span directory for GEPA ``run_dir`` (``gepa_state.bin`` resume)."""
         if not self.source_path:
             return None
         safe = "".join(c if c.isalnum() or c in "._-" else "_" for c in f"{proc_name}__{span_name}")
@@ -93,47 +74,39 @@ class GEPAOptimizer(OptimizerAdapter):
         if not train_list:
             raise ValueError(f"No training data provided for '{proc_name}'")
 
-        self._validate_types(proc_name, proc_params, param_types, train_list)
-        self.dspy_config_service.verify_configured()
-
-        test_list = list(test_data) if test_data is not None else None
-        reflection_lm = build_reflection_lm(self.config, self._reporter)
-
-        optimized_prompts: dict[str, str] = {}
-        span_scores: list[float] = []
-
-        session = GEPASession(
-            proc_name=proc_name,
-            module=self.runtime.module_name if self.runtime else "main",
-            proc_params=proc_params,
-            param_types=param_types,
-            train_list=train_list,
-            test_list=test_list,
-            metric=metric,
-            config=self.config,
-            reflection_lm=reflection_lm,
-            module_builder=self.module_builder,
-            example_formatter=self.example_formatter,
-            metric_wrapper=self.metric_wrapper,
-            prompt_extractor=self.prompt_extractor,
-            score_calculator=self.score_calculator,
-            reporter=self._reporter,
-            gepa_log_dir_for=self._gepa_log_dir,
-            save_prompts=self._save_prompts_immediately,
+        validation = (
+            list(test_data)[: self.config.max_validation_examples]
+            if test_data is not None
+            else (train_list[: len(train_list) // 4] if len(train_list) >= 4 else train_list)
         )
-
-        for span_idx, span in enumerate(spans, 1):
-            result = session.optimize_single_span(
-                span,
-                span_idx=span_idx,
-                total_spans=len(spans),
-                optimized_prompts=optimized_prompts,
+        module = self.runtime.module_name if self.runtime else "main"
+        reflection = build_reflection_lm(
+            self.runtime.adapter if self.runtime else None, self.config, self._reporter
+        )
+        session = GEPASession(train_list, validation, reflection, self._reporter)
+        optimized: dict[str, str] = {}
+        accepted: dict[str, str] = {}
+        scores = []
+        for index, span in enumerate(spans, 1):
+            self._reporter.emit(f"GEPA Optimization: Span {index}/{len(spans)} - '{span.name}'")
+            if not extract_output_fields(span):
+                raise ValueError(f"Optimize span '{span.name}' must have at least one output field")
+            locator = group_locator(module, f"{proc_name}.{span.name}")
+            adapter = KediGEPAAdapter(
+                span, locator, dict(accepted), metric, self.config, self._reporter
             )
-            if result.prompt is not None:
-                span_scores.append(result.score)
+            prefix = session.optimize_single_span(adapter, self._gepa_log_dir(proc_name, span.name))
+            if prefix is None:
+                continue
+            optimized[span.name] = accepted[locator] = prefix
+            self._save_prompts_immediately(proc_name, optimized)
 
-        overall_score = sum(span_scores) / len(span_scores) if span_scores else 0.0
-        return optimized_prompts, overall_score
+            # Preserve the historical score: first ten training rows per accepted span.
+            sample = adapter.evaluate(train_list[:10], {locator: prefix})
+            score = sum(min(1.0, max(0.0, s)) for s in sample.scores) / len(sample.scores)
+            scores.append(score)
+            self._reporter.emit(f"   Training score: {score:.4f}")
+        return optimized, sum(scores) / len(scores) if scores else 0.0
 
     def _save_prompts_immediately(
         self,
@@ -158,24 +131,8 @@ class GEPAOptimizer(OptimizerAdapter):
                 except (json.JSONDecodeError, OSError):
                     existing_prompts = {}
 
-            existing_prompts[proc_name] = optimized_prompts
+            existing_prompts.setdefault(proc_name, {}).update(optimized_prompts)
             self.result_writer.write_optimized_prompts(existing_prompts)
             self._reporter.emit(f"   💾 Saved optimized prompts to {optimized_path.name}")
         except Exception as e:
             self._reporter.emit(f"   ⚠️  Failed to save prompts: {e}")
-
-    def _validate_types(
-        self,
-        proc_name: str,
-        proc_params: list[str],
-        param_types: dict[str, ResolvedKediType],
-        train_data: list[tuple[Any, Any]],
-    ) -> None:
-        """Basic type validation."""
-        if not param_types:
-            return
-
-        for example in train_data:
-            if not isinstance(example, tuple) or len(example) != 2:
-                continue
-            # Type checking is deferred to the metric / procedure runtime.

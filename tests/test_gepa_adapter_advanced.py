@@ -11,7 +11,7 @@ from kedi.lang.ast import ProgramWithValidation
 from kedi.optimization.config import OptimizerConfig
 from kedi.optimization.gepa import GEPAOptimizer
 from kedi.optimization.services import MetricFactory, TypeResolver
-from tests.dspy_mocks import RangeAwareAdapter, Recorder, install_mock_dspy
+from tests.gepa_fakes import RangeAwareAdapter, Recorder, install_reflector
 
 
 @pytest.fixture(autouse=True)
@@ -34,7 +34,7 @@ def _prepare(src: str, proc_index: int = 0, eval_index: int = 0):
 
 
 def _optimize(monkeypatch, src, train_data, max_calls=40, proc_index=0, eval_index=0):
-    install_mock_dspy(monkeypatch)
+    install_reflector(monkeypatch)
     Recorder.reset()
     prog, rt, proc, param_types, _, metric = _prepare(src, proc_index, eval_index)
     optimizer = GEPAOptimizer(
@@ -63,7 +63,7 @@ def _optimize(monkeypatch, src, train_data, max_calls=40, proc_index=0, eval_ind
 
 
 def test_optimization_with_typed_int_float_outputs(monkeypatch: pytest.MonkeyPatch):
-    ">> Span with both [v: int] and [w: float] outputs.\n    >> MockLM should produce correct types for both."
+    ">> Span with both [v: int] and [w: float] outputs.\n    >> FakeReflector should produce correct types for both."
     src = """
 @compute(seed: str) -> float:
   > optimize: typed_span:
@@ -86,9 +86,9 @@ def test_optimization_with_typed_int_float_outputs(monkeypatch: pytest.MonkeyPat
     optimized, score, proc, _ = _optimize(monkeypatch, src, [("x", None), ("y", None)])
 
     assert "typed_span" in optimized
-    assert score >= 0.0
-
-    assert len(Recorder.calls) > 0, "Predict should have been called"
+    assert score > 0.0
+    assert Recorder.calls[0].schema == {"v": int, "w": float}
+    assert len(Recorder.calls) > 0, "Target adapter should have been called"
 
 
 # ── List[str] output type ────────────────────────────────────────────
@@ -118,7 +118,7 @@ def test_optimization_with_list_str_output(monkeypatch: pytest.MonkeyPatch):
     optimized, score, proc, _ = _optimize(monkeypatch, src, [("item1", None), ("item2", None)])
 
     assert "tag_span" in optimized
-    assert score >= 0.0
+    assert score == 1.0
 
 
 # ── Python preprocessing before span ─────────────────────────────────
@@ -155,17 +155,8 @@ def test_optimization_with_python_preprocessing(monkeypatch: pytest.MonkeyPatch)
     assert "analysis_span" in optimized
     assert score >= 0.0
 
-    for call in Recorder.calls:
-        assert "prefix" in call.kwargs, "Span references <prefix>, so it should be in kwargs"
-        assert "text" not in call.kwargs, (
-            "Span does NOT reference <text>, it should not be in kwargs"
-        )
-        assert "word_count" not in call.kwargs, (
-            "Span does NOT reference <word_count>, it should not be in kwargs"
-        )
-
-
-# ── Multiline span ───────────────────────────────────────────────────
+    assert {n for n in (3, 4) if any(f"Words: {n}" in c.prompt for c in Recorder.calls)} == {3, 4}
+    assert all("hello world" not in c.prompt and "one two" not in c.prompt for c in Recorder.calls)
 
 
 def test_optimization_with_multiline_span(monkeypatch: pytest.MonkeyPatch):
@@ -230,16 +221,8 @@ def test_optimization_preserves_non_optimized_lines(monkeypatch: pytest.MonkeyPa
     assert "opt_span" in optimized
     assert score >= 0.0
 
-    body_stmts = proc.body
-    for stmt in body_stmts:
-        optimized_prompt_prefix = getattr(stmt, "optimized_prompt_prefix", None)
-        segments = getattr(stmt, "segments", None)
-        if optimized_prompt_prefix is None:
-            if segments is not None:
-                pass
-
-
-# ── Complex computed span inputs ─────────────────────────────────────
+    assert all("start-alpha" in c.prompt for c in Recorder.calls)
+    assert proc.optimize_spans[0].template_lines[0].optimized_prompt_prefix is None
 
 
 def test_complex_span_inputs_forwarding(monkeypatch: pytest.MonkeyPatch):
@@ -268,20 +251,14 @@ def test_complex_span_inputs_forwarding(monkeypatch: pytest.MonkeyPatch):
 
     assert "transform_span" in optimized
 
-    for call in Recorder.calls:
-        assert "tagged" in call.kwargs, "Span references <tagged>"
-        assert "raw" not in call.kwargs, "Span does NOT reference <raw>"
-        value = call.kwargs.get("tagged", "")
-        assert "TAG:" in str(value), f"Expected 'TAG:' prefix in computed input, got '{value}'"
-
-
-# ── Optimization with test_data split ────────────────────────────────
+    assert Recorder.calls
+    assert all("TAG:HELLO" in c.prompt and "hello" not in c.prompt for c in Recorder.calls)
 
 
 def test_optimization_with_test_data(monkeypatch: pytest.MonkeyPatch):
     """When test_data is provided alongside train_data, GEPA should use
     both for optimization (train for training, test for validation)."""
-    install_mock_dspy(monkeypatch)
+    install_reflector(monkeypatch)
     Recorder.reset()
 
     src = """

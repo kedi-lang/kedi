@@ -28,31 +28,34 @@ model-backed procedures. Its output is not evidence of prompt quality gains.
 `--optimize` works without `--eval`. Add `--eval` when the same command should
 also score the resulting program.
 
-## Main and Reflection Models
+## Target and reflection models
 
-The main optimizer model drives DSPy execution. The reflection model analyzes
-traces and proposes instruction changes:
+Each candidate is a literal instruction prefix for a typed template. For each
+row, Kedi runs your metric once with the original input and expected value.
+Your metric calls the procedure. Computed inputs, native types, images, tools
+and output validation follow the same path as in normal execution. Duplicate
+rows stay separate. A failed row scores zero and its error becomes feedback.
+
+By default the target keeps the model selected by its profile, `> model:` or
+`--adapter-model`. To try another model on the current span only, set
+`--optimizer-model` or `KEDI_OPTIMIZER_MODEL`. Other calls keep their program
+settings. A prefix learned on another model may perform differently in
+production. Evaluate it again with the intended deployment model.
+
+The reflector sees rendered target prompts, media summaries, validated
+outputs or errors, feedback and scores. It makes a text call using a separate
+adapter without program tools, instructions, history, hooks, approvals or
+request budgets. It uses the runtime framework (Pydantic or LangChain), or
+Pydantic for an agent harness. The default reflection model is the runtime
+model, independent of the target override. For difficult tasks, choose a
+stronger text model with `--optimizer-reflection-model` or
+`KEDI_OPTIMIZER_REFLECTION_MODEL`. A harness-specific model may need an
+explicit Pydantic-compatible ID.
 
 ```bash
 kedi program.kedi --optimize --optimizer gepa \
-  --optimizer-model openai/gpt-6-luna \
   --optimizer-reflection-model openai/gpt-6.1-sol
 ```
-
-Environment equivalents are `KEDI_OPTIMIZER_MODEL` and
-`KEDI_OPTIMIZER_REFLECTION_MODEL`. These are optimizer models, not necessarily
-the normal runtime `--adapter-model`.
-
-GEPA does not select a DSPy runtime adapter. Calls outside the optimized span,
-including model-backed metrics, use `--adapter` and `--adapter-model`, just as
-normal execution does. `--optimizer-model` continues to drive GEPA's own DSPy
-module; reflection remains DSPy-backed. A metric procedure can use `> agent:`
-or `> model:` to select its own backend or model.
-
-Without an explicit reflection model, GEPA reuses the configured main DSPy LM,
-including its provider and model settings. A main LM must therefore be configured.
-To give reflection a separate model or token limit, set the reflection model
-explicitly.
 
 ## Metric Call Budget
 
@@ -63,9 +66,15 @@ kedi program.kedi --optimize --optimizer gepa \
   --optimizer-max-metric-calls 100
 ```
 
-The value is GEPA's evaluation-unit budget. DSPy may invoke the wrapped metric
-more than once per unit, so it is not a strict count of model requests. More
-rows, spans, and candidates increase total work.
+The budget applies to each span separately. One metric evaluation may make
+several model calls. GEPA evaluates batches, so a final batch can cross the
+budget. Reflection and final training scores also incur work.
+
+Spans run in source order. Each winner is saved immediately and applied while
+searching subsequent spans. For each winner Kedi rescores the first ten training
+rows (or all rows for smaller sets), clipping scores to [0, 1]. The stored
+procedure score averages these span means. Measure final performance separately
+on examples kept out of training and validation.
 
 ## Token Budgets
 
@@ -77,7 +86,7 @@ kedi program.kedi --optimize --optimizer gepa \
   --optimizer-reflection-model-max-tokens 32000
 ```
 
-The defaults are 8,000 tokens for the main optimizer model and 32,000 for
+The defaults are 8,000 tokens for the target span on Pydantic or LangChain and 32,000 for
 reflection. Lower limits reduce cost but can truncate reasoning or generated
 instructions.
 
@@ -105,7 +114,8 @@ kedi program.kedi --optimize --optimizer gepa \
 
 The limit slices the explicit validation set from the beginning. Leave it
 unset to use all held-out rows. Without test data, GEPA derives validation rows
-from training data.
+from the first quarter of the training data, rounded down. With fewer than
+four training examples it uses them all.
 
 ## Checkpoints and Resume
 
@@ -116,6 +126,9 @@ program.kedi.gepa/
 └── procedure__span/
     └── gepa_state.bin
 ```
+
+Checkpoints from the DSPy bridge are incompatible. Back up any results you
+want to keep and use `--optimizer-fresh` to restart.
 
 Later runs resume from this state and seed from the saved optimized prefix. If
 a resumed run ends immediately, its prior evaluation count may already meet
@@ -138,12 +151,11 @@ Use this after changing the metric, materially changing datasets, or replacing
 the source prompt's objective. Keep resume state when only extending the
 budget.
 
-## DSPy Dependency
+## Installation
 
-Install the optional dependency with `uv add 'kedi[dspy]'`.
-GEPA is implemented through DSPy. If DSPy is unavailable, Kedi exits with an
-installation error before optimization. The ordinary Pydantic, LangChain,
-Claude, Codex, and ACP runtime adapters do not by themselves provide GEPA.
+Install the optional dependency with `uv add 'kedi[dspy]'`. This transition
+release obtains GEPA through the existing extra. The optimizer calls GEPA
+directly and evaluates the program through Kedi.
 
 GEPA also requires valid credentials for the selected optimizer and reflection
 models. Use `--quiet` to suppress progress reporting, not errors.

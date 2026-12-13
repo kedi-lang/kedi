@@ -15,10 +15,10 @@ from kedi.lang.ast import ProgramWithValidation
 from kedi.optimization.config import OptimizerConfig
 from kedi.optimization.gepa import GEPAOptimizer
 from kedi.optimization.services import MetricFactory, TypeResolver
-from tests.dspy_mocks import (
+from tests.gepa_fakes import (
     RangeAwareAdapter,
     Recorder,
-    install_mock_dspy,
+    install_reflector,
     reflection_fail_once,
 )
 
@@ -31,7 +31,7 @@ def _isolated_gepa_cwd(tmp_path, monkeypatch: pytest.MonkeyPatch) -> None:
 def _prepare(src: str):
     prog = parse_program(src)
     assert isinstance(prog, ProgramWithValidation)
-    rt = compile_program(prog, adapter=RangeAwareAdapter())
+    rt = compile_program(prog, agent=RangeAwareAdapter())
     proc = prog.procedures[0]
     resolver = TypeResolver(rt)
     param_types = resolver.resolve_param_types(proc)
@@ -47,7 +47,7 @@ def _prepare(src: str):
 
 def test_missing_output_in_span_raises_valueerror(monkeypatch: pytest.MonkeyPatch):
     """A span with no [output] placeholders must raise ValueError."""
-    install_mock_dspy(monkeypatch)
+    install_reflector(monkeypatch)
     src = """
 @p(x: str):
   > optimize: bad_span:
@@ -67,7 +67,7 @@ def test_missing_output_in_span_raises_valueerror(monkeypatch: pytest.MonkeyPatc
 """
     prog = parse_program(src)
     assert isinstance(prog, ProgramWithValidation)
-    rt = compile_program(prog, adapter=RangeAwareAdapter())
+    rt = compile_program(prog, agent=RangeAwareAdapter())
     proc = prog.procedures[0]
     param_types = TypeResolver(rt).resolve_param_types(proc)
     metric_def = prog.evals[0].metrics[0]
@@ -94,7 +94,7 @@ def test_missing_output_in_span_raises_valueerror(monkeypatch: pytest.MonkeyPatc
 
 def test_empty_train_data_raises_valueerror(monkeypatch: pytest.MonkeyPatch):
     """Empty training data must raise ValueError with a clear message."""
-    install_mock_dspy(monkeypatch)
+    install_reflector(monkeypatch)
     src = """
 @p(x: str) -> int:
   > optimize: span1:
@@ -114,7 +114,7 @@ def test_empty_train_data_raises_valueerror(monkeypatch: pytest.MonkeyPatch):
 """
     prog = parse_program(src)
     assert isinstance(prog, ProgramWithValidation)
-    rt = compile_program(prog, adapter=RangeAwareAdapter())
+    rt = compile_program(prog, agent=RangeAwareAdapter())
     proc = prog.procedures[0]
     param_types = TypeResolver(rt).resolve_param_types(proc)
     metric_def = prog.evals[0].metrics[0]
@@ -140,8 +140,8 @@ def test_empty_train_data_raises_valueerror(monkeypatch: pytest.MonkeyPatch):
 
 
 def test_bad_reflection_nan_range_recovers(monkeypatch: pytest.MonkeyPatch):
-    ">> When reflection produces RANGE[NaN,NaN], optimizer still completes\n    >> without crashing. The NaN response is injected by reflection_fail_once()\n    which affects the first MockLM._reflection_response call."
-    install_mock_dspy(monkeypatch)
+    ">> When reflection produces RANGE[NaN,NaN], optimizer still completes\n    >> without crashing. The NaN response is injected by reflection_fail_once()\n    which affects the first FakeReflector._reflection_response call."
+    install_reflector(monkeypatch)
     Recorder.reset()
     reflection_fail_once()
 
@@ -159,7 +159,7 @@ def test_bad_reflection_nan_range_recovers(monkeypatch: pytest.MonkeyPatch):
   > metric: score(ds):
     = ```
     y = p(ds)
-    return (1.0, "OK")
+    return (0.2, "TOO_LOW")
     ```
 """
     prog, rt, proc, param_types, _, metric = _prepare(src)
@@ -181,7 +181,7 @@ def test_bad_reflection_nan_range_recovers(monkeypatch: pytest.MonkeyPatch):
 
     assert isinstance(optimized, dict), "Optimizer must return a dict even after bad reflection"
     assert score >= 0.0, "Score must be non-negative"
-    assert len(Recorder.lm_calls) > 0, "LM should have been called at least once"
+    assert len(Recorder.reflections) > 0, "LM should have been called at least once"
 
 
 # ── Span with no inputs still optimizes ──────────────────────────────
@@ -191,7 +191,7 @@ def test_span_without_inputs_still_optimizes(monkeypatch: pytest.MonkeyPatch):
     """A span that references no <inputs> from the procedure should still
     be optimizable. The procedure has a parameter (required by the formatter)
     but the span itself doesn't use it."""
-    install_mock_dspy(monkeypatch)
+    install_reflector(monkeypatch)
     Recorder.reset()
 
     src = """
@@ -225,7 +225,7 @@ def test_span_without_inputs_still_optimizes(monkeypatch: pytest.MonkeyPatch):
             proc_params=proc.params,
             param_types=param_types,
             spans=proc.optimize_spans,
-            train_data=[("x", None)],
+            train_data=[("unused-argument", None)],
             test_data=None,
             metric=metric,
         )
@@ -233,18 +233,13 @@ def test_span_without_inputs_still_optimizes(monkeypatch: pytest.MonkeyPatch):
     assert "bare_span" in optimized
     assert score >= 0.0
 
-    for call in Recorder.calls:
-        assert "seed" not in call.kwargs, (
-            "Span has no <seed> reference, so seed should not be forwarded to Predict"
-        )
-
-
-# ── Empty spans list returns empty ───────────────────────────────────
+    assert Recorder.calls
+    assert all("unused-argument" not in c.prompt for c in Recorder.calls)
 
 
 def test_empty_spans_returns_empty(monkeypatch: pytest.MonkeyPatch):
     """Passing an empty spans list should return empty prompts and 0.0 score."""
-    install_mock_dspy(monkeypatch)
+    install_reflector(monkeypatch)
     src = """
 @p(x: str) -> int:
   > optimize: s:
