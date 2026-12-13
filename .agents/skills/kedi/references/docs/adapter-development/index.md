@@ -82,8 +82,8 @@ output `produce_sync`/`produce`; direct mode can use `direct_sync`). The other
 protocols are optional. Capability flags declare what an adapter supports, and
 the LSP uses them for diagnostics. An explicit requirement for profile
 overrides, tool registration, stateful history or subagents also needs the
-protocol's methods on the adapter that serves the request; a method inherited
-from Kedi's protocol stub does not count. Some optional methods are used
+protocol's methods on the adapter that serves the request (subclassing the
+protocol provides its defaults). Some optional methods are used
 without a flag: an empty `tool_scope` isolates a call from its parent's tools.
 A `LazyAdapter` forwards every protocol, so check capabilities on the object its
 `resolve()` returns; Kedi resolves nested lazy wrappers before a request.

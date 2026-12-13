@@ -86,21 +86,25 @@ AdapterCapability = Literal[
 ]
 
 
-def implements_method(value: object, name: str) -> bool:
+def implements_method(value: object, name: str, *, protocol_stubs: bool = False) -> bool:
     """Whether ``value`` provides ``name``, without calling or reading it.
 
-    A method inherited from one of Kedi's own adapter protocols is that protocol's stub, not
-    an implementation, so it does not count. Anything else does: an instance attribute, a
-    class attribute (including a user protocol's default), or a proxy that forwards through
-    ``__getattr__``, which is never probed.
+    An instance attribute, a class attribute (including a user protocol's default) or a
+    proxy that forwards attribute access counts; a forwarding proxy is never probed. A
+    method inherited from one of Kedi's own protocols counts only with ``protocol_stubs``:
+    some stubs are valid answers (``default_model`` returning None), but a request method's
+    stub never is.
     """
 
     if name in getattr(value, "__dict__", ()):
         return True
-    for owner in type(value).__mro__:
+    value_type = type(value)
+    for owner in value_type.__mro__:
         if name in vars(owner):
-            return not _is_kedi_protocol(owner)
-    return any("__getattr__" in vars(owner) for owner in type(value).__mro__[:-1])
+            return protocol_stubs or not _is_kedi_protocol(owner)
+    return value_type.__getattribute__ is not object.__getattribute__ or any(
+        "__getattr__" in vars(owner) for owner in value_type.__mro__[:-1]
+    )
 
 
 def _is_kedi_protocol(owner: type) -> bool:

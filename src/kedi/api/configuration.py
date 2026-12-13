@@ -126,9 +126,14 @@ def _check_request_methods(value: object, parameter: str) -> None:
         raise TypeError(f"{parameter} instances must implement one of {', '.join(names)}")
 
 
+_FORWARDED = object()
+
+
 def _may_be_callable(value: object, name: str) -> bool:
-    member = inspect.getattr_static(value, name, None)
-    if member is None or hasattr(type(member), "__get__"):
+    if type(value).__getattribute__ is not object.__getattribute__:
+        return True  # a forwarding proxy decides on access, which selection never makes
+    member = inspect.getattr_static(value, name, _FORWARDED)
+    if member is _FORWARDED or hasattr(type(member), "__get__"):
         return True  # forwarded, a function, or a descriptor whose value appears on binding
     return callable(member)
 

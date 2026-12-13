@@ -221,3 +221,64 @@ def test_an_instance_attribute_counts_as_a_request_method() -> None:
 
     assert implements_method(Assigned(), "invoke_sync")
     kedi.configure(agent=Assigned())
+
+
+def test_a_getattribute_proxy_is_accepted_without_probing() -> None:
+    forwarded: list[str] = []
+
+    class Proxy:
+        def __init__(self, target: Any) -> None:
+            object.__setattr__(self, "_target", target)
+
+        def __getattribute__(self, name: str) -> Any:
+            if name in ("kind", "shortname", "__class__", "__dict__", "_target"):
+                return {"kind": "agent-framework", "shortname": "proxy"}.get(
+                    name
+                ) or object.__getattribute__(self, name)
+            forwarded.append(name)
+            return getattr(object.__getattribute__(self, "_target"), name)
+
+    kedi.configure(agent=Proxy(ApiAdapter()))
+    assert forwarded == []
+
+
+def test_a_none_request_member_is_not_a_method() -> None:
+    class Disabled(_Named):
+        invoke_sync = None
+
+    with pytest.raises(TypeError, match="must implement one of"):
+        kedi.configure(agent=Disabled())
+
+
+def test_subclassing_a_protocol_provides_its_defaults_for_requirements() -> None:
+    from kedi.agent_adapter.meta import SupportsProfileOverride
+
+    class Inherits(_Named, SupportsProfileOverride):
+        capabilities = AdapterCapabilities(supports_profile_override=True)
+
+        def invoke_sync(self, **kwargs: Any) -> str:
+            return "ok"
+
+        def profile_override(self, profile: Any) -> Any:
+            raise NotImplementedError
+
+    # default_model comes from the protocol (None: no default model), a valid answer.
+    validate_adapter_requirements(adapter=Inherits(), requirements=("profile_override",))
+
+
+def test_a_getattribute_proxy_with_placeholders_is_not_judged_by_them() -> None:
+    class Overridable:
+        kind = "agent-framework"
+        shortname = "overridable"
+        invoke_sync: Any = None  # None: use the wrapped client's method
+
+        def __init__(self, target: Any) -> None:
+            object.__setattr__(self, "_target", target)
+
+        def __getattribute__(self, name: str) -> Any:
+            value = object.__getattribute__(self, name)
+            if value is None:
+                return getattr(object.__getattribute__(self, "_target"), name)
+            return value
+
+    kedi.configure(agent=Overridable(ApiAdapter()))

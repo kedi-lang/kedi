@@ -109,7 +109,7 @@ def _declared_protocols() -> dict[str, Any]:
 
 def _implements_declared_protocol(adapter: Any, requirement: str) -> bool:
     """A requirement whose capability is declared also needs the protocol's methods on the
-    adapter that serves requests; an inherited protocol stub does not count."""
+    adapter that serves requests. Subclassing the protocol provides its defaults."""
 
     from typing_extensions import get_protocol_members
 
@@ -118,10 +118,13 @@ def _implements_declared_protocol(adapter: Any, requirement: str) -> bool:
 
     protocol = _declared_protocols().get(requirement)
     if protocol is None or isinstance(adapter, LazyAdapter):
-        # A lazy wrapper is not built to answer this. Model calls and subagent children
-        # resolve it first and check the adapter they run on.
+        # A lazy wrapper is not built to answer this. Model calls resolve it first and check
+        # the adapter they run on; a lazy subagent child reports a missing protocol on use.
         return True
-    return all(implements_method(adapter, name) for name in get_protocol_members(protocol))
+    return all(
+        implements_method(adapter, name, protocol_stubs=True)
+        for name in get_protocol_members(protocol)
+    )
 
 
 def validate_adapter_requirements(
