@@ -402,3 +402,37 @@ def test_variadic_arguments_keep_their_count() -> None:
 
     assert arity(DisplayDate(2026, 12, 13)) == 1
     assert arity(2026, 12, 13) == 3
+
+
+def test_an_ordered_dict_keeps_its_own_order() -> None:
+    from collections import OrderedDict
+
+    @kedi.query(cache=True)
+    def keys(d: dict[str, int]) -> list[str]:
+        """kedi
+        = `list(d)`
+        """
+
+    moved = OrderedDict(a=1, b=2)
+    moved.move_to_end("a")
+    assert keys(OrderedDict(a=1, b=2)) == ["a", "b"]
+    assert keys(moved) == ["b", "a"]
+
+
+def test_building_a_key_does_not_read_attributes_through_getattr() -> None:
+    class Connecting:
+        def __getattr__(self, name: str) -> Any:
+            raise RuntimeError(f"connecting for {name}")
+
+    @kedi.query(cache=True)
+    def take(x: Any) -> int:
+        """kedi
+        = `1`
+        """
+
+    assert take(Connecting()) == 1
+
+
+def test_a_module_function_keys_as_a_callable_not_a_method() -> None:
+    assert cache._stable_repr(len).startswith("callable:")
+    assert cache._stable_repr([].append).startswith("method:list.append:self=")
