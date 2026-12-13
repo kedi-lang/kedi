@@ -183,7 +183,9 @@ class StatementCompiler:
 
                     segments_to_use = [TextSegment(text=prefix + "\n\n"), *stmt.segments]
 
-                expr, _ = prepare_segments(self.rt, segments_to_use, kwargs)
+                # Substitutions can issue their own requests outside this member.
+                with group_member(None):
+                    expr, _ = prepare_segments(self.rt, segments_to_use, kwargs)
                 return self.rt.m(expr)
 
         return _fn
