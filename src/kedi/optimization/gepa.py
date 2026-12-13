@@ -85,16 +85,20 @@ class GEPAOptimizer(OptimizerAdapter):
         )
         session = GEPASession(train_list, validation, reflection, self._reporter)
         optimized: dict[str, str] = {}
-        accepted: dict[str, str] = {}
+        # Later spans may already have saved prefixes from an earlier search.
+        accepted = {
+            group_locator(module, f"{proc_name}.{other.name}"): prefix
+            for other in spans
+            if other.template_lines and (prefix := other.template_lines[0].optimized_prompt_prefix)
+        }
         scores = []
         for index, span in enumerate(spans, 1):
             self._reporter.emit(f"GEPA Optimization: Span {index}/{len(spans)} - '{span.name}'")
             if not extract_output_fields(span):
                 raise ValueError(f"Optimize span '{span.name}' must have at least one output field")
             locator = group_locator(module, f"{proc_name}.{span.name}")
-            adapter = KediGEPAAdapter(
-                span, locator, dict(accepted), metric, self.config, self._reporter
-            )
+            others = {key: value for key, value in accepted.items() if key != locator}
+            adapter = KediGEPAAdapter(span, locator, others, metric, self.config, self._reporter)
             prefix = session.optimize_single_span(adapter, self._gepa_log_dir(proc_name, span.name))
             if prefix is None:
                 continue

@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import json
 import warnings
 from dataclasses import dataclass
 from pathlib import Path
@@ -17,7 +18,7 @@ from .reflection import KEDI_PREFIX_TEMPLATE, Reflection
 from .utils import normalize_optimized_prompt_prefix, span_to_instruction
 
 
-def _check_checkpoint(directory: Path, locator: str) -> None:
+def _check_checkpoint(directory: Path, locator: str, context: str) -> None:
     # GEPA evaluates the seed before loading its checkpoint. Reject legacy state
     # before that first model call, including when the old dependency is installed.
     message = f"Incompatible GEPA checkpoint in {directory} (possibly DSPy). Restart with --optimizer-fresh."
@@ -27,6 +28,9 @@ def _check_checkpoint(directory: Path, locator: str) -> None:
         raise ValueError(message) from exc
     if any(set(candidate) != {locator} for candidate in state.program_candidates):
         raise ValueError(message)
+    metadata = directory / "other_prefixes.json"
+    if not metadata.is_file() or metadata.read_text(encoding="utf-8") != context:
+        raise ValueError(f"Other span prefixes changed or are unknown. {message}")
 
 
 @dataclass
@@ -44,11 +48,14 @@ class GEPASession:
         config = adapter.config
         if directory is not None:
             directory.mkdir(parents=True, exist_ok=True)
+            context = json.dumps({k: v for k, v in adapter.accepted.items() if v}, sort_keys=True)
             if (directory / "gepa_state.bin").exists():
-                _check_checkpoint(directory, locator)
+                _check_checkpoint(directory, locator, context)
                 self.log(
                     f"Resuming from {directory}. Increase --optimizer-max-metric-calls to extend the search."
                 )
+            else:
+                (directory / "other_prefixes.json").write_text(context, encoding="utf-8")
         seed = span_to_instruction(adapter.span)
         self.log(
             f"Training examples: {len(self.train)}, validation examples: {len(self.validation)}, budget: {config.max_metric_calls}"

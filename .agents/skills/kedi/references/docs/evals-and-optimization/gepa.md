@@ -128,6 +128,10 @@ program.kedi.gepa/
     └── gepa_state.bin
 ```
 
+Kedi checks the other spans' effective prefixes against `other_prefixes.json`
+before reusing scores. If the prefixes changed or this metadata is missing,
+restart the search. Increasing the budget alone keeps the checkpoint compatible.
+
 Checkpoints from the DSPy bridge are incompatible. Back up any results you
 want to keep and use `--optimizer-fresh` to restart.
 

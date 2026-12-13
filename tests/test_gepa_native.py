@@ -357,3 +357,39 @@ def test_target_keeps_program_token_limit_by_default():
         assert seen == [73, 111]
     finally:
         asyncio.run(rt.aclose())
+
+
+def test_checkpoint_rejects_changed_other_span_prefix(tmp_path, monkeypatch):
+    install_reflector(monkeypatch)
+    config = OptimizerConfig(max_metric_calls=1, reflection_model="mock/reflection")
+    optimizer = GEPAOptimizer(config, None, tmp_path / "p.kedi", NullReporter())
+    a, b = make_optimize_span("a"), make_optimize_span("b")
+
+    def run():
+        return optimizer.optimize_procedure(
+            "p", [], {}, [a, b], [(0, None)], None, lambda *_: (1.0, None)
+        )
+
+    with pytest.warns(UserWarning, match="unchanged"):
+        run()
+        config.max_metric_calls = 2
+        run()
+    # The first span's own seed can change. The second span's saved scores
+    # still refer to the old first prefix.
+    a.template_lines[0].optimized_prompt_prefix = "A"
+    from kedi.optimization.gepa_session import GEPASession
+
+    original = GEPASession.optimize_single_span
+
+    def improved(self, adapter, directory):
+        if adapter.span is a:
+            return "A"
+        return original(self, adapter, directory)
+
+    monkeypatch.setattr(GEPASession, "optimize_single_span", improved)
+    with pytest.raises(ValueError, match="--optimizer-fresh"):
+        run()
+    monkeypatch.setattr(GEPASession, "optimize_single_span", original)
+    b.template_lines[0].optimized_prompt_prefix = "B"
+    with pytest.raises(ValueError, match="--optimizer-fresh"):
+        run()
