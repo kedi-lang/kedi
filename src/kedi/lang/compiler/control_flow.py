@@ -7,10 +7,9 @@ from contextlib import contextmanager
 from time import perf_counter
 from typing import Any
 
-from ...candidates import candidate_prefix
 from ...core import KediRuntime
 from ...errors import KediTraceFrame, LoopIterationLimitError
-from ...groups import form_fingerprint, group_locator, group_member, group_scope
+from ...groups import form_fingerprint, group_member, group_scope
 from ...streams import named_session, named_stream
 from ..ast import (
     ActiveForm,
@@ -115,7 +114,7 @@ def group_trace(
     optimizer's form: its prompt prefix ahead of the span it was derived from.
     """
     qualified = stmt.name if procedure is None else f"{procedure}.{stmt.name}"
-    form = stmt.form or _source_form(stmt, group_locator(rt.module_name, qualified))
+    form = stmt.form or _source_form(stmt)
     with (
         rt.trace_frame(
             KediTraceFrame(kind="group", label=f"{stmt.kind} {qualified}", span=stmt.loc)
@@ -134,15 +133,11 @@ def group_trace(
         yield form.body
 
 
-def _source_form(stmt: GroupStmt, locator: str) -> ActiveForm:
+def _source_form(stmt: GroupStmt) -> ActiveForm:
     # An optimize span's body is one template block, which the optimizer prefixes.
     block = stmt.body[0] if stmt.kind == "optimize" else None
-    prefix = (
-        candidate_prefix(locator, block.lines[0].optimized_prompt_prefix)
-        if isinstance(block, TemplateBlock)
-        else None
-    )
-    if not prefix:
+    prefix = block.lines[0].optimized_prompt_prefix if isinstance(block, TemplateBlock) else None
+    if prefix is None:
         return ActiveForm(stmt.body, stmt.canonical, "source")
     return ActiveForm(
         stmt.body,
