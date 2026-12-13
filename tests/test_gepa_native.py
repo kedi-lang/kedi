@@ -516,3 +516,46 @@ def test_reflection_failure_is_per_span_and_perfect_seed_needs_none(monkeypatch)
         optimizer.optimize_procedure(
             "p", [], {}, [a, b], [(1, None)], None, lambda *_: (0.2, "wrong")
         )
+
+
+def test_gepa_seed_files_never_contain_signed_media_urls(tmp_path, monkeypatch):
+    from pydantic_ai.messages import ImageUrl
+
+    install_reflector(monkeypatch)
+    program = parse_program("""```
+from pydantic_ai.messages import ImageUrl
+```
+@pick(photo: ImageUrl) -> int:
+  > optimize: choose:
+    >> Count <<photo>> [value: int]
+  = `value`
+@eval: pick:
+  > data: rows:
+    = `[]`
+  > metric: exact(rows):
+    = `pick(rows) == expected`
+""")
+
+    async def answer(messages, info):
+        return ModelResponse(parts=[ToolCallPart(info.output_tools[0].name, {"value": 5})])
+
+    rt = compile_program(program, adapter=PydanticAdapter(FunctionModel(answer)))
+    proc = program.procedures[0]
+    metric = MetricFactory(rt).create_metric(program.evals[0].metrics[0], proc, "rows")
+    config = OptimizerConfig(max_metric_calls=1, reflection_model="fake")
+    optimizer = GEPAOptimizer(config, rt, tmp_path / "p.kedi", NullReporter())
+    photo = ImageUrl("https://example.com/private.png?token=SECRET")
+    try:
+        with pytest.warns(UserWarning, match="unchanged"):
+            assert (
+                optimizer.optimize_procedure(
+                    "pick", proc.params, {}, proc.optimize_spans, [(photo, 5)], None, metric
+                )[1]
+                == 1
+            )
+        files = [f for f in tmp_path.rglob("*") if f.is_file()]
+        assert any(f.name == "iter_0_prog_0.json" for f in files)
+        for file in files:
+            assert b"SECRET" not in file.read_bytes(), file
+    finally:
+        asyncio.run(rt.aclose())

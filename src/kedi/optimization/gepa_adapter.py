@@ -20,6 +20,7 @@ from .utils import normalize_optimized_prompt_prefix
 Example = tuple[Any, Any]
 Metric = Callable[[Any, Any], tuple[float, str | None]]
 Calls = list[SpanCall]
+Summary = dict[str, int]
 
 
 @dataclass(frozen=True)
@@ -29,7 +30,7 @@ class Trajectory:
 
 
 @dataclass
-class KediGEPAAdapter(GEPAAdapter[Example, Trajectory, Calls]):
+class KediGEPAAdapter(GEPAAdapter[Example, Trajectory, Summary]):
     span: OptimizeSpan
     locator: str
     accepted: dict[str, str]
@@ -40,10 +41,10 @@ class KediGEPAAdapter(GEPAAdapter[Example, Trajectory, Calls]):
 
     def evaluate(
         self, batch: list[Example], candidate: dict[str, str], capture_traces: bool = False
-    ) -> EvaluationBatch[Trajectory, Calls]:
+    ) -> EvaluationBatch[Trajectory, Summary]:
         prefix = normalize_optimized_prompt_prefix(self.span, candidate[self.locator])
         prefixes = {**self.accepted, self.locator: prefix}
-        outputs: list[Calls] = []
+        outputs: list[Summary] = []
         scores: list[float] = []
         trajectories: list[Trajectory] | None = [] if capture_traces else None
         for value, expected in batch:
@@ -63,7 +64,11 @@ class KediGEPAAdapter(GEPAAdapter[Example, Trajectory, Calls]):
                         raise ValueError(f"Non-finite metric score: {score}")
                 except Exception as exc:
                     score, feedback = 0.0, f"{type(exc).__name__}: {exc}"
-            outputs.append(trace.calls)
+            # GEPA persists seed outputs even with best-output tracking disabled.
+            # Detailed calls belong only to the in-memory reflection trajectory.
+            outputs.append(
+                {"calls": len(trace.calls), "errors": sum(c.error is not None for c in trace.calls)}
+            )
             scores.append(score)
             if trajectories is not None:
                 trajectories.append(Trajectory(trace.calls, feedback))
@@ -74,7 +79,7 @@ class KediGEPAAdapter(GEPAAdapter[Example, Trajectory, Calls]):
     def make_reflective_dataset(
         self,
         candidate: dict[str, str],
-        eval_batch: EvaluationBatch[Trajectory, Calls],
+        eval_batch: EvaluationBatch[Trajectory, Summary],
         components_to_update: list[str],
     ) -> dict[str, list[dict[str, Any]]]:
         records = []
