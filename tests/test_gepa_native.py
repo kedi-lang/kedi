@@ -300,3 +300,37 @@ def test_missing_langchain_model_requires_explicit_reflector():
         build_reflection_lm(
             SimpleNamespace(shortname="langchain"), OptimizerConfig(), NullReporter()
         )
+
+
+def test_rows_isolate_history_without_breaking_turns_or_callers():
+    seen = []
+
+    async def answer(messages, info):
+        seen.append(str(messages))
+        return ModelResponse(parts=[ToolCallPart(info.output_tools[0].name, {"value": 5})])
+
+    prog = parse_program("> history: enabled\n" + SOURCE)
+    proc = prog.procedures[0]
+    rt = compile_program(prog, adapter=PydanticAdapter(FunctionModel(answer)))
+    metric = MetricFactory(rt).create_metric(prog.evals[0].metrics[0], proc, "rows")
+
+    def two_turns(value, expected):
+        metric(value, expected)
+        return metric(value + 10, expected)
+
+    adapter = KediGEPAAdapter(
+        proc.optimize_spans[0], KEY, {}, two_turns, OptimizerConfig(), NullReporter()
+    )
+    try:
+        assert metric(99, 5)[0] == 1
+        assert adapter.evaluate([(1, 5), (2, 5)], {KEY: "FIRST"}).scores == [1, 1]
+        assert adapter.evaluate([(3, 5)], {KEY: "SECOND"}).scores == [1]
+        assert metric(88, 5)[0] == 1
+        assert "Choose for 99" not in seen[1]
+        assert "Choose for 1" in seen[2] and "Choose for 11" in seen[2]
+        assert "Choose for 1" not in seen[3]
+        assert "FIRST" not in seen[5] and "SECOND" in seen[5]
+        assert "Choose for 99" in seen[7]
+        assert "FIRST" not in seen[7] and "SECOND" not in seen[7]
+    finally:
+        asyncio.run(rt.aclose())
