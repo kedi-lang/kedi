@@ -154,7 +154,9 @@ running it. It accepts the same `--adapter`, `--agent` and `--adapter-model`
 selection as an ordinary run.
 
 `kedi adapter check MODULE:CLASS [--json]` runs the adapter conformance kit
-against `CLASS.for_conformance(base_url)` and exits 1 when a check fails. See
+against `CLASS.for_conformance(base_url)` and exits 1 when a check fails. The
+report also counts skipped scenarios and lists `AgentAdapter` methods the
+adapter does not implement. See
 [Testing an Adapter](../adapter-development/testing.md#conformance-check).
 `kedi adapter check --bridge COMMAND [--json]` runs the JSON-RPC conformance
 fixtures against the bridge `COMMAND` starts, in test mode. See

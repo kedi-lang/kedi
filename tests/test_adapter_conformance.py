@@ -349,6 +349,8 @@ def test_built_in_adapters_conform(factory: Any) -> None:
     report = check_adapter(factory)
     assert report.passed, report.render()
     assert report.harness_text in ([], ["The final response which ends this conversation"])
+    assert report.protocol_missing == []  # Kedi's own adapters serve every call style
+    assert "protocol: every AgentAdapter method" in report.render()
 
 
 def test_pydantic_ai_on_anthropic_messages_conforms() -> None:
@@ -387,7 +389,18 @@ def test_kedi_adapter_check_cli(monkeypatch: pytest.MonkeyPatch) -> None:
     monkeypatch.syspath_prepend(".")
     result = runner.invoke(main, ["adapter", "check", f"{module}:OpenAIChatAdapter", "--json"])
     assert result.exit_code == 0, result.output
-    assert json.loads(result.output)["passed"] is True
+    report = json.loads(result.output)
+    assert report["passed"] is True
+    # A clean wire is not full support: the scenarios it skipped and the async calls it lacks
+    # are reported apart (K15).
+    assert report["wire"] == {
+        "passed": True,
+        "scenarios": {"passed": 5, "failed": 0, "skipped": 3},
+    }
+    assert report["protocol"] == {"missing": ["invoke", "produce"]}
+    text = runner.invoke(main, ["adapter", "check", f"{module}:OpenAIChatAdapter"]).output
+    assert "wire: 5 passed, 0 failed, 3 skipped (not checked)" in text
+    assert "protocol: missing invoke, produce (those calls are not served)" in text
 
     assert "Check that an adapter sends" in runner.invoke(main, ["adapter", "--help"]).output
     failing = runner.invoke(main, ["adapter", "check", f"{module}:OfflineAdapter"])
