@@ -24,6 +24,7 @@ from ...agent_profile import AgentProfile, McpTransport
 from ...agent_profile.guards import output_guard_correction_async
 from ...errors import KediExecutionError
 from ...resolved_types import ResolvedKediType
+from ...utils import is_integer
 from ..approvals.policy import ToolApprovalDenied
 from ..codemode import materialize_mcp_tool_specs
 from ..hooks import (
@@ -182,7 +183,7 @@ class WebGPUAdapter(HookRegistrationMixin):
         hook_handler: HookHandler | None = None,
     ) -> None:
         self._init_hook_registration(hook_handler)
-        if max_tool_steps < 1:
+        if not is_integer(max_tool_steps) or max_tool_steps < 1:
             raise ValueError("max_tool_steps must be at least 1")
         self._bridge = bridge
         self._model = model

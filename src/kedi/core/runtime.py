@@ -44,6 +44,7 @@ from kedi.errors import KediExecutionError, KediPythonOrigin, KediTraceFrame
 from kedi.executors.base import DefaultExecutor, Executor
 from kedi.promise import KediPromise, force
 from kedi.run_budget import RunBudget
+from kedi.utils import is_integer
 
 if TYPE_CHECKING:
     from kedi.agent_adapter import AgentAdapter
@@ -187,7 +188,7 @@ class KediRuntime:
         self._validation_tests: list[TestSuite] = []
         self._validation_evals: list[EvalSuite] = []
         self.conversation_state = conversation_state
-        if isinstance(loop_iteration_limit, bool) or loop_iteration_limit <= 0:
+        if not is_integer(loop_iteration_limit) or loop_iteration_limit <= 0:
             raise ValueError("loop_iteration_limit must be a positive integer")
         self.loop_iteration_limit = loop_iteration_limit
         self._implicit_conversation_state: ConversationState | None = None

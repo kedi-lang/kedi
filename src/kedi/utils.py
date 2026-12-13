@@ -10,6 +10,11 @@ ArgType = str | bool | None
 _MISSING = object()
 
 
+def is_integer(value: object) -> bool:
+    """An integer count: ``int`` and its subclasses such as ``IntEnum``, but not ``bool``."""
+    return isinstance(value, int) and not isinstance(value, bool)
+
+
 def load_project_dotenv() -> bool:
     """Load ``.env`` from the current working directory tree.
 

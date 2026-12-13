@@ -50,7 +50,7 @@ from kedi.api.state import (
 from kedi.artifacts import ArtifactPolicyInput, normalize_artifact_policy
 from kedi.effort import EffortValue
 from kedi.errors import KediExecutionError
-from kedi.utils import load_project_dotenv
+from kedi.utils import is_integer, load_project_dotenv
 
 
 def _execution_engine(config: _APIConfig) -> Any:
@@ -218,7 +218,9 @@ def _build_config(
     resolved_loop_iteration_limit = (
         base_loop_iteration_limit if loop_iteration_limit is None else loop_iteration_limit
     )
-    if isinstance(resolved_loop_iteration_limit, bool) or resolved_loop_iteration_limit <= 0:
+    if not is_integer(resolved_max_workers) or resolved_max_workers < 1:
+        raise ValueError("max_workers must be a positive integer")
+    if not is_integer(resolved_loop_iteration_limit) or resolved_loop_iteration_limit <= 0:
         raise ValueError("loop_iteration_limit must be a positive integer")
     base_conversation = None if base is None else base.conversation
     resolved_conversation = (
