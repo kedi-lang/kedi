@@ -6,6 +6,7 @@ import copy
 import hashlib
 import re
 import weakref
+from collections import OrderedDict
 from collections.abc import Mapping
 from concurrent.futures import Future
 from dataclasses import dataclass
@@ -187,17 +188,16 @@ def _stable_repr(value: Any, *, _memo: _Memo | None = None) -> str:
     if _exact(value_type, _SCALAR_IDS):
         return repr(value)
     memo: _Memo = {} if _memo is None else _memo
-    receiver = getattr(value, "__self__", None)
-    if (value_type is MethodType or value_type is BuiltinMethodType) and not isinstance(
-        receiver, (ModuleType, type(None))
-    ):
-        # A bound method is its function and its receiver, which the key must see.
-        function = (
-            _object_identity(value.__func__)
-            if value_type is MethodType
-            else f"{type(receiver).__qualname__}.{value.__name__}"
-        )
-        return f"method:{function}:self={_stable_repr(receiver, _memo=memo)}"
+    if value_type is MethodType or value_type is BuiltinMethodType:
+        receiver = value.__self__
+        if not isinstance(receiver, (ModuleType, type(None))):
+            # A bound method is its function and its receiver, which the key must see.
+            function = (
+                _object_identity(value.__func__)
+                if value_type is MethodType
+                else f"{type(receiver).__qualname__}.{value.__name__}"
+            )
+            return f"method:{function}:self={_stable_repr(receiver, _memo=memo)}"
     if callable(value):
         return f"callable:{_object_identity(value)}"
     if isinstance(value, Enum):
@@ -217,7 +217,7 @@ def _stable_repr(value: Any, *, _memo: _Memo | None = None) -> str:
         # dict.items, not an override: a subclass cannot hide stored entries.
         pairs = [
             (_stable_repr(key, _memo=memo), _stable_repr(item, _memo=memo))
-            for key, item in dict.items(value)
+            for key, item in _stored_items(value)
         ]
         rendered = f"{_type_name(value)}({pairs!r})"
     elif isinstance(value, (list, tuple, set, frozenset)):
@@ -238,6 +238,17 @@ def _stable_repr(value: Any, *, _memo: _Memo | None = None) -> str:
             scrubbed = "<unrepresentable>"
         return f"{value_type.__module__}.{value_type.__qualname__}:{scrubbed}:{state}"
     return f"object:{value_type.__module__}.{value_type.__qualname__}:{_object_identity(value)}"
+
+
+def _stored_items(value: dict[Any, Any]) -> Any:
+    """Every stored entry, in the order the program iterates them.
+
+    Read through the base type's own ``items`` so a subclass override cannot hide an entry;
+    an ``OrderedDict`` keeps its own order (``move_to_end``), which plain storage does not.
+    """
+    if isinstance(value, OrderedDict):
+        return OrderedDict.items(value)
+    return dict.items(value)
 
 
 def _object_state_repr(value: Any, memo: _Memo) -> str | None:
