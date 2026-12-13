@@ -33,6 +33,7 @@ claim is one request:
 - **No hidden retries.** An answer that does not validate fails the statement, with the model's
   answer and the validation error. Nothing is sent again, unless `> retries: n` (at the top, in
   a scope or in a profile) sends the answer back with its error and asks again, up to `n` times.
+  When the answer came as several output tool calls, each call gets the error as its own reply.
   In agent mode `> retries:` replaces the framework's own output retries. A request the provider could not
   serve (408, 429, a 5xx or a lost connection) is a different matter: as in agent mode, it is
   retried `request_retries` times (default 2) and then sent to each `> fallback:` model in

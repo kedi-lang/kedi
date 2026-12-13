@@ -3243,11 +3243,20 @@ def test_manifest_cli_writes_complete_policy_and_rejects_dirty_or_conflicting_in
     settings = tmp_path / "settings.json"
     settings.write_text('{"temperature": 0}', encoding="utf-8")
     monkeypatch.setattr(host, "current_git_state", lambda _: ("commit", False))
+
+    def gitlink_revision(root: Path, path: str) -> str:
+        assert root == tmp_path.resolve()
+        assert path == "tree-sitter-kedi"
+        return "a" * 40
+
+    monkeypatch.setattr(host, "current_gitlink_revision", gitlink_revision)
     output = tmp_path / "manifest.json"
     created = CliRunner().invoke(
         host.cli,
         [
             "manifest",
+            "--kedi-root",
+            str(tmp_path),
             "--output",
             str(output),
             "--harbor-revision",
@@ -3276,9 +3285,7 @@ def test_manifest_cli_writes_complete_policy_and_rejects_dirty_or_conflicting_in
     assert created.exit_code == 0, created.output
     manifest = load_manifest(output)
     assert manifest.kedi_wheel_sha256 == sha256_file(wheel)
-    assert manifest.tree_sitter_kedi_revision == current_gitlink_revision(
-        Path.cwd(), "tree-sitter-kedi"
-    )
+    assert manifest.tree_sitter_kedi_revision == "a" * 40
     assert manifest.harbor_policy.retry_exclude_exceptions == ()
     assert manifest.model_settings == {"temperature": 0}
     assert manifest.policy.model_request_limit == 777
