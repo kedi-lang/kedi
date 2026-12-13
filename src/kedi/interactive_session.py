@@ -103,8 +103,8 @@ class InteractiveSession:
                 raise ValueError(f"Interactive source name {resolved_name!r} was already used")
 
             program = parse_program(source, source_path=resolved_name)
-            # Only a successfully parsed fragment claims the name; a parse
-            # error leaves it free for a later fragment.
+            self._compiler.validate_fragment(program)
+            # Only an accepted fragment claims the name and can mutate compiler state.
             self._source_names.add(resolved_name)
             try:
                 # A procedure of this cell is defined after the earlier cells' directives.

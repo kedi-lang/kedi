@@ -546,6 +546,7 @@ def _restore_payload(
                 trusted=trusted,
             )
         )
+        session._compiler.validate_fragment(program)
         session._compiler.prepare_fragment(
             program,
             import_source_path=session._import_source_path(source_name),

@@ -336,6 +336,26 @@ def test_interactive_session_rejects_package_metadata_after_parsing() -> None:
             )
 
 
+def test_validation_error_leaves_session_dumpable(tmp_path: Path) -> None:
+    snapshot = tmp_path / "session.kedi"
+    with kedi.interactive() as session:
+        session.execute("[x] = one")
+        with pytest.raises(ValueError, match="Interactive root returns"):
+            session.execute("= <x>", source_name="cell")
+        session.execute("[y] = two", source_name="cell")
+        session.dump(snapshot)
+    with kedi.load_session(snapshot) as restored:
+        assert (restored.value("x"), restored.value("y")) == ("one", "two")
+
+
+def test_partial_fragment_preparation_still_blocks_dump(tmp_path: Path) -> None:
+    with kedi.interactive(cwd=tmp_path) as session:
+        with pytest.raises(KediExecutionError, match="missing_module"):
+            session.execute("> import: missing_module")
+        with pytest.raises(kedi.SessionDumpError, match="failed during preparation"):
+            session.dump(tmp_path / "session.kedi")
+
+
 def test_interactive_session_dump_load_restores_values_types_and_procedures_without_replay(
     tmp_path: Path,
 ) -> None:

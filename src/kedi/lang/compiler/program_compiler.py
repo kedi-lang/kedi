@@ -255,18 +255,9 @@ class ProgramCompiler:
 
         return self.rt
 
-    def prepare_fragment(
-        self,
-        prog: Program,
-        *,
-        import_source_path: Path,
-        active_profile: AgentProfile | None = None,
-    ) -> _PreparedProgram:
-        """Prepare one incremental fragment without resetting existing runtime state.
-
-        ``active_profile`` is what the earlier fragments' directives left: procedures the
-        fragment defines are defined under it, as they would be at that point of a file.
-        """
+    @staticmethod
+    def validate_fragment(prog: Program) -> None:
+        """Reject invalid fragments before changing any session state."""
         from ..parser.control_flow_validation import validate_control_flow
         from ..parser.text_initialization import reject_text_initializations
 
@@ -279,6 +270,14 @@ class ProgramCompiler:
         if isinstance(prog, ProgramWithValidation) and (prog.tests or prog.evals):
             raise ValueError("validation suites are not supported in interactive fragments")
 
+    def prepare_fragment(
+        self,
+        prog: Program,
+        *,
+        import_source_path: Path,
+        active_profile: AgentProfile | None = None,
+    ) -> _PreparedProgram:
+        """Compile a validated fragment under the profile left by earlier fragments."""
         self._merge_fragment_source(prog)
         root_path = import_source_path.resolve()
         active_stack = (*self.module_stack, root_path)
