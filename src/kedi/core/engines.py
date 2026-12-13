@@ -16,6 +16,17 @@ _SHARED_PARALLEL_ENGINES: Dict[int, Any] = {}
 _SHARED_PARALLEL_LOCK = Lock()
 
 
+def _reset_after_fork() -> None:
+    # Neither the worker threads nor a thread holding the lock survive fork.
+    global _SHARED_PARALLEL_LOCK, _SHARED_PARALLEL_ENGINES
+    _SHARED_PARALLEL_LOCK = Lock()
+    _SHARED_PARALLEL_ENGINES = {}
+
+
+if hasattr(os, "register_at_fork"):  # pragma: no branch - not on Windows
+    os.register_at_fork(after_in_child=_reset_after_fork)
+
+
 _PARALLEL_TRUE = frozenset({"1", "true", "yes", "on"})
 
 

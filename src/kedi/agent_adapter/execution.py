@@ -11,6 +11,7 @@ import contextvars
 import inspect
 import os
 import time
+import weakref
 from concurrent.futures import CancelledError as FutureCancelledError
 from concurrent.futures import Future, ThreadPoolExecutor
 from concurrent.futures import wait as wait_futures
@@ -49,6 +50,32 @@ def use_async_owner_loop() -> Generator[None, None, None]:
         _ASYNC_OWNER_LOOP.reset(token)
 
 
+_WORKER_POOLS: weakref.WeakKeyDictionary[asyncio.AbstractEventLoop, ThreadPoolExecutor] = (
+    weakref.WeakKeyDictionary()
+)
+_WORKER_POOLS_LOCK = Lock()
+
+
+def _worker_pool(loop: asyncio.AbstractEventLoop) -> ThreadPoolExecutor:
+    # Kedi's own sync work stays off the host's default executor, which providers use to
+    # offload their sync calls (LangChain's sync _generate, for one). Sharing it lets
+    # Kedi's waiting workers starve the provider calls they wait for. One pool per loop,
+    # like the default executor it replaces: independent loops never queue behind each
+    # other, and the pool's idle threads exit once its loop is gone.
+    with _WORKER_POOLS_LOCK:
+        pool = _WORKER_POOLS.get(loop)
+        if pool is None:
+            pool = _WORKER_POOLS[loop] = ThreadPoolExecutor(thread_name_prefix="kedi-worker")
+        return pool
+
+
+def _reset_worker_pools() -> None:
+    # The parent's worker threads, and a thread holding the lock, do not exist in a child.
+    global _WORKER_POOLS_LOCK
+    _WORKER_POOLS_LOCK = Lock()
+    _WORKER_POOLS.clear()
+
+
 async def run_in_worker(fn: Callable[_P, _T], *args: _P.args, **kwargs: _P.kwargs) -> _T:
     """Offload sync work, cancelling nested async calls and joining cleanup on cancellation.
 
@@ -63,12 +90,13 @@ async def run_in_worker(fn: Callable[_P, _T], *args: _P.args, **kwargs: _P.kwarg
     )
 
     cancellation = RunCancellation()
+    nested = bool(current_run_cancellations())
     # An enclosing synchronous worker can be waiting on this host loop. Its
     # executor may be saturated, so nested work needs an independent worker.
     executor = (
         ThreadPoolExecutor(max_workers=1, thread_name_prefix="kedi-nested")
-        if current_run_cancellations()
-        else None
+        if nested
+        else _worker_pool(asyncio.get_running_loop())
     )
 
     def invoke() -> _T:
@@ -98,7 +126,7 @@ async def run_in_worker(fn: Callable[_P, _T], *args: _P.args, **kwargs: _P.kwarg
                         break
                 raise
     finally:
-        if executor is not None:
+        if nested:
             executor.shutdown(wait=True)
 
 
@@ -256,6 +284,7 @@ class _SharedLoop:
 _SHARED_LOOP = _SharedLoop()
 if hasattr(os, "register_at_fork"):  # pragma: no branch - not on Windows
     os.register_at_fork(after_in_child=_SHARED_LOOP._reset)
+    os.register_at_fork(after_in_child=_reset_worker_pools)
 
 
 class _HostLoops:
