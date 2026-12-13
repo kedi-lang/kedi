@@ -108,6 +108,11 @@ request-specific mutable state on a shared adapter without synchronization.
 
 ## Event Loops
 
+Async queries and bindings keep the host loop. Kedi runs their synchronous
+bodies in its own worker pool, so the host's default executor stays free for
+providers that offload synchronous calls to it. A forked child starts with fresh
+worker and template pools.
+
 Synchronous Kedi work in a process shares one event loop while it overlaps in
 time: operations (`run_main`, a procedure called from Python, a test or eval
 run, an interactive fragment) started from any thread, direct adapter calls

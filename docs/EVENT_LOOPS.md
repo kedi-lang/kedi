@@ -42,6 +42,14 @@ So: **all synchronous Kedi work that overlaps in time must run on one loop.**
 | Synchronous Kedi code called from a coroutine running on the loop it would use (for example an async tool calling `runtime.run_main()`) | A separate loop: a nested `run_sync` gets its own loop in a worker thread; an operation gets a private `_SharedLoop` |
 | A synchronous Codex turn started from a coroutine | The client's private tool loop |
 
+Kedi's own synchronous work started from an async host (async queries and
+bindings, sync tools, hooks and approval handlers) runs in Kedi's worker pool,
+not in the host loop's default executor. Providers offload their synchronous
+calls to that executor (LangChain's sync `_generate`, for one); if Kedi's waiting
+workers held its threads, the calls they wait for could never start. Nested
+workers still get their own thread, because their caller may hold the last
+slot. A forked child starts with fresh worker and template pools.
+
 The shared loop (`_SharedLoop`) is process-wide and reference-counted. It
 starts on first hold and closes, like `asyncio.run`, when the last holder
 releases it.

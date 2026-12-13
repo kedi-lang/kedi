@@ -15,6 +15,7 @@ from concurrent.futures import CancelledError as FutureCancelledError
 from concurrent.futures import Future, ThreadPoolExecutor
 from concurrent.futures import wait as wait_futures
 from contextlib import contextmanager, nullcontext
+from functools import cache
 from threading import Condition, Event, Lock, Thread
 from typing import Awaitable, Callable, Coroutine, Generator, Iterable, ParamSpec, TypeVar, cast
 
@@ -49,6 +50,14 @@ def use_async_owner_loop() -> Generator[None, None, None]:
         _ASYNC_OWNER_LOOP.reset(token)
 
 
+@cache
+def _worker_pool() -> ThreadPoolExecutor:
+    # Kedi's own sync work stays off the host's default executor, which providers use to
+    # offload their sync calls (LangChain's sync _generate, for one). Sharing it lets
+    # Kedi's waiting workers starve the provider calls they wait for.
+    return ThreadPoolExecutor(thread_name_prefix="kedi-worker")
+
+
 async def run_in_worker(fn: Callable[_P, _T], *args: _P.args, **kwargs: _P.kwargs) -> _T:
     """Offload sync work, cancelling nested async calls and joining cleanup on cancellation.
 
@@ -63,12 +72,13 @@ async def run_in_worker(fn: Callable[_P, _T], *args: _P.args, **kwargs: _P.kwarg
     )
 
     cancellation = RunCancellation()
+    nested = bool(current_run_cancellations())
     # An enclosing synchronous worker can be waiting on this host loop. Its
     # executor may be saturated, so nested work needs an independent worker.
     executor = (
         ThreadPoolExecutor(max_workers=1, thread_name_prefix="kedi-nested")
-        if current_run_cancellations()
-        else None
+        if nested
+        else _worker_pool()
     )
 
     def invoke() -> _T:
@@ -98,7 +108,7 @@ async def run_in_worker(fn: Callable[_P, _T], *args: _P.args, **kwargs: _P.kwarg
                         break
                 raise
     finally:
-        if executor is not None:
+        if nested:
             executor.shutdown(wait=True)
 
 
@@ -256,6 +266,8 @@ class _SharedLoop:
 _SHARED_LOOP = _SharedLoop()
 if hasattr(os, "register_at_fork"):  # pragma: no branch - not on Windows
     os.register_at_fork(after_in_child=_SHARED_LOOP._reset)
+    # The parent's worker threads do not exist in a forked child.
+    os.register_at_fork(after_in_child=_worker_pool.cache_clear)
 
 
 class _HostLoops:
