@@ -334,3 +334,26 @@ def test_rows_isolate_history_without_breaking_turns_or_callers():
         assert "FIRST" not in seen[7] and "SECOND" not in seen[7]
     finally:
         asyncio.run(rt.aclose())
+
+
+def test_target_keeps_program_token_limit_by_default():
+    seen = []
+
+    async def answer(messages, info):
+        seen.append(info.model_settings["max_tokens"])
+        return ModelResponse(parts=[ToolCallPart(info.output_tools[0].name, {"value": 5})])
+
+    prog = parse_program("> settings:\n  max_tokens: 73\n" + SOURCE)
+    proc = prog.procedures[0]
+    rt = compile_program(prog, adapter=PydanticAdapter(FunctionModel(answer)))
+    metric = MetricFactory(rt).create_metric(prog.evals[0].metrics[0], proc, "rows")
+    adapter = KediGEPAAdapter(
+        proc.optimize_spans[0], KEY, {}, metric, OptimizerConfig(), NullReporter()
+    )
+    try:
+        assert adapter.evaluate([(1, 5)], {KEY: ""}).scores == [1]
+        adapter.config.optimizer_model_max_tokens = 111
+        assert adapter.evaluate([(1, 5)], {KEY: ""}).scores == [1]
+        assert seen == [73, 111]
+    finally:
+        asyncio.run(rt.aclose())

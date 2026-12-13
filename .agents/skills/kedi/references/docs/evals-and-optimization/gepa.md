@@ -86,8 +86,9 @@ kedi program.kedi --optimize --optimizer gepa \
   --optimizer-reflection-model-max-tokens 32000
 ```
 
-The defaults are 8,000 tokens for the target span on Pydantic or LangChain and 32,000 for
-reflection. Lower limits reduce cost but can truncate reasoning or generated
+The target keeps its program settings unless you explicitly override its limit.
+Use the target option only with models that accept `max_tokens`. Reflection defaults
+to 32,000 tokens. Lower limits reduce cost but can truncate reasoning or generated
 instructions.
 
 ## Reflection Minibatches

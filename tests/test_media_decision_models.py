@@ -232,3 +232,55 @@ def test_jev_candidate_trace_includes_image_summary(workspace, monkeypatch):
     assert "Inspect carefully" in call.prompt
     (image,) = call.media
     assert image.kind == "image" and image.size == len(png_bytes())
+
+
+@pytest.mark.parametrize("adapter_name", ["pydantic", "langchain"])
+def test_gepa_jev_image_without_token_override(workspace, monkeypatch, adapter_name):
+    from kedi.optimization.config import OptimizerConfig
+    from kedi.optimization.gepa_adapter import KediGEPAAdapter
+    from kedi.optimization.services import MetricFactory
+    from kedi.reporter import NullReporter
+
+    source = (
+        SOURCE.format(adapter=adapter_name, image="image(receipt.png)")
+        .replace(
+            ">> The receipt",
+            "@read(x: int) -> bool:\n  > optimize: check_image:\n    >> The receipt",
+        )
+        .replace("\nThe check", "\n    The check")
+        .replace("\n= `check.legible`", "\n  = `check.legible`")
+    )
+    program = parse_program(
+        source
+        + """
+@eval: read:
+  > data: rows:
+    = `[]`
+  > metric: legible(rows):
+    = `read(rows)`
+"""
+    )
+    client = Client()
+    cls = PydanticAdapter if adapter_name == "pydantic" else LangChainAdapter
+    model = (
+        TypeSafeModel(client=client)
+        if adapter_name == "pydantic"
+        else TypeSafeChatModel(client=client)
+    )
+    monkeypatch.setattr(cls, "_resolve_model", lambda self, name, package_model=None: model)
+    rt = compile_program(program, adapter=cls(model))
+    proc = program.procedures[0]
+    metric = MetricFactory(rt).create_metric(program.evals[0].metrics[0], proc, "rows")
+    key = "kedi:group:main:read.check_image"
+    adapter = KediGEPAAdapter(
+        proc.optimize_spans[0], key, {}, metric, OptimizerConfig(), NullReporter()
+    )
+    try:
+        result = metric(1, None)
+        assert result[0] == 1, result
+        batch = adapter.evaluate([(1, None)], {key: "Inspect carefully"}, True)
+        assert batch.scores == [1], batch.trajectories
+        assert len(client.calls) == 2
+        assert "Inspect carefully" in str(client.calls[1][0])
+    finally:
+        rt.artifacts.close()

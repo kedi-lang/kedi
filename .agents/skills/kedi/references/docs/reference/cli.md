@@ -110,7 +110,7 @@ implementations are cached beside the source as `SOURCE.cache.kedi`.
 | `--optimizer-model` | unset | Override the current target span only |
 | `--optimizer-reflection-model` | runtime model | GEPA reflection model |
 | `--optimizer-max-metric-calls` | `100` | Optimization evaluation budget |
-| `--optimizer-model-max-tokens` | `8000` | Target output limit on Pydantic or LangChain |
+| `--optimizer-model-max-tokens` | unset | Target output limit on Pydantic or LangChain |
 | `--optimizer-reflection-model-max-tokens` | `32000` | Reflection output limit |
 | `--optimizer-reflection-minibatch-size` | `3` | Examples before reflection |
 | `--optimizer-max-validation-examples` | all | Explicit validation-set cap |

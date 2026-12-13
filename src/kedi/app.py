@@ -155,7 +155,7 @@ def run_optimization_cli(
     optimizer_model: str | None = None,
     reflection_model: str | None = None,
     max_metric_calls: int = 30,
-    optimizer_model_max_tokens: int = 2000,
+    optimizer_model_max_tokens: int | None = None,
     reflection_model_max_tokens: int = 32000,
     reflection_minibatch_size: int = 3,
     max_validation_examples: int | None = None,

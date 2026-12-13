@@ -326,6 +326,7 @@ def test_cli_optimize_success_and_failure_paths(
     assert "optimized" in result.output
     assert "program" in result.output
     assert optimize_calls[0]["optimizer_model"] is None
+    assert optimize_calls[0]["optimizer_model_max_tokens"] is None
     assert optimize_calls[0]["reflection_model"] is None
     result = CliRunner().invoke(
         cli_module.main,

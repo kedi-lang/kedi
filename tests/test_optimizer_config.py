@@ -10,7 +10,7 @@ def test_optimizer_config_defaults():
     config = OptimizerConfig()
 
     assert config.max_metric_calls == 100
-    assert config.optimizer_model_max_tokens == 8000
+    assert config.optimizer_model_max_tokens is None
     assert config.reflection_model_max_tokens == 32000
     assert config.optimizer_model is None
     assert config.reflection_model is None

@@ -421,8 +421,8 @@ DIRECT_ADAPTER_CHOICES = tuple(
     "--optimizer-model-max-tokens",
     type=int,
     envvar="KEDI_OPTIMIZER_MODEL_MAX_TOKENS",
-    default=8000,
-    help="Max tokens for the current GEPA target on Pydantic or LangChain",
+    default=None,
+    help="Override the current GEPA target token limit on Pydantic or LangChain",
 )
 @click.option(
     "--optimizer-reflection-model-max-tokens",
@@ -530,7 +530,7 @@ def main(
     optimizer_model: str | None = None,
     optimizer_reflection_model: str | None = None,
     optimizer_max_metric_calls: int = 100,
-    optimizer_model_max_tokens: int = 8000,
+    optimizer_model_max_tokens: int | None = None,
     optimizer_reflection_model_max_tokens: int = 32000,
     optimizer_reflection_minibatch_size: int = 3,
     optimizer_max_validation_examples: int | None = None,

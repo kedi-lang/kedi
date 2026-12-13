@@ -311,3 +311,22 @@ def test_optimization_with_test_data(monkeypatch: pytest.MonkeyPatch):
 
     assert "produce_value" in optimized
     assert score >= 0.0
+
+
+def test_target_limit_does_not_require_settings_on_custom_adapter():
+    from kedi.candidates import candidate_scope, span_trace
+
+    program = parse_program("""@pick() -> int:
+  > optimize: choose:
+    >> Pick an integer as [value: int]
+  = `value`
+= `pick()`
+""")
+    runtime = compile_program(program, agent=RangeAwareAdapter())
+    try:
+        key = "kedi:group:main:pick.choose"
+        with candidate_scope({key: "RANGE[10,20]"}), span_trace(key, max_tokens=40) as trace:
+            assert runtime.run_main() == 15
+        assert len(trace.calls) == 1
+    finally:
+        runtime.artifacts.close()

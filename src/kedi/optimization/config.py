@@ -16,7 +16,7 @@ class OptimizerConfig:
     max_metric_calls: int = 100
     """Maximum number of metric evaluations during optimization."""
 
-    optimizer_model_max_tokens: int = 8000
+    optimizer_model_max_tokens: int | None = None
     """Max tokens for the main optimizer model."""
 
     reflection_model_max_tokens: int = 32000
@@ -38,7 +38,7 @@ class OptimizerConfig:
     def from_cli_options(
         cls,
         max_metric_calls: int = 100,
-        optimizer_model_max_tokens: int = 8000,
+        optimizer_model_max_tokens: int | None = None,
         reflection_model_max_tokens: int = 32000,
         optimizer_model: str | None = None,
         reflection_model: str | None = None,
@@ -69,7 +69,7 @@ class OptimizerConfig:
             max_validation_examples=max_validation_examples,
         )
 
-    def get_optimizer_max_tokens(self) -> int:
+    def get_optimizer_max_tokens(self) -> int | None:
         """Get max_tokens for the optimizer model.
 
         Returns:
