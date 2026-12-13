@@ -9,12 +9,17 @@ from typing import Any, cast
 import pytest
 from pydantic_ai import Agent, Tool
 from pydantic_ai.messages import (
+    CapabilityLoadDeltaPart,
+    InstructionDeltaPart,
     ModelMessage,
     ModelMessagesTypeAdapter,
     ModelRequest,
+    ModelRequestPart,
     ModelResponse,
+    ModelSettingsDeltaPart,
     TextPart,
     ThinkingPart,
+    ToolAvailabilityDeltaPart,
     ToolCallPart,
     ToolReturnPart,
     UserPromptPart,
@@ -265,6 +270,34 @@ def test_history_archive_preserves_prefix_tail_and_exact_source(tmp_path: Path) 
     )
     assert manager.metadata(archive_ref)["sensitive"] is True
     assert any(item.startswith("terminal: calls=") for item in checkpoint["completed_outcomes"])
+    manager.close()
+
+
+@pytest.mark.parametrize(
+    "delta",
+    [
+        ModelSettingsDeltaPart(settings={"thinking": "high"}),
+        InstructionDeltaPart(id="kedi.profile", content="Answer briefly."),
+        CapabilityLoadDeltaPart(loaded=["files"]),
+        ToolAvailabilityDeltaPart(tools_added=["terminal"]),
+    ],
+    ids=lambda part: part.part_kind,
+)
+def test_history_archive_archives_after_a_prompt_carrying_a_state_delta(
+    tmp_path: Path, delta: ModelRequestPart
+) -> None:
+    # A run with `> effort:` sends a ModelSettingsDeltaPart beside its first prompt; the prompt
+    # still opens the window the archive may compact.
+    messages = _history(cycles=8)
+    messages[0] = ModelRequest(parts=[UserPromptPart("finish the task"), delta])
+    manager = ArtifactManager(session_id="state_delta")
+    with artifact_admission_scope(manager=manager, policy=_policy(tmp_path)):
+        updated = _processor()(messages)
+
+    assert len(updated) < len(messages)
+    assert updated[0] is messages[0]
+    assert updated[1].metadata is not None
+    assert updated[1].metadata["kedi_compaction_checkpoint"].startswith("history_")
     manager.close()
 
 
