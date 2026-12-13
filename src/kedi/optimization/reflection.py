@@ -2,6 +2,8 @@
 
 from __future__ import annotations
 
+from collections.abc import Generator
+from contextlib import contextmanager
 from dataclasses import dataclass, field
 from typing import Any
 
@@ -26,6 +28,21 @@ media references and [x: T] captures remain fixed. Do not repeat or rewrite them
 Return only the new prefix inside triple backticks."""
 
 
+@contextmanager
+def _without_parent_config(adapter: AgentAdapter[Any]) -> Generator[None]:
+    """Only clear LangChain's inherited configuration. Keep Kedi's loop and cancellation."""
+    if getattr(adapter, "shortname", None) != "langchain":
+        yield
+        return
+    from langchain_core.runnables.config import var_child_runnable_config
+
+    token = var_child_runnable_config.set(None)
+    try:
+        yield
+    finally:
+        var_child_runnable_config.reset(token)
+
+
 @dataclass
 class Reflection:
     adapter: AgentAdapter[Any]
@@ -40,7 +57,11 @@ class Reflection:
         if not isinstance(prompt, str):
             raise TypeError("Kedi reflection expects a text prompt")
         self.calls += 1
-        with without_run_budget(), observe_invocations(self._observe):
+        with (
+            without_run_budget(),
+            observe_invocations(self._observe),
+            _without_parent_config(self.adapter),
+        ):
             result = self.adapter.invoke_sync(prompt=prompt)
         self.reporter.emit(
             f"   Reflection calls: {self.calls}, tokens: {self.usage.total_tokens}, "

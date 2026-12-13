@@ -424,6 +424,7 @@ async def test_reflection_preserves_owner_and_skips_program_budget():
 def test_reflection_does_not_invoke_native_langchain_callbacks():
     from langchain_core.callbacks import BaseCallbackHandler
     from langchain_core.language_models.fake_chat_models import FakeListChatModel
+    from langchain_core.runnables import RunnableLambda
 
     seen = []
 
@@ -440,7 +441,13 @@ def test_reflection_does_not_invoke_native_langchain_callbacks():
     assert reflector("private") == "prefix"
     assert not seen
     assert chat.callbacks == [handler]
-    chat.invoke("public")
+
+    def parent(prompt):
+        result = reflector("private-only-inside-reflection")
+        FakeListChatModel(responses=["ok"]).invoke(prompt)
+        return result
+
+    assert RunnableLambda(parent).invoke("public", config={"callbacks": [handler]}) == "prefix"
     assert len(seen) == 1 and "public" in seen[0]
 
 
