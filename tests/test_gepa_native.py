@@ -629,3 +629,74 @@ def test_rows_own_tool_artifacts(explicit):
         asyncio.run(rt.aclose())
         if state is not None:
             state.close()
+
+
+@pytest.mark.parametrize("explicit", [False, True])
+def test_rows_preserve_module_history_boundaries(tmp_path, explicit):
+    from pydantic_ai.messages import UserPromptPart
+
+    from kedi.agent_adapter.conversation import ConversationState
+    from kedi.core.conversation import session_conversation
+
+    seen = []
+
+    async def answer(messages, info):
+        prompts = [
+            str(p.content) for m in messages for p in m.parts if isinstance(p, UserPromptPart)
+        ]
+        seen.append(prompts)
+        field = "a" if "Private" in prompts[-1] else "value"
+        answer = "done" if len(prompts) == 1 else "shared"
+        return ModelResponse(parts=[ToolCallPart(info.output_tools[0].name, {field: answer})])
+
+    (tmp_path / "helpers.kedi").write_text("""
+> export:
+  helper
+> history: enabled
+@helper(x: str) -> str:
+  >> Private <x> [a]
+  = <a>
+""")
+    prog = parse_program(
+        """
+> import: helpers
+> history: enabled
+@pick(x: str) -> str:
+  [v] = `helper(x)`
+  > optimize: choose:
+    >> Choose for <v> [value]
+  = <value>
+@eval: pick:
+  > data: rows:
+    = `[]`
+  > metric: exact(rows):
+    = `(pick(rows) == expected, None)`
+""",
+        source_path=str(tmp_path / "main.kedi"),
+    )
+    proc = prog.procedures[0]
+    state = ConversationState() if explicit else None
+    rt = compile_program(
+        prog, adapter=PydanticAdapter(FunctionModel(answer)), conversation_state=state
+    )
+    metric = MetricFactory(rt).create_metric(prog.evals[0].metrics[0], proc, "rows")
+    adapter = KediGEPAAdapter(
+        proc.optimize_spans[0], KEY, {}, metric, OptimizerConfig(), NullReporter()
+    )
+    try:
+        row = ("same", "shared" if explicit else "done")
+        score, feedback = metric(*row)
+        assert score == 1, (feedback, seen)
+        parent = ConversationState()
+        try:
+            with session_conversation(parent):
+                batch = adapter.evaluate([row, row], {KEY: ""}, True)
+            assert parent.snapshot() == ()
+        finally:
+            parent.close()
+        assert batch.scores == [1, 1], batch.trajectories
+        assert seen == seen[:2] * 3
+    finally:
+        asyncio.run(rt.aclose())
+        if state is not None:
+            state.close()

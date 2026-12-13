@@ -1,7 +1,7 @@
 from __future__ import annotations
 
 from collections.abc import Generator
-from contextlib import closing, contextmanager, nullcontext
+from contextlib import contextmanager, nullcontext
 from contextvars import ContextVar
 from typing import (
     TYPE_CHECKING,
@@ -283,7 +283,7 @@ _SESSION_CONVERSATION: ContextVar[ConversationState | None] = ContextVar(
 
 
 @contextmanager
-def session_conversation(state: ConversationState) -> Generator[None, None, None]:
+def session_conversation(state: ConversationState | None) -> Generator[None, None, None]:
     """Run the calls made in this scope in ``state``, a session's own conversation."""
 
     token = _SESSION_CONVERSATION.set(state)
@@ -291,26 +291,6 @@ def session_conversation(state: ConversationState) -> Generator[None, None, None
         yield
     finally:
         _SESSION_CONVERSATION.reset(token)
-
-
-_EXAMPLE_CONVERSATION: ContextVar[ConversationState | None] = ContextVar(
-    "kedi_example_conversation", default=None
-)
-
-
-@contextmanager
-def example_conversation() -> Generator[None, None, None]:
-    """Isolate history-enabled turns for one metric invocation."""
-    from kedi.agent_adapter.conversation import ConversationState
-
-    with closing(ConversationState()) as state:
-        token = _EXAMPLE_CONVERSATION.set(state)
-        parent = _SESSION_CONVERSATION.set(None)
-        try:
-            yield
-        finally:
-            _SESSION_CONVERSATION.reset(parent)
-            _EXAMPLE_CONVERSATION.reset(token)
 
 
 def _conversation_state_for_profile(
@@ -321,12 +301,10 @@ def _conversation_state_for_profile(
         return session
     if profile.history is False:
         return None
-    if self.conversation_state is None and profile.history is not True:
-        return None
-    if (example := _EXAMPLE_CONVERSATION.get()) is not None:
-        return example
     if self.conversation_state is not None:
         return self.conversation_state
+    if profile.history is not True:
+        return None
     with self._conversation_state_lock:
         if self._implicit_conversation_state is None:
             from kedi.agent_adapter.conversation import ConversationState

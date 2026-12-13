@@ -10,7 +10,7 @@ from typing import Any
 from gepa.core.adapter import EvaluationBatch, GEPAAdapter
 
 from kedi.candidates import SpanCall, candidate_scope, span_trace
-from kedi.core.conversation import example_conversation
+from kedi.core.conversation import session_conversation
 from kedi.lang.ast import OptimizeSpan
 from kedi.reporter import Reporter
 
@@ -50,7 +50,7 @@ class KediGEPAAdapter(GEPAAdapter[Example, Trajectory, Summary]):
         trajectories: list[Trajectory] | None = [] if capture_traces else None
         for value, expected in batch:
             with (
-                example_conversation(),
+                session_conversation(None),
                 metric_example(),
                 candidate_scope(prefixes),
                 span_trace(
