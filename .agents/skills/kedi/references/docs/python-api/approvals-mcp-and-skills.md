@@ -113,6 +113,7 @@ See [Enable Skills](skills.md).
 
 ```python
 @kedi.query(
+    agent="pydantic",
     approval=review_call,
     mcp_servers=[docs_mcp],
     skills=True,

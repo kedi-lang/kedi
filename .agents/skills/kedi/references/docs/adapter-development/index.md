@@ -82,7 +82,7 @@ relies on the protocol, and the LSP uses the same flags for diagnostics.
 
 | Protocol | Methods | Capability | Page |
 |---|---|---|---|
-| `AgentAdapter` | `invoke`, `invoke_sync`, `produce`, `produce_sync` | `supports_structured_output` | [Call Lifecycle](call-lifecycle.md), [Structured Output](structured-output.md) |
+| `AgentAdapter` | `kind`, `shortname`, `capabilities`, `invoke`, `invoke_sync`, `produce`, `produce_sync` | `supports_structured_output` | [Call Lifecycle](call-lifecycle.md), [Structured Output](structured-output.md) |
 | `SupportsProfileOverride` | `default_model`, `profile_override` | `supports_profile_override`, `supports_model_override`, `supports_effort`, `supports_settings`, `settings` | [Profiles, Models, and Settings](profiles.md) |
 | `SupportsTemplatePromptMode` | `template_prompt_mode` | — | [Prompts and Instructions](prompt-contract.md) |
 | `SupportsToolRegistration` | `tool_scope`, `register_tool` | `supports_tool_registration`, `supports_deferred_tools`, `supports_capabilities` | [Tools](tools.md) |
@@ -91,7 +91,8 @@ relies on the protocol, and the LSP uses the same flags for diagnostics.
 | MCP | profile `mcp_servers` | `supports_mcp` | [MCP, Skills, and Capability Tools](mcp-and-skills.md) |
 | CodeMode | `execute_code` controls | `supports_codemode` | [CodeMode](codemode.md) |
 | artifacts | registered artifact tools, native admission | `supports_artifacts`, `supports_native_artifacts` | [Artifacts](artifacts.md) |
-| `SupportsSubagentExecution` | `subagent_scope`, `subagent_run_kwargs`, `produce_subagent`, `telemetry_model_name` | `supports_subagents`, `supports_background_subagents`, `supports_live_subagent_input`, `supports_subagent_interrupt` | [Subagents](subagents.md) |
+| `SupportsSubagentExecution` | `shortname`, `invoke`, `subagent_scope`, `subagent_run_kwargs(limits)`, `produce_subagent`, `telemetry_model_name` | `supports_subagents`, `supports_background_subagents`, `supports_live_subagent_input`, `supports_subagent_interrupt` | [Subagents](subagents.md) |
+| `SupportsHistoryTokenEstimate` | `estimate_history_tokens` | — | [Budgets and Usage](budgets.md) |
 | `SupportsConversationState` | `conversation_scope` | `supports_stateful_history`, `supports_history_replay`, `supports_history_processing` | [Conversations and History](conversations.md) |
 | compaction and caching | history codecs, compaction backends | `supports_native_compaction` | [Compaction and Prompt Caching](compaction.md) |
 | multimodal input | `PromptDraft.media` | `supports_media_input` | [Multimodal Input](multimodal-input.md) |

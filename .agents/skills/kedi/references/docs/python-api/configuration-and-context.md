@@ -205,6 +205,7 @@ See [Lifecycle Hooks](hooks.md).
 import kedi
 
 kedi.configure(
+    agent="pydantic",
     artifacts={"enabled": True, "threshold": "100kb", "ttl": "1h"},
 )
 
@@ -213,7 +214,7 @@ with kedi.session() as conversation:
     second = review_report()
 ```
 
-Artifacts keep large values out of model context and are enabled by default. A
+In agent mode, artifacts keep large values out of model context and are enabled by default. A
 session is opt-in and allows separate calls to share portable history and
 artifact ownership. See [Artifacts and Sessions](artifacts-and-sessions.md).
 

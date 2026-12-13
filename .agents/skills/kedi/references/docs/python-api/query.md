@@ -135,7 +135,7 @@ must support that output schema.
 
 ## Per-Query Backend Overrides
 
-Framework adapters use `adapter=`; process-backed harnesses use `agent=`:
+Use `adapter=` for direct requests and `agent=` for a framework agent or a harness:
 
 ```python
 @kedi.query(
@@ -154,7 +154,7 @@ def extract_name(text: str) -> str:
     ...
 ```
 
-Use `agent="codex"`, `agent="claude"`, or `agent="acp"` for harnesses. Passing
+Use `agent="codex"`, `agent="claude"`, `agent="acp"` or `agent="a2a"` for harnesses. Passing
 both `adapter` and `agent` is an error. Adapter instances are accepted when
 they expose matching `kind` and `shortname` metadata.
 
@@ -165,8 +165,13 @@ capabilities fail when the callable resolves its adapter.
 
 ## Tools, Environment, and Skills
 
+Skills, hooks, MCP servers and artifact handling need agent mode.
+Direct mode rejects an enabled artifact policy; it accepts `artifacts=False`
+and `artifacts={"enabled": False}`.
+
 ```python
 @kedi.query(
+    agent="pydantic",
     tools=[search_docs],
     env={"audience": "maintainers"},
     skills=True,
@@ -196,6 +201,7 @@ from kedi import McpServerSpec
 
 
 @kedi.query(
+    agent="pydantic",
     approval="allow",
     mcp_servers=[
         McpServerSpec(

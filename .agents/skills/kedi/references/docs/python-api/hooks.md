@@ -4,11 +4,13 @@ Hooks intercept supported agent events. They differ from stream-event observers:
 
 ## Lifecycle Hooks
 
-Register a hook in the current Python API configuration with `@kedi.on(...)`:
+Lifecycle hooks need agent mode. Select it, then register a hook with `@kedi.on(...)`:
 
 ```python
 import kedi
 from kedi import UserPromptSubmitDecision
+
+kedi.configure(agent="pydantic")
 
 
 @kedi.on("user_prompt_submit")

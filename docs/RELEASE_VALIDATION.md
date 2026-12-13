@@ -44,9 +44,9 @@ not evidence of a passing run.
 
 The published `tree-sitter-kedi` must understand the current syntax. An
 isolated installation of an older parser reproduced parse failures that the
-checkout's editable parser had hidden. Kedi's dependency pin is
-`tree-sitter-kedi==0.4.9` (`pyproject.toml`); the pinned submodule revision
-is past the `v0.4.9` tag. Do not release against an older parser pin.
+checkout's editable parser had hidden. Read the required `tree-sitter-kedi`
+version from `project.dependencies` in the root `pyproject.toml`, and verify
+that the candidate wheel uses that exact parser release.
 
 Passing the candidate-wheel gate does not mean the packages are available on
 PyPI. Publish the parser first, then Kedi, and only then release editor packages

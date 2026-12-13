@@ -42,10 +42,10 @@ fields that do not apply to the selected transport.
 
 ## Configure MCP Servers
 
-Pass a sequence at any configuration scope:
+MCP servers need agent mode. Pass a sequence at any configuration scope:
 
 ```python
-kedi.configure(mcp_servers=[docs_mcp])
+kedi.configure(agent="pydantic", mcp_servers=[docs_mcp])
 
 with kedi.context(mcp_servers=[filesystem_mcp]):
     result = investigate("...")
