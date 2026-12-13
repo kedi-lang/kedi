@@ -15,7 +15,7 @@ from enum import Enum
 from itertools import count
 from pathlib import Path
 from threading import Lock, RLock, get_ident
-from types import MemberDescriptorType
+from types import BuiltinMethodType, MemberDescriptorType, MethodType, ModuleType
 from typing import (
     Any,
     Callable,
@@ -27,6 +27,7 @@ from kedi.agent_adapter.adapters.lazy import LazyAdapter
 from kedi.agent_adapter.approvals.policy import ApprovalPolicy
 from kedi.agent_adapter.hooks.models import HOOK_EVENT_NAMES
 from kedi.agent_profile import AgentProfile, HookSettings
+from kedi.agent_profile.guards import GUARD_BOUNDARIES, GuardSettings
 from kedi.api.registration import _callable_name
 from kedi.api.state import AdapterLike
 from kedi.lang import parse_program
@@ -57,17 +58,26 @@ _RESPONSE_IN_FLIGHT: dict[str, _ResponseFlight] = {}
 _CACHE_MISS = object()
 _IDENTITY_LOCK = RLock()
 _IDENTITY_SERIAL = count()
-_IDENTITIES: dict[int, tuple[Callable[[], object | None], int]] = {}
+_IDENTITIES: dict[int, tuple[weakref.ReferenceType[object], int]] = {}
+_RETAINED_IDENTITIES: dict[int, tuple[object, int]] = {}
 
 
 def _object_identity(value: object) -> int:
-    """Assign process-local tokens without confusing a recycled Python object address."""
+    """Assign process-local tokens without confusing a recycled Python object address.
+
+    Weakly referenced objects (classes, functions, most instances) keep their token while they
+    live, however many there are. Only objects that cannot be weakly referenced are retained,
+    and that table is bounded.
+    """
     address = id(value)
     evicted = None
     with _IDENTITY_LOCK:
         previous = _IDENTITIES.get(address)
         if previous is not None and previous[0]() is value:
             return previous[1]
+        retained = _RETAINED_IDENTITIES.get(address)
+        if retained is not None and retained[0] is value:
+            return retained[1]
         serial = next(_IDENTITY_SERIAL)
 
         def forget(reference: weakref.ReferenceType[object]) -> None:
@@ -79,12 +89,11 @@ def _object_identity(value: object) -> int:
         try:
             reference = weakref.ref(value, forget)
         except TypeError:
-            # Some objects cannot be weak-referenced; retain them only until eviction/clear.
-            _IDENTITIES[address] = (lambda: value, serial)
+            _RETAINED_IDENTITIES[address] = (value, serial)
+            if len(_RETAINED_IDENTITIES) > _MAX_RESPONSE_CACHE_ENTRIES:
+                evicted = _RETAINED_IDENTITIES.pop(next(iter(_RETAINED_IDENTITIES)))
         else:
             _IDENTITIES[address] = (reference, serial)
-        if len(_IDENTITIES) > _MAX_RESPONSE_CACHE_ENTRIES:
-            evicted = _IDENTITIES.pop(next(iter(_IDENTITIES)))
     # Releasing a retained object may run its destructor; do that outside the lock.
     del evicted
     return serial
@@ -142,98 +151,129 @@ def clear_cache() -> None:
         _RESPONSE_CACHE.clear()
         _RESPONSE_CACHE_GENERATION += 1
     with _IDENTITY_LOCK:
-        discarded_identities = list(_IDENTITIES.values())
+        discarded_identities = list(_RETAINED_IDENTITIES.values())
+        _RETAINED_IDENTITIES.clear()
         _IDENTITIES.clear()
     del discarded_results, discarded_identities
 
 
-def _stable_repr(value: Any, *, _seen: frozenset[int] | None = None) -> str:
-    """A cache-key fragment that distinguishes distinct objects.
+_Memo = dict[int, tuple[int, object]]
+_SCALARS = (type(None), bool, int, float, complex, str, bytes, range, slice)
+_VALUE_TYPES = (datetime, date, time, Decimal, UUID, Path)
+_BUILTIN_CONTAINERS = (dict, list, tuple, set, frozenset)
 
-    Plain values (scalars, dates, decimals, enums, paths, containers of
-    plain values) key by value, so equal arguments share cache entries.
-    Any other object keys by its address-scrubbed repr plus a fingerprint
-    of its instance state (``__dict__``/``__slots__``). The repr alone is
-    not enough: two distinct objects whose reprs differ only by address
-    - plain ``object()`` instances, or instances of a class with a
-    constant ``__repr__`` - used to produce the same key and return each
-    other's cached response. State-free objects (no instance state at
-    all) fall back to a process-local identity token. Containers recurse
-    element-wise instead of repr()ing the whole container, so a nested
-    opaque object cannot collide either. Container subclasses also include
-    their instance state. ``_seen`` guards reference cycles, which repr()
-    tolerates but naive recursion does not.
+
+_SCALAR_IDS = frozenset(map(id, _SCALARS))
+_BUILTIN_CONTAINER_IDS = frozenset(map(id, _BUILTIN_CONTAINERS))
+
+
+def _exact(value_type: type, type_ids: frozenset[int]) -> bool:
+    # Identity, not equality: a metaclass with a lying __eq__ cannot pass as a builtin.
+    return id(value_type) in type_ids
+
+
+def _stable_repr(value: Any, *, _memo: _Memo | None = None) -> str:
+    """A cache-key fragment for one value, rendered in one traversal.
+
+    Scalars, enums, dates, decimals, UUIDs and paths key by value. Every other value is
+    numbered the first time one key visits it, and a later visit renders ``ref:N``: sharing
+    between arguments (``a is b``, ``a is b[0]``) and reference cycles are part of the key.
+    Containers keep the order a program iterates them in (a set's too). Other objects key by
+    their repr with addresses scrubbed plus their instance ``__dict__`` and slots; an object
+    without readable state, and any callable, keys by a process-local identity token. The memo
+    holds each object, so an address cannot be reused while one key is built.
     """
+    value_type = type(value)
+    if _exact(value_type, _SCALAR_IDS):
+        return repr(value)
+    memo: _Memo = {} if _memo is None else _memo
+    receiver = getattr(value, "__self__", None)
+    if (value_type is MethodType or value_type is BuiltinMethodType) and not isinstance(
+        receiver, (ModuleType, type(None))
+    ):
+        # A bound method is its function and its receiver, which the key must see.
+        function = (
+            _object_identity(value.__func__)
+            if value_type is MethodType
+            else f"{type(receiver).__qualname__}.{value.__name__}"
+        )
+        return f"method:{function}:self={_stable_repr(receiver, _memo=memo)}"
     if callable(value):
         return f"callable:{_object_identity(value)}"
-    if value is None or type(value) in (bool, int, float, complex, str, bytes, range, slice):
-        return repr(value)
-    if type(value) is bytearray:
-        return repr(value)
-    seen = _seen or frozenset()
     if isinstance(value, Enum):
         return (
-            f"{type(value).__module__}.{type(value).__qualname__}"
-            f".{value.name}={_stable_repr(value.value, _seen=seen)}"
+            f"{value_type.__module__}.{value_type.__qualname__}"
+            f".{value.name}={_stable_repr(value.value, _memo=memo)}"
         )
-    if isinstance(value, (datetime, date, time, Decimal, UUID, Path)):
+    if isinstance(value, _VALUE_TYPES):
         return repr(value)
-    if id(value) in seen:
-        return f"cycle:{_object_identity(value)}"
-    seen = seen | {id(value)}
+    seen = memo.get(id(value))
+    if seen is not None:
+        return f"ref:{seen[0]}"
+    memo[id(value)] = (len(memo), value)
+    if value_type is bytearray:
+        return repr(value)
     if isinstance(value, dict):
-        items = sorted(
-            (_stable_repr(key, _seen=seen), _stable_repr(item, _seen=seen))
-            for key, item in value.items()
-        )
-        rendered = f"{_type_name(value)}({items!r})"
-    elif isinstance(value, (list, tuple)):
-        items = ", ".join(_stable_repr(item, _seen=seen) for item in value)
-        rendered = f"{_type_name(value)}({items})"
-    elif isinstance(value, (set, frozenset)):
-        items = ", ".join(sorted(_stable_repr(item, _seen=seen) for item in value))
-        rendered = f"{_type_name(value)}({items})"
+        # dict.items, not an override: a subclass cannot hide stored entries.
+        pairs = [
+            (_stable_repr(key, _memo=memo), _stable_repr(item, _memo=memo))
+            for key, item in dict.items(value)
+        ]
+        rendered = f"{_type_name(value)}({pairs!r})"
+    elif isinstance(value, (list, tuple, set, frozenset)):
+        # A list of fragments, repr'd, keeps each element's boundaries.
+        fragments = [_stable_repr(item, _memo=memo) for item in value]
+        rendered = f"{_type_name(value)}({fragments!r})"
     else:
         rendered = None
     if rendered is not None:
-        if type(value) in (dict, list, tuple, set, frozenset):
+        if _exact(value_type, _BUILTIN_CONTAINER_IDS):
             return rendered
-        return f"{rendered}:state={_object_state_repr(value, seen)}"
-    state = _object_state_repr(value, seen)
+        return f"{rendered}:state={_object_state_repr(value, memo)}"
+    state = _object_state_repr(value, memo)
     if state is not None:
         try:
             scrubbed = _MEMORY_ADDRESS_RE.sub(" at 0x<addr>", repr(value))
         except Exception:  # noqa: BLE001 - a broken __repr__ must not break caching
             scrubbed = "<unrepresentable>"
-        return f"{type(value).__module__}.{type(value).__qualname__}:{scrubbed}:{state}"
-    return f"object:{type(value).__module__}.{type(value).__qualname__}:{_object_identity(value)}"
+        return f"{value_type.__module__}.{value_type.__qualname__}:{scrubbed}:{state}"
+    return f"object:{value_type.__module__}.{value_type.__qualname__}:{_object_identity(value)}"
 
 
-def _object_state_repr(value: Any, seen: frozenset[int]) -> str | None:
-    """Fingerprint an object's instance state, or None if it has none."""
-    entries: dict[str, Any] = {}
+def _object_state_repr(value: Any, memo: _Memo) -> str | None:
+    """Fingerprint an object's instance state, or None if it has none.
+
+    The instance ``__dict__`` renders as the dict it is (numbered, in insertion order) and the
+    slots as separate name/value pairs, so the two can never be confused with each other.
+    """
+    parts: list[str] = []
     try:
         state = vars(value)
     except TypeError:
         state = None
     if isinstance(state, dict):
-        entries.update(state)
+        if state:
+            parts.append(f"dict={_stable_repr(state, _memo=memo)}")
+        else:
+            # Nothing to fingerprint, but `vars(x) is y` must still see it.
+            memo.setdefault(id(state), (len(memo), state))
     # Read actual slot descriptors, including inherited/private/shadowed slots,
     # instead of inferring storage from mutable __slots__ metadata.
+    slots: list[tuple[str, str]] = []
     for owner in type(value).__mro__:
         for name, descriptor in vars(owner).items():
             if not isinstance(descriptor, MemberDescriptorType):
                 continue
             try:
-                entries[f"{owner.__qualname__}.{name}"] = descriptor.__get__(value)
+                item = descriptor.__get__(value)
             except AttributeError:
                 continue
-    if not entries:
+            slots.append((f"{owner.__qualname__}.{name}", _stable_repr(item, _memo=memo)))
+    if slots:
+        parts.append(f"slots={slots!r}")
+    if not parts:
         return None
-    rendered = ", ".join(
-        f"{name}={_stable_repr(item, _seen=seen)}"
-        for name, item in sorted(entries.items(), key=lambda pair: str(pair[0]))
-    )
+    rendered = "; ".join(parts)
     if len(rendered) > _MAX_STATE_REPR_CHARS:
         return "sha256:" + hashlib.sha256(rendered.encode("utf-8")).hexdigest()
     return rendered
@@ -242,7 +282,7 @@ def _object_state_repr(value: Any, seen: frozenset[int]) -> str | None:
 def _type_name(value: Any) -> str:
     """Exact builtin name, or the qualified name for a container subclass."""
     value_type = type(value)
-    if value_type in (dict, list, tuple, set, frozenset):
+    if _exact(value_type, _BUILTIN_CONTAINER_IDS):
         return value_type.__name__
     return f"{value_type.__module__}.{value_type.__qualname__}"
 
@@ -265,6 +305,7 @@ def _profile_identity(profile: AgentProfile) -> tuple[Any, ...]:
     """Everything about a resolved profile that changes the model's answer."""
     return (
         profile.model,
+        profile.fallback_models,
         profile.adapter_kind,
         profile.adapter_shortname,
         profile.mode,
@@ -293,6 +334,8 @@ def _profile_identity(profile: AgentProfile) -> tuple[Any, ...]:
         _approval_identity(profile.approval),
         _hooks_identity(profile.hooks),
         _hooks_identity(profile._hook_enforcement),
+        _guards_identity(profile.guards),
+        _guards_identity(profile._guard_enforcement),
         profile.skills,
         profile.codemode,
         profile.subagents,
@@ -341,6 +384,15 @@ def _hooks_identity(settings: HookSettings | None) -> tuple[Any, ...] | None:
     )
 
 
+def _guards_identity(settings: GuardSettings | None) -> tuple[Any, ...] | None:
+    if settings is None:
+        return None
+    return tuple(
+        (boundary, tuple(_stable_repr(judge) for judge in settings.judges_for(boundary)))
+        for boundary in GUARD_BOUNDARIES
+    )
+
+
 def _approval_identity(approval_policy: ApprovalPolicy | None) -> tuple[Any, ...] | None:
     if approval_policy is None:
         return None
@@ -361,31 +413,30 @@ def _response_cache_key(
     inner: Callable[..., Any],
     source_id: str,
     source_hash: str,
-    args: tuple[Any, ...],
-    kwargs: Mapping[str, Any],
-    config_env: Mapping[str, Any],
-    env: Mapping[str, Any],
+    runtime_globals: Mapping[str, Any],
     adapter_identity: tuple[Any, ...],
     adapter_kwargs: Mapping[str, Any],
     profile: AgentProfile,
-    tools: Mapping[str, Callable[..., Any]],
 ) -> str:
+    """Two calls share an entry only if the program cannot tell them apart.
+
+    ``runtime_globals`` is exactly what the program sees, in its order: tools, the bound
+    arguments with their defaults applied, registered types and the environment. One memo
+    covers all of them, so sharing between arguments is part of the key.
+    """
+    memo: _Memo = {}
     payload = (
         kind,
         getattr(inner, "__module__", ""),
         _callable_name(inner),
         source_id,
         source_hash,
-        tuple(_stable_repr(arg) for arg in args),
-        tuple((key, _stable_repr(value)) for key, value in sorted(kwargs.items())),
-        tuple((key, _stable_repr(value)) for key, value in sorted(config_env.items())),
-        tuple((key, _stable_repr(value)) for key, value in sorted(env.items())),
-        # The resolved backend + profile + tools decide the answer; omitting them returns a stale
+        tuple((name, _stable_repr(value, _memo=memo)) for name, value in runtime_globals.items()),
+        # The resolved backend + profile decide the answer; omitting them returns a stale
         # cached response across kedi.context(model=...)/configure(...)/different system or tools.
         adapter_identity,
         tuple((key, _stable_repr(value)) for key, value in sorted(adapter_kwargs.items())),
         _profile_identity(profile),
-        tuple((name, _object_identity(tool)) for name, tool in sorted(tools.items())),
     )
     return hashlib.sha256(repr(payload).encode("utf-8")).hexdigest()
 
