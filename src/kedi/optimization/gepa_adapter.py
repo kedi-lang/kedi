@@ -15,6 +15,7 @@ from kedi.lang.ast import OptimizeSpan
 from kedi.reporter import Reporter
 
 from .config import OptimizerConfig
+from .services.metric_factory import metric_example
 from .utils import normalize_optimized_prompt_prefix
 
 Example = tuple[Any, Any]
@@ -50,6 +51,7 @@ class KediGEPAAdapter(GEPAAdapter[Example, Trajectory, Summary]):
         for value, expected in batch:
             with (
                 example_conversation(),
+                metric_example(),
                 candidate_scope(prefixes),
                 span_trace(
                     self.locator,

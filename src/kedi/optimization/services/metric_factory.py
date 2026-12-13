@@ -2,13 +2,65 @@
 
 from __future__ import annotations
 
-from collections.abc import Callable
+from collections.abc import Callable, Generator
+from contextlib import ExitStack, closing, contextmanager
+from contextvars import ContextVar
+from functools import cache
 from typing import Any
 
+from ...agent_adapter.conversation import ConversationState
+from ...agent_adapter.execution import run_sync
+from ...lang import compile_program, parse_program
 from ...lang.ast import EvalMetric, ProcedureDef
 from ...lang.compiler import _eval_python_inline, _execute_python_block
 from ...lang.compiler.environment import KediRuntime
+from ...lang.compiler.module_loader import _program_source_path
 from ..utils import normalize_metric_result
+
+# A Python metric may wrap several calls to the same Kedi metric. Reuse the
+# compilation across those calls, and release the whole program at row exit.
+_EXAMPLE_RUNTIME: ContextVar[Callable[[KediRuntime], KediRuntime] | None] = ContextVar(
+    "kedi_metric_runtime", default=None
+)
+
+
+@contextmanager
+def metric_example() -> Generator[None]:
+    """Run Kedi metrics in disposable compilations of their original sources."""
+    with ExitStack() as stack:
+
+        @cache
+        def compile_example(source: KediRuntime) -> KediRuntime:
+            assert source._program is not None and source._source_text is not None
+            path = _program_source_path(source._program)
+            program = parse_program(
+                source._source_text,
+                source_path=str(path) if path is not None else None,
+                source_map=source._source_map,
+            )
+            state = None
+            if source.conversation_state is not None:
+                state = stack.enter_context(closing(ConversationState()))
+            runtime = compile_program(
+                program,
+                agent=source.adapter if source.default_mode == "agent" else None,
+                adapter=source.adapter if source.default_mode == "direct" else None,
+                runtime_globals=source._initial_globals_env,
+                default_agent_profile=source.default_agent_profile,
+                executor=source.executor,
+                engine=source._engine,
+                conversation_state=state,
+                loop_iteration_limit=source.loop_iteration_limit,
+                run_budget=source.run_budget,
+            )
+            stack.callback(lambda: run_sync(runtime.aclose()))
+            return runtime
+
+        token = _EXAMPLE_RUNTIME.set(compile_example)
+        try:
+            yield
+        finally:
+            _EXAMPLE_RUNTIME.reset(token)
 
 
 class MetricFactory:
@@ -78,14 +130,16 @@ class MetricFactory:
 
                 # Execute metric code (which internally calls procedure)
                 # Set _current_env before execution so rt.m() calls work
-                token = self.runtime._current_env.set(metric_env)
+                example = _EXAMPLE_RUNTIME.get()
+                runtime = example(self.runtime) if example else self.runtime
+                token = runtime._current_env.set(metric_env)
                 try:
                     if metric_def.is_block:
-                        val = _execute_python_block(metric_def.code, self.runtime, metric_env)
+                        val = _execute_python_block(metric_def.code, runtime, metric_env)
                     else:
-                        val = _eval_python_inline(self.runtime, metric_def.code, metric_env)
+                        val = _eval_python_inline(runtime, metric_def.code, metric_env)
                 finally:
-                    self.runtime._current_env.reset(token)
+                    runtime._current_env.reset(token)
 
                 # Process result - must return (float, str | None)
                 return normalize_metric_result(val)

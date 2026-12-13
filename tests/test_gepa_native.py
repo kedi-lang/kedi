@@ -559,3 +559,73 @@ from pydantic_ai.messages import ImageUrl
             assert b"SECRET" not in file.read_bytes(), file
     finally:
         asyncio.run(rt.aclose())
+
+
+@pytest.mark.parametrize("explicit", [False, True])
+def test_rows_own_tool_artifacts(explicit):
+    from pydantic_ai.messages import ToolReturnPart, UserPromptPart
+
+    from kedi import ArtifactPolicy
+    from kedi.agent_adapter.conversation import ConversationState
+
+    searches = []
+    stored = []
+
+    async def answer(messages, info):
+        parts = [part for msg in messages for part in msg.parts]
+        last = parts[-1]
+        if isinstance(last, UserPromptPart):
+            name = "produce_text" if "Choose for 1 " in str(last.content) else "search_artifacts"
+            return ModelResponse(parts=[ToolCallPart(name, {})])
+        assert isinstance(last, ToolReturnPart)
+        if last.tool_name == "produce_text":
+            stored.append(last.content["ref_id"])
+            return ModelResponse(parts=[ToolCallPart("read_artifact", {"ref_id": stored[-1]})])
+        if last.tool_name == "read_artifact":
+            assert "ROW_ONE_ONLY" in str(last.content)
+        else:
+            assert last.tool_name == "search_artifacts"
+            searches.append(last.content)
+        return ModelResponse(parts=[ToolCallPart(info.output_tools[0].name, {"value": 5})])
+
+    prog = parse_program(
+        """
+> history: enabled
+> approval: allow
+> artifacts:
+  enabled: true
+  threshold: 32b
+
+@produce_text() -> str:
+  = `"ROW_ONE_ONLY " * 40`
+
+> use: produce_text
+"""
+        + SOURCE
+    )
+    proc = prog.procedures[-1]
+    state = ConversationState() if explicit else None
+    rt = compile_program(
+        prog, agent=PydanticAdapter(FunctionModel(answer)), conversation_state=state
+    )
+    metric = MetricFactory(rt).create_metric(prog.evals[0].metrics[0], proc, "rows")
+    adapter = KediGEPAAdapter(
+        proc.optimize_spans[0], KEY, {}, metric, OptimizerConfig(), NullReporter()
+    )
+    try:
+        rt.artifacts.artifactize(
+            "caller only " * 40, policy=ArtifactPolicy.patch({"enabled": True, "threshold": 32})
+        )
+        before = rt.artifacts.search()
+        assert len(before) == 1
+        batch = adapter.evaluate([(1, 5), (2, 5)], {KEY: ""}, True)
+        assert batch.scores == [1, 1], batch.trajectories
+        assert len(stored) == 1
+        assert searches == ["[]"]
+        assert rt.artifacts.search() == before
+        assert metric(3, 5)[0] == 1
+        assert searches[-1] == [before[0].model_dump(mode="json")]
+    finally:
+        asyncio.run(rt.aclose())
+        if state is not None:
+            state.close()
