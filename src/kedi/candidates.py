@@ -149,12 +149,53 @@ def span_trace(
         _TRACE.reset(token)
 
 
+def _diagnostic(exc: BaseException) -> str:
+    """Find structured validation details before any wrapper formats the input."""
+    from pydantic import ValidationError
+
+    from kedi.errors import KediExecutionError
+
+    error: BaseException | None = exc
+    seen: set[int] = set()
+    while error is not None and id(error) not in seen:
+        seen.add(id(error))
+        if isinstance(error, ValidationError):
+            return "\n".join(
+                f"{'.'.join(map(str, item['loc']))} [{item['type']}]: {item['msg']}"
+                for item in error.errors(
+                    include_input=False, include_context=False, include_url=False
+                )
+            )
+        if isinstance(error, KediExecutionError) and error.original is not None:
+            error = error.original
+        else:
+            error = error.__cause__ or error.__context__
+
+    # Formatting the exception itself can invoke repr on arbitrary arguments.
+    return " ".join(str(trace_value(arg)) for arg in exc.args) or type(exc).__name__
+
+
 def trace_error(exc: Exception) -> str:
     """Keep download diagnostics useful without sending signed URLs to reflection."""
-    text = str(exc)
     trace = _TRACE.get()
     if trace is None:
-        return text
+        return str(exc)
+
+    text = _diagnostic(exc)
+    replacements = {}
+    for call in trace.calls:
+        for media in call.media:
+            if media.url:
+                summary = str(trace_media(media))
+                url, _, fragment = media.url.partition("#")
+                query = url.partition("?")[2]
+                for part in (media.url, url, query, fragment):
+                    if part:
+                        replacements[part] = summary
+    if replacements:
+        # Match complete URLs before shorter pieces and never rewrite a replacement.
+        pattern = "|".join(map(re.escape, sorted(replacements, key=len, reverse=True)))
+        text = re.sub(pattern, lambda match: replacements[match.group()], text)
 
     # A client may omit the fragment or rewrite the query. Redirects and
     # failures before the target may also mention URLs absent from the trace.

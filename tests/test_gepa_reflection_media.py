@@ -150,3 +150,32 @@ def test_trace_rebuilds_records_and_containers_without_their_repr():
 
     record = Record(UserDict({1: UserList([1, None, True, {Private()}])}))
     assert trace_value(record) == {"items": {1: [1, None, True, ["Private"]]}}
+
+
+@pytest.mark.parametrize("framework", ["pydantic", "langchain"])
+def test_validation_feedback_in_reflection_has_no_input(monkeypatch, framework):
+    prelude = """
+class Selection(BaseModel):
+    photos: list[Image] = Field(min_length=2)
+"""
+    for prompt in _reflect(
+        monkeypatch,
+        framework,
+        "list[Image]",
+        ["photo"],
+        "Selection(photos=pick(rows)) is None",
+        prelude,
+    ):
+        feedback = prompt.split("## Feedback")[1]
+        assert "photos" in feedback and "too_short" in feedback
+        assert "at least 2" in feedback and "input_value" not in feedback
+
+
+def test_metric_error_replaces_url_and_detached_credentials(monkeypatch):
+    prelude = """
+def check(photo):
+    raise ValueError(f"图片{photo.url}无法读取 (token=SECRET) #PRIVATE")
+"""
+    for prompt in _reflect(monkeypatch, "pydantic", "Image", "photo", "check(pick(rows))", prelude):
+        feedback = prompt.split("## Feedback")[1]
+        assert "图片" in feedback and "无法读取" in feedback
