@@ -102,9 +102,15 @@ class GEPAOptimizer(OptimizerAdapter):
         optimized_prompts: dict[str, str] = {}
         span_scores: list[float] = []
 
+        original_prefixes: dict[str, str | None] = {}
+        for span in spans:
+            if span.template_lines:
+                original_prefixes[span.name] = span.template_lines[0].optimized_prompt_prefix
+            else:
+                original_prefixes[span.name] = None
+
         session = GEPASession(
             proc_name=proc_name,
-            module=self.runtime.module_name if self.runtime else "main",
             proc_params=proc_params,
             param_types=param_types,
             train_list=train_list,
@@ -122,15 +128,22 @@ class GEPAOptimizer(OptimizerAdapter):
             save_prompts=self._save_prompts_immediately,
         )
 
-        for span_idx, span in enumerate(spans, 1):
-            result = session.optimize_single_span(
-                span,
-                span_idx=span_idx,
-                total_spans=len(spans),
-                optimized_prompts=optimized_prompts,
-            )
-            if result.prompt is not None:
-                span_scores.append(result.score)
+        try:
+            for span_idx, span in enumerate(spans, 1):
+                result = session.optimize_single_span(
+                    span,
+                    span_idx=span_idx,
+                    total_spans=len(spans),
+                    optimized_prompts=optimized_prompts,
+                )
+                if result.prompt is not None:
+                    span_scores.append(result.score)
+        finally:
+            for span in spans:
+                if not span.template_lines:
+                    continue
+                original_prefix = original_prefixes.get(span.name)
+                span.template_lines[0].optimized_prompt_prefix = original_prefix
 
         overall_score = sum(span_scores) / len(span_scores) if span_scores else 0.0
         return optimized_prompts, overall_score

@@ -22,8 +22,6 @@ from pydantic import Field, TypeAdapter
 
 from kedi.agent_adapter.tools.capture_results import ToolResults, procedure_name, recorded_tools
 from kedi.agent_adapter.tools.scope import validate_required_tool_calls
-from kedi.candidates import current_span_trace
-from kedi.core.conversation import snapshot_published_field
 from kedi.core.expressions import (
     CallExpr,
     ComputedExpr,
@@ -53,7 +51,6 @@ from kedi.promise import KediPromise
 if TYPE_CHECKING:
     from kedi.agent_adapter.request import AgentRunRequest, MediaAttachment, PromptDraft
     from kedi.agent_adapter.tools.specs import ToolSpec
-    from kedi.agent_profile import AgentProfile
     from kedi.core.runtime import KediRuntime
 
 
@@ -362,7 +359,6 @@ class _SubmittedCall:
 
     def _accept(self, name: str, value: Any) -> None:
         assert self.futures is not None
-        snapshot_published_field(name, value)
         _settle_future(self.futures[name], {name: value})
 
     def _settle(self, job: Future[Any]) -> None:
@@ -403,7 +399,6 @@ class _EarlyFields:
         self.futures: Dict[str, Future[Any]] = {key: Future() for key in fields}
 
     def resolve(self, name: str, value: Any) -> None:
-        snapshot_published_field(name, value)
         # The adapter reports a field from its event loop. Resolving the promise runs its
         # done-callbacks, which may run user Python or wait for Kedi work, so it happens on a
         # thread of its own, never on the loop (docs/EVENT_LOOPS.md, invariant 2).
@@ -496,17 +491,6 @@ def _runs_in_parallel(self: KediRuntime) -> bool:
     return bool(getattr(self._engine, "parallel", False)) and not _INLINE_REQUESTS.get()
 
 
-def _template_profile(runtime: KediRuntime) -> AgentProfile:
-    from kedi.agent_profile import current_block_agent_profile
-    from kedi.agent_profile.directives import model_profile
-
-    profile = current_block_agent_profile().frozen_copy()
-    trace = current_span_trace()
-    if trace and trace.model:
-        profile = profile.merge(model_profile(runtime, trace.model))
-    return profile
-
-
 def _invoke_text_parts(
     self: KediRuntime,
     parts: Sequence[Any],
@@ -531,7 +515,9 @@ def _invoke_text_parts(
         assert_not_cli_args_identifier(capture_key)
     parallel = _runs_in_parallel(self)
 
-    block_profile = _template_profile(self)
+    from kedi.agent_profile import current_block_agent_profile
+
+    block_profile = current_block_agent_profile().frozen_copy()
     adapter = self._concrete_adapter(self._resolve_adapter(block_profile))
     direct = self.call_mode(block_profile, adapter) == "direct"
     if direct:
@@ -741,16 +727,15 @@ def _invoke_text_parts(
                 if stream is None or stream_kind is None
                 else publish_stream(stream, stream_kind, output_type)
             )
-            draft = RawPromptBuilder(content=prompt).build().with_media(attachments)
             with (
                 override_ctx,
                 streaming as sink,
                 nullcontext() if submitted is None else submitted.no_rerun_after_acceptance(),
             ):
                 field_sink = sink if isinstance(sink, FieldSink) else None
-                response = self._run_conversation_call(
+                return self._run_conversation_call(
                     adapter,
-                    draft,
+                    RawPromptBuilder(content=prompt).build().with_media(attachments),
                     capture_request
                     if captures
                     else invoke_request
@@ -778,7 +763,6 @@ def _invoke_text_parts(
                     lane_identity=lane_identity,
                     retain_failed_turn=parallel,
                 )
-                return response
 
     if not parallel:
         try:
@@ -1048,7 +1032,9 @@ def _kedi_run(
     # deferred job runs after the defining scope (e.g. a nested-procedure tool) has exited, so
     # re-resolving by name from rt._procedures then would bind the wrong procedure. Building
     # the spec here captures the compiled procedure fn for both registration AND invocation.
-    block_profile = _template_profile(self)
+    from kedi.agent_profile import current_block_agent_profile
+
+    block_profile = current_block_agent_profile().frozen_copy()
     adapter = self._concrete_adapter(self._resolve_adapter(block_profile))
     direct = self.call_mode(block_profile, adapter) == "direct"
     if direct:
