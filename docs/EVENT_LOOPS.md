@@ -48,7 +48,11 @@ not in the host loop's default executor. Providers offload their synchronous
 calls to that executor (LangChain's sync `_generate`, for one); if Kedi's waiting
 workers held its threads, the calls they wait for could never start. Nested
 workers still get their own thread, because their caller may hold the last
-slot. A forked child starts with fresh worker and template pools.
+slot. Each host loop gets its own Kedi pool, like the default executor it
+replaces, so independent loops never queue behind each other. In a forked child
+Kedi's worker pools and the shared template-pool cache start empty; a program
+compiled before the fork keeps its parent's engine, so compile it again in the
+child.
 
 The shared loop (`_SharedLoop`) is process-wide and reference-counted. It
 starts on first hold and closes, like `asyncio.run`, when the last holder
