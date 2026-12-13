@@ -43,12 +43,17 @@ KEY = "kedi:group:main:pick.choose"
 
 @pytest.mark.asyncio
 async def test_native_batch_runs_once_in_order_and_reflects_errors():
+    from pydantic_ai.messages import UserPromptPart
+
     seen = []
     loop = asyncio.get_running_loop()
 
     async def answer(messages, info):
         assert asyncio.get_running_loop() is loop
-        seen.append((str(messages), info.model_settings))
+        (user,) = [p for m in messages for p in m.parts if isinstance(p, UserPromptPart)]
+        # Metadata can contain the expected value even when the prompt does not.
+        user.timestamp = user.timestamp.replace(microsecond=778817)
+        seen.append((user.content, info.model_settings))
         if len(seen) == 2:
             raise ValueError("no answer")
         (tool,) = info.output_tools
