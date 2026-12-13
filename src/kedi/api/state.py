@@ -32,7 +32,7 @@ FrameworkAdapterName = Literal["pydantic", "langchain"]
 
 
 # ``agent=`` runs agent mode: a framework's agent loop, or a harness.
-AgentName = Literal["pydantic", "langchain", "claude", "codex", "acp"]
+AgentName = Literal["pydantic", "langchain", "claude", "codex", "acp", "a2a"]
 
 
 AdapterLike: TypeAlias = AgentAdapter[Any] | LazyAdapter

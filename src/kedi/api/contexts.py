@@ -1,8 +1,9 @@
 from __future__ import annotations
 
 from collections.abc import Mapping, Sequence
-from contextvars import Token
+from contextvars import ContextVar, Token
 from pathlib import Path
+from threading import Lock
 from typing import (
     TYPE_CHECKING,
     Any,
@@ -35,20 +36,24 @@ if TYPE_CHECKING:
     from kedi.interactive_session import InteractiveSession
 
 
+_context_tokens: ContextVar[tuple[tuple[_KediContext, Token[_APIConfig]], ...]] = ContextVar(
+    "kedi_context_tokens", default=()
+)
+
+
 class _KediContext:
     def __init__(self, config: _APIConfig) -> None:
         self._config = config
-        self._token: Token[_APIConfig] | None = None
 
     def __enter__(self) -> _KediContext:
-        self._token = _config_var.set(self._config)
+        _context_tokens.set((*_context_tokens.get(), (self, _config_var.set(self._config))))
         return self
 
     def __exit__(self, *args: object) -> None:
-        if self._token is None:
-            return
-        _config_var.reset(self._token)
-        self._token = None
+        tokens = _context_tokens.get()
+        if tokens and tokens[-1][0] is self:
+            _config_var.reset(tokens[-1][1])
+            _context_tokens.set(tokens[:-1])
 
     async def __aenter__(self) -> _KediContext:
         return self.__enter__()
@@ -107,11 +112,16 @@ def context(
 class _KediSessionContext:
     def __init__(self, state: ConversationState | None = None) -> None:
         self.state = state or ConversationState()
+        self._lock = Lock()
         self._context: _KediContext | None = None
 
     def __enter__(self) -> ConversationState:
-        self._context = context(conversation=self.state)
-        self._context.__enter__()
+        scope = context(conversation=self.state)
+        with self._lock:
+            if self._context is not None:
+                raise RuntimeError("A conversation session is already active")
+            scope.__enter__()
+            self._context = scope
         return self.state
 
     def __exit__(self, *args: object) -> None:
@@ -119,8 +129,11 @@ class _KediSessionContext:
             if self._context is not None:
                 self._context.__exit__(*args)
         finally:
-            self._context = None
-            self.state.close()
+            try:
+                self.state.close()
+            finally:
+                with self._lock:
+                    self._context = None
 
     async def __aenter__(self) -> ConversationState:
         return self.__enter__()
