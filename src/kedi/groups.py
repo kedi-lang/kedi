@@ -125,7 +125,7 @@ def group_scope(
 
 
 @contextmanager
-def group_member(statement: Stmt) -> Generator[None]:
+def group_member(statement: Stmt | None) -> Generator[None]:
     """Attribute the model call a statement makes to the active group, if it belongs to it."""
     group = _GROUP.get()
     ordinal = None if group is None else group.ordinals.get(id(statement))
