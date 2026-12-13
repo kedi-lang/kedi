@@ -209,7 +209,7 @@ source locations as application metadata when choosing a logging destination.
 
 For executable, deterministic coverage of provider-native tool loops, see the
 [history-processor regression tests](https://github.com/kedi-lang/kedi/blob/stable/tests/test_pydantic_user_history_processor.py).
-From the checkout, run `uv run pytest tests/test_pydantic_user_history_processor.py --record-mode=none`.
+From the checkout, run `uv run pytest tests/test_pydantic_user_history_processor.py`.
 These checks need no API key and make no network requests.
 
 ## Callback Contract

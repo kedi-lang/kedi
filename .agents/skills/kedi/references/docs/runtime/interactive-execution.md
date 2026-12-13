@@ -53,7 +53,8 @@ with kedi.interactive() as session:
     session.execute(">> The total of 3 cables at 10 each is [total: int].")
     total = session.value("total")
 ```
- Interactive-root returns, including those in root
+
+Interactive-root returns, including those in root
 branches or loops, are rejected before any fragment side effect. Procedures
 defined or called in a session retain normal typed returns.
 

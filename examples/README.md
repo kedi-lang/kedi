@@ -76,7 +76,7 @@ the program's wiring, not a claim about model accuracy.
 From the repository root, run the offline regression suite:
 
 ```bash
-python -m pytest tests/test_curated_examples.py tests/test_knapsack_example.py --record-mode=none
+python -m pytest tests/test_curated_examples.py tests/test_knapsack_example.py
 ```
 
 Tests parse the actual files, execute the programs with the real Kedi runtime

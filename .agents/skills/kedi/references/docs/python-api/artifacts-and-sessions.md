@@ -5,13 +5,15 @@ explicit session boundary for calls that must share conversation history.
 
 ## Configure Artifact Handling
 
-Use a mapping for concise configuration:
+Artifact handling needs agent mode. Direct mode rejects an enabled artifact
+policy before sending the first request; it accepts `artifacts=False` and
+`artifacts={"enabled": False}`.
 
 ```python
 import kedi
 
 kedi.configure(
-    adapter="pydantic",
+    agent="pydantic",
     artifacts={
         "enabled": True,
         "query_artifacts": "enabled",
@@ -22,7 +24,7 @@ kedi.configure(
 )
 ```
 
-Artifact handling is enabled by default. `artifacts=False` explicitly disables
+Artifact handling is enabled by default in agent mode. `artifacts=False` disables
 the inherited policy in `configure()`, `context()`, `query()`, or `bind()`.
 
 For a typed policy object:
@@ -40,7 +42,7 @@ policy = ArtifactPolicy.patch(
     }
 )
 
-kedi.configure(artifacts=policy)
+kedi.configure(agent="pydantic", artifacts=policy)
 ```
 
 Mappings use DSL field names such as `query_artifacts`, `threshold`, `ttl`, `idle_ttl`,
@@ -59,7 +61,7 @@ Artifact configuration is accepted by `configure`, `context`, `query`, and
 import kedi
 
 
-@kedi.query(artifacts={"enabled": True, "threshold": "32kb"})
+@kedi.query(agent="pydantic", artifacts={"enabled": True, "threshold": "32kb"})
 def create_report(topic: str) -> str:
     """kedi
     >> A detailed report about <topic> is [report].
@@ -89,7 +91,7 @@ or activates one state and closes its artifact manager on exit:
 import kedi
 
 kedi.configure(
-    adapter="pydantic",
+    agent="pydantic",
     artifacts={"enabled": True, "threshold": "100kb"},
 )
 

@@ -63,7 +63,7 @@ execution, artifact storage/retrieval, and result validation are real.
 Run the checks from the repository root:
 
 ```bash
-python -m pytest tests/test_curated_examples.py tests/test_knapsack_example.py tests/test_source_file_binding.py --record-mode=none
+python -m pytest tests/test_curated_examples.py tests/test_knapsack_example.py tests/test_source_file_binding.py
 ```
 
 These tests do not measure whether a real model will consistently choose the

@@ -4,16 +4,16 @@ Skills expose discoverable instruction files. They do not grant filesystem, tool
 
 ## Enable Skills
 
-Enable scoped skills explicitly:
+Skills need agent mode. Enable them for the current scope:
 
 ```python
-kedi.configure(skills=True)
+kedi.configure(agent="pydantic", skills=True)
 ```
 
 or for one callable:
 
 ```python
-@kedi.query(skills=True)
+@kedi.query(agent="pydantic", skills=True)
 def solve(task: str) -> str:
     """kedi
     >> Use an applicable project skill. The solution to <task> is [answer: str].
@@ -41,6 +41,7 @@ import kedi
 from kedi import SkillsSettings
 
 kedi.configure(
+    agent="pydantic",
     skills=SkillsSettings(
         enabled=True,
         cwd=Path("workspace"),

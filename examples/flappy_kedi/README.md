@@ -265,7 +265,7 @@ They also run the actual Kedi loop with a controlled model and check rendering
 without paid requests:
 
 ```bash
-python -m pytest tests/test_flappy_kedi.py tests/test_curated_examples.py --record-mode=none
+python -m pytest tests/test_flappy_kedi.py tests/test_curated_examples.py
 ```
 
 The game tests skip when its optional graphics dependencies are not installed.
