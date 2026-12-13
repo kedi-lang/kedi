@@ -104,6 +104,17 @@ def test_codex_responses_model_builds_supported_framework_models(
     assert all("active instructions" in instructions for _, _, instructions in calls)
 
 
+@pytest.mark.parametrize("adapter", ["pydantic", "langchain"])
+def test_the_codex_prefix_selects_a_codex_model_on_both_framework_adapters(
+    monkeypatch: pytest.MonkeyPatch, adapter: models_module.ModelAdapter
+) -> None:
+    calls: list[tuple[str, str, str]] = []
+    _fake_helper(monkeypatch, calls)
+    factory = models_module.model_factory("codex/gpt-6.3-astra", adapter)
+    assert factory is not None and factory() is not None
+    assert [(name, model) for name, model, _instructions in calls] == [(adapter, "gpt-6.3-astra")]
+
+
 @pytest.mark.parametrize(
     "options",
     [

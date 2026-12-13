@@ -2,7 +2,7 @@ from __future__ import annotations
 
 from collections.abc import Mapping, Sequence
 from datetime import datetime, timezone
-from typing import TYPE_CHECKING, cast
+from typing import TYPE_CHECKING, Any, cast
 
 from .checkpoint import render_checkpoint
 from .codecs import (
@@ -100,9 +100,10 @@ class PydanticHistoryCodec:
             SystemPromptPart,
             TextPart,
             ThinkingPart,
-            ToolAvailabilityDeltaPart,
             UserPromptPart,
         )
+
+        deltas = _history_state_deltas()
 
         try:
             message = ModelMessagesTypeAdapter.validate_python([raw])[0]
@@ -149,8 +150,8 @@ class PydanticHistoryCodec:
                     ThinkingPart,
                     BaseToolCallPart,
                     BaseToolReturnPart,
-                    ToolAvailabilityDeltaPart,
                     UserPromptPart,
+                    *deltas,
                 ),
             )
             for part in message.parts
@@ -180,7 +181,7 @@ class PydanticHistoryCodec:
             unknown=unknown,
             provider_required=(
                 has_mixed_system_prompt
-                or any(isinstance(part, ToolAvailabilityDeltaPart) for part in message.parts)
+                or any(isinstance(part, deltas) for part in message.parts)
                 or any(
                     isinstance(part, (LoadCapabilityCallPart, LoadCapabilityReturnPart))
                     for part in message.parts
@@ -226,6 +227,24 @@ class PydanticHistoryCodec:
         return message
 
 
+def _history_state_deltas() -> tuple[type[Any], ...]:
+    """Parts that record a change to the conversation's state from that point on: the tools,
+    instructions, model settings or loaded capabilities. They stay in place in the history."""
+    from pydantic_ai.messages import (
+        CapabilityLoadDeltaPart,
+        InstructionDeltaPart,
+        ModelSettingsDeltaPart,
+        ToolAvailabilityDeltaPart,
+    )
+
+    return (
+        CapabilityLoadDeltaPart,
+        InstructionDeltaPart,
+        ModelSettingsDeltaPart,
+        ToolAvailabilityDeltaPart,
+    )
+
+
 def _pydantic_entry_kind(
     message: ModelRequest | ModelResponse,
     *,
@@ -241,7 +260,6 @@ def _pydantic_entry_kind(
         SystemPromptPart,
         TextPart,
         ThinkingPart,
-        ToolAvailabilityDeltaPart,
         ToolReturnPart,
         UserPromptPart,
     )
@@ -260,9 +278,7 @@ def _pydantic_entry_kind(
             return "tool-result"
         if any(retried) or any(isinstance(part, RetryFeedbackPart) for part in parts):
             return "retry"
-        if any(isinstance(part, SystemPromptPart) for part in parts):
-            return "system"
-        if any(isinstance(part, ToolAvailabilityDeltaPart) for part in parts):
+        if any(isinstance(part, (SystemPromptPart, *_history_state_deltas())) for part in parts):
             return "system"
     if any(isinstance(part, BaseToolCallPart) for part in parts):
         return "tool-call"
