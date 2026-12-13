@@ -31,6 +31,15 @@ if TYPE_CHECKING:
     from kedi.core.runtime import KediRuntime
 
 
+_PUBLISHED: ContextVar[dict[str, str] | None] = ContextVar("kedi_published_fields", default=None)
+
+
+def snapshot_published_field(name: str, value: Any) -> None:
+    fields = _PUBLISHED.get()
+    if fields is not None and current_span_trace() is not None:
+        fields[name] = repr(value)
+
+
 @contextmanager
 def _trace_call() -> Generator[SpanCall | None, None, None]:
     trace = current_span_trace()
@@ -39,11 +48,14 @@ def _trace_call() -> Generator[SpanCall | None, None, None]:
         return
     call = SpanCall("", ())
     trace.calls.append(call)
+    token = _PUBLISHED.set({})
     try:
         yield call
     except Exception as exc:
         call.error = str(exc)
         raise
+    finally:
+        _PUBLISHED.reset(token)
 
 
 def _run_conversation_call(
@@ -71,7 +83,15 @@ def _run_conversation_call(
                     self, adapter, prompt, call, recorded=recorded, **kwargs
                 )
                 if recorded is not None:
-                    recorded.output = str(result)
+                    fields = _PUBLISHED.get()
+                    if fields and isinstance(result, dict):
+                        items = (
+                            f"{k!r}: {fields[k] if k in fields else repr(v)}"
+                            for k, v in result.items()
+                        )
+                        recorded.output = "{" + ", ".join(items) + "}"
+                    else:
+                        recorded.output = str(result)
         except KediExecutionError as exc:
             # Nested tool failures were observed inside the transaction. Stop
             # only after its lock and other request-owned resources are released.

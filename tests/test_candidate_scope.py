@@ -166,3 +166,52 @@ def test_trace_snapshots_outputs_before_program_mutation():
         assert str(trace.calls[0].output) == "{'nums': [1, 2]}"
     finally:
         asyncio.run(runtime.aclose())
+
+
+@pytest.mark.parametrize("mode", ["early_fields", "codemode"])
+def test_trace_snapshots_fields_before_publishing_promises(mode):
+    from threading import Event
+
+    from pydantic_ai.models.function import DeltaToolCall
+
+    cleared = Event()
+
+    async def stream(messages, info):
+        yield {0: DeltaToolCall(name=info.output_tools[0].name, json_args='{"nums":[1,2], ')}
+        assert await asyncio.to_thread(cleared.wait, 5)
+        yield {0: DeltaToolCall(json_args='"b":7}')}
+
+    async def submit(messages, info):
+        if len(messages) == 1:
+            code = "await submit_output_field('nums', [1, 2])\nawait submit_output_field('b', 7)"
+            return ModelResponse(parts=[ToolCallPart("execute_code", {"code": code})])
+        assert await asyncio.to_thread(cleared.wait, 5)
+        return ModelResponse(parts=[TextPart("")])
+
+    if mode == "early_fields":
+        settings = "> settings:\n  early_fields: enabled\n"
+        model = FunctionModel(stream_function=stream)
+    else:
+        settings = "> codemode:\n  submit_outputs: enabled\n"
+        model = FunctionModel(submit)
+    runtime = compile_program(
+        parse_program(
+            settings
+            + """@solve() -> int:
+  > optimize: pick:
+    >> List [nums: list[int]] and [b: int]
+  `nums.clear()`
+  `cleared.set()`
+  = `b`
+= `solve()`
+"""
+        ),
+        agent=PydanticAdapter(model),
+        runtime_globals={"cleared": cleared},
+    )
+    try:
+        with span_trace(TARGET) as trace:
+            assert runtime.run_main() == 7
+        assert trace.calls[0].output == "{'nums': [1, 2], 'b': 7}"
+    finally:
+        asyncio.run(runtime.aclose())

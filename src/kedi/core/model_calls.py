@@ -23,6 +23,7 @@ from pydantic import Field, TypeAdapter
 from kedi.agent_adapter.tools.capture_results import ToolResults, procedure_name, recorded_tools
 from kedi.agent_adapter.tools.scope import validate_required_tool_calls
 from kedi.candidates import current_span_trace
+from kedi.core.conversation import snapshot_published_field
 from kedi.core.expressions import (
     CallExpr,
     ComputedExpr,
@@ -361,6 +362,7 @@ class _SubmittedCall:
 
     def _accept(self, name: str, value: Any) -> None:
         assert self.futures is not None
+        snapshot_published_field(name, value)
         _settle_future(self.futures[name], {name: value})
 
     def _settle(self, job: Future[Any]) -> None:
@@ -401,6 +403,7 @@ class _EarlyFields:
         self.futures: Dict[str, Future[Any]] = {key: Future() for key in fields}
 
     def resolve(self, name: str, value: Any) -> None:
+        snapshot_published_field(name, value)
         # The adapter reports a field from its event loop. Resolving the promise runs its
         # done-callbacks, which may run user Python or wait for Kedi work, so it happens on a
         # thread of its own, never on the loop (docs/EVENT_LOOPS.md, invariant 2).
