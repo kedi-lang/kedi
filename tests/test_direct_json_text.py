@@ -58,6 +58,18 @@ def test_text_around_the_json_is_not_removed(adapter: Any, reply: str) -> None:
 
 
 @pytest.mark.parametrize("adapter", ADAPTERS)
+@pytest.mark.parametrize(
+    "reply",
+    ['```json\n{"count": 3}\n```\nThat is the count.', '```json\n{"count": 3}'],
+    ids=["text-after-fence", "unterminated-fence"],
+)
+def test_a_fenced_answer_ignores_text_after_the_fence_and_a_missing_close(
+    adapter: Any, reply: str
+) -> None:
+    assert _run(SOURCE, adapter(reply)) == 3
+
+
+@pytest.mark.parametrize("adapter", ADAPTERS)
 def test_a_boolean_validates_as_an_int_the_pydantic_way(adapter: Any) -> None:
     # Validation is Pydantic's lax mode on every adapter: true is the integer 1.
     assert _run(SOURCE, adapter('{"count": true}')) == 1

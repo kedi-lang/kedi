@@ -274,8 +274,9 @@ def call_output(
 
 
 def _json_text(text: str) -> str:
-    """The JSON of a text answer. One rule for every adapter: a model may fence the whole
-    answer (```json ... ```); nothing else around the JSON is removed."""
+    """The JSON of a text answer. One rule for every adapter: an answer that starts with a
+    fence is read up to its last closing fence (text after it is ignored, a missing one is
+    tolerated). Text before the JSON is never removed."""
 
     stripped = text.strip()
     if stripped.startswith("```"):
