@@ -303,18 +303,34 @@ class ScenarioResult:
 
 @dataclass
 class ConformanceReport:
+    """What the adapter sent (the wire) and which ``AgentAdapter`` methods it has (the protocol).
+
+    ``passed`` is the wire result: no scenario failed. A skipped scenario was not checked, and
+    a missing protocol method is a call style the adapter does not serve; neither fails the
+    check, and both are reported, so a clean wire is not read as full support.
+    """
+
     adapter: str
     results: list[ScenarioResult] = field(default_factory=list)
     harness_text: list[str] = field(default_factory=list)
+    protocol_missing: list[str] = field(default_factory=list)
 
     @property
     def passed(self) -> bool:
         return all(result.status != "failed" for result in self.results)
 
+    def counts(self) -> dict[str, int]:
+        return {
+            status: sum(result.status == status for result in self.results)
+            for status in ("passed", "failed", "skipped")
+        }
+
     def as_dict(self) -> dict[str, Any]:
         return {
             "adapter": self.adapter,
             "passed": self.passed,
+            "wire": {"passed": self.passed, "scenarios": self.counts()},
+            "protocol": {"missing": self.protocol_missing},
             "scenarios": [
                 {"name": result.name, "status": result.status, "problems": result.problems}
                 for result in self.results
@@ -323,7 +339,18 @@ class ConformanceReport:
         }
 
     def render(self) -> str:
-        lines = [f"Conformance check for {self.adapter}: {'passed' if self.passed else 'failed'}"]
+        counts = self.counts()
+        lines = [
+            f"Conformance check for {self.adapter}: {'passed' if self.passed else 'failed'}",
+            f"  wire: {counts['passed']} passed, {counts['failed']} failed, "
+            f"{counts['skipped']} skipped (not checked)",
+            "  protocol: "
+            + (
+                f"missing {', '.join(self.protocol_missing)} (those calls are not served)"
+                if self.protocol_missing
+                else "every AgentAdapter method"
+            ),
+        ]
         for result in self.results:
             lines.append(f"  {result.status:8} {result.name}")
             lines.extend(f"           - {problem}" for problem in result.problems)
@@ -346,7 +373,9 @@ def check_adapter(factory: Callable[[str], Any]) -> ConformanceReport:
 
     with RecordingEndpoint() as endpoint:
         probe = factory(endpoint.base_url)
-        report = ConformanceReport(adapter=type(probe).__name__)
+        report = ConformanceReport(
+            adapter=type(probe).__name__, protocol_missing=_missing_protocol_methods(probe)
+        )
         capabilities = getattr(probe, "capabilities", None)
         _close(probe)
         for scenario in SCENARIOS:
@@ -374,6 +403,16 @@ def check_adapter(factory: Callable[[str], Any]) -> ConformanceReport:
                 result.status = "failed"
             report.results.append(result)
     return report
+
+
+def _missing_protocol_methods(adapter: Any) -> list[str]:
+    from typing_extensions import get_protocol_members
+
+    from ..meta import AgentAdapter, implements_method
+
+    return sorted(
+        name for name in get_protocol_members(AgentAdapter) if not implements_method(adapter, name)
+    )
 
 
 def _run(endpoint: RecordingEndpoint, factory: Callable[[str], Any], variant: Variant) -> _Run:

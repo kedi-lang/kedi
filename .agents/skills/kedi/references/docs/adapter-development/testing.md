@@ -181,7 +181,17 @@ For every recorded request the kit checks that:
   passes and the report lists it; text that depends on the request, such as
   "Fill these fields: …", fails.
 
-`--json` prints the report as JSON. The command exits 1 when a check fails.
+The report keeps two results apart:
+
+- **wire**: how many scenarios passed, failed or were skipped. A skipped
+  scenario was not checked; it says nothing about the adapter.
+- **protocol**: the `AgentAdapter` methods the adapter does not implement, such
+  as `invoke` and `produce` on an adapter with only the synchronous calls. Those
+  call styles are not served; a clean wire result does not cover them.
+
+`--json` prints the report as JSON, with `wire` (`passed` and the scenario
+counts) and `protocol` (`missing`). The command exits 1 when a wire check
+fails; skipped scenarios and missing methods do not change the exit code.
 For a JSON-RPC bridge, `kedi adapter check --bridge COMMAND` also runs the
 protocol's conformance fixtures; see
 [JSON-RPC Bridges](json-rpc-bridges.md#conformance).
