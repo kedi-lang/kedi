@@ -11,7 +11,7 @@ from typing import (
     Sequence,
 )
 
-from kedi.candidates import SpanCall, current_span_trace
+from kedi.candidates import SpanCall, current_span_trace, trace_value
 from kedi.debugging import checkpoint, execution_frame, execution_observed, observation_only
 from kedi.errors import KediExecutionError
 
@@ -37,7 +37,7 @@ _PUBLISHED: ContextVar[dict[str, str] | None] = ContextVar("kedi_published_field
 def snapshot_published_field(name: str, value: Any) -> None:
     fields = _PUBLISHED.get()
     if fields is not None and current_span_trace() is not None:
-        fields[name] = repr(value)
+        fields[name] = repr(trace_value(value, name))
 
 
 @contextmanager
@@ -86,12 +86,12 @@ def _run_conversation_call(
                     fields = _PUBLISHED.get()
                     if fields and isinstance(result, dict):
                         items = (
-                            f"{k!r}: {fields[k] if k in fields else repr(v)}"
+                            f"{k!r}: {fields[k] if k in fields else repr(trace_value(v, k))}"
                             for k, v in result.items()
                         )
                         recorded.output = "{" + ", ".join(items) + "}"
                     else:
-                        recorded.output = str(result)
+                        recorded.output = str(trace_value(result))
         except KediExecutionError as exc:
             # Nested tool failures were observed inside the transaction. Stop
             # only after its lock and other request-owned resources are released.

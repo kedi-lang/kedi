@@ -9,7 +9,7 @@ from typing import Any
 
 from gepa.core.adapter import EvaluationBatch, GEPAAdapter
 
-from kedi.candidates import SpanCall, candidate_scope, span_trace
+from kedi.candidates import SpanCall, candidate_scope, span_trace, trace_media
 from kedi.core.conversation import session_conversation
 from kedi.lang.ast import OptimizeSpan
 from kedi.reporter import Reporter
@@ -91,16 +91,7 @@ class KediGEPAAdapter(GEPAAdapter[Example, Trajectory, Summary]):
                     "Inputs": [
                         {
                             "Prompt": call.prompt,
-                            "Media": [
-                                {
-                                    "name": m.name,
-                                    "kind": m.kind,
-                                    "media_type": m.media_type,
-                                    "source": m.source,
-                                    "bytes": m.size,
-                                }
-                                for m in call.media
-                            ],
+                            "Media": [trace_media(m) for m in call.media],
                         }
                         for call in step.calls
                     ],

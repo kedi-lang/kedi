@@ -53,6 +53,58 @@ class SpanCall:
     error: str | None = None
 
 
+def trace_media(summary: MediaSummary) -> dict[str, object]:
+    """The same allowlist applies to input attachments and typed outputs."""
+    return {
+        "name": summary.name,
+        "kind": summary.kind,
+        "media_type": summary.media_type,
+        "source": summary.source,
+        "bytes": summary.size,
+    }
+
+
+def trace_value(value: object, name: str = "output", *, depth: int = 0) -> object:
+    """Replace media before a container can render its contents with repr()."""
+    from dataclasses import fields, is_dataclass
+
+    from pydantic import BaseModel
+
+    from kedi.agent_adapter.request.media import MediaAttachment
+    from kedi.media import as_media
+    from kedi.text_form import DEPTH_LIMIT
+
+    if depth > DEPTH_LIMIT:
+        return "..."
+
+    if (media := as_media(value)) is not None:
+        return trace_media(MediaAttachment(name, media).summary)
+    if isinstance(value, (bytes, bytearray, memoryview)):
+        return {"bytes": len(value)}
+    original = value
+    if isinstance(value, BaseModel):
+        value = {
+            key: item
+            for key, item in value
+            if key not in type(value).model_fields or type(value).model_fields[key].repr
+        }
+    if is_dataclass(value) and not isinstance(value, type):
+        value = {f.name: getattr(value, f.name) for f in fields(value) if f.repr}
+    if isinstance(value, Mapping):
+        result = {}
+        changed = False
+        for key, item in value.items():
+            safe_key = trace_value(key, depth=depth + 1)
+            field = key if safe_key is key else str(safe_key)
+            result[field] = trace_value(item, str(field), depth=depth + 1)
+            changed |= field is not key or result[field] is not item
+        return result if changed else original
+    if isinstance(value, (list, tuple, set, frozenset)):
+        items = [trace_value(item, name, depth=depth + 1) for item in value]
+        return items if any(a is not b for a, b in zip(value, items, strict=True)) else original
+    return value
+
+
 @dataclass(slots=True)
 class SpanTrace:
     locator: str

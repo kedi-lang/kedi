@@ -778,3 +778,80 @@ def test_cli_carries_other_procedure_prefixes_into_scores_and_checkpoints(tmp_pa
     # On reload, B is now effective during helper's search, invalidating its checkpoint.
     code, message = run(7)
     assert code == 1 and "--optimizer-fresh" in message
+
+
+@pytest.mark.parametrize(
+    ("annotation", "selected"), [("Image", "photo"), ("list[Image]", ["photo"])]
+)
+def test_reflection_summarizes_typed_media_outputs(annotation, selected, monkeypatch):
+    from kedi.media import Image
+
+    prompts = []
+
+    def reflect(*, prompt):
+        prompts.append(prompt)
+        return "```improve```"
+
+    monkeypatch.setattr(
+        "kedi.optimization.reflection.build_adapter",
+        lambda *args, **kwargs: SimpleNamespace(invoke_sync=reflect),
+    )
+    program = parse_program(f"""
+> import: media
+@pick(photo: Image):
+  > optimize: choose:
+    >> Select <<photo>> as [best: {annotation}]
+  = `best`
+@eval: pick:
+  > data: rows:
+    = `[]`
+  > metric: exact(rows):
+    = `(float(pick(rows) is None), "try again")`
+""")
+
+    async def answer(messages, info):
+        return ModelResponse(parts=[ToolCallPart(info.output_tools[0].name, {"best": selected})])
+
+    rt = compile_program(program, adapter=PydanticAdapter(FunctionModel(answer)))
+    proc = program.procedures[0]
+    metric = MetricFactory(rt).create_metric(program.evals[0].metrics[0], proc, "rows")
+    config = OptimizerConfig(
+        max_metric_calls=3, reflection_minibatch_size=1, reflection_model="fake"
+    )
+    optimizer = GEPAOptimizer(config, rt, reporter=NullReporter())
+    photo = Image.from_url("https://example.com/private.png?token=SECRET")
+    try:
+        optimizer.optimize_procedure(
+            "pick", proc.params, {}, proc.optimize_spans, [(photo, None)], None, metric
+        )
+        assert prompts
+        for prompt in prompts:
+            assert "private.png" not in prompt and "SECRET" not in prompt
+            assert prompt.count("image/png") >= 2
+    finally:
+        asyncio.run(rt.aclose())
+
+
+def test_trace_summarizes_nested_media_in_keys_records_and_binary_values():
+    from dataclasses import dataclass
+
+    from pydantic import BaseModel
+
+    from kedi.candidates import trace_value
+    from kedi.media import Image
+
+    @dataclass
+    class Record:
+        value: object
+
+    class Model(BaseModel):
+        value: object
+
+    image = Image.from_url("https://example.com/private.png?token=SECRET")
+    binary = Image.from_bytes(b"SECRET", "image/png")
+    result = trace_value({image: Record(Model(value=(binary, b"SECRET")))})
+    assert "SECRET" not in str(result)
+    assert "image/png" in str(result) and "'bytes': 6" in str(result)
+    recursive = []
+    recursive.append(recursive)
+    assert "..." in str(trace_value(recursive))
