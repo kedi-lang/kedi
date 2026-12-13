@@ -86,7 +86,7 @@ def _run_conversation_call(
                     fields = _PUBLISHED.get()
                     if fields and isinstance(result, dict):
                         items = (
-                            f"{k!r}: {fields[k] if k in fields else repr(trace_value(v, k))}"
+                            f"{trace_value(k)!r}: {fields[k] if k in fields else repr(trace_value(v, k))}"
                             for k, v in result.items()
                         )
                         recorded.output = "{" + ", ".join(items) + "}"

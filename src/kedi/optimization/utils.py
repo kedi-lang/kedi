@@ -4,6 +4,7 @@ from __future__ import annotations
 
 from typing import cast
 
+from ..candidates import trace_feedback
 from ..lang.ast import (
     REFERENCE_SEGMENTS,
     CallSegment,
@@ -47,7 +48,7 @@ def normalize_metric_result(val: object) -> tuple[float, str | None]:
         return (1.0 if val else 0.0, None)
     if isinstance(val, tuple) and len(val) == 2:
         score = float(cast(float | int | str, val[0]))
-        feedback = None if val[1] is None else str(val[1])
+        feedback = None if val[1] is None else trace_feedback(val[1])
         return (score, feedback)
     if isinstance(val, tuple):
         raise TypeError("Metric tuple result must be (score, feedback)")

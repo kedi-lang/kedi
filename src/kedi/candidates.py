@@ -3,7 +3,7 @@
 from __future__ import annotations
 
 import re
-from collections.abc import Generator, Mapping
+from collections.abc import Generator, Mapping, Sequence, Set
 from contextlib import contextmanager
 from contextvars import ContextVar
 from dataclasses import dataclass, field
@@ -66,8 +66,11 @@ def trace_media(summary: MediaSummary) -> dict[str, object]:
 
 
 def trace_value(value: object, name: str = "output", *, depth: int = 0) -> object:
-    """Replace media before a container can render its contents with repr()."""
+    """Rebuild a snapshot exclusively from plain values and safe attachment summaries."""
     from dataclasses import fields, is_dataclass
+    from datetime import date, datetime, time, timedelta
+    from decimal import Decimal
+    from uuid import UUID
 
     from pydantic import BaseModel
 
@@ -77,33 +80,49 @@ def trace_value(value: object, name: str = "output", *, depth: int = 0) -> objec
 
     if depth > DEPTH_LIMIT:
         return "..."
-
+    if value is None or type(value) in (
+        bool,
+        int,
+        float,
+        Decimal,
+        date,
+        datetime,
+        time,
+        timedelta,
+        UUID,
+    ):
+        return value
+    if isinstance(value, str):
+        return str.__str__(value)
     if (media := as_media(value)) is not None:
         return trace_media(MediaAttachment(name, media).summary)
     if isinstance(value, (bytes, bytearray, memoryview)):
         return {"bytes": len(value)}
-    original = value
     if isinstance(value, BaseModel):
-        value = {
-            key: item
-            for key, item in value
-            if key not in type(value).model_fields or type(value).model_fields[key].repr
+        # Respect hidden fields, but inspect computed values just like stored fields.
+        visible = {
+            key: getattr(value, key)
+            for key, spec in (type(value).model_fields | type(value).model_computed_fields).items()
+            if spec.repr
         }
-    if is_dataclass(value) and not isinstance(value, type):
+        value = {**visible, **(value.model_extra or {})}
+    elif is_dataclass(value) and not isinstance(value, type):
         value = {f.name: getattr(value, f.name) for f in fields(value) if f.repr}
     if isinstance(value, Mapping):
         result = {}
-        changed = False
         for key, item in value.items():
             safe_key = trace_value(key, depth=depth + 1)
-            field = key if safe_key is key else str(safe_key)
+            field = str(safe_key) if isinstance(safe_key, (dict, list)) else safe_key
             result[field] = trace_value(item, str(field), depth=depth + 1)
-            changed |= field is not key or result[field] is not item
-        return result if changed else original
-    if isinstance(value, (list, tuple, set, frozenset)):
-        items = [trace_value(item, name, depth=depth + 1) for item in value]
-        return items if any(a is not b for a, b in zip(value, items, strict=True)) else original
-    return value
+        return result
+    if isinstance(value, (Sequence, Set)):
+        return [trace_value(item, name, depth=depth + 1) for item in value]
+    return type(value).__name__
+
+
+def trace_feedback(value: object) -> str:
+    """Inspect structured feedback before normalizing it to text for GEPA."""
+    return str(trace_value(value, "feedback")) if _TRACE.get() is not None else str(value)
 
 
 @dataclass(slots=True)

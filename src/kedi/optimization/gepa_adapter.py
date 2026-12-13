@@ -9,7 +9,14 @@ from typing import Any
 
 from gepa.core.adapter import EvaluationBatch, GEPAAdapter
 
-from kedi.candidates import SpanCall, candidate_scope, span_trace, trace_error, trace_media
+from kedi.candidates import (
+    SpanCall,
+    candidate_scope,
+    span_trace,
+    trace_error,
+    trace_feedback,
+    trace_media,
+)
 from kedi.lang.ast import OptimizeSpan
 from kedi.reporter import Reporter
 
@@ -57,6 +64,8 @@ class KediGEPAAdapter(GEPAAdapter[Example, Trajectory, Summary]):
             ):
                 try:
                     score, feedback = self.metric(value, expected)
+                    if feedback is not None:
+                        feedback = trace_feedback(feedback)
                     score = float(score)
                     if not math.isfinite(score):
                         raise ValueError(f"Non-finite metric score: {score}")
@@ -91,7 +100,7 @@ class KediGEPAAdapter(GEPAAdapter[Example, Trajectory, Summary]):
                         }
                         for call in step.calls
                     ],
-                    "Generated Outputs": [call.error or str(call.output) for call in step.calls]
+                    "Generated Outputs": [call.error or call.output for call in step.calls]
                     or ["Target span was not reached"],
                     "Feedback": f"Score: {score}\n{step.feedback or ''}",
                 }

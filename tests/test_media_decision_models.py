@@ -228,7 +228,7 @@ def test_jev_candidate_trace_includes_image_summary(workspace, monkeypatch):
     assert result is True
     assert "Inspect carefully" in str(client.calls[0][0])
     (call,) = trace.calls
-    assert "legible=True" in call.output
+    assert call.output == "{'check': {'legible': True}}"
     assert "Inspect carefully" in call.prompt
     (image,) = call.media
     assert image.kind == "image" and image.size == len(png_bytes())
