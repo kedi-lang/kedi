@@ -30,6 +30,9 @@ claim is one request:
 - **Typed output.** A template or a typed invoke asks for one object, in the structured output
   mode the framework uses for that model (an output tool, native JSON schema output, or
   instructions in the prompt). Kedi validates the answer.
+  An answer written as text is read as JSON by one rule on every adapter: a fence around the
+  whole answer (` ```json ` … ` ``` `) is removed, and any other text around the JSON makes the
+  answer invalid. Validation follows Pydantic's lax mode, so `true` is accepted for an `int` as 1.
 - **No hidden retries.** An answer that does not validate fails the statement, with the model's
   answer and the validation error. Nothing is sent again, unless `> retries: n` (at the top, in
   a scope or in a profile) sends the answer back with its error and asks again, up to `n` times.

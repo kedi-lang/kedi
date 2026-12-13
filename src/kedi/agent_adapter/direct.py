@@ -273,6 +273,17 @@ def call_output(
     )
 
 
+def _json_text(text: str) -> str:
+    """The JSON of a text answer. One rule for every adapter: a model may fence the whole
+    answer (```json ... ```); nothing else around the JSON is removed."""
+
+    stripped = text.strip()
+    if stripped.startswith("```"):
+        stripped = stripped.split("\n", 1)[1] if "\n" in stripped else ""
+        stripped = stripped.rsplit("```", 1)[0]
+    return stripped.strip()
+
+
 def read_answer(output: DirectOutput, data: Any, *, answer: str) -> tuple[Any, list[DirectCall]]:
     """The value of a direct answer and the validated calls it asks for: each `@` capture's
     call, then the calls under ``TOOL_CALLS_KEY``. A call answer's value is the call itself."""
@@ -282,7 +293,7 @@ def read_answer(output: DirectOutput, data: Any, *, answer: str) -> tuple[Any, l
     assert output.output_type is not None
     if isinstance(data, str):
         try:
-            data = json.loads(data)
+            data = json.loads(_json_text(data))
         except json.JSONDecodeError as exc:
             raise DirectAnswerError(f"The answer is not JSON: {exc}", answer=answer) from exc
     if not isinstance(data, dict):

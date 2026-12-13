@@ -196,7 +196,7 @@ def _read(output: DirectOutput, raw: Any, parsed: Any) -> tuple[Any, list[Any]]:
         return text, []
     if parsed is not None:
         return read_answer(output, parsed, answer=json.dumps(parsed, default=str))
-    return read_answer(output, text.strip(), answer=text)
+    return read_answer(output, text, answer=text)
 
 
 def _text(message: Any) -> str:

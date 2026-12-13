@@ -384,17 +384,7 @@ def _read(output: DirectOutput, response: ModelResponse) -> tuple[Any, list[Any]
     )
     if call is not None:
         return read_answer(output, call.args_as_dict(), answer=str(call.args))
-    return read_answer(output, _json_text(text), answer=text)
-
-
-def _json_text(text: str) -> str:
-    """The JSON object of a text answer: a prompted model may fence it."""
-
-    stripped = text.strip()
-    if stripped.startswith("```"):
-        stripped = stripped.split("\n", 1)[1] if "\n" in stripped else ""
-        stripped = stripped.rsplit("```", 1)[0]
-    return stripped.strip()
+    return read_answer(output, text, answer=text)
 
 
 def _record(
