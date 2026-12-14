@@ -256,10 +256,15 @@ def _conversation_state_for_profile(
         return session
     if profile.history is False:
         return None
+    if self.conversation_state is None and profile.history is not True:
+        return None
+    from kedi.core.rows import current_row
+
+    if (row := current_row()) is not None:
+        # An evaluation row runs every conversation of the program in its own empty copy (#409).
+        return row.conversation(self._conversation_owner(), self._artifacts)
     if self.conversation_state is not None:
         return self.conversation_state
-    if profile.history is not True:
-        return None
     with self._conversation_state_lock:
         if self._implicit_conversation_state is None:
             from kedi.agent_adapter.conversation import ConversationState

@@ -94,8 +94,14 @@ kedi program.kedi --eval \
   --adapter-model openai/gpt-6-luna
 ```
 
-Each row gets fresh metric bindings but shares the compiled runtime. This is
-not process or mutable-object isolation. Exceptions raised while
+Each row gets fresh metric bindings and runs on the compiled runtime: procedures,
+types, module initialization and configured limits are shared. Conversation
+history and artifacts are not. A row starts with an empty history and an empty
+artifact inventory, so it never sees another row's prompts, answers or tool
+results; calls inside one row share history as in an ordinary run, and imported
+modules keep their own. `@test:` cases and optimization rows work the same way.
+This is not process or mutable-object isolation: Python state a row changes
+stays changed. Exceptions raised while
 loading data abort the eval. Exceptions raised by a metric row become a score
 of `0.0` with `error: ...` feedback, allowing the remaining rows to run.
 

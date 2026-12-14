@@ -71,6 +71,15 @@ class ArtifactManager:
         self._cleanup_interval_seconds = 60.0
         self._closed = False
 
+    def empty_copy(self) -> ArtifactManager:
+        """A new, empty inventory with its own session, stored the way this one stores."""
+
+        return ArtifactManager(
+            monotonic=self._monotonic,
+            wall_clock=self._wall_clock,
+            durable_root=self._durable_root,
+        )
+
     @property
     def cleanup_interval_seconds(self) -> float:
         with self._lock:
@@ -854,6 +863,19 @@ class ArtifactManager:
             manager.close()
             raise
         return manager
+
+    def discard(self) -> None:
+        """Close this inventory and delete what it stored on disk.
+
+        For an inventory nobody opens again, such as an evaluation row's (#409): its session id
+        is never handed out, so its files could only accumulate.
+        """
+
+        with self._lock:
+            stores = tuple(self._file_stores.values())
+            self.close()
+            for store in stores:
+                store.delete_session(self.session_id)
 
     def close(self) -> None:
         with self._lock:
