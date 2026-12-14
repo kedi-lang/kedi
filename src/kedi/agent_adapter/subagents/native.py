@@ -444,12 +444,12 @@ class SubagentScope:
                         await asyncio.shield(cleanup)
                     except asyncio.CancelledError as cancellation:
                         interrupted = cancellation
-                    except BaseException:
+                    except BaseException:  # noqa: BLE001 - only waits for cleanup to end; its result is read next
                         pass
                 cleanup_error: BaseException | None = None
                 try:
                     cleanup.result()
-                except BaseException as failure:
+                except BaseException as failure:  # noqa: BLE001 - raised after the wait
                     cleanup_error = failure
                 if exc is not None:
                     if cleanup_error is not None:

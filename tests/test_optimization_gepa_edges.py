@@ -120,11 +120,6 @@ def test_gepa_metric_wrapper_helper_edges() -> None:
 
     prediction = object()
     assert wrapper._lookup_cached_feedback(prediction) is None
-    wrapper._prediction_id_cache = cast(
-        Any, SimpleNamespace(get=lambda _: (_ for _ in ()).throw(RuntimeError("bad")))
-    )
-    assert wrapper._lookup_cached_feedback(prediction) is None
-    wrapper._prediction_id_cache = {}
     wrapper._store_cached_feedback(prediction, 0.25, "cached")
     assert wrapper._lookup_cached_feedback(prediction) == (0.25, "cached")
 

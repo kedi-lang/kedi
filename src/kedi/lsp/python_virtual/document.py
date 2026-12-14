@@ -240,7 +240,7 @@ def main_loop() -> None:
                 json.dumps({"id": request_id, "ok": True, "result": result}),
                 flush=True,
             )
-        except Exception as exc:
+        except Exception as exc:  # noqa: BLE001 - the worker answers every request, failed ones with the error
             print(
                 json.dumps(
                     {

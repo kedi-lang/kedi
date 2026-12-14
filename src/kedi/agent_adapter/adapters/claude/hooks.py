@@ -259,7 +259,7 @@ def _claude_pre_tool_use_hook(
             return _claude_hook_deny(str(exc))
         except _FATAL_HOOK_ERRORS:
             raise
-        except Exception as exc:
+        except Exception as exc:  # noqa: BLE001 - a failing hook or approval denies the tool call
             return _claude_hook_deny(f"Kedi rejected tool {tool.name!r}: {exc}")
 
         if started_at is not None:

@@ -217,7 +217,7 @@ class _KediHookCapability(AbstractCapability[Any]):
                         origin=origin,
                         native_tool_name=call.tool_name,
                     )
-                except BaseException as observer_error:
+                except BaseException as observer_error:  # noqa: BLE001 - an observer failure is noted on the tool error
                     note_result_observer_failure(error, observer_error)
                 return
             attach_tool_call(error, record)
@@ -283,7 +283,7 @@ class _KediHookCapability(AbstractCapability[Any]):
                         origin=origin,
                         native_tool_name=call.tool_name,
                     )
-                except BaseException as observer_error:
+                except BaseException as observer_error:  # noqa: BLE001 - an observer failure is noted on the tool error
                     note_result_observer_failure(exc, observer_error)
             raise
         if tracker is not None and not defer_result_observation(

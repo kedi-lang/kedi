@@ -64,7 +64,7 @@ class DSPyScoreCalculator:
                     score_val = min(score_val, 1.0)
 
                 scores.append(score_val)
-            except Exception:
+            except Exception:  # noqa: BLE001 - user metric: a failure scores 0.0
                 scores.append(0.0)
 
         return sum(scores) / len(scores) if scores else 0.0

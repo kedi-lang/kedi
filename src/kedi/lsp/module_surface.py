@@ -304,7 +304,7 @@ def load_imported_surface(
             source_path=str(path),
             source_map=loaded.source_map,
         )
-    except Exception:
+    except Exception:  # noqa: BLE001 - an import that cannot load contributes no surface
         return ImportedSurface()
 
     module_surface = ImportedSurface()

@@ -162,7 +162,7 @@ class GEPAMetricWrapper:
                             self._restore_output_override(output_override_handle)
                 self._reporter.emit(report_message, flush=True)
                 return payload
-            except Exception:
+            except Exception:  # noqa: BLE001 - user metric: a failure scores 0.0 with its traceback
                 import traceback
 
                 error_msg = traceback.format_exc()
@@ -304,10 +304,7 @@ class GEPAMetricWrapper:
             return cached
         # Fallback by id(); the stored prediction must be this object, since
         # an id can be reused once its owner is gone.
-        try:
-            entry = self._prediction_id_cache.get(id(prediction))
-        except Exception:
-            return None
+        entry = self._prediction_id_cache.get(id(prediction))
         if entry is None:
             return None
         stored, data = entry
@@ -328,7 +325,7 @@ class GEPAMetricWrapper:
         # Always attempt to set an attribute cache for direct retrieval
         try:
             setattr(prediction, "__kedi_metric_cache", data)
-        except Exception:
+        except Exception:  # noqa: BLE001 - a prediction that refuses attributes is cached by id
             pass
         try:
             self._prediction_cache[prediction] = data
@@ -354,5 +351,5 @@ class GEPAMetricWrapper:
             if instructions and is_non_default_instruction(instructions):
                 return instructions
             return None
-        except Exception:
+        except Exception:  # noqa: BLE001 - a module without a predictor surface has none
             return None

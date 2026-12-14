@@ -668,7 +668,7 @@ def _run_cleanups(cleanups: Iterable[Callable[[], None]]) -> None:
     for cleanup in cleanups:
         try:
             cleanup()
-        except Exception:
+        except Exception:  # noqa: BLE001 - native harness cleanup is best-effort; it must not replace a result
             # Native harness cleanup is best-effort and must not replace a completed model result.
             continue
 

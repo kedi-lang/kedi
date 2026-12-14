@@ -105,7 +105,7 @@ def _imported_adapter_names(
         table = imported_package_adapters(
             modules, source_path=Path(source_path) if source_path else None
         )
-    except Exception:
+    except Exception:  # noqa: BLE001 - completions stay up when a package cannot load
         return ()
     return table.names(kind)
 

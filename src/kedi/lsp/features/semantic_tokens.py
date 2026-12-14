@@ -306,7 +306,7 @@ def compute_semantic_tokens_full(source: str, source_path: Optional[str]) -> lsp
                     continue
                 try:
                     py_tree = _PY_PARSER.parse(py_bytes)
-                except Exception:  # pragma: no cover — defensive
+                except Exception:  # noqa: BLE001 - a Python span that does not parse gets no tokens  # pragma: no cover
                     continue
                 py_base_line, py_base_col = region_node.start_point
                 _emit_query_captures(

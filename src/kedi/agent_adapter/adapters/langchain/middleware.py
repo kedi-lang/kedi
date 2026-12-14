@@ -128,7 +128,7 @@ def _langchain_approval_middleware(
                 return _langchain_tool_error(tool_name, tool_call_id, exc.message)
             except (HookExecutionError, ApprovalCancelled, RunBudgetExceeded):
                 raise
-            except Exception as exc:
+            except Exception as exc:  # noqa: BLE001 - a failing hook or approval is the tool's error message
                 # str() of a KediExecutionError renders a Kedi stack trace; the model needs the message.
                 message = exc.message if isinstance(exc, KediExecutionError) else str(exc)
                 return _langchain_tool_error(tool_name, tool_call_id, message)
@@ -270,7 +270,7 @@ async def _observe_langchain_result_failure(
             origin=origin,
             native_tool_name=native_tool_name,
         )
-    except BaseException as observer_error:
+    except BaseException as observer_error:  # noqa: BLE001 - an observer failure is noted on the tool error
         note_result_observer_failure(error, observer_error)
 
 

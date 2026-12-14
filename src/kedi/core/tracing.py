@@ -29,7 +29,7 @@ def trace_frame(self: KediRuntime, frame: KediTraceFrame):
             # innermost frame gives them the statement they stopped.
             exc.frames = self.current_trace_frames()
         raise
-    except Exception as exc:
+    except Exception as exc:  # noqa: BLE001 - every runtime error becomes a KediExecutionError
         kedi_exc = self.build_execution_error(exc)
         traceback = self._last_python_origin_traceback(exc) or exc.__traceback__
         raise kedi_exc.with_traceback(traceback) from None

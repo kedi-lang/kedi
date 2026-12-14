@@ -314,14 +314,9 @@ def test_environment_lookup_and_type_layers(monkeypatch: pytest.MonkeyPatch) -> 
     assert lookup_value(rt, "prelude_name", {}) == "prelude"
     assert lookup_value(rt, "import_name", {}) == "import"
 
-    class RaisingCurrentEnv:
-        def get(self) -> dict[str, Any]:
-            raise RuntimeError("context unavailable")
-
-    broken_rt = KediRuntime()
-    cast(Any, broken_rt)._current_env = RaisingCurrentEnv()
-    assert build_python_env(broken_rt, {"local": 1})["local"] == 1
-    type_env = build_type_env(broken_rt, None)
+    fresh_rt = KediRuntime()
+    assert build_python_env(fresh_rt, {"local": 1})["local"] == 1
+    type_env = build_type_env(fresh_rt, None)
     assert type_env["__builtins__"] is builtins.__dict__
     assert "builtins" not in type_env
     assert "typing" not in type_env
@@ -329,20 +324,20 @@ def test_environment_lookup_and_type_layers(monkeypatch: pytest.MonkeyPatch) -> 
     assert "List" in type_env
     assert "Protocol" not in type_env
     assert "Generic" not in type_env
-    assert build_type_env(broken_rt, None)["datetime"].__name__ == "datetime"
-    assert build_type_env(broken_rt, None)["date"].__name__ == "date"
-    assert build_type_env(broken_rt, None)["time"].__name__ == "time"
-    assert build_type_env(broken_rt, None)["timedelta"].__name__ == "timedelta"
-    assert build_type_env(broken_rt, None)["Regex"].__origin__.__name__ == "Pattern"
-    assert build_type_env(broken_rt, None)["Email"].__name__ == "EmailStr"
-    assert build_type_env(broken_rt, None)["HttpUrl"].__name__ == "HttpUrl"
-    assert build_type_env(broken_rt, None)["FileUrl"].__name__ == "FileUrl"
-    assert build_type_env(broken_rt, None)["ApprovalRequest"].__name__ == "ApprovalRequest"
-    assert build_type_env(broken_rt, None)["ApprovalDecision"].__name__ == "ApprovalDecision"
-    cast(Any, broken_rt)._type_env_stack = None
-    assert "List" in build_type_env(broken_rt, None)
+    assert build_type_env(fresh_rt, None)["datetime"].__name__ == "datetime"
+    assert build_type_env(fresh_rt, None)["date"].__name__ == "date"
+    assert build_type_env(fresh_rt, None)["time"].__name__ == "time"
+    assert build_type_env(fresh_rt, None)["timedelta"].__name__ == "timedelta"
+    assert build_type_env(fresh_rt, None)["Regex"].__origin__.__name__ == "Pattern"
+    assert build_type_env(fresh_rt, None)["Email"].__name__ == "EmailStr"
+    assert build_type_env(fresh_rt, None)["HttpUrl"].__name__ == "HttpUrl"
+    assert build_type_env(fresh_rt, None)["FileUrl"].__name__ == "FileUrl"
+    assert build_type_env(fresh_rt, None)["ApprovalRequest"].__name__ == "ApprovalRequest"
+    assert build_type_env(fresh_rt, None)["ApprovalDecision"].__name__ == "ApprovalDecision"
+    cast(Any, fresh_rt)._type_env_stack = None
+    assert "List" in build_type_env(fresh_rt, None)
     with pytest.raises(KeyError, match="Unknown variable"):
-        lookup_value(broken_rt, "missing", {})
+        lookup_value(fresh_rt, "missing", {})
 
     monkeypatch.setattr(compiler_env.typing, "__all__", ("MissingTypingName",), raising=False)
     assert "MissingTypingName" not in build_type_env(KediRuntime(), None)
@@ -780,15 +775,35 @@ def test_nested_procedure_scope_restores_saved_and_new_names() -> None:
     assert "new_child" not in rt._procedures
 
 
-def test_nested_procedure_scope_swallows_cleanup_delete_errors() -> None:
-    class UndeletableProcedures(dict[str, Any]):
-        def __delitem__(self, key: str) -> None:
-            if key == "new_child":
-                raise RuntimeError("cannot delete")
-            super().__delitem__(key)
+def test_asking_whether_a_value_is_a_type_never_runs_its_getattr() -> None:
+    from typing import Annotated, List
 
+    from kedi.resolved_types import is_resolved_kedi_type
+
+    class Connecting:
+        def __getattr__(self, name: str) -> Any:
+            raise RuntimeError(f"connecting for {name}")
+
+    assert is_resolved_kedi_type(List[int])
+    assert is_resolved_kedi_type(Annotated[int, "unit"])
+    assert is_resolved_kedi_type(int)
+    assert not is_resolved_kedi_type(Connecting())
+    assert not is_resolved_kedi_type(3)
+
+    # Such a value no longer drops the other bindings from the type environment.
     rt = KediRuntime()
-    rt._procedures = UndeletableProcedures()
+    remote = Connecting()
+    token = rt._current_env.set({"remote": remote, "count": 3})
+    try:
+        type_env = build_type_env(rt, None)
+    finally:
+        rt._current_env.reset(token)
+    assert type_env["remote"] is remote
+    assert type_env["count"] == 3
+
+
+def test_nested_procedure_scope_removes_the_procedures_it_defined() -> None:
+    rt = KediRuntime()
     compiler = ProcedureCompiler(rt)
     new_child = ProcedureDef(
         name="new_child",
@@ -800,7 +815,7 @@ def test_nested_procedure_scope_swallows_cleanup_delete_errors() -> None:
     with compiler._nested_procedure_scope(outer, {}):
         assert "new_child" in rt._procedures
 
-    assert "new_child" in rt._procedures
+    assert "new_child" not in rt._procedures
 
 
 def test_statement_executor_cleanup_skips_missing_new_proc_name() -> None:

@@ -437,7 +437,7 @@ def _call_procedure(
             raise NameError(f"Kedi procedure {name!r} is not available here")
         value = procedures[name](*_decode_bridge_value(args), **_decode_bridge_value(kwargs))
         return {"ok": True, "result": _json_value(force(value))}, None
-    except Exception as exc:
+    except Exception as exc:  # noqa: BLE001 - reported to the playground as an error reply
         return {"ok": False, "errorType": type(exc).__name__, "error": str(exc)}, exc
 
 

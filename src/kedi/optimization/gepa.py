@@ -174,7 +174,7 @@ class GEPAOptimizer(OptimizerAdapter):
             existing_prompts[proc_name] = optimized_prompts
             self.result_writer.write_optimized_prompts(existing_prompts)
             self._reporter.emit(f"   💾 Saved optimized prompts to {optimized_path.name}")
-        except Exception as e:
+        except Exception as e:  # noqa: BLE001 - a failed save is reported; the result stands
             self._reporter.emit(f"   ⚠️  Failed to save prompts: {e}")
 
     def _validate_types(

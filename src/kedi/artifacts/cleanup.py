@@ -77,7 +77,7 @@ class ArtifactCleanupService:
             for target in targets:
                 try:
                     target.cleanup_expired()
-                except Exception:
+                except Exception:  # noqa: BLE001 - one inventory's failed cleanup must not stop the others
                     continue
 
 

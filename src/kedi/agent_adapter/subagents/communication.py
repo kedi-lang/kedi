@@ -86,7 +86,7 @@ async def stop_descendants(coordinator: SubagentCoordinator, run_id: str) -> Non
     for child_id in children:
         try:
             coordinator.cancel(child_id)
-        except Exception as exc:
+        except Exception as exc:  # noqa: BLE001 - every child is cancelled; the first failure is raised
             first_error = first_error or exc
 
     async def cleanup() -> None:

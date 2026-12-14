@@ -178,7 +178,7 @@ class IdleConsole:
         path = self._session_path or _default_session_path()
         try:
             dumped = self._session.dump(path, format=self._snapshot_format).resolve()
-        except Exception as exc:
+        except Exception as exc:  # noqa: BLE001 - REPL boundary: reported, the session continues
             self._stderr.write(f"Session dump failed:\n{exc}\n")
             return None
         self._session_path = dumped
@@ -212,7 +212,7 @@ class IdleConsole:
             self._stderr.write(render_execution_error(exc, use_color=self._use_color()))
         except KeyboardInterrupt:
             self._exit_requested = True
-        except Exception as exc:
+        except Exception as exc:  # noqa: BLE001 - REPL boundary: reported, the session continues
             wrapped = KediExecutionError(message=str(exc) or type(exc).__name__, original=exc)
             self._stderr.write(render_execution_error(wrapped, use_color=self._use_color()))
 

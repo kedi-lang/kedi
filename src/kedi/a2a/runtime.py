@@ -366,16 +366,16 @@ class A2AServedProgram:
         for session in sessions:
             try:
                 session.close()
-            except Exception as exc:
+            except Exception as exc:  # noqa: BLE001 - every cleanup runs; the first failure is raised
                 cleanup_error = cleanup_error or exc
         try:
             await self.runtime.aclose()
-        except Exception as exc:
+        except Exception as exc:  # noqa: BLE001 - every cleanup runs; the first failure is raised
             cleanup_error = cleanup_error or exc
         if self._owns_adapter:
             try:
                 await _aclose_adapter(self.adapter)
-            except Exception as exc:
+            except Exception as exc:  # noqa: BLE001 - every cleanup runs; the first failure is raised
                 cleanup_error = cleanup_error or exc
         if cleanup_error is not None:
             raise cleanup_error
@@ -610,7 +610,7 @@ def _cleanup_failed_prepare(
     for cleanup in cleanups:
         try:
             run_sync(cleanup)
-        except Exception as cleanup_error:
+        except Exception as cleanup_error:  # noqa: BLE001 - a cleanup failure is noted on the original error
             add_note = getattr(original_error, "add_note", None)
             if callable(add_note):
                 add_note(f"A2A preparation cleanup failed: {cleanup_error}")

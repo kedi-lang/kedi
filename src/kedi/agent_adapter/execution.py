@@ -118,7 +118,7 @@ async def run_in_worker(fn: Callable[_P, _T], *args: _P.args, **kwargs: _P.kwarg
                     except asyncio.CancelledError:
                         if worker.done():
                             break
-                    except BaseException:
+                    except BaseException:  # noqa: BLE001 - only waits for the worker to end; it reports its own failure
                         break
                     else:
                         if inspect.iscoroutine(result):
@@ -161,7 +161,7 @@ class OwnedAsyncLoop:
 
         try:
             asyncio.run(wait_for_close())
-        except BaseException as exc:
+        except BaseException as exc:  # noqa: BLE001 - re-raised in the caller's thread
             self._startup_error = exc
         finally:
             self._ready.set()
@@ -378,7 +378,7 @@ async def _run_cleanups(
             result = cleanup()
             if inspect.isawaitable(result):
                 await result
-        except BaseException as exc:
+        except BaseException as exc:  # noqa: BLE001 - every cleanup runs; the first failure is raised
             if failure is None:
                 failure = exc
             else:

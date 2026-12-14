@@ -1050,7 +1050,7 @@ class KediRuntime:
                 try:
                     self._engine.wait(fut)
                     exc = None
-                except BaseException as failure:
+                except BaseException as failure:  # noqa: BLE001 - raised after every future is awaited
                     exc = failure
                 if exc is not None:
                     if first_exc is None:

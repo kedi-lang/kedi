@@ -301,7 +301,7 @@ def run_optimization_cli(
 
         try:
             train_data = data_loader.load_training_data(eval_suite, dataset_name)
-        except Exception as e:
+        except Exception as e:  # noqa: BLE001 - CLI boundary: reported as the command's error
             return 1, str(e)
 
         # Load test data using service. load_test_data returns None for an
@@ -309,7 +309,7 @@ def run_optimization_cli(
         # so let genuine failures surface instead of silently dropping data.
         try:
             test_data_list = data_loader.load_test_data(eval_suite, dataset_name)
-        except Exception as e:
+        except Exception as e:  # noqa: BLE001 - CLI boundary: reported as the command's error
             return 1, f"Test data load error for '{dataset_name}': {e}"
 
         # Note: Analytical metrics can have None expected outputs
@@ -351,7 +351,7 @@ def run_optimization_cli(
             )
             optimized_dict[proc.name] = optimized
             train_scores_dict[proc.name] = train_score
-        except Exception as e:
+        except Exception as e:  # noqa: BLE001 - CLI boundary: reported as the command's error
             return 1, f"Optimization error for '{proc.name}': {e}"
 
     # Write results using service

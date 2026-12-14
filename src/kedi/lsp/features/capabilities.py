@@ -890,7 +890,7 @@ def _hooks_capability_diagnostics(
         return generic
     try:
         hook_capabilities = adapter_capabilities(state.shortname).hooks
-    except Exception:  # pragma: no cover - keep LSP diagnostics resilient
+    except Exception:  # noqa: BLE001 - keep LSP diagnostics resilient  # pragma: no cover
         hook_capabilities = None
     if hook_capabilities is None:
         return generic
@@ -920,7 +920,7 @@ def _guards_capability_diagnostics(
         return []
     try:
         hook_capabilities = adapter_capabilities(state.shortname).hooks
-    except Exception:  # pragma: no cover - keep LSP diagnostics resilient
+    except Exception:  # noqa: BLE001 - keep LSP diagnostics resilient  # pragma: no cover
         return []
     unsupported = (
         sorted(state.guard_events)
@@ -1006,7 +1006,7 @@ def _adapter_selection_diagnostics(
     else:
         try:
             kind = adapter_factory(shortname).kind
-        except Exception:
+        except Exception:  # noqa: BLE001 - an adapter that cannot load is reported as unknown
             known = ", ".join(
                 [
                     name
@@ -1352,7 +1352,7 @@ def _structured_output_diagnostics(
 
     try:
         supported_formats = adapter_capabilities(state.shortname).supported_json_schema_formats
-    except Exception:  # pragma: no cover - keep LSP diagnostics resilient
+    except Exception:  # noqa: BLE001 - keep LSP diagnostics resilient  # pragma: no cover
         supported_formats = None
     if supported_formats is None:
         return diagnostics

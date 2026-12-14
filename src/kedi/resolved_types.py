@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 from functools import reduce
+from inspect import getattr_static
 from operator import or_
 from types import GenericAlias, UnionType
 from typing import Annotated, Any, ForwardRef, TypeAlias, Union, cast, get_args, get_origin
@@ -67,10 +68,17 @@ def _description(metadata: list[Any]) -> str | None:
     return None
 
 
+_NO_ORIGIN = object()
+
+
 def is_resolved_kedi_type(value: object) -> bool:
     if isinstance(value, (type, GenericAlias, UnionType, ForwardRef)):
         return True
-    return hasattr(value, "__origin__") or str(type(value)).startswith("<class 'typing.")
+    # Read ``__origin__`` statically: a user value's ``__getattr__`` must not run, or fail,
+    # because Kedi asks whether it is a type.
+    return getattr_static(value, "__origin__", _NO_ORIGIN) is not _NO_ORIGIN or str(
+        type(value)
+    ).startswith("<class 'typing.")
 
 
 def as_resolved_kedi_type(value: object) -> ResolvedKediType | None:
@@ -89,7 +97,7 @@ def runtime_isinstance(value: object, expected: ResolvedKediType) -> bool:
         adapter: TypeAdapter[Any] = TypeAdapter(cast(Any, expected))
         adapter.validate_python(value, strict=True)
         return True
-    except Exception:
+    except Exception:  # noqa: BLE001 - any validation failure means no match
         return False
 
 

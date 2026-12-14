@@ -696,7 +696,7 @@ def main(
         try:
             with open(source, "r", encoding="utf-8") as f:
                 f.read()
-        except Exception as e:
+        except (OSError, UnicodeDecodeError) as e:
             click.echo(f"Error reading {source}: {e}", err=True)
             ctx.exit(1)
     elif optimize or test or do_eval:
@@ -871,7 +871,7 @@ def main(
     except KediExecutionError as e:
         click.echo(render_execution_error(e, use_color=sys.stderr.isatty()), err=True, nl=False)
         ctx.exit(1)
-    except Exception as e:
+    except Exception as e:  # noqa: BLE001 - CLI boundary: rendered as an execution error, exit 1
         click.echo(
             render_execution_error(
                 KediExecutionError(message=str(e) or type(e).__name__, original=e),

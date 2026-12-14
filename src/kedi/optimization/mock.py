@@ -75,7 +75,7 @@ class MockOptimizer(OptimizerAdapter):
                     # Ensure score is float in [0.0, 1.0] range
                     score = max(0.0, min(1.0, float(score)))
                     round_scores.append(score)
-                except Exception:
+                except Exception:  # noqa: BLE001 - user metric: a failure scores 0.0
                     # Handle metric errors - return 0.0 score
                     round_scores.append(0.0)
 

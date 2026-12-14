@@ -218,7 +218,7 @@ def _adapter_state_from_plain_value(
         return None
     try:
         factory = adapter_factory(shortname)
-    except Exception:  # pragma: no cover - parser/compiler surfaces unknown adapters elsewhere
+    except Exception:  # noqa: BLE001 - the parser and compiler report unknown adapters  # pragma: no cover
         return None
     if selection_error(shortname, factory.kind, directive):
         return None
@@ -383,7 +383,7 @@ def _adapter_supports(
         return None
     try:
         capabilities = adapter_capabilities(state.shortname)
-    except Exception:  # pragma: no cover - keep LSP diagnostics resilient
+    except Exception:  # noqa: BLE001 - keep LSP diagnostics resilient  # pragma: no cover
         capabilities = AdapterCapabilities()
     return capabilities.supports(feature)
 
@@ -396,7 +396,7 @@ def _adapter_capability_status(
         return None
     try:
         capabilities = adapter_capabilities(state.shortname)
-    except Exception:  # pragma: no cover - keep LSP diagnostics resilient
+    except Exception:  # noqa: BLE001 - keep LSP diagnostics resilient  # pragma: no cover
         return None
     return capabilities.capability_status(feature)
 

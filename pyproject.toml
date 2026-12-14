@@ -163,7 +163,12 @@ extend-exclude = ["*.md"]
 
 [tool.ruff.lint]
 # Ruff 0.17 widened its default rule set; keep the rules this project was linted with.
-select = ["E4", "E7", "E9", "F", "I"]
+# BLE001: a handler that catches everything says why, as `# noqa: BLE001 - <reason>`.
+select = ["E4", "E7", "E9", "F", "I", "BLE001"]
+
+[tool.ruff.lint.per-file-ignores]
+# Blind excepts are checked in the package; tests and the submodule packages are not.
+"!src/kedi/**" = ["BLE001"]
 
 [tool.ty.environment]
 extra-paths = ["notebook/src"]

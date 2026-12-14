@@ -498,7 +498,7 @@ class KediAgent(BaseInstalledAgent):
                 await self._finalize_cancelled_runner(environment, trial_id)
             except asyncio.CancelledError:
                 pass
-            except Exception as exc:
+            except Exception as exc:  # noqa: BLE001 - Harbor owns sandbox teardown; the failure is logged
                 self.logger.warning(
                     "Remote runner cleanup did not finish (%s); Harbor still owns sandbox teardown",
                     type(exc).__name__,
