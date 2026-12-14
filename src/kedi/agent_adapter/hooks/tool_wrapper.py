@@ -65,7 +65,7 @@ async def dispatch_pre_tool_use(
     native_tool_name: str | None = None,
 ) -> dict[str, Any]:
     canonical = validate_tool_arguments(tool, arguments)
-    from ..history_provenance import record_history_tool_origin
+    from kedi.agent_adapter.history.provenance import record_history_tool_origin
 
     record_history_tool_origin(tool.name, tool_call_id)
     dispatcher = tool_hook_dispatcher(tool, canonical)
@@ -94,7 +94,7 @@ def dispatch_pre_tool_use_sync(
     native_tool_name: str | None = None,
 ) -> dict[str, Any]:
     canonical = validate_tool_arguments(tool, arguments)
-    from ..history_provenance import record_history_tool_origin
+    from kedi.agent_adapter.history.provenance import record_history_tool_origin
 
     record_history_tool_origin(tool.name, tool_call_id)
     dispatcher = tool_hook_dispatcher(tool, canonical)

@@ -1866,7 +1866,7 @@ def test_a_bridge_error_without_a_report_renders_as_before() -> None:
 
 
 def test_kedis_error_rendering_quotes_at_most_four_bridge_causes() -> None:
-    from kedi.error_rendering import _bridge_causes
+    from kedi.errors.rendering import _bridge_causes
 
     top = RuntimeError("Kedi stopped it")
     current: BaseException = top

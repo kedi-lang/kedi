@@ -34,7 +34,7 @@ from kedi.a2a.runtime import _source_fingerprint, prepare_a2a_program
 from kedi.a2a.server import create_a2a_app
 from kedi.agent_adapter.adapters import LangChainAdapter, PydanticAdapter
 from kedi.agent_adapter.conversation import ConversationState, _checkpoint_lane_state
-from kedi.agent_adapter.history_provenance import HistoryLineage
+from kedi.agent_adapter.history.provenance import HistoryLineage
 from kedi.artifacts.errors import ArtifactExpiredError, ArtifactNotFoundError, ArtifactReleasedError
 from kedi.artifacts.history import ArtifactHistory
 from kedi.artifacts.manager import ArtifactManager

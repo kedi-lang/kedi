@@ -4,7 +4,7 @@ from dataclasses import dataclass
 from typing import TYPE_CHECKING, Any
 
 if TYPE_CHECKING:
-    from kedi.agent_adapter.history_processing import (
+    from kedi.agent_adapter.history.processing import (
         HistoryProcessorCallback,
         HistoryProcessorCondition,
     )

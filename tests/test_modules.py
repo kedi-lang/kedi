@@ -11,25 +11,26 @@ from types import SimpleNamespace
 
 import pytest
 
-from kedi import module_registry, package_registry
 from kedi.agent_profile import AgentProfile
 from kedi.errors import KediExecutionError
 from kedi.lang import KediParseError, PackageMetadata, compile_program, parse_program
 from kedi.lang.ast import ModelDirectiveStmt, OutputSegment, Program, TemplateLine
 from kedi.lang.compiler.program_compiler import ProgramCompiler
-from kedi.module_registry import (
+from kedi.packages import modules as module_registry
+from kedi.packages import registry as package_registry
+from kedi.packages.manifest import (
+    load_package_manifest,
+    parse_python_requirement,
+    validate_package_metadata,
+)
+from kedi.packages.modules import (
     describe_module_search_paths,
     installed_module_path,
     internal_module_path,
     module_search_paths,
     resolve_module_path,
 )
-from kedi.package_manifest import (
-    load_package_manifest,
-    parse_python_requirement,
-    validate_package_metadata,
-)
-from kedi.package_registry import (
+from kedi.packages.registry import (
     CorruptInstalledPackageError,
     MockPackageRegistryClient,
     ResolvedPackageSource,
@@ -39,7 +40,7 @@ from kedi.package_registry import (
     installed_package_root,
     kedi_home,
 )
-from kedi.registry_api import RegistryAPIError
+from kedi.packages.registry_api import RegistryAPIError
 from tests.mock_adapter import MockAdapter
 
 
@@ -1649,7 +1650,7 @@ def test_installed_module_path_caches_manifest_until_an_install_invalidates_it(
 
     module_registry.clear_installed_module_cache()
     # ``installed_module_path`` imports this dependency lazily, so patch its source module.
-    from kedi import package_manifest
+    from kedi.packages import manifest as package_manifest
 
     calls = 0
     real_load = package_manifest.load_package_manifest
@@ -1706,7 +1707,7 @@ def test_add_git_package_clones_then_installs_manifest(
         assert args[3:] == ["rev-parse", "HEAD"]
         return CompletedProcess(args, 0, stdout="abc123\n", stderr="")
 
-    monkeypatch.setattr("kedi.package_registry.subprocess.run", fake_run)
+    monkeypatch.setattr("kedi.packages.registry.subprocess.run", fake_run)
     monkeypatch.setenv("KEDI_HOME", str(tmp_path / "kedi-home"))
 
     installed = add_package("git+https://github.com/kedi-lang/kedi-http.git")

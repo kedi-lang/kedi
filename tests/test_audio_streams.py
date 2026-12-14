@@ -23,7 +23,7 @@ from kedi.agent_adapter.adapters import LangChainAdapter
 from kedi.errors import KediExecutionError
 from kedi.lang import compile_program, parse_program
 from kedi.media import Audio
-from kedi.streams import AudioChunk
+from kedi.realtime.streams import AudioChunk
 from tests.mock_adapter import MockAdapter
 
 PCM = [b"\x01\x02\x03", b"\x04", b"\x05\x06\x07"]  # odd sizes, as fal's network chunks come

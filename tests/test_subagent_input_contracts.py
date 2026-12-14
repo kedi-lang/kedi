@@ -366,7 +366,7 @@ async def test_history_processor_rejection_keeps_input_undelivered() -> None:
     from pydantic_ai.models.function import AgentInfo, FunctionModel
 
     from kedi.agent_adapter.adapters.pydantic import PydanticAdapter
-    from kedi.agent_adapter.history_processing import HistoryProcessorContext
+    from kedi.agent_adapter.history.processing import HistoryProcessorContext
     from kedi.agent_adapter.subagents.limits import SubagentUsageLimits
     from kedi.agent_adapter.subagents.runs import SubagentInputEvent
     from kedi.errors import KediExecutionError

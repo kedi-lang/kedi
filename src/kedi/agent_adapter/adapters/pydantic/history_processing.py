@@ -14,7 +14,7 @@ from kedi.agent_adapter.compaction.pydantic_archive import (
     PydanticArtifactHistoryCapability,
 )
 from kedi.agent_adapter.compaction.pydantic_codec import PydanticHistoryCodec
-from kedi.agent_adapter.history_processing import (
+from kedi.agent_adapter.history.processing import (
     HistoryProcessingError,
     HistoryProcessorRunner,
     rebase_history_cache_key,

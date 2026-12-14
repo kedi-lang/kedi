@@ -4,12 +4,13 @@ from __future__ import annotations
 
 from typing import Any
 
+from kedi.realtime.streams import KediStream, is_stream_type
+
 from ...core import KediRuntime
 from ...core.expressions import ComputedExpr, ReferenceExpr, binding_reference
 from ...errors import KediTraceFrame
 from ...media import Reference, reference
 from ...promise import force
-from ...streams import KediStream, is_stream_type
 from ..ast import (
     CallArg,
     CallReference,

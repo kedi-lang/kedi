@@ -99,7 +99,7 @@ def test_decisions_module_exports_shared_primitives_without_selecting_model(sele
     from kedi.decisions import Probability as ExportedProbability
     from kedi.lang import compile_program, parse_program
     from kedi.lsp.module_surface import load_imported_surface
-    from kedi.module_registry import resolve_module_path
+    from kedi.packages.modules import resolve_module_path
 
     assert ExportedProbability is Probability
     profile = AgentProfile(model="openai:unchanged")

@@ -12,7 +12,7 @@ from typing import TYPE_CHECKING, Literal, Protocol, TypeAlias, cast
 from uuid import uuid4
 
 if TYPE_CHECKING:
-    from kedi.streams import DeltaSink
+    from kedi.realtime.streams import DeltaSink
 
 AgentMessagePhase: TypeAlias = Literal["commentary", "final"]
 AgentRunState: TypeAlias = Literal["started", "completed", "failed", "cancelled"]
@@ -304,7 +304,7 @@ class AgentMessageResolver:
         return self.identity.parent_run_id
 
     def activate(self) -> None:
-        from kedi.streams import text_delta_sink
+        from kedi.realtime.streams import text_delta_sink
 
         self._active_token = _ACTIVE_RUN_IDENTITY.set(self.identity)
         self._publish_state("started")

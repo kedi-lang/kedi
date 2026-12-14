@@ -25,10 +25,10 @@ from packaging.markers import default_environment
 from packaging.requirements import InvalidRequirement, Requirement
 from packaging.utils import canonicalize_name
 
-from .package_dependencies import installed_distributions, uninstall_python_distributions
-from .package_environment import ENVIRONMENT_DIRECTORY, UV_SYNC, UV_SYNC_PROJECT
-from .package_graph import describe, installed_dependents, installed_metadata
-from .package_manifest import parse_kedi_requirement, validate_package_name
+from kedi.packages.dependencies import installed_distributions, uninstall_python_distributions
+from kedi.packages.environment import ENVIRONMENT_DIRECTORY, UV_SYNC, UV_SYNC_PROJECT
+from kedi.packages.graph import describe, installed_dependents, installed_metadata
+from kedi.packages.manifest import parse_kedi_requirement, validate_package_name
 
 RUNTIME_DIRECTORY = ".kedi-runtime"
 """Inside an installed package: where its adapters keep run-time files (caches, homes)."""
@@ -125,7 +125,7 @@ def python_additions(record: dict[str, Any] | None) -> list[dict[str, Any]]:
 
 def read_lifecycle(package_root: Path) -> dict[str, Any] | None:
     """An installed package's lifecycle record, or None for a receipt written before it existed."""
-    from .package_registry import INSTALL_RECEIPT_NAME
+    from kedi.packages.registry import INSTALL_RECEIPT_NAME
 
     receipt = package_root / INSTALL_RECEIPT_NAME
     try:
@@ -281,7 +281,7 @@ def _claimed_by_other_packages(registry_root: Path, removing: set[str]) -> dict[
     """The distributions another installed package recorded or requires. A package whose
     ``python_dependencies`` were already installed when it came records none of them, yet
     needs them."""
-    from .package_manifest import PACKAGE_MANIFEST_NAME, load_package_manifest
+    from kedi.packages.manifest import PACKAGE_MANIFEST_NAME, load_package_manifest
 
     claimed: dict[str, str] = {}
     for root in sorted(registry_root.iterdir()) if registry_root.is_dir() else []:
@@ -339,7 +339,11 @@ def _required_by_others(candidates: dict[str, str], installed: dict[str, str]) -
 def remove(plan: RemovalPlan, *, registry_root: Path) -> None:
     """Carries out ``plan``: Python distributions first, so a failed uninstall leaves the package
     in place to try again, then the package and its leftovers."""
-    from .package_registry import _clear_installed_module_cache, _package_install_lock, _remove_tree
+    from kedi.packages.registry import (
+        _clear_installed_module_cache,
+        _package_install_lock,
+        _remove_tree,
+    )
 
     uninstall_python_distributions([name for name, _ in plan.uninstall])
     for package in plan.packages:

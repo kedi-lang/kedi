@@ -18,13 +18,13 @@ from kedi._interactive import bundle
 from kedi._interactive import python_graph as graph
 from kedi._interactive.persistence import SessionDumpError, SessionLoadError
 from kedi._interactive.resources import restore_resources
+from kedi._interactive.session import InteractiveSession
 from kedi.agent_adapter.conversation import ConversationState
 from kedi.agent_adapter.subagents.limits import SubagentUsageLimits
 from kedi.agent_profile.capture import _CaptureCell
 from kedi.artifacts import ArtifactPolicy
 from kedi.decisions import DecisionReference
 from kedi.executors.base import DefaultExecutor
-from kedi.interactive_session import InteractiveSession
 from kedi.lang.compiler.environment import ScopeFrame
 from kedi.promise import KediPromise, force
 from tests.mock_adapter import MockAdapter

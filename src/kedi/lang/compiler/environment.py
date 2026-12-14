@@ -21,11 +21,12 @@ from typing import Any
 import typing_extensions
 from pydantic import BaseModel, EmailStr, FileUrl, HttpUrl, ValidationError
 
+from kedi.realtime.streams import Commentary, Stream
+
 from ...agent_adapter.approvals.policy import ApprovalDecision, ApprovalRequest
 from ...core import KediRuntime
 from ...judges import JudgeResult
 from ...resolved_types import is_resolved_kedi_type
-from ...streams import Commentary, Stream
 from ..procedure_introspection import get_procedure_def, get_procedure_metadata
 
 KEDI_TYPING_TYPE_NAMES = frozenset(

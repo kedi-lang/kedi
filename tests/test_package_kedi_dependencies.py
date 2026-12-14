@@ -14,12 +14,18 @@ from pathlib import Path
 import pytest
 from click.testing import CliRunner
 
-from kedi import cli, package_registry
+from kedi import cli
 from kedi.lang import parse_program
 from kedi.lang.parser.diagnostics import KediParseError
-from kedi.package_audit import audit_installed_packages
-from kedi.package_manifest import load_package_manifest, validate_package_metadata
-from kedi.package_registry import INSTALL_RECEIPT_NAME, add_package, install_package, remove_package
+from kedi.packages import registry as package_registry
+from kedi.packages.audit import audit_installed_packages
+from kedi.packages.manifest import load_package_manifest, validate_package_metadata
+from kedi.packages.registry import (
+    INSTALL_RECEIPT_NAME,
+    add_package,
+    install_package,
+    remove_package,
+)
 
 
 def package(root: Path, name: str, version: str = "1.0.0", *needs: str, python: str = "") -> Path:

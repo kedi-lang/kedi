@@ -61,7 +61,7 @@ class PackageAdapterConflict(ValueError):
 def installed_package_name(module_name: str, module_path: Path) -> str | None:
     """The installed package an import resolved into, or None for a local or bundled module."""
 
-    from kedi.module_registry import installed_module_path
+    from kedi.packages.modules import installed_module_path
 
     installed = installed_module_path(module_name)
     if installed is None or installed != module_path.resolve():
@@ -72,10 +72,10 @@ def installed_package_name(module_name: str, module_path: Path) -> str | None:
 def package_adapters(package_name: str) -> tuple[PackageAdapter, ...]:
     """The adapters an installed package declares, resolved against its source tree."""
 
-    from kedi.module_registry import installed_package
-    from kedi.package_environment import environment_program
-    from kedi.package_manifest import validate_package_adapter
-    from kedi.package_registry import (
+    from kedi.packages.environment import environment_program
+    from kedi.packages.manifest import validate_package_adapter
+    from kedi.packages.modules import installed_package
+    from kedi.packages.registry import (
         installed_package_root,
         package_registry_root,
         resolve_installed_package_file,
@@ -115,9 +115,9 @@ def package_adapters(package_name: str) -> tuple[PackageAdapter, ...]:
 def package_models(package_name: str) -> tuple[PackageModel, ...]:
     """The model prefixes an installed package declares."""
 
-    from kedi.module_registry import installed_package
-    from kedi.package_manifest import validate_package_model
-    from kedi.package_registry import package_registry_root
+    from kedi.packages.manifest import validate_package_model
+    from kedi.packages.modules import installed_package
+    from kedi.packages.registry import package_registry_root
 
     installed = installed_package(package_name, package_registry_root())
     assert installed is not None, f"package {package_name!r} is not installed"
@@ -201,7 +201,7 @@ def imported_package_adapters(
 ) -> PackageAdapterTable:
     """The package adapters a module's imports expose, for static tools such as the LSP."""
 
-    from kedi.module_registry import find_module_path
+    from kedi.packages.modules import find_module_path
 
     table = PackageAdapterTable()
     for module_name in module_names:

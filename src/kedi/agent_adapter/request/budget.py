@@ -8,9 +8,8 @@ from dataclasses import asdict, dataclass, replace
 from threading import RLock
 from typing import Any, Callable, Generator, Iterable, Mapping, Protocol, runtime_checkable
 
+from kedi.agent_adapter.invocation import InvocationUsage
 from kedi.utils import is_integer
-
-from .invocation import InvocationUsage
 
 _DEFAULT_CONTEXT_LIMIT_TOKENS = 200_000
 _DEFAULT_SAFE_CONTEXT_UTILIZATION = 0.85

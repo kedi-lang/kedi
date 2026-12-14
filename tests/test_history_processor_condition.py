@@ -16,7 +16,7 @@ from pydantic_ai.messages import (
 )
 from pydantic_ai.models.function import FunctionModel
 
-import kedi.agent_adapter.history_processing as history_processing
+import kedi.agent_adapter.history.processing as history_processing
 from kedi.agent_adapter import (
     HistoryProcessingError,
     HistoryProcessorState,
@@ -26,7 +26,7 @@ from kedi.agent_adapter import (
 from kedi.agent_adapter.adapters.langchain.history_processing import LangChainHistoryMessageCodec
 from kedi.agent_adapter.adapters.pydantic.history_processing import PydanticHistoryMessageCodec
 from kedi.agent_adapter.conversation import AdapterConversationContext
-from kedi.agent_adapter.history_processing import HistoryProcessorRunner
+from kedi.agent_adapter.history.processing import HistoryProcessorRunner
 from kedi.agent_profile import AgentProfile, HistoryProcessingSettings
 from kedi.lang import compile_program, parse_program
 from kedi.lsp.features.diagnostics import compute_diagnostics

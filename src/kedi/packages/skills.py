@@ -9,8 +9,8 @@ from dataclasses import dataclass
 from pathlib import Path
 from uuid import uuid4
 
-from .agent_profile.skills import MAX_SKILL_BYTES, SKILL_NAME_RE
-from .package_registry import _run_git, kedi_home
+from kedi.agent_profile.skills import MAX_SKILL_BYTES, SKILL_NAME_RE
+from kedi.packages.registry import _run_git, kedi_home
 
 _GITHUB_REPOSITORY_RE = re.compile(
     r"(?P<owner>[A-Za-z0-9](?:[A-Za-z0-9-]{0,38}))/(?P<repo>[A-Za-z0-9_.-]+)\Z"

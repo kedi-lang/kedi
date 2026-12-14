@@ -54,7 +54,7 @@ def serve(
     try:
         import kedi
         from kedi.agent_adapter import PydanticAdapter
-        from kedi.agent_adapter.request_budget import (
+        from kedi.agent_adapter.request.budget import (
             ModelRequestBudgetLimits,
             use_model_request_budget_limits,
         )

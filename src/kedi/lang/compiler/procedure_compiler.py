@@ -7,11 +7,12 @@ from typing import Any, Callable
 
 from pydantic import ValidationError
 
+from kedi.realtime.streams import is_stream_type
+
 from ...agent_adapter.tools.retry import ToolRetryPolicy, resolve_retry_on
 from ...core import KediRuntime
 from ...debugging import execution_frame
 from ...errors import KediTraceFrame, KediTypeExecutionError
-from ...streams import is_stream_type
 from ..ast import ProcDefStmt, ProcedureDef, TypeRef
 from ..procedure_introspection import attach_procedure_metadata
 from .environment import BindingMetadata, ScopeFrame, build_python_env

@@ -9,8 +9,8 @@ from pathlib import Path
 from typing import TYPE_CHECKING
 
 if TYPE_CHECKING:
-    from .lang import PackageMetadata
-    from .package_registry import ResolvedPackageSource
+    from kedi.lang import PackageMetadata
+    from kedi.packages.registry import ResolvedPackageSource
 
 _INTERNAL_MODULES_PACKAGE = "kedi.modules"
 _MODULE_SEGMENT_RE = re.compile(r"^[A-Za-z_][A-Za-z0-9_]*$")
@@ -44,7 +44,7 @@ def internal_module_path(module_name: str) -> Path | None:
 
 def installed_module_path(module_name: str) -> Path | None:
     """Return a third-party package module from the user's Kedi registry."""
-    from .package_registry import package_registry_root
+    from kedi.packages.registry import package_registry_root
 
     _module_file_parts(module_name)
     return _installed_module_path_cached(module_name, package_registry_root())
@@ -53,7 +53,7 @@ def installed_module_path(module_name: str) -> Path | None:
 @lru_cache(maxsize=512)
 def _installed_module_path_cached(module_name: str, registry_root: Path) -> Path | None:
     """Resolve an installed module after validating its complete package boundary."""
-    from .package_registry import resolve_installed_package_file
+    from kedi.packages.registry import resolve_installed_package_file
 
     segments = tuple(module_name.split("/"))
     package = installed_package(segments[0], registry_root)
@@ -70,8 +70,8 @@ def installed_package(
     package_name: str, registry_root: Path
 ) -> tuple[PackageMetadata, ResolvedPackageSource] | None:
     """An installed package's validated manifest and source tree, or None if not installed."""
-    from .package_manifest import PACKAGE_MANIFEST_NAME, load_package_manifest
-    from .package_registry import (
+    from kedi.packages.manifest import PACKAGE_MANIFEST_NAME, load_package_manifest
+    from kedi.packages.registry import (
         CorruptInstalledPackageError,
         installed_package_root,
         resolve_package_source,

@@ -22,7 +22,7 @@ from kedi.agent_adapter.adapters.langchain.history_processing import LangChainHi
 from kedi.agent_adapter.adapters.pydantic.history_processing import PydanticHistoryMessageCodec
 from kedi.agent_adapter.adapters.pydantic.messages import _capture_conversation_messages
 from kedi.agent_adapter.conversation import AdapterConversationContext
-from kedi.agent_adapter.history_processing import HistoryProcessorRunner
+from kedi.agent_adapter.history.processing import HistoryProcessorRunner
 from kedi.agent_adapter.subagents.control import LiveInput, RunInterrupted, live_input_scope
 from kedi.agent_adapter.tools.specs import ToolSpec
 

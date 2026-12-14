@@ -33,7 +33,7 @@ from kedi.effort import EffortValue
 from kedi.executors.base import Executor
 
 if TYPE_CHECKING:
-    from kedi.interactive_session import InteractiveSession
+    from kedi._interactive.session import InteractiveSession
 
 
 _context_tokens: ContextVar[tuple[tuple[_KediContext, Token[_APIConfig]], ...]] = ContextVar(
@@ -177,7 +177,7 @@ def interactive(
     **adapter_kwargs: Any,
 ) -> InteractiveSession:
     """Create a process-local incremental Kedi execution session."""
-    from kedi.interactive_session import InteractiveSession
+    from kedi._interactive.session import InteractiveSession
 
     config = _build_config(
         base=_config_var.get(),

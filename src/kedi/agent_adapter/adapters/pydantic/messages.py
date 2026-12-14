@@ -33,7 +33,7 @@ def _capture_conversation_messages(
         UserPromptPart,
     )
 
-    from kedi.agent_adapter.request_budget import capture_history_usage
+    from kedi.agent_adapter.request.budget import capture_history_usage
 
     messages = list(result.all_messages())
     if response_complete and messages and isinstance(last := messages[-1], ModelRequest):

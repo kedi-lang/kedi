@@ -20,6 +20,8 @@ from uuid import UUID
 
 from pydantic import BaseModel
 
+from kedi.packages.adapters import PackageAdapter, PackageModel
+
 from .._version import __version__
 from ..agent_adapter.approvals.policy import ApprovalPolicy
 from ..agent_adapter.hooks.models import HOOK_EVENT_NAMES
@@ -38,7 +40,6 @@ from ..decisions import DecisionInfo, DecisionRecord
 from ..judges import JudgeResult
 from ..lang.ast import Span
 from ..media import Audio, Document, Image, Media, Video
-from ..package_adapters import PackageAdapter, PackageModel
 from ..run_budget import RunBudget
 
 SNAPSHOT_FORMAT = "kedi.interactive-session"

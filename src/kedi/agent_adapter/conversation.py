@@ -676,7 +676,7 @@ def _run_cleanups(cleanups: Iterable[Callable[[], None]]) -> None:
 def _lineage_adapter() -> Any:
     from pydantic import TypeAdapter
 
-    from kedi.agent_adapter.history_provenance import HistoryLineage
+    from kedi.agent_adapter.history.provenance import HistoryLineage
     from kedi.lang.ast import Span
 
     adapter = TypeAdapter(HistoryLineage)
@@ -704,7 +704,7 @@ def _parse_media_names(names: Any) -> list[str]:
 
 
 def _checkpoint_lane_state(adapter_shortname: str, state: dict[str, Any]) -> dict[str, Any]:
-    from .request_budget import HISTORY_USAGE_KEY, encode_history_usage_state
+    from kedi.agent_adapter.request.budget import HISTORY_USAGE_KEY, encode_history_usage_state
 
     native_key = {
         "pydantic": "pydantic_messages",
@@ -756,7 +756,7 @@ def _checkpoint_lane_state(adapter_shortname: str, state: dict[str, Any]) -> dic
 
 
 def _restore_lane_state(adapter_shortname: str, state: Any) -> dict[str, Any]:
-    from .request_budget import decode_history_usage_state
+    from kedi.agent_adapter.request.budget import decode_history_usage_state
 
     if not isinstance(state, dict):
         raise ValueError("native history state must be an object")

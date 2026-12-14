@@ -72,7 +72,7 @@ if TYPE_CHECKING:
 
     from kedi.agent_adapter.adapters.pydantic.adapter import PydanticAdapter
     from kedi.agent_adapter.codemode.submissions import SubmittedFields
-    from kedi.streams import DeltaSink, FieldSink
+    from kedi.realtime.streams import DeltaSink, FieldSink
 
 
 class _SubagentOutputValidation(AbstractCapability[Any]):
@@ -425,7 +425,7 @@ def agent_event_capabilities(resolver: AgentMessageResolver) -> list[AbstractCap
     """The capabilities that publish one run's agent events, its raw text when a ``Stream[str]``
     call owns the run, and its output fields when a ``Stream[Report]`` call does."""
 
-    from kedi.streams import fields_delta_sink, text_delta_sink
+    from kedi.realtime.streams import fields_delta_sink, text_delta_sink
 
     capabilities: list[AbstractCapability[Any]] = [_KediAgentEventCapability(resolver)]
     sink = text_delta_sink(resolver.run_id)

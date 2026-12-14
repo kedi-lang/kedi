@@ -12,16 +12,16 @@ from datetime import datetime
 from pathlib import Path
 from typing import TYPE_CHECKING, Callable, Literal, TextIO
 
-from ._version import __version__
-from .agent_adapter.events import AgentMessageEvent, AgentStreamEvent, observe_agent_events
-from .error_rendering import render_execution_error, render_parse_error
-from .errors import KediExecutionError
-from .lang import parse_program
-from .lang.parser.diagnostics import KediParseError
+from kedi._version import __version__
+from kedi.agent_adapter.events import AgentMessageEvent, AgentStreamEvent, observe_agent_events
+from kedi.errors import KediExecutionError
+from kedi.errors.rendering import render_execution_error, render_parse_error
+from kedi.lang import parse_program
+from kedi.lang.parser.diagnostics import KediParseError
 
 if TYPE_CHECKING:
-    from .idle_input import PromptToolkitInput
-    from .interactive_session import InteractiveSession
+    from kedi._interactive.input import PromptToolkitInput
+    from kedi._interactive.session import InteractiveSession
 
 
 BEGIN_MARKER = "+++"
@@ -164,7 +164,7 @@ class IdleConsole:
 
     def _get_prompt_input(self) -> PromptToolkitInput:
         if self._prompt_input is None:
-            from .idle_input import PromptToolkitInput
+            from kedi._interactive.input import PromptToolkitInput
 
             self._prompt_input = PromptToolkitInput(
                 highlight=self._highlight,
@@ -353,10 +353,10 @@ def run_idle(
     trust_snapshot: bool = False,
 ) -> int:
     """Run a terminal Kedi session with Python-style prompts."""
-    from ._interactive.persistence import SnapshotTrustRequired
-    from .api import interactive
-    from .app import _build_lazy_runtime_adapter
-    from .interactive_session import load_session
+    from kedi._interactive.persistence import SnapshotTrustRequired
+    from kedi._interactive.session import load_session
+    from kedi.api import interactive
+    from kedi.app import _build_lazy_runtime_adapter
 
     # As in file mode, the CLI's model belongs to its default adapter: a harness selected with
     # > agent: keeps its own default model. A loaded snapshot keeps only its profile, so it gets

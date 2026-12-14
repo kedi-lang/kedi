@@ -6,10 +6,10 @@ from contextlib import AbstractContextManager, nullcontext
 from dataclasses import replace
 from typing import TYPE_CHECKING, Any, Callable, Mapping, Sequence
 
-from kedi.agent_adapter.history_provenance import history_source_scope
+from kedi.agent_adapter.history.provenance import history_source_scope
 from kedi.agent_adapter.invocation import observe_invocations
 from kedi.agent_adapter.request import SchemaOutput, SubmittedOutput, TypedOutput
-from kedi.agent_adapter.request_budget import (
+from kedi.agent_adapter.request.budget import (
     SupportsHistoryTokenEstimate,
     estimate_attachment_tokens,
 )
@@ -33,7 +33,7 @@ if TYPE_CHECKING:
     from kedi.agent_adapter.conversation import AdapterConversationContext
     from kedi.agent_adapter.invocation import InvocationUsage
     from kedi.agent_adapter.request import AgentRunRequest
-    from kedi.agent_adapter.request_budget import ModelRequestBudget
+    from kedi.agent_adapter.request.budget import ModelRequestBudget
     from kedi.agent_adapter.subagents import SubagentConversationContext
     from kedi.agent_adapter.tools.specs import ToolSpec
     from kedi.agent_profile import AgentProfile

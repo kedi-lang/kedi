@@ -23,9 +23,9 @@ from functools import partial
 from typing import TYPE_CHECKING, Any, Literal, Protocol
 
 if TYPE_CHECKING:
-    from .agent_adapter.request.media import MediaSummary
-    from .agent_profile import AgentProfile
-    from .core.runtime import KediRuntime
+    from kedi.agent_adapter.request.media import MediaSummary
+    from kedi.agent_profile import AgentProfile
+    from kedi.core.runtime import KediRuntime
 
 __all__ = [
     "KediSession",
@@ -168,7 +168,7 @@ class KediSession:
         session that failed raises its failure when its events end.
         """
 
-        from .agent_adapter.cancellation import check_run_cancelled
+        from kedi.agent_adapter.cancellation import check_run_cancelled
 
         events = self._log.events
         while True:
@@ -229,8 +229,8 @@ class TextTurns:
     def __init__(
         self, rt: KediRuntime, name: str, profile: AgentProfile, log: SessionLog, *, parallel: bool
     ) -> None:
-        from .agent_adapter.conversation import ConversationState
-        from .core.scopes import ProcessingScope
+        from kedi.agent_adapter.conversation import ConversationState
+        from kedi.core.scopes import ProcessingScope
 
         self._rt = rt
         self._profile = profile
@@ -282,16 +282,16 @@ class TextTurns:
             self._take_turn(parts)
 
     def _take_turn(self, parts: list[Any]) -> None:
-        from .agent_adapter.cancellation import (
+        from kedi.agent_adapter.cancellation import (
             RunCancellation,
             current_run_cancellations,
             use_run_cancellation,
         )
-        from .agent_profile import block_agent_profile_scope
-        from .core.conversation import session_conversation
-        from .core.expressions import binding_reference
-        from .promise import KediPromise
-        from .streams import KediStream
+        from kedi.agent_profile import block_agent_profile_scope
+        from kedi.core.conversation import session_conversation
+        from kedi.core.expressions import binding_reference
+        from kedi.promise import KediPromise
+        from kedi.realtime.streams import KediStream
 
         program = current_run_cancellations()  # The program's own: an interruption of it.
         cancellation = RunCancellation()
@@ -360,9 +360,9 @@ class RealtimeTurns:
         import asyncio
         from concurrent.futures import Future
 
-        from .agent_adapter.adapters.lazy import LazyAdapter
-        from .agent_adapter.execution import _resolve_deadline, _shared_execution_loop
-        from .errors import KediExecutionError
+        from kedi.agent_adapter.adapters.lazy import LazyAdapter
+        from kedi.agent_adapter.execution import _resolve_deadline, _shared_execution_loop
+        from kedi.errors import KediExecutionError
 
         left_out = [
             directive
@@ -414,7 +414,7 @@ class RealtimeTurns:
     # ------------------------------------------------------------------ the program's side
 
     def send(self, parts: list[Any], *, interrupt: bool) -> None:
-        from .errors import KediExecutionError
+        from kedi.errors import KediExecutionError
 
         if interrupt and not self._interruptible:
             raise KediExecutionError(
@@ -444,9 +444,9 @@ class RealtimeTurns:
         import asyncio
         from contextlib import ExitStack
 
-        from .agent_adapter.cancellation import RunCancelled, current_run_cancellations
-        from .agent_profile import block_agent_profile_scope
-        from .agent_profile.settings import speech_voice
+        from kedi.agent_adapter.cancellation import RunCancelled, current_run_cancellations
+        from kedi.agent_profile import block_agent_profile_scope
+        from kedi.agent_profile.settings import speech_voice
 
         adapter = self._adapter  # Pydantic AI's: the adapter with sessions.
         try:
@@ -503,9 +503,9 @@ class RealtimeTurns:
 
         import asyncio
 
-        from .media import MediaError
-        from .run_budget import admit_run_operation
-        from .streams import KediStream
+        from kedi.media import MediaError
+        from kedi.realtime.streams import KediStream
+        from kedi.run_budget import admit_run_operation
 
         rate = session.audio_input_sample_rate
         # What can be refused is refused before anything happens; decoding audio runs off
@@ -599,8 +599,8 @@ class RealtimeTurns:
         """Send a spoken turn: its clips, then its streams as they arrive, then the silence that
         ends it, no faster than they play."""
 
-        from .agent_adapter.adapters.pydantic.realtime import paced, resample_pcm16, silence
-        from .media import MediaError
+        from kedi.agent_adapter.adapters.pydantic.realtime import paced, resample_pcm16, silence
+        from kedi.media import MediaError
 
         async def pcm() -> AsyncIterator[bytes]:
             for clip in speech:
@@ -650,7 +650,7 @@ class RealtimeTurns:
 
         from pydantic_ai.messages import PartStartEvent, RealtimeTurnCompleteEvent
 
-        from .errors import KediExecutionError
+        from kedi.errors import KediExecutionError
 
         rate = session.audio_output_sample_rate
         try:
@@ -701,7 +701,7 @@ class RealtimeTurns:
 
         from pydantic_ai.messages import ModelResponse
 
-        from .run_budget import admit_run_operation
+        from kedi.run_budget import admit_run_operation
 
         responses = sum(isinstance(message, ModelResponse) for message in session.all_messages())
         extra = responses - self._responses - self._inputs
@@ -711,7 +711,7 @@ class RealtimeTurns:
             admit_run_operation("request")
 
     def _reply_span(self) -> Any:
-        from .agent_adapter.telemetry import agent_call_span
+        from kedi.agent_adapter.telemetry import agent_call_span
 
         profile = self._profile
         return agent_call_span(
@@ -742,7 +742,7 @@ class RealtimeTurns:
             TextPart,
         )
 
-        from .streams import AudioChunk
+        from kedi.realtime.streams import AudioChunk
 
         if isinstance(event, PartDeltaEvent) and isinstance(event.delta, SpeechPartDelta):
             if self._cutting or event.delta.speaker == "user":
@@ -793,8 +793,8 @@ def _turn_input(parts: list[Any], rate: int) -> tuple[list[Any], list[bytes]]:
     """A realtime turn's referenced values: context (images, and text values as notes) and
     speech (mono PCM16 at ``rate``)."""
 
-    from .agent_adapter.adapters.pydantic.realtime import turn_media
-    from .media import Reference
+    from kedi.agent_adapter.adapters.pydantic.realtime import turn_media
+    from kedi.media import Reference
 
     context: list[Any] = []
     speech: list[bytes] = []
@@ -808,9 +808,9 @@ def _turn_input(parts: list[Any], rate: int) -> tuple[list[Any], list[bytes]]:
 def _turn_summaries(parts: list[Any]) -> tuple[MediaSummary, ...]:
     """What a turn attaches, for its hooks: each referenced value, and each live stream."""
 
-    from .agent_adapter.request.media import MediaAttachment, MediaSummary
-    from .media import Reference
-    from .streams import KediStream
+    from kedi.agent_adapter.request.media import MediaAttachment, MediaSummary
+    from kedi.media import Reference
+    from kedi.realtime.streams import KediStream
 
     summaries: list[MediaSummary] = []
     for part in parts:
@@ -886,7 +886,7 @@ def _spoken_transcript(messages: list[Any], notes: set[str]) -> list[SessionTurn
 def input_text(parts: list[Any]) -> str:
     """A turn's input as the transcript keeps it: its text, with each reference as written."""
 
-    from .media import Reference
+    from kedi.media import Reference
 
     def written(part: Any) -> str:
         if isinstance(part, str):
@@ -902,7 +902,7 @@ def _report_usage(usage: Any, reported: Any) -> tuple[Any, Any]:
     """Report what ``usage`` gained since ``reported`` (a copy of it); return what it gained and
     a new copy."""
 
-    from .agent_adapter.invocation import InvocationUsage, report_invocation
+    from kedi.agent_adapter.invocation import InvocationUsage, report_invocation
 
     previous = reported if reported is not None else type(usage)()
     gained = InvocationUsage(
@@ -924,8 +924,8 @@ def open_session_backend(
     """The backend for a session with ``profile`` on ``adapter``: realtime when the profile's
     model is a realtime model, text turns otherwise. There is no fallback between them."""
 
-    from .agent_profile.settings import realtime_setting
-    from .errors import KediExecutionError
+    from kedi.agent_profile.settings import realtime_setting
+    from kedi.errors import KediExecutionError
 
     if session_is_realtime(profile.model, realtime_setting(profile.settings)):
         if not adapter.capabilities.supports("sessions"):
@@ -943,7 +943,7 @@ def session_is_realtime(model: str | None, realtime: bool | None = None) -> bool
     ``realtime: enabled`` or ``disabled`` decides; unset, the model decides, when it is one
     Pydantic AI knows as a realtime model."""
 
-    from .agent_adapter.adapters.pydantic.realtime import is_realtime_model
+    from kedi.agent_adapter.adapters.pydantic.realtime import is_realtime_model
 
     if realtime is not None:
         return realtime
@@ -965,8 +965,8 @@ def require_session_support(adapter: Any) -> None:
     """A text session's turns form a conversation, so its adapter must keep one, as
     ``> history: enabled`` needs."""
 
-    from .agent_adapter.conversation import SupportsConversationState
-    from .errors import KediExecutionError
+    from kedi.agent_adapter.conversation import SupportsConversationState
+    from kedi.errors import KediExecutionError
 
     if not (
         adapter.capabilities.supports("stateful_history")
@@ -1002,7 +1002,7 @@ class SessionOwner:
         for session in sessions:
             session.raise_failure()  # What ended a session the program did not close.
         if open_names:
-            from .errors import KediExecutionError
+            from kedi.errors import KediExecutionError
 
             raise KediExecutionError(
                 f"Session {', '.join(repr(name) for name in open_names)} was not closed: end a "

@@ -4,7 +4,7 @@ from dataclasses import dataclass, field
 from typing import TYPE_CHECKING, Any
 
 if TYPE_CHECKING:
-    from .lang.ast import Span
+    from kedi.lang.ast import Span
 
 
 @dataclass(frozen=True)
@@ -87,7 +87,7 @@ class KediExecutionError(RuntimeError):
         RuntimeError.__init__(self, self.message)
 
     def render(self, *, use_color: bool = False) -> str:
-        from .error_rendering import render_execution_error
+        from kedi.errors.rendering import render_execution_error
 
         return render_execution_error(self, use_color=use_color)
 

@@ -31,7 +31,7 @@ from kedi.agent_adapter.direct import (
     written_answer,
 )
 from kedi.agent_adapter.invocation import InvocationUsage, report_invocation
-from kedi.agent_adapter.request_retry import request_retry_limit
+from kedi.agent_adapter.request.retry import request_retry_limit
 from kedi.run_budget import admit_run_operation, assert_no_hidden_model_retries
 
 if TYPE_CHECKING:
@@ -222,7 +222,7 @@ def _record(conversation: Any, history: list[Any], current: Any, value: Any, raw
 
     from langchain_core.messages import AIMessage, message_to_dict
 
-    from kedi.agent_adapter.request_budget import capture_history_usage
+    from kedi.agent_adapter.request.budget import capture_history_usage
 
     from .adapter import _langchain_without_cache_control
 

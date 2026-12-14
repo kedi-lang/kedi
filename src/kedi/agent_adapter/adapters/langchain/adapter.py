@@ -50,7 +50,7 @@ from kedi.agent_adapter.compaction.native_settings import langchain_settings_wit
 from kedi.agent_adapter.conversation import AdapterConversationContext
 from kedi.agent_adapter.direct import DirectOutput
 from kedi.agent_adapter.events import agent_event_run
-from kedi.agent_adapter.history_processing import (
+from kedi.agent_adapter.history.processing import (
     HistoryProcessorCallback,
     HistoryProcessorCondition,
     HistoryProcessorRunner,
@@ -121,7 +121,7 @@ from kedi.run_budget import assert_run_budget_supported, current_run_budget
 if TYPE_CHECKING:
     from langchain_core.messages import HumanMessage
 
-    from kedi.package_adapters import PackageModel
+    from kedi.packages.adapters import PackageModel
 
     from .runtime import LangChainRunState
 
@@ -276,7 +276,7 @@ class LangChainAdapter(HookRegistrationMixin):
         if not isinstance(tool_reason, bool):
             raise TypeError("tool_reason must be a boolean")
         self.tool_reason = tool_reason
-        from kedi.agent_adapter.request_retry import request_retry_limit
+        from kedi.agent_adapter.request.retry import request_retry_limit
 
         self.request_retries = request_retry_limit({}, request_retries)
         if fallback_models is not None and (
@@ -833,7 +833,7 @@ class LangChainAdapter(HookRegistrationMixin):
             tool_media_scope(),
         ):
             if resolver is not None:
-                from kedi.streams import text_delta_sink
+                from kedi.realtime.streams import text_delta_sink
 
                 callbacks = config.get("callbacks")
                 added = [_langchain_event_handler(resolver)]
@@ -1090,7 +1090,7 @@ class LangChainAdapter(HookRegistrationMixin):
         from langchain_core.messages import AIMessage, BaseMessage, ToolMessage, message_to_dict
 
         from kedi.agent_adapter.compaction.models import RESPONSE_COMPLETE_METADATA_KEY
-        from kedi.agent_adapter.request_budget import capture_history_usage
+        from kedi.agent_adapter.request.budget import capture_history_usage
 
         if all(isinstance(message, BaseMessage) for message in messages):
             messages = list(messages)
@@ -1253,7 +1253,7 @@ class LangChainAdapter(HookRegistrationMixin):
         from kedi.agent_adapter.adapters.langchain.tool_media import (
             LangChainToolMediaMiddleware,
         )
-        from kedi.agent_adapter.request_retry import request_retry_limit
+        from kedi.agent_adapter.request.retry import request_retry_limit
 
         # `> retries:` replaces the adapter's output corrections for this call.
         output_retries = (

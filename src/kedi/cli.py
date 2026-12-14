@@ -8,6 +8,7 @@ import click
 from click.core import ParameterSource
 
 from kedi._interactive import SessionPersistenceError
+from kedi._interactive.idle import run_idle
 from kedi.agent_adapter.registry import adapter_factory
 from kedi.agent_profile import CallMode
 from kedi.app import (
@@ -18,17 +19,16 @@ from kedi.app import (
     run_source_cli,
     run_tests_cli,
 )
-from kedi.error_rendering import render_execution_error, render_parse_error
 from kedi.errors import KediExecutionError
+from kedi.errors.rendering import render_execution_error, render_parse_error
 from kedi.forms import FormError, load_forms
-from kedi.idle import run_idle
 from kedi.lang import parse_program
 from kedi.lang.parser.diagnostics import KediParseError
-from kedi.package_audit import PackageAuditResult, audit_installed_packages
-from kedi.package_registry import add_package, install_package, remove_package
-from kedi.registry_api import RegistryAPIError
+from kedi.packages.audit import PackageAuditResult, audit_installed_packages
+from kedi.packages.registry import add_package, install_package, remove_package
+from kedi.packages.registry_api import RegistryAPIError
+from kedi.packages.skills import install_skill_path, install_skill_repo
 from kedi.settings import ADAPTER_CHOICES
-from kedi.skill_registry import install_skill_path, install_skill_repo
 from kedi.source_loading import load_kedi_source_bundle
 from kedi.utils import parse_args
 
@@ -140,7 +140,7 @@ _PYTHON_USAGE = (
 def _run_python_command(arguments: list[str]) -> int:
     if not arguments or arguments[0] != "install" or len(arguments) < 2:
         raise click.UsageError(_PYTHON_USAGE)
-    from kedi.package_dependencies import install_python_requirements
+    from kedi.packages.dependencies import install_python_requirements
 
     try:
         install_python_requirements(arguments[1:])

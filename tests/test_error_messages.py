@@ -12,8 +12,8 @@ from pydantic_ai.messages import ModelMessage, ModelResponse, TextPart
 from pydantic_ai.models.function import AgentInfo, FunctionModel
 
 from kedi.agent_adapter.adapters import PydanticAdapter
-from kedi.error_rendering import render_execution_error
 from kedi.errors import KediExecutionError
+from kedi.errors.rendering import render_execution_error
 from kedi.lang import KediParseError, compile_program, parse_program
 from kedi.lsp.features.diagnostics import compute_diagnostics
 from kedi.run_budget import RunBudgetExceeded

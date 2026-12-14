@@ -6,7 +6,7 @@ from decimal import Decimal
 import pytest
 
 from kedi.agent_adapter.invocation import InvocationUsage
-from kedi.agent_adapter.request_budget import (
+from kedi.agent_adapter.request.budget import (
     ModelRequestBudget,
     ModelRequestBudgetError,
     ModelRequestBudgetLimits,

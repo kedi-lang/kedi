@@ -11,12 +11,12 @@ from lsprotocol import types as lsp
 from kedi._interactive.persistence import SessionValueDecoder, SessionValueEncoder
 from kedi.agent_adapter.compaction.langchain_codec import LangChainHistoryCodec
 from kedi.agent_adapter.compaction.pydantic_codec import PydanticHistoryCodec
-from kedi.agent_adapter.request.media import MediaAttachment, compose_prompt, unsent_attachments
-from kedi.agent_adapter.request_budget import (
+from kedi.agent_adapter.request.budget import (
     estimate_attachment_tokens,
     estimate_media_tokens,
     project_media_payloads,
 )
+from kedi.agent_adapter.request.media import MediaAttachment, compose_prompt, unsent_attachments
 from kedi.media import Document, Image, Reference, Video
 from tests.lsp_helpers import diagnostics_for, hover_text_at
 from tests.test_media_values import png_bytes

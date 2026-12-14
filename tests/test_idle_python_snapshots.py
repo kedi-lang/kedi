@@ -10,8 +10,8 @@ import pytest
 from click.testing import CliRunner
 
 import kedi.cli as cli_module
-from kedi.idle import IdleConsole
-from kedi.interactive_session import InteractiveSession
+from kedi._interactive.idle import IdleConsole
+from kedi._interactive.session import InteractiveSession
 
 
 @pytest.mark.parametrize(

@@ -33,7 +33,7 @@ from kedi.agent_adapter.compaction import (
     PydanticArtifactHistoryCapability,
 )
 from kedi.agent_adapter.conversation import AdapterConversationContext
-from kedi.agent_adapter.history_processing import HistoryProcessorRunner
+from kedi.agent_adapter.history.processing import HistoryProcessorRunner
 from kedi.agent_adapter.tools.scope import artifact_admission_scope
 from kedi.agent_adapter.tools.specs import ToolSpec
 from kedi.artifacts import ArtifactManager, ArtifactPolicy

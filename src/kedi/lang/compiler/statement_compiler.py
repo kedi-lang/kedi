@@ -10,6 +10,7 @@ from typing import Any, Callable
 from pydantic import ValidationError
 
 from kedi.lang.parser.text_initialization import text_initialization_message
+from kedi.realtime.streams import is_stream_type, shown_stream
 
 from ...agent_profile import AgentProfile, block_agent_profile_scope
 from ...agent_profile.directives import (
@@ -41,7 +42,6 @@ from ...debugging import checkpoint
 from ...errors import KediTraceFrame
 from ...groups import group_member, group_scope
 from ...resolved_types import described_annotation
-from ...streams import is_stream_type, shown_stream
 from ..ast import (
     AdapterDirectiveStmt,
     AgentDirectiveStmt,
@@ -326,7 +326,7 @@ class StatementCompiler:
     def execute_session(self, stmt: SessionStmt, env: dict[str, Any]) -> None:
         """``> session [call]: profile:``: open a session with its opening input (#248)."""
 
-        from kedi.sessions import KediSession, SessionLog, open_session_backend
+        from kedi.realtime.sessions import KediSession, SessionLog, open_session_backend
 
         from .evaluation import merge_template_block_lines, render_session_input
 
@@ -352,7 +352,7 @@ class StatementCompiler:
     def execute_close(self, stmt: CloseStmt, env: dict[str, Any]) -> None:
         """``> close [result]: call``: end a session and bind its result (#248)."""
 
-        from kedi.sessions import KediSession
+        from kedi.realtime.sessions import KediSession
 
         from .environment import raw_lookup_value
 
@@ -367,7 +367,7 @@ class StatementCompiler:
 
     def execute_send(self, stmt: SendStmt, env: ValueEnv) -> None:
         from kedi.agent_adapter.subagents.native import SubagentTask
-        from kedi.sessions import KediSession
+        from kedi.realtime.sessions import KediSession
 
         from .environment import raw_lookup_value
         from .evaluation import (

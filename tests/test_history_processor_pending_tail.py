@@ -12,7 +12,7 @@ def select_history(history, policy):
 @pytest.mark.parametrize("backend", ["pydantic", "langchain"])
 @pytest.mark.parametrize("policy", ["preserve", "recent"])
 def test_history_policy_keeps_previous_exchange_and_current_unfinished_tool(backend, policy):
-    from kedi.agent_adapter.history_processing import HistoryProcessorRunner
+    from kedi.agent_adapter.history.processing import HistoryProcessorRunner
 
     if backend == "pydantic":
         from pydantic_ai.messages import (

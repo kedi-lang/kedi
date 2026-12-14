@@ -6,8 +6,8 @@ from typing import Any
 
 import pytest
 
+from kedi._interactive.session import InteractiveSession
 from kedi.agent_adapter.tools.conversion import kedi_procedure_tool_spec
-from kedi.interactive_session import InteractiveSession
 from kedi.lang.procedure_introspection import get_procedure_def
 
 pytest.importorskip("cloudpickle")

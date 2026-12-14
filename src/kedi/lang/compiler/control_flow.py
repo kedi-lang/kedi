@@ -7,10 +7,11 @@ from contextlib import contextmanager
 from time import perf_counter
 from typing import Any
 
+from kedi.realtime.streams import named_session, named_stream
+
 from ...core import KediRuntime
 from ...errors import KediTraceFrame, LoopIterationLimitError
 from ...groups import form_fingerprint, group_member, group_scope
-from ...streams import named_session, named_stream
 from ..ast import (
     ActiveForm,
     ConditionalLoopStmt,

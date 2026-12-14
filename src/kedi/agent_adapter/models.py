@@ -15,7 +15,7 @@ if TYPE_CHECKING:
     from langchain_core.language_models.chat_models import BaseChatModel
     from pydantic_ai.models import Model
 
-    from kedi.package_adapters import PackageModel
+    from kedi.packages.adapters import PackageModel
 
     CodexModel: TypeAlias = Model | BaseChatModel
 else:

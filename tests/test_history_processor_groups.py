@@ -13,8 +13,8 @@ from kedi.agent_adapter.adapters.langchain.history_processing import LangChainHi
 from kedi.agent_adapter.adapters.pydantic.history_processing import PydanticHistoryMessageCodec
 from kedi.agent_adapter.compaction.classification import classify_snapshot
 from kedi.agent_adapter.conversation import AdapterConversationContext
-from kedi.agent_adapter.history_processing import HistoryProcessorRunner
-from kedi.agent_adapter.history_provenance import (
+from kedi.agent_adapter.history.processing import HistoryProcessorRunner
+from kedi.agent_adapter.history.provenance import (
     HistoryLineage,
     HistoryLineageEntry,
     HistoryProvenance,

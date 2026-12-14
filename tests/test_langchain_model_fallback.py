@@ -21,7 +21,7 @@ from kedi.agent_adapter.adapters.langchain.fallback import (
     retain_fallback_continuation_reset,
 )
 from kedi.agent_adapter.execution import RunDeadlineExceeded
-from kedi.agent_adapter.history_processing import HistoryProcessingError
+from kedi.agent_adapter.history.processing import HistoryProcessingError
 from kedi.agent_adapter.invocation import observe_invocations
 from kedi.agent_profile import AgentProfile
 from kedi.run_budget import RunBudget, RunBudgetExceeded, run_budget_scope
@@ -61,7 +61,7 @@ def no_backoff(monkeypatch):
     async def sleep(delay):
         assert delay >= 0
 
-    monkeypatch.setattr("kedi.agent_adapter.request_retry.sleep", sleep)
+    monkeypatch.setattr("kedi.agent_adapter.request.retry.sleep", sleep)
 
 
 @pytest.mark.asyncio

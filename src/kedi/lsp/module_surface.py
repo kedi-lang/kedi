@@ -5,6 +5,9 @@ from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Optional, TypeVar
 
+from kedi.packages.modules import find_module_path, resolve_module_path
+from kedi.packages.registry import CorruptInstalledPackageError
+
 from ..lang.ast import (
     ModuleImport,
     ProcedureDef,
@@ -17,8 +20,6 @@ from ..lang.ast import (
     VariableInitBlockStmt,
     VariableInitStmt,
 )
-from ..module_registry import find_module_path, resolve_module_path
-from ..package_registry import CorruptInstalledPackageError
 from ..source_loading import load_kedi_source_bundle
 from .ast_helpers import (
     binding_name_span,

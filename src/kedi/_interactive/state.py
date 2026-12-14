@@ -32,10 +32,11 @@ from .persistence import (
 )
 
 if TYPE_CHECKING:
+    from kedi._interactive.session import InteractiveSession
+
     from ..agent_adapter.meta import AgentAdapter
     from ..agent_profile import AgentProfile
     from ..executors.base import Executor
-    from ..interactive_session import InteractiveSession
 
 
 @dataclass(frozen=True)
@@ -695,7 +696,7 @@ def _bundled_module_path(module_import: Any, import_source_path: Path) -> Path |
     `filesystem` or `media`. Their initialization is part of Kedi, so a restored session
     replays the import; any other module may run code that cannot be replayed."""
 
-    from ..module_registry import resolve_module_path
+    from kedi.packages.modules import resolve_module_path
 
     try:
         path = resolve_module_path(module_import.module, source_path=import_source_path).resolve()

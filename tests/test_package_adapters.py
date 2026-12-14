@@ -17,8 +17,8 @@ import pytest
 
 from kedi.lang import compile_program, parse_program
 from kedi.lsp.features.diagnostics import compute_diagnostics
-from kedi.module_registry import clear_installed_module_cache
-from kedi.package_registry import install_package
+from kedi.packages.modules import clear_installed_module_cache
+from kedi.packages.registry import install_package
 
 FIXTURES = Path(__file__).parent / "fixtures"
 PEER = FIXTURES / "jsonrpc_peer.py"
@@ -92,7 +92,7 @@ def test_a_profile_snapshot_keeps_its_package_adapter() -> None:
     from kedi._interactive import persistence
     from kedi._interactive.persistence import SessionValueDecoder, SessionValueEncoder
     from kedi.agent_profile import AgentProfile
-    from kedi.package_adapters import PackageAdapter
+    from kedi.packages.adapters import PackageAdapter
 
     adapter = PackageAdapter(
         package="pi", name="pi", kind="agent", command=("node", "/x/bridge.mjs")
@@ -141,7 +141,7 @@ def test_a_manifest_has_one_adapters_block() -> None:
 
 
 def test_the_bridge_command_names_the_installed_file(registry: Path, tmp_path: Path) -> None:
-    from kedi.package_adapters import package_adapters
+    from kedi.packages.adapters import package_adapters
 
     install(tmp_path, "pi", bridge("pi"))
     (adapter,) = package_adapters("pi")
@@ -319,7 +319,7 @@ def test_the_editor_skips_what_it_cannot_read(registry: Path, tmp_path: Path) ->
     items = compute_completion(source, None, lsp.Position(line=3, character=len("> agent: p")))
     assert "pi" in [item.label for item in items]
     # A broken installed manifest leaves its adapters out; the import reports it.
-    from kedi.package_adapters import program_package_adapters
+    from kedi.packages.adapters import program_package_adapters
 
     (registry / "registry" / "pi" / "package.kedi").write_text("> package: pi:\n", encoding="utf-8")
     clear_installed_module_cache()

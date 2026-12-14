@@ -22,7 +22,7 @@ from kedi.agent_adapter.subagents.workflow import _workflow_description
 from kedi.agent_profile import AgentProfile
 from kedi.lang import compile_program, parse_program
 from kedi.lsp.features.diagnostics import compute_diagnostics
-from kedi.streams import DeltaSink, StreamBuffer
+from kedi.realtime.streams import DeltaSink, StreamBuffer
 
 
 def _run(source: str, answers: list[Any]) -> tuple[Any, list[RenderedRequest], list[AgentInfo]]:

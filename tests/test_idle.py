@@ -26,12 +26,12 @@ from pydantic_ai.messages import (
 from pydantic_ai.models.function import AgentInfo, FunctionModel
 
 import kedi
+import kedi._interactive.idle as idle_module
+import kedi._interactive.input as idle_input_module
 import kedi.cli as cli_module
-import kedi.idle as idle_module
-import kedi.idle_input as idle_input_module
+from kedi._interactive.idle import IdleConsole
 from kedi.agent_adapter.adapters import PydanticAdapter
 from kedi.agent_adapter.events import AgentMessageEvent, AgentMessagePhase, AgentRunStateEvent
-from kedi.idle import IdleConsole
 from tests.interactive_helpers import inspect_fragment
 
 
@@ -1044,7 +1044,7 @@ def test_run_idle_loads_and_continues_recording_same_snapshot(
             events.append(("dump", None))
 
     monkeypatch.setattr(
-        kedi.interactive_session,
+        kedi._interactive.session,
         "load_session",
         lambda path, *, adapter, agent=None, trusted=False: (
             events.append(("load", path, adapter.shortname, adapter.default_model())) or Session()

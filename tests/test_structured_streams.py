@@ -20,7 +20,7 @@ from kedi.lang import compile_program, parse_program
 from kedi.lsp.features import capability_state
 from kedi.lsp.features import diagnostics as lsp_diagnostics
 from kedi.lsp.python_virtual.document import compute_python_virtual_document
-from kedi.streams import FieldNotStreamed, StreamSnapshot, _ClosedFields, output_fields
+from kedi.realtime.streams import FieldNotStreamed, StreamSnapshot, _ClosedFields, output_fields
 
 REPORT = "~Report(title, count: int, tags: list[str])\n"
 PIECES = ['{"title": "Par', 'ser", "co', 'unt": 1', '2, "tags": ["a"', ', "b"]}']
@@ -141,7 +141,7 @@ def test_types_with_fields_stream_and_others_do_not() -> None:
 
 
 def test_a_field_sink_reads_only_the_current_output_and_known_fields() -> None:
-    from kedi.streams import FieldSink, StreamBuffer
+    from kedi.realtime.streams import FieldSink, StreamBuffer
 
     @dataclass
     class Point:
@@ -161,7 +161,7 @@ def test_a_field_sink_reads_only_the_current_output_and_known_fields() -> None:
 
 
 def test_a_typed_dict_settles_its_streamed_fields_and_keeps_missing_ones_missing() -> None:
-    from kedi.streams import FieldSink, StreamBuffer
+    from kedi.realtime.streams import FieldSink, StreamBuffer
 
     buffer = StreamBuffer()
     sink = FieldSink(buffer, set(), Row)
@@ -188,7 +188,7 @@ def test_the_output_call_is_the_one_final_result_names() -> None:
     )
 
     from kedi.agent_adapter.adapters.pydantic.capabilities import _KediOutputFieldCapability
-    from kedi.streams import FieldSink, StreamBuffer
+    from kedi.realtime.streams import FieldSink, StreamBuffer
 
     class Resolver:
         run_id = "run"

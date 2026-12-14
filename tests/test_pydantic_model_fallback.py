@@ -22,7 +22,7 @@ def skip_retry_sleep(monkeypatch):
     async def sleep(delay):
         pass
 
-    monkeypatch.setattr("kedi.agent_adapter.request_retry.sleep", sleep)
+    monkeypatch.setattr("kedi.agent_adapter.request.retry.sleep", sleep)
 
 
 def response(text="done"):

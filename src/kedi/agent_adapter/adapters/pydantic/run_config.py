@@ -211,7 +211,7 @@ def _run_kwargs(
             *(toolsets or ()),
         ]
     capabilities = run_kwargs.get("capabilities")
-    from kedi.agent_adapter.request_retry import request_retry_limit
+    from kedi.agent_adapter.request.retry import request_retry_limit
 
     from .fallback import RequestFallbackCapability
     from .request_retry import RequestRetryCapability

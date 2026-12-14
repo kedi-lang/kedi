@@ -4,12 +4,13 @@ from collections.abc import Mapping
 from dataclasses import dataclass, field, replace
 from typing import TYPE_CHECKING, Any, Literal
 
+from kedi.packages.adapters import PackageAdapter, PackageModel
+
 from ..agent_adapter.approvals.policy import ApprovalPolicy
 from ..agent_adapter.meta import AdapterCapability, AgentAdapterKind
 from ..agent_adapter.requirements import normalize_adapter_requirements
 from ..artifacts import ArtifactPolicy
 from ..effort import EffortValue
-from ..package_adapters import PackageAdapter, PackageModel
 from ..run_budget import RunBudget
 from .capabilities import AppliedCapability, merge_capabilities, validate_capability_bindings
 from .codemode import CodeModeSettings, normalize_codemode_settings

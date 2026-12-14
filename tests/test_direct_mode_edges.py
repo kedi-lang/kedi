@@ -376,7 +376,7 @@ def test_send_with_fallback_tries_each_model_and_stops_once_a_stream_published()
     import asyncio
 
     from kedi.agent_adapter.direct import send_with_fallback
-    from kedi.streams import StreamBuffer
+    from kedi.realtime.streams import StreamBuffer
 
     calls: list[str] = []
 

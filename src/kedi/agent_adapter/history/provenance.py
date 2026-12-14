@@ -7,8 +7,8 @@ from contextvars import ContextVar
 from dataclasses import dataclass, replace
 from typing import TYPE_CHECKING
 
-from .compaction.models import HistoryEntryKind, HistoryOrigin, HistorySnapshot
-from .events import current_agent_run_identity, current_bound_agent_run_identity
+from kedi.agent_adapter.compaction.models import HistoryEntryKind, HistoryOrigin, HistorySnapshot
+from kedi.agent_adapter.events import current_agent_run_identity, current_bound_agent_run_identity
 
 if TYPE_CHECKING:
     from kedi.lang.ast import Span

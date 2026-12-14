@@ -15,7 +15,7 @@ from pydantic_ai.models.wrapper import WrapperModel
 from pydantic_ai.settings import ModelSettings
 from pydantic_ai.tools import RunContext
 
-from kedi.agent_adapter.request_retry import (
+from kedi.agent_adapter.request.retry import (
     failed_provider_request,
     transient_provider_error,
     wait_for_request_retry,

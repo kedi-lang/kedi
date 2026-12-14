@@ -74,7 +74,7 @@ def projected_json_bytes(value: object) -> tuple[bytes, int]:
     count nor text to search.
     """
 
-    from kedi.agent_adapter.request_budget import project_media_payloads
+    from kedi.agent_adapter.request.budget import project_media_payloads
 
     projected, media_tokens = project_media_payloads(value)
     return canonical_json_bytes(projected), media_tokens

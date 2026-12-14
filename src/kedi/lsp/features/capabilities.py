@@ -7,7 +7,7 @@ from typing import Any, cast
 
 from lsprotocol import types as lsp
 
-from kedi.agent_adapter.history_processing import HISTORY_PROCESSOR_CACHE_WARNING
+from kedi.agent_adapter.history.processing import HISTORY_PROCESSOR_CACHE_WARNING
 from kedi.agent_adapter.meta import AdapterCapability
 from kedi.agent_adapter.registry import (
     SelectionDirective,
@@ -89,8 +89,8 @@ from kedi.lsp.features.symbols import (
     _use_single_target_span,
     _use_tool_entry_spans,
 )
-from kedi.package_adapters import PackageAdapterTable, program_package_adapters
-from kedi.sessions import session_is_realtime
+from kedi.packages.adapters import PackageAdapterTable, program_package_adapters
+from kedi.realtime.sessions import session_is_realtime
 
 _NO_MEDIA = MediaNames()
 

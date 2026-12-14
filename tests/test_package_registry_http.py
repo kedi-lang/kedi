@@ -13,9 +13,9 @@ import pytest
 from click.testing import CliRunner
 
 import kedi.cli as cli_module
-from kedi.package_audit import audit_installed_packages
-from kedi.package_registry import INSTALL_RECEIPT_NAME, add_package, install_package
-from kedi.registry_api import HTTPRegistryAPIClient
+from kedi.packages.audit import audit_installed_packages
+from kedi.packages.registry import INSTALL_RECEIPT_NAME, add_package, install_package
+from kedi.packages.registry_api import HTTPRegistryAPIClient
 
 
 class _QuietHandler(SimpleHTTPRequestHandler):
@@ -269,7 +269,7 @@ def test_registry_rejects_yanked_package_before_git_fetch(tmp_path: Path) -> Non
 
     with _serve_registry(api_root) as registry_url:
         with pytest.raises(RuntimeError, match="is yanked"):
-            from kedi.package_registry import install_registry_package
+            from kedi.packages.registry import install_registry_package
 
             install_registry_package(
                 "kedi_http",
