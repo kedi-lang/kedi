@@ -183,14 +183,14 @@ def render_instruction_lines(
                 try:
                     value = lookup_value(rt, segment.name, kwargs)
                     parts.append(str(value))
-                except Exception:
+                except Exception:  # noqa: BLE001 - a placeholder that cannot render here stays a placeholder
                     # Leave placeholder if value not available in this context
                     parts.append(f"<{segment.name}>")
             elif isinstance(segment, CallSegment):
                 try:
                     value = evaluate_call(rt, segment, kwargs)
                     parts.append(str(value))
-                except Exception:
+                except Exception:  # noqa: BLE001 - a placeholder that cannot render here stays a placeholder
                     # Preserve call placeholder if evaluation isn't possible here
                     parts.append(f"<{segment.name}()>")
             elif isinstance(segment, OutputSegment):
@@ -202,7 +202,7 @@ def render_instruction_lines(
                 try:
                     value = evaluate_python_inline(rt, getattr(segment, "code", ""), kwargs)
                     parts.append(str(value))
-                except Exception:
+                except Exception:  # noqa: BLE001 - a placeholder that cannot render here stays a placeholder
                     code = getattr(segment, "code", "")
                     parts.append(f"<`{code}`>")
         rendered_lines.append("".join(parts))

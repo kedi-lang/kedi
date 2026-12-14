@@ -594,12 +594,9 @@ def raw_lookup_value(rt: KediRuntime, name: str, local_env: dict[str, Any]) -> A
     if name in local_env:
         return _raw_mapping_value(local_env, name)
 
-    try:
-        current = rt._current_env.get()
-        if isinstance(current, dict) and name in current:
-            return _raw_mapping_value(current, name)
-    except Exception:
-        pass
+    current = rt._current_env.get()
+    if isinstance(current, dict) and name in current:
+        return _raw_mapping_value(current, name)
 
     for env in (rt._globals_env, rt._prelude_env, rt._import_env):
         if env is not None and name in env:
@@ -901,12 +898,9 @@ def build_python_env(rt: KediRuntime, local_env: dict[str, Any]) -> KediEnv:
     if rt._globals_env is not None:
         merge(rt._globals_env, writable=True)
 
-    try:
-        current = rt._current_env.get()
-        if isinstance(current, dict):
-            merge(current, writable=True)
-    except Exception:
-        pass
+    current = rt._current_env.get()
+    if isinstance(current, dict):
+        merge(current, writable=True)
 
     merge(local_env, writable=True)
 
@@ -945,12 +939,9 @@ def build_type_env(rt: KediRuntime, local_env: dict[str, Any] | None) -> dict[st
         if source is not None:
             _add_value_bindings(env, source)
 
-    try:
-        current = rt._current_env.get()
-        if isinstance(current, dict):
-            _add_value_bindings(env, current)
-    except Exception:
-        pass
+    current = rt._current_env.get()
+    if isinstance(current, dict):
+        _add_value_bindings(env, current)
 
     if local_env:
         _add_value_bindings(env, local_env)
@@ -1020,7 +1011,7 @@ def _make_proc_wrapper(
             namespace,
             namespace,
         )
-    except Exception:
+    except Exception:  # noqa: BLE001 - a wrapper that does not compile falls back to the generic one
         return _make_generic_proc_wrapper(rt, proc_name)
     wrapper = namespace[metadata.name]
     wrapper.__doc__ = metadata.docstring

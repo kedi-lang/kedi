@@ -134,7 +134,7 @@ def execute_task_group(
                     if not processing and primary_error is None and not rt._engine.parallel:
                         check_process_cancelled()
                         schedule_process(index, waiters[index])
-                except BaseException as exc:
+                except BaseException as exc:  # noqa: BLE001 - the first failure cancels the region and is raised
                     if primary_error is None:
                         primary_error = events.failure_or(exc)
                         region.cancel()
@@ -149,7 +149,7 @@ def execute_task_group(
             pending -= 1
             try:
                 future.result()
-            except BaseException:
+            except BaseException:  # noqa: BLE001 - the first failure is already held; the rest are awaited
                 pass
         raise
     finally:

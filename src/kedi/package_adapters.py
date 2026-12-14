@@ -230,5 +230,5 @@ def program_package_adapters(prog: Program | None) -> PackageAdapterTable:
             (module_import.module for module_import in prog.imports),
             source_path=_program_source_path(prog),
         )
-    except Exception:
+    except Exception:  # noqa: BLE001 - a package that cannot load declares no adapters
         return PackageAdapterTable()

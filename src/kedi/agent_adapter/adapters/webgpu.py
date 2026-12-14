@@ -452,7 +452,7 @@ class WebGPUAdapter(HookRegistrationMixin):
             content = {"ok": False, "error": _tool_error(exc)}
         except HookExecutionError:
             raise
-        except Exception as exc:  # argument validation is not tool execution
+        except Exception as exc:  # noqa: BLE001 - argument validation is not tool execution
             content = {"ok": False, "error": _tool_error(exc)}
         else:
             started = monotonic()

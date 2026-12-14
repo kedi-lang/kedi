@@ -133,7 +133,7 @@ def run_tests(
 
                         _eval_python_inline(rt, c.code, {})
                 case_results.append(TestCaseResult(name=c.name, success=True))
-            except Exception as e:
+            except Exception as e:  # noqa: BLE001 - user test code: an error fails the case
                 case_results.append(TestCaseResult(name=c.name, success=False, error=str(e)))
         results.append(TestRunResult(procedure=suite.procedure_name, cases=case_results))
     return results
@@ -267,7 +267,7 @@ def run_evals(
                         else:
                             val = _eval_python_inline(rt, m.code, {})
                         score, feedback = normalize_metric_result(val)
-                except Exception as e:
+                except Exception as e:  # noqa: BLE001 - user metric: a failure scores 0.0
                     score = 0.0
                     feedback = f"error: {e}"
                 metric_results.append(EvalMetricResult(name=m.name, score=score, feedback=feedback))
@@ -340,7 +340,7 @@ def run_evals(
                             eval_scores.append(score_val)
                             if feedback_val:
                                 eval_feedbacks.append(feedback_val)
-                        except Exception as e:
+                        except Exception as e:  # noqa: BLE001 - user metric: a failure scores 0.0
                             eval_scores.append(0.0)
                             eval_feedbacks.append(f"error: {e}")
 

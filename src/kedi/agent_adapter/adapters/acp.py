@@ -180,7 +180,7 @@ class ACPClient:
                     await asyncio.shield(worker)
                 except asyncio.CancelledError:
                     continue
-                except Exception:
+                except Exception:  # noqa: BLE001 - only waits for the worker to end; it reports its own failure
                     break
             if not worker.cancelled():
                 worker.exception()
@@ -284,7 +284,7 @@ class ACPClient:
                             # An unresponsive agent cannot safely retain ownership
                             # of a cancelled call. Closing also fails sibling calls.
                             self.close()
-                        except Exception:
+                        except Exception:  # noqa: BLE001 - best-effort wait while shutting down
                             pass
                 raise
         finally:
@@ -431,7 +431,7 @@ class ACPClient:
                 return
             try:
                 self._handle_message(message)
-            except Exception as exc:
+            except Exception as exc:  # noqa: BLE001 - a reply the reader cannot send must not strand pending requests
                 # A reply the reader cannot send must not strand pending requests.
                 self._fail_all(exc)
                 return

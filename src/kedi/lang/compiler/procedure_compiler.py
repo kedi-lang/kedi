@@ -202,12 +202,9 @@ class ProcedureCompiler:
         finally:
             # Restore scope
             procs = self.rt._procedures
+            # Names this scope added were absent before it; the shadowed ones come back below.
             for name in new_names:
-                if name in procs and name not in saved_procs:
-                    try:
-                        del procs[name]
-                    except Exception:
-                        pass
+                procs.pop(name, None)
             for name, old_fn in saved_procs.items():
                 procs[name] = old_fn
 

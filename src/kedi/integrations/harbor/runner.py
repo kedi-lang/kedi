@@ -350,7 +350,7 @@ def run_trial(
         failure_phase = phase
         error_type = type(exc).__name__
         error_message = "trial cancelled"
-    except BaseException as exc:
+    except BaseException as exc:  # noqa: BLE001 - the trial's failure is classified and recorded
         if timed_out := (
             _find_wrapped_exception(exc, _TrialTimedOut)
             or _find_wrapped_exception(exc, RunDeadlineExceeded)
@@ -396,7 +396,7 @@ def run_trial(
                 continue
             try:
                 cleanup()
-            except BaseException as exc:
+            except BaseException as exc:  # noqa: BLE001 - every cleanup runs; failures are recorded
                 cleanup_errors.append(
                     f"{cleanup_name}: {type(exc).__name__}: {redact_text(str(exc))}"
                 )
@@ -404,7 +404,7 @@ def run_trial(
     if cleanup_errors:
         try:
             terminal.close()
-        except BaseException as exc:
+        except BaseException as exc:  # noqa: BLE001 - every cleanup runs; failures are recorded
             cleanup_errors.append(
                 f"terminal destroy: {type(exc).__name__}: {redact_text(str(exc))}"
             )

@@ -126,7 +126,7 @@ def _unparse_or_any(expr: Optional[py_ast.AST]) -> str:
         return "Any"
     try:
         return py_ast.unparse(expr)
-    except Exception:
+    except Exception:  # noqa: BLE001 - an expression ast cannot unparse is typed Any
         return "Any"
 
 

@@ -1054,7 +1054,7 @@ class JsonRpcAdapter(HookRegistrationMixin):
             except asyncio.CancelledError:
                 self._connection.respond(request_id, error=JsonRpcError(CANCELLED, "the run ended"))
                 raise
-            except Exception as exc:  # the script failed: the run fails with its error
+            except Exception as exc:  # noqa: BLE001 - the script failed: the run fails with its error
                 self._stop(request_id, run, exc)
                 return
             self._connection.respond(request_id, result=result)
@@ -1078,7 +1078,7 @@ class JsonRpcAdapter(HookRegistrationMixin):
             except asyncio.CancelledError:
                 self._connection.respond(request_id, error=JsonRpcError(CANCELLED, "the run ended"))
                 raise
-            except Exception as exc:  # a failing processor fails the run, as in-process
+            except Exception as exc:  # noqa: BLE001 - a failing processor fails the run, as in-process
                 self._stop(request_id, run, exc)
                 return
             self._connection.respond(request_id, result={"messages": processed})
@@ -1123,7 +1123,7 @@ class JsonRpcAdapter(HookRegistrationMixin):
         except asyncio.CancelledError:
             self._connection.respond(request_id, error=JsonRpcError(CANCELLED, "the run ended"))
             raise
-        except Exception as exc:  # a result too large to admit at all fails the run
+        except Exception as exc:  # noqa: BLE001 - a result too large to admit at all fails the run
             self._stop(request_id, run, exc)
             return
         self._connection.respond(request_id, result={"result": to_jsonable_python(visible)})
@@ -1211,7 +1211,7 @@ class JsonRpcAdapter(HookRegistrationMixin):
         except asyncio.CancelledError:
             self._connection.respond(request_id, error=JsonRpcError(CANCELLED, "the run ended"))
             raise
-        except Exception as exc:  # a failing or timed-out hook is a failing control: stop
+        except Exception as exc:  # noqa: BLE001 - a failing or timed-out hook is a failing control: stop
             self._stop(request_id, run, exc)
             return
         self._connection.respond(request_id, result=reply)
@@ -1310,7 +1310,7 @@ class JsonRpcAdapter(HookRegistrationMixin):
             raise
         except (ToolApprovalDenied, HookDeniedError) as exc:
             reply = {"ok": False, "error": exc.message}
-        except Exception as exc:
+        except Exception as exc:  # noqa: BLE001 - a tool error goes to the model or stops the run
             message = correctable_tool_error(tool, exc)
             if message is None:
                 # Not the model's to correct (a budget, a bug): Kedi stops the run with it.
@@ -1361,7 +1361,7 @@ class JsonRpcAdapter(HookRegistrationMixin):
         except asyncio.CancelledError:
             self._connection.respond(request_id, error=JsonRpcError(CANCELLED, "the run ended"))
             raise
-        except Exception as exc:  # a cancelled approval or a failing handler ends the run
+        except Exception as exc:  # noqa: BLE001 - a cancelled approval or a failing handler ends the run
             self._stop(request_id, run, exc)
             return
         self._connection.respond(request_id, result=reply)

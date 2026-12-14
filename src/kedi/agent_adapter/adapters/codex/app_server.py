@@ -1179,14 +1179,14 @@ def _await_result_in_loop(loop: asyncio.AbstractEventLoop) -> AwaitResult:
                 task = context.run(asyncio.ensure_future, awaitable)
                 if context.run(current_live_input) is not None:
                     task = context.run(asyncio.ensure_future, run_cancellable_binding(task))
-            except BaseException as exc:
+            except BaseException as exc:  # noqa: BLE001 - handed to the waiting future
                 result.set_exception(exc)
                 return
 
             def complete(completed: asyncio.Future[Any]) -> None:
                 try:
                     result.set_result(completed.result())
-                except BaseException as exc:
+                except BaseException as exc:  # noqa: BLE001 - handed to the waiting future
                     result.set_exception(exc)
 
             task.add_done_callback(complete)

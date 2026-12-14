@@ -50,7 +50,7 @@ def close_resources(
     for cleanup in cleanups:
         try:
             cleanup()
-        except BaseException as exc:
+        except BaseException as exc:  # noqa: BLE001 - every cleanup runs; the first failure is raised
             if failure is None:
                 failure = exc
             else:

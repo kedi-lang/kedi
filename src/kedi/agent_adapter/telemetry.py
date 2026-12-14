@@ -578,7 +578,7 @@ def resolved_adapter_model(adapter: object, configured_model: str | None) -> str
             model = adapter.default_model()
         else:
             return None
-    except Exception:
+    except Exception:  # noqa: BLE001 - telemetry never fails a request: the model name is left out
         return None
     return model if isinstance(model, str) else None
 

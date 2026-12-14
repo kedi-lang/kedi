@@ -259,7 +259,7 @@ def main() -> int:
         return 126
     try:
         return _ProcessSupervisor(config).run()
-    except BaseException as exc:
+    except BaseException as exc:  # noqa: BLE001 - recorded in the state file
         state_path = config.get("state_path")
         if isinstance(state_path, str):
             atomic_write_json(

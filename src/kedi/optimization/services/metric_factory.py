@@ -92,7 +92,7 @@ class MetricFactory:
                 finally:
                     self.runtime._current_env.reset(token)
 
-            except Exception as e:
+            except Exception as e:  # noqa: BLE001 - user metric: a failure scores 0.0
                 # Metric execution failed - return 0.0 score with error
                 return (0.0, f"error: {e}")
 

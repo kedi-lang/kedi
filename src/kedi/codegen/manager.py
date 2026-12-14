@@ -179,7 +179,7 @@ class CodegenManager:
         try:
             self.parse_with_cache(source_path)
             return None
-        except Exception as e:
+        except Exception as e:  # noqa: BLE001 - the parse error is fed back to the generator
             return str(e)
 
     def run_tests_and_get_errors(self, source_path: Path) -> str | None:
@@ -190,7 +190,7 @@ class CodegenManager:
             if failed:
                 return "\n".join(c.error or f"Test {c.name} failed" for c in failed)
             return None
-        except Exception as e:
+        except Exception as e:  # noqa: BLE001 - the test failure is fed back to the generator
             return str(e)
 
     def context_for_generation(self, source_path: Path) -> ProgramContext:
@@ -198,7 +198,7 @@ class CodegenManager:
         try:
             program = parse_program(source_path.read_text(encoding="utf-8"))
             return self.extract_context_from_ast(program)
-        except Exception:
+        except Exception:  # noqa: BLE001 - a program that cannot load yields no context
             return ProgramContext()
 
     def cleanup_failed_cache(self, source_path: Path, proc_name: str) -> None:

@@ -273,7 +273,7 @@ def _publish(temporary: Path, destination: Path) -> None:
                     os.replace(backup, destination)
                     backup = None
                 _sync_directory(destination.parent)
-            except Exception as rollback_error:
+            except Exception as rollback_error:  # noqa: BLE001 - a failed rollback is reported with the publication error
                 recovery = f"; previous snapshot retained at {backup}" if backup is not None else ""
                 # A failed rollback must retain its recovery copy, not erase it.
                 backup = None

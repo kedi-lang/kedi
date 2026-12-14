@@ -176,7 +176,7 @@ def _build_snapshot_payload(session: InteractiveSession) -> dict[str, Any]:
     for fragment in session._fragments:
         try:
             program = parse_program(fragment.source, source_path=fragment.source_name)
-        except BaseException as exc:
+        except BaseException as exc:  # noqa: BLE001 - a fragment that no longer parses is reported as an issue
             issues.append(f"fragment {fragment.source_name!r} no longer parses: {exc}")
             continue
         import_source_path = session._import_source_path(fragment.source_name)
@@ -336,7 +336,7 @@ def _materialize_environment(env: Mapping[Any, Any], issues: list[str]) -> dict[
             continue
         try:
             materialized[name] = force(value) if isinstance(value, KediPromise) else value
-        except BaseException as exc:
+        except BaseException as exc:  # noqa: BLE001 - a binding that cannot resolve is reported as an issue
             issues.append(f"environment[{name!r}] could not be resolved: {exc}")
     return materialized
 
@@ -376,7 +376,7 @@ def _encode_binding_metadata(
                 continue
             try:
                 record = reference.record_future.result()
-            except BaseException as exc:
+            except BaseException as exc:  # noqa: BLE001 - failed decision evidence is reported as an issue
                 issues.append(f"binding metadata for {name!r} has failed decision evidence: {exc}")
                 continue
             if record is not None and decision_info_for_env(env, name) is not None:

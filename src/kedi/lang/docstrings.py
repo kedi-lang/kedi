@@ -29,7 +29,7 @@ def parse_procedure_docstring(docstring: str | None) -> ParsedProcedureDocstring
 
     try:
         parsed = parse_docstring(stripped)
-    except Exception:
+    except Exception:  # noqa: BLE001 - an unparseable docstring is kept as the description
         return ParsedProcedureDocstring(description=stripped)
 
     description = _combine_description(

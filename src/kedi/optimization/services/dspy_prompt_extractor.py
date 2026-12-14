@@ -62,7 +62,7 @@ class DSPyPromptExtractor:
             for name, predictor in items:
                 if isinstance(predictor, dspy.Predict):
                     predictors[str(name)] = predictor
-        except Exception:
+        except Exception:  # noqa: BLE001 - a DSPy module without that surface is skipped
             pass
 
         # Check for direct predictor attribute
@@ -81,7 +81,7 @@ class DSPyPromptExtractor:
                     attr = getattr(module, attr_name)
                     if isinstance(attr, dspy.Predict):
                         predictors[attr_name] = attr
-                except Exception:
+                except Exception:  # noqa: BLE001 - a DSPy module without that surface is skipped
                     continue
 
         return predictors

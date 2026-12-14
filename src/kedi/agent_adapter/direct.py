@@ -508,7 +508,7 @@ def answer_text(value: Any) -> str:
         return value.model_dump_json()
     try:
         return json.dumps(TypeAdapter(type(value)).dump_python(value, mode="json"))
-    except Exception:  # a value without a JSON form keeps its text form
+    except Exception:  # noqa: BLE001 - a value without a JSON form keeps its text form
         return str(value)
 
 

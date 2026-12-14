@@ -407,7 +407,7 @@ def _approval_required_toolset(
                 tool_args,
                 adapter_shortname,
             )
-        except Exception:
+        except Exception:  # noqa: BLE001 - a tool whose request cannot be built still asks for approval
             return True
         return request.risk != "read_only"
 

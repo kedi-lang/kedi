@@ -78,7 +78,7 @@ def _lookup_name(rt: KediRuntime, name: str, type_env: dict[str, Any]) -> Any:
             return value
     try:
         return rt.executor.evaluate_type_expression(rt, name, type_env)
-    except Exception:
+    except Exception:  # noqa: BLE001 - user type expression: a failure leaves it unresolved
         return None
 
 
@@ -118,7 +118,7 @@ def _resolve_expr(
             if len(args) == 1:
                 return base[args[0]]
             return base[args]
-        except Exception:
+        except Exception:  # noqa: BLE001 - user type expression: a failure leaves it unresolved
             return _UNRESOLVED
 
     if isinstance(expr, TypeUnion):
@@ -128,7 +128,7 @@ def _resolve_expr(
             return _UNRESOLVED
         try:
             return left | right
-        except Exception:
+        except Exception:  # noqa: BLE001 - user type expression: a failure leaves it unresolved
             return _UNRESOLVED
 
     if isinstance(expr, TypePython):
@@ -263,7 +263,7 @@ class KediType:
             return None
         try:
             return _build_type_adapter(resolved)
-        except Exception:
+        except Exception:  # noqa: BLE001 - a type without an adapter is not checked
             return None
 
     def validate(
@@ -326,12 +326,12 @@ class KediType:
             type_env = build_type_env(rt, env)
             try:
                 return rt.executor.evaluate_type_expression(rt, expr, type_env)
-            except Exception:
+            except Exception:  # noqa: BLE001 - user type expression: a failure leaves it unresolved
                 return None
         type_env = build_type_env(rt, env)
         try:
             return rt.executor.evaluate_type_expression(rt, annotation, type_env)
-        except Exception:
+        except Exception:  # noqa: BLE001 - user type expression: a failure leaves it unresolved
             return None
 
 
@@ -423,7 +423,7 @@ def is_value_compatible(
     try:
         kedi_type.validate(rt, env, value)
         return True
-    except Exception:
+    except Exception:  # noqa: BLE001 - user validator: a failure means no match
         return False
 
 

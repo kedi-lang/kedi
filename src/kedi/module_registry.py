@@ -30,13 +30,13 @@ def internal_module_path(module_name: str) -> Path | None:
         resource = importlib.resources.files(_INTERNAL_MODULES_PACKAGE)
         for part in _module_file_parts(module_name):
             resource = resource.joinpath(part)
-    except Exception:
+    except Exception:  # noqa: BLE001 - a module the resource system cannot locate is not bundled
         return None
 
     try:
         if not resource.is_file():
             return None
-    except Exception:
+    except Exception:  # noqa: BLE001 - a module the resource system cannot locate is not bundled
         return None
 
     return Path(str(resource)).resolve()

@@ -247,7 +247,7 @@ class SubagentCoordinator:
                         await asyncio.shield(cleanup)
                     except asyncio.CancelledError:
                         continue
-            except Exception:
+            except Exception:  # noqa: BLE001 - only waits for cleanup to end; the task reports its failure
                 pass
             with suppress(Exception, asyncio.CancelledError):
                 cleanup.result()
@@ -1106,7 +1106,7 @@ def _schedule_owned_cancellation(
     def cancel() -> None:
         try:
             owned_task.task.cancel()
-        except BaseException as exc:
+        except BaseException as exc:  # noqa: BLE001 - handed to the waiting future
             if completed is not None and not completed.done():
                 completed.set_exception(exc)
             return

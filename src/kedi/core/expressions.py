@@ -305,18 +305,18 @@ def _invoke_procedure(self: KediRuntime, fn: Callable[..., Any], args: Sequence[
                 try:
                     # Before the drain: a session's running turn is cut short, not waited for.
                     session_owner.close(primary_exc)
-                except BaseException as exc:
+                except BaseException as exc:  # noqa: BLE001 - every cleanup runs; the first failure is raised
                     cleanup_error = exc
                 finally:
                     self._session_owner.reset(session_owner_token)
                 try:
                     self._drain_outermost(primary_exc)
-                except BaseException as exc:
+                except BaseException as exc:  # noqa: BLE001 - every cleanup runs; the first failure is raised
                     cleanup_error = cleanup_error or exc
                 try:
                     if native_owner is not None:
                         native_owner.close_sync(primary_exc or cleanup_error)
-                except BaseException as exc:
+                except BaseException as exc:  # noqa: BLE001 - every cleanup runs; the first failure is raised
                     if primary_exc is None and cleanup_error is None:
                         cleanup_error = exc
                 finally:

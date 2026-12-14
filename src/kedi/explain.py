@@ -386,7 +386,7 @@ class _Analyzer:
                     supported = adapter_capabilities(state.adapter.value).capability_status(
                         cast(AdapterCapability, name)
                     )
-                except Exception:
+                except Exception:  # noqa: BLE001 - an adapter that cannot load shows as unknown
                     supported = None
                 status = (
                     "unresolved" if supported is None else "satisfied" if supported else "missing"

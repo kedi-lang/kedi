@@ -18,7 +18,7 @@ try:
         importlib.resources.files("tree_sitter_python") / "queries" / "highlights.scm"
     ).read_text()
     _PY_HIGHLIGHTS_QUERY = _TSQuery(_PY_LANGUAGE, _PY_HIGHLIGHTS_SRC)
-except Exception:  # pragma: no cover — degraded mode if the wheel is missing
+except Exception:  # noqa: BLE001 - degraded mode if the wheel is missing  # pragma: no cover
     _PY_PARSER = None
     _PY_LANGUAGE = None
     _PY_HIGHLIGHTS_QUERY = None
@@ -34,12 +34,12 @@ try:
     ).read_text()
     _KEDI_HIGHLIGHTS_QUERY = _TSQuery(_KEDI_LANGUAGE, _KEDI_HIGHLIGHTS_SRC)
     _KEDI_INJECTIONS_QUERY = _TSQuery(_KEDI_LANGUAGE, _KEDI_INJECTIONS_SRC)
-except Exception:  # pragma: no cover
+except Exception:  # noqa: BLE001 - degraded mode if the grammar cannot load  # pragma: no cover
     _KEDI_HIGHLIGHTS_QUERY = None
     _KEDI_INJECTIONS_QUERY = None
 
 
 try:
     import typing_extensions as _typing_extensions
-except Exception:  # pragma: no cover - optional runtime dependency in degraded envs
+except Exception:  # noqa: BLE001 - optional runtime dependency in degraded envs  # pragma: no cover
     _typing_extensions: ModuleType | None = None

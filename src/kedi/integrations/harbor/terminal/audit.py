@@ -78,7 +78,7 @@ def _record_tool_event(self: TerminalSession, event: HookEvent) -> None:
             self._tool_event_count = next_count
             if isinstance(event, PostToolUseFailureEvent):
                 self._tool_failure_count += 1
-    except Exception:
+    except Exception:  # noqa: BLE001 - auditing never fails a tool: counted
         with self._lock:
             self._tool_audit_errors += 1
 

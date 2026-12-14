@@ -303,7 +303,7 @@ class PydanticRequestEvidenceCapability(AbstractCapability[Any]):
         try:
             response_summary = _response_summary(response)
             summary_error: dict[str, Any] | None = None
-        except Exception as exc:
+        except Exception as exc:  # noqa: BLE001 - observation never fails a request: recorded
             response_summary = None
             summary_error = {"type": type(exc).__name__, "message": str(exc)}
         completed_event: dict[str, Any] = {
@@ -394,7 +394,7 @@ class PydanticRequestEvidenceCapability(AbstractCapability[Any]):
                     },
                 },
             }
-        except Exception as exc:
+        except Exception as exc:  # noqa: BLE001 - observation never fails a request: counted
             self._observer_failures += 1
             return {
                 "correlation": {
@@ -488,7 +488,7 @@ class PydanticRequestEvidenceCapability(AbstractCapability[Any]):
             finally:
                 os.close(descriptor)
             self._event_count += 1
-        except Exception:
+        except Exception:  # noqa: BLE001 - observation never fails a request: counted
             self._observer_failures += 1
         finally:
             self._observer_duration_ns += time.perf_counter_ns() - observed_at
@@ -747,7 +747,7 @@ def _fingerprint(value: Any) -> _Fingerprint:
             fallback=_unknown_value,
             serialize_unknown=True,
         )
-    except Exception:
+    except Exception:  # noqa: BLE001 - a value without a JSON form is recorded as unknown
         payload = json.dumps(
             _unknown_value(value),
             ensure_ascii=True,
@@ -765,7 +765,7 @@ def _canonical_message_value_fingerprint(value: Any) -> _Fingerprint:
             fallback=_unknown_value,
             serialize_unknown=True,
         )
-    except Exception:
+    except Exception:  # noqa: BLE001 - a value without a JSON form is fingerprinted
         return _fingerprint(value)
     canonical = _canonical_message_json(payload)
     return _Fingerprint(hashlib.sha256(canonical).hexdigest(), len(canonical))
