@@ -15,6 +15,7 @@ MOVED = [
     ("kedi.package_registry", "kedi.packages.registry"),
     ("kedi.error_rendering", "kedi.errors.rendering"),
     ("kedi.streams", "kedi.realtime.streams"),
+    ("kedi.idle", "kedi._interactive.idle"),
     ("kedi.idle_input", "kedi._interactive.input"),
     ("kedi.interactive_session", "kedi._interactive.session"),
     ("kedi.agent_adapter.request_retry", "kedi.agent_adapter.request.retry"),
