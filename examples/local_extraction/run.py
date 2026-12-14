@@ -1,7 +1,7 @@
 """Score the refund program on the fixed set with a local model, or explicitly a cloud one.
 
     python examples/local_extraction/run.py                          # Cactus Needle 3, offline
-    python examples/local_extraction/run.py --cloud google:gemini-3.5-flash-lite --delay 5
+    python examples/local_extraction/run.py --cloud google/gemini-3.5-flash-lite --delay 5
 
 The cloud run is a separate, explicit comparison; it is never a fallback. ``--delay`` paces
 requests under a per-minute quota.
@@ -27,6 +27,7 @@ from pydantic_ai.models.wrapper import WrapperModel
 
 import kedi
 from kedi.agent_adapter import PydanticAdapter
+from kedi.model_normalization import normalize_for_pydantic_ai
 
 sys.path.insert(0, str(Path(__file__).parent))
 from needle_model import NeedleModel  # noqa: E402
@@ -77,12 +78,12 @@ def score(case: dict[str, Any], result: Any) -> dict[str, Any]:
 def main() -> None:
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--repeat", type=int, default=3)
-    parser.add_argument("--cloud", help="a Pydantic AI model id, run explicitly for comparison")
+    parser.add_argument("--cloud", help="a provider/model id, run explicitly for comparison")
     parser.add_argument("--delay", type=float, default=0.0, help="seconds between requests")
     args = parser.parse_args()
 
     cases = [json.loads(line) for line in (HERE / "requests.jsonl").read_text().splitlines()]
-    model = CountingModel(args.cloud or NeedleModel())
+    model = CountingModel(normalize_for_pydantic_ai(args.cloud) if args.cloud else NeedleModel())
     started = time.perf_counter()
     if args.cloud is None:
         from needle_model import _extract

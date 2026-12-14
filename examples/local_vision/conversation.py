@@ -1,7 +1,7 @@
 """Run follow_up.kedi on pairs of receipts, locally or explicitly on a cloud model.
 
     python examples/local_vision/conversation.py --local http://127.0.0.1:8092/v1
-    python examples/local_vision/conversation.py --cloud google:gemini-3.5-flash-lite --delay 5
+    python examples/local_vision/conversation.py --cloud google/gemini-3.5-flash-lite --delay 5
 
 Each conversation reads the first receipt, asks two follow-up questions about it, then rebinds
 the image to the second receipt and reads that. Every answer is scored against
@@ -23,6 +23,7 @@ from pydantic_ai.providers.openai import OpenAIProvider
 import kedi
 from kedi.agent_adapter import PydanticAdapter
 from kedi.media import Image
+from kedi.model_normalization import normalize_for_pydantic_ai
 
 sys.path.insert(0, str(Path(__file__).parent))
 from compare import CountingModel, score_failure  # noqa: E402
@@ -61,7 +62,7 @@ def main() -> None:
     parser = argparse.ArgumentParser(description=__doc__)
     backend = parser.add_mutually_exclusive_group(required=True)
     backend.add_argument("--local", metavar="URL", help="an OpenAI-compatible server's /v1 URL")
-    backend.add_argument("--cloud", help="a Pydantic AI model id, run explicitly for comparison")
+    backend.add_argument("--cloud", help="a provider/model id, run explicitly for comparison")
     parser.add_argument("--local-model", default="qwen3-vl-2b", help="the served model name")
     parser.add_argument("--repeat", type=int, default=3)
     parser.add_argument("--delay", type=float, default=0.0, help="seconds between conversations")
@@ -71,7 +72,7 @@ def main() -> None:
         provider = OpenAIProvider(base_url=args.local, api_key="local")
         model = CountingModel(OpenAIChatModel(args.local_model, provider=provider))
     else:
-        model = CountingModel(args.cloud)
+        model = CountingModel(normalize_for_pydantic_ai(args.cloud))
     truth = json.loads((HERE / "receipts" / "truth.json").read_text())
     rows = []
     with kedi.context(adapter=PydanticAdapter(model), model=None):
