@@ -34,7 +34,7 @@ From the repository root:
 uv sync --dev
 source .venv/bin/activate
 export KEDI_ADAPTER=pydantic
-export KEDI_ADAPTER_MODEL=openai:gpt-6-luna
+export KEDI_ADAPTER_MODEL=openai/gpt-6-luna
 ```
 
 Set `OPENAI_API_KEY` in your environment or the checkout's `.env` for that provider.

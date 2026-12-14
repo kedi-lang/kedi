@@ -66,10 +66,10 @@ Both framework adapters support one alternative or an ordered block:
 
 ```kedi
 > adapter: pydantic
-> model: openai:gpt-6-luna
+> model: openai/gpt-6-luna
 > fallback:
-    openai:gpt-6.1-sol
-    openai:gpt-6-luna
+    openai/gpt-6.1-sol
+    openai/gpt-6-luna
 > settings:
     request_retries: 1
 

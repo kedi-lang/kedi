@@ -145,7 +145,7 @@ M=~/.cache/huggingface/hub/models--Qwen--Qwen3-VL-2B-Instruct-GGUF/snapshots/52d
 llama-server -m $M/Qwen3VL-2B-Instruct-Q4_K_M.gguf --mmproj $M/mmproj-Qwen3VL-2B-Instruct-Q8_0.gguf \
     --alias qwen3-vl-2b --host 127.0.0.1 --port 8092 -c 8192 --jinja
 python examples/local_vision/compare.py --local http://127.0.0.1:8092/v1
-python examples/local_vision/compare.py --cloud google:gemini-3.5-flash-lite --delay 5
+python examples/local_vision/compare.py --cloud google/gemini-3.5-flash-lite --delay 5
 ```
 
 `compare.py` reads every receipt 3 times and writes `out/compare_local.json` or
@@ -203,7 +203,7 @@ real receipts.
 
 ```bash
 python examples/local_vision/pairs.py --local http://127.0.0.1:8092/v1
-python examples/local_vision/pairs.py --cloud google:gemini-3.5-flash-lite --delay 5
+python examples/local_vision/pairs.py --cloud google/gemini-3.5-flash-lite --delay 5
 ```
 
 | Measure, 3 runs of 6 pairs | Qwen3-VL-2B, local | `gemini-3.5-flash-lite`, cloud |
@@ -238,7 +238,7 @@ conversation on every turn: a repeated reference is not free.
 
 ```bash
 python examples/local_vision/conversation.py --local http://127.0.0.1:8092/v1
-python examples/local_vision/conversation.py --cloud google:gemini-3.5-flash-lite --delay 25
+python examples/local_vision/conversation.py --cloud google/gemini-3.5-flash-lite --delay 25
 ```
 
 Measured on 2026-11-29, 3 runs of 3 conversations, with the local leg under the
@@ -279,7 +279,7 @@ from `receipts/truth.json`, so each PDF says what its image shows.
 uv pip install pypdfium2==4.30.0 pillow   # for the local leg's rendering
 python examples/local_vision/make_pdfs.py
 python examples/local_vision/documents.py --local http://127.0.0.1:8092/v1
-python examples/local_vision/documents.py --cloud google:gemini-3.5-flash-lite --delay 8
+python examples/local_vision/documents.py --cloud google/gemini-3.5-flash-lite --delay 8
 ```
 
 Measured on 2026-11-29, 3 runs of the 6 PDFs, with the local leg under the network-denied

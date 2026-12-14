@@ -46,7 +46,7 @@ Without them, Cactus sends a usage event to its servers on each extraction.
 
 ```bash
 python examples/local_extraction/run.py              # Needle 3, offline, 3 runs over 8 requests
-python examples/local_extraction/run.py --cloud google:gemini-3.5-flash-lite
+python examples/local_extraction/run.py --cloud google/gemini-3.5-flash-lite
 ```
 
 The second command runs the same program, inputs and scoring on a cloud model. It is a
