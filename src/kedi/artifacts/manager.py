@@ -864,6 +864,19 @@ class ArtifactManager:
             raise
         return manager
 
+    def discard(self) -> None:
+        """Close this inventory and delete what it stored on disk.
+
+        For an inventory nobody opens again, such as an evaluation row's (#409): its session id
+        is never handed out, so its files could only accumulate.
+        """
+
+        with self._lock:
+            stores = tuple(self._file_stores.values())
+            self.close()
+            for store in stores:
+                store.delete_session(self.session_id)
+
     def close(self) -> None:
         with self._lock:
             if self._closed:

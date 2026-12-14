@@ -3,7 +3,7 @@
 A row runs on the program's compiled runtime: its procedures, types, module initialization and
 the host's configured limits are shared by every row. What model calls accumulate is not. Each
 conversation of the program gets an empty copy for the row, with an empty artifact inventory,
-and the row closes them when it ends:
+and the row closes them, deleting any artifacts they stored on disk, when it ends:
 
 - a runtime's own history (the root's, or an imported module's) is copied per runtime, so
   modules with their own history stay apart inside the row, as in an ordinary run;
@@ -55,8 +55,9 @@ class EvaluationRow:
             self._conversations.clear()
         with ExitStack() as closing:
             for state in conversations:
-                # Callbacks run last-in first-out: each conversation closes before its inventory.
-                closing.callback(state.artifacts.close)
+                # Callbacks run last-in first-out: each conversation closes before its inventory,
+                # which deletes what it stored on disk: nothing can open a row's session again.
+                closing.callback(state.artifacts.discard)
                 closing.callback(state.close)
 
 

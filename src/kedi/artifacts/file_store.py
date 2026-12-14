@@ -3,6 +3,7 @@ from __future__ import annotations
 import json
 import os
 import secrets
+import shutil
 import time
 from datetime import datetime, timezone
 from pathlib import Path
@@ -245,6 +246,15 @@ class FileArtifactStore:
             self._projection_index_path(session_id, ref_id).unlink(missing_ok=True)
             self._projection_indexes.pop((session_id, ref_id), None)
             self._records.pop((session_id, ref_id))
+
+    def delete_session(self, session_id: str) -> None:
+        """Delete the files of ``session_id``, after ``close`` dropped what the store held of it.
+
+        The directory is checked as it is for writing: never a symlink out of the root.
+        """
+
+        with self._lock:
+            shutil.rmtree(self._session_directory(session_id))
 
     def close(self) -> None:
         with self._lock:

@@ -8,6 +8,7 @@ row's prompts, answers or artifacts, and calls inside one row share history as a
 from __future__ import annotations
 
 import asyncio
+import json
 import threading
 from pathlib import Path
 from typing import Any
@@ -191,7 +192,11 @@ ARTIFACT_PROGRAM = """
 """
 
 
-def _artifact_model(stored: list[str], searches: list[Any]) -> PydanticAdapter:
+def _decoded(content: Any) -> Any:
+    return json.loads(content) if isinstance(content, str) else content
+
+
+def _artifact_pydantic(stored: list[str], searches: list[Any]) -> PydanticAdapter:
     """Row 1 stores a tool result as an artifact; every other row searches the inventory."""
 
     async def answer(messages: list[ModelMessage], info: AgentInfo) -> ModelResponse:
@@ -201,23 +206,65 @@ def _artifact_model(stored: list[str], searches: list[Any]) -> PydanticAdapter:
             return ModelResponse(parts=[ToolCallPart(name, {})])
         assert isinstance(last, ToolReturnPart)
         if last.tool_name == "produce_text":
-            stored.append(last.content["ref_id"])
+            stored.append(_decoded(last.content)["ref_id"])
             return ModelResponse(parts=[ToolCallPart("read_artifact", {"ref_id": stored[-1]})])
         if last.tool_name == "search_artifacts":
-            searches.append(last.content)
+            searches.append(_decoded(last.content))
         return ModelResponse(parts=[ToolCallPart(info.output_tools[0].name, {"value": 5})])
 
     return PydanticAdapter(FunctionModel(answer))
 
 
+def _artifact_langchain(stored: list[str], searches: list[Any]) -> Any:
+    """The same model on LangChain: tool results arrive as ToolMessages."""
+
+    from langchain_core.language_models import BaseChatModel
+    from langchain_core.messages import AIMessage, HumanMessage, ToolMessage
+    from langchain_core.outputs import ChatGeneration, ChatResult
+
+    from kedi.agent_adapter.adapters import LangChainAdapter
+
+    def call(name: str, args: dict[str, Any]) -> ChatResult:
+        reply = AIMessage(content="", tool_calls=[{"name": name, "args": args, "id": name}])
+        return ChatResult(generations=[ChatGeneration(message=reply)])
+
+    class Artifacts(BaseChatModel):
+        @property
+        def _llm_type(self) -> str:
+            return "artifacts"
+
+        def bind_tools(self, tools: Any, **kwargs: Any) -> Any:
+            return self.bind(**{key: value for key, value in kwargs.items() if key == "stream"})
+
+        def _generate(
+            self, messages: Any, stop: Any = None, run_manager: Any = None, **kw: Any
+        ) -> ChatResult:
+            last = messages[-1]
+            if isinstance(last, HumanMessage):
+                first = "Choose for 1 " in str(last.content)
+                return call("produce_text" if first else "search_artifacts", {})
+            assert isinstance(last, ToolMessage)
+            if last.tool_call_id == "produce_text":
+                stored.append(_decoded(last.content)["ref_id"])
+                return call("read_artifact", {"ref_id": stored[-1]})
+            if last.tool_call_id == "search_artifacts":
+                searches.append(_decoded(last.content))
+            return call("_OutputModel", {"value": 5})
+
+    return LangChainAdapter(Artifacts())
+
+
+@pytest.mark.parametrize(
+    "make_agent", [_artifact_pydantic, _artifact_langchain], ids=["pydantic", "langchain"]
+)
 @pytest.mark.parametrize("explicit", [False, True], ids=["implicit", "explicit"])
-def test_rows_own_their_tool_artifacts(explicit: bool) -> None:
+def test_rows_own_their_tool_artifacts(explicit: bool, make_agent: Any) -> None:
     stored: list[str] = []
     searches: list[Any] = []
     prog = parse_program(ARTIFACT_PROGRAM)
     procedure = prog.procedures[-1]
     state = ConversationState() if explicit else None
-    rt = compile_program(prog, agent=_artifact_model(stored, searches), conversation_state=state)
+    rt = compile_program(prog, agent=make_agent(stored, searches), conversation_state=state)
     metric = MetricFactory(rt).create_metric(prog.evals[0].metrics[0], procedure, "rows")
     try:
         rt.artifacts.artifactize(
@@ -228,7 +275,7 @@ def test_rows_own_their_tool_artifacts(explicit: bool) -> None:
         assert [metric(row, 5)[0] for row in (1, 2)] == [1.0, 1.0]
         assert len(stored) == 1
         # Row 2 sees neither row 1's tool result nor the caller's artifact.
-        assert searches == ["[]"]
+        assert searches == [[]]
         assert rt.artifacts.search() == before
         if state is not None:
             assert state.snapshot() == ()
@@ -239,6 +286,29 @@ def test_rows_own_their_tool_artifacts(explicit: bool) -> None:
         asyncio.run(rt.aclose())
         if state is not None:
             state.close()
+
+
+def test_a_row_deletes_the_artifacts_it_stored_on_disk(tmp_path: Path) -> None:
+    store = tmp_path / "artifacts"
+    store.mkdir()
+    prog = parse_program(
+        ARTIFACT_PROGRAM.replace(
+            "  threshold: 32b\n", f"  threshold: 32b\n  store: file\n  path: {store}\n"
+        )
+    )
+    stored: list[str] = []
+    rt = compile_program(prog, agent=_artifact_pydantic(stored, []))
+    metric = MetricFactory(rt).create_metric(prog.evals[0].metrics[0], prog.procedures[-1], "rows")
+    try:
+        assert metric(1, 5)[0] == 1.0
+        assert len(stored) == 1
+        # Nothing opens a row's session again, so nothing of it stays on disk.
+        assert list(store.iterdir()) == []
+        # An ordinary call keeps its stored artifacts, as before.
+        assert rt._invoke_procedure(rt._root_procedures["pick"], (1,)) == 5
+        assert len(list(store.iterdir())) == 1
+    finally:
+        asyncio.run(rt.aclose())
 
 
 @pytest.mark.parametrize("explicit", [False, True], ids=["implicit", "explicit"])
