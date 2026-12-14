@@ -969,6 +969,17 @@ def test_async_stream_failure_aborts_transaction_and_closes_source() -> None:
     asyncio.run(run())
 
 
+def test_manager_cleanup_interval_is_the_shortest_policy_interval() -> None:
+    manager = ArtifactManager(session_id="cleanup-interval")
+    try:
+        assert manager.cleanup_interval_seconds == 60.0
+        manager.artifactize("value", policy=policy(cleanup_interval="5s"))
+        manager.artifactize("other", policy=policy(cleanup_interval="30s"))
+        assert manager.cleanup_interval_seconds == 5.0
+    finally:
+        manager.close()
+
+
 def test_manager_cleanup_error_is_reported_and_reservations_handle_zero(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
