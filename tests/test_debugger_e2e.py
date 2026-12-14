@@ -66,6 +66,20 @@ class Client:
     def event(self, name):
         return self.wait(lambda msg: msg.get("event") == name)
 
+    def output(self):
+        return "".join(msg.get("body", {}).get("output", "") for msg in self.history)
+
+    def wait_for_output(self, *texts):
+        """Wait until the program output holds every text. The program writes to the worker's
+        stderr pipe, while exited and terminated come on the protocol pipe, so output can
+        still arrive after them; only a disconnect drains it first."""
+        try:
+            while not all(text in self.output() for text in texts):
+                self.wait(lambda msg: msg.get("event") == "output")
+        except queue.Empty:
+            raise AssertionError(f"{texts} not in output: {self.output()!r}") from None
+        return self.output()
+
     def request(self, command, **arguments):
         result = self.response(self.send(command, **arguments))
         assert result["success"], result
@@ -137,12 +151,7 @@ def test_real_dap_worker_steps_inspects_and_preserves_raw_stdout(client, tmp_pat
     assert client.response(continue_seq)["success"]
     client.event("terminated")
     assert client.history[start].get("request_seq") == continue_seq
-    # Output arrives on an independent pipe; an extra request drains any preceding events.
-    client.request("threads")
-    output = "".join(msg.get("body", {}).get("output", "") for msg in client.history)
-    assert "The value is 41." in output
-    assert "raw-output" in output
-    assert "42" in output
+    client.wait_for_output("The value is 41.", "raw-output", "42")
     assert len([m for m in client.history if m.get("event") == "terminated"]) == 1
 
 
@@ -506,10 +515,8 @@ def test_dotenv_configures_model_before_first_request(
         assert client.response(launch)["success"]
         code = client.event("exited")["body"]["exitCode"]
         client.event("terminated")
-        client.request("threads")
-        output = "".join(msg.get("body", {}).get("output", "") for msg in client.history)
-        assert code == 0, output
-        assert "ready" in output
+        assert code == 0, client.output()
+        client.wait_for_output("ready")
     finally:
         client.close()
 
@@ -544,10 +551,7 @@ def test_dotenv_secrets_are_redacted_and_removed_keys_stay_absent(tmp_path, monk
         assert client.response(launch)["success"]
         assert client.event("exited")["body"]["exitCode"] == 0
         client.event("terminated")
-        client.request("threads")
-        output = "".join(msg.get("body", {}).get("output", "") for msg in client.history)
-        assert "[REDACTED]" in output
-        assert "dotenv-complete" in output
+        client.wait_for_output("[REDACTED]", "dotenv-complete")
         assert secret not in json.dumps(client.history)
     finally:
         client.close()
@@ -609,8 +613,6 @@ def test_runtime_import_failure_still_reports_exit_and_termination(tmp_path):
         client.response(launch)
         assert client.event("exited")["body"]["exitCode"] == 1
         client.event("terminated")
-        client.request("threads")
-        output = "".join(message.get("body", {}).get("output", "") for message in client.history)
-        assert "ImportError" in output
+        client.wait_for_output("ImportError")
     finally:
         client.close()

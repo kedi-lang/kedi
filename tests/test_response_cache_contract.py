@@ -321,16 +321,27 @@ def test_a_type_with_a_lying_equality_is_still_traversed() -> None:
 
 
 def test_rendering_many_sets_is_linear() -> None:
+    import gc
     import time
 
     def render(n: int) -> float:
+        # The best of five with the collector off: on CI a single run in the large coverage
+        # process stalled for about a second (twice), while a quadratic rendering is slow in
+        # every run.
         value = [{index} for index in range(n)]
-        start = time.perf_counter()
-        cache._stable_repr(value)
-        return time.perf_counter() - start
+        best = float("inf")
+        gc.disable()
+        try:
+            for _ in range(5):
+                start = time.perf_counter()
+                cache._stable_repr(value)
+                best = min(best, time.perf_counter() - start)
+        finally:
+            gc.enable()
+        return best
 
-    render(2000)
-    assert render(8000) < 8 * render(2000) + 0.05
+    # Four times the sets take about four times as long; quadratic rendering takes sixteen.
+    assert render(8000) < 8 * render(2000)
 
 
 def test_a_bound_method_keys_with_its_receiver() -> None:
