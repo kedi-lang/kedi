@@ -629,8 +629,13 @@ class KediRuntime:
         worker in parallel mode).
         """
         from kedi.agent_adapter.hooks import HOOK_EVENT_NAMES
-        from kedi.agent_adapter.meta import AdapterCapabilities, SupportsProfileOverride
+        from kedi.agent_adapter.meta import (
+            SupportsProfileOverride,
+            adapter_supports,
+            declared_capabilities,
+        )
         from kedi.agent_adapter.requirements import validate_adapter_requirements
+        from kedi.agent_adapter.telemetry import adapter_shortname
         from kedi.agent_profile import MODEL_SETTING_KEYS, AgentProfileOverrideUnsupported
         from kedi.agent_profile.compaction import CompactionSettingsError
 
@@ -651,38 +656,27 @@ class KediRuntime:
         # A name Kedi does not know is one the selected adapter declares: a package adapter in
         # its capabilities, a JSON-RPC bridge in its handshake (negotiated, and checked by the
         # bridge adapter itself when the profile is entered).
-        capabilities = getattr(adapter, "capabilities", None)
+        capabilities = declared_capabilities(adapter)
         model_settings: frozenset[str] = frozenset()
         if profile.package_model is not None:
             from kedi.agent_adapter.models import package_model_class
 
             # A package model runs only on the framework adapters its package names.
-            model_class = package_model_class(
-                profile.package_model, getattr(adapter, "shortname", type(adapter).__name__)
-            )
+            model_class = package_model_class(profile.package_model, adapter_shortname(adapter))
             model_settings = frozenset(getattr(model_class, "kedi_settings", ()))
         foreign = sorted(set(profile.settings) - MODEL_SETTING_KEYS - model_settings)
-        if foreign and not (
-            isinstance(capabilities, AdapterCapabilities) and capabilities.supports_settings is None
-        ):
-            declared = (
-                capabilities.settings
-                if isinstance(capabilities, AdapterCapabilities)
-                else frozenset()
-            )
+        if foreign and not (capabilities is not None and capabilities.supports_settings is None):
+            declared = capabilities.settings if capabilities is not None else frozenset()
             if undeclared := [name for name in foreign if name not in declared]:
-                shortname = getattr(adapter, "shortname", type(adapter).__name__)
+                shortname = adapter_shortname(adapter)
                 raise AgentProfileOverrideUnsupported(
                     f"adapter {shortname!r} does not take the settings {', '.join(undeclared)}"
                 )
 
         if profile.settings.get("tool_reason") is True:
-            capabilities = getattr(adapter, "capabilities", None)
-            if (
-                not isinstance(capabilities, AdapterCapabilities)
-                or "tool_reason" not in capabilities.settings
-            ):
-                shortname = getattr(adapter, "shortname", type(adapter).__name__)
+            capabilities = declared_capabilities(adapter)
+            if capabilities is None or "tool_reason" not in capabilities.settings:
+                shortname = adapter_shortname(adapter)
                 raise AgentProfileOverrideUnsupported(
                     f"tool_reason is not supported by adapter {shortname!r}"
                 )
@@ -691,27 +685,22 @@ class KediRuntime:
         if compaction is not None and compaction.mode == "native" and profile.history is not True:
             raise CompactionSettingsError("native compaction requires history to be enabled")
         if profile.history is True and compaction is not None and compaction.mode == "native":
-            capabilities = getattr(adapter, "capabilities", None)
-            if not isinstance(capabilities, AdapterCapabilities) or not capabilities.supports(
-                "native_compaction"
-            ):
-                shortname = getattr(adapter, "shortname", type(adapter).__name__)
+            if not adapter_supports(adapter, "native_compaction"):
+                shortname = adapter_shortname(adapter)
                 raise CompactionSettingsError(
                     f"native compaction is not supported by adapter {shortname!r}"
                 )
 
         codemode = profile.codemode
         if codemode is not None and codemode.enabled:
-            capabilities = getattr(adapter, "capabilities", None)
-            if not isinstance(capabilities, AdapterCapabilities) or not capabilities.supports(
-                "codemode"
-            ):
-                shortname = getattr(adapter, "shortname", type(adapter).__name__)
+            capabilities = declared_capabilities(adapter)
+            if capabilities is None or not capabilities.supports("codemode"):
+                shortname = adapter_shortname(adapter)
                 raise AgentProfileOverrideUnsupported(
                     f"CodeMode is not supported by adapter {shortname!r}"
                 )
             if codemode.submit_outputs and not capabilities.supports("codemode_submit_outputs"):
-                shortname = getattr(adapter, "shortname", type(adapter).__name__)
+                shortname = adapter_shortname(adapter)
                 raise AgentProfileOverrideUnsupported(
                     f"CodeMode submit_outputs is not supported by adapter {shortname!r}"
                 )
@@ -719,9 +708,9 @@ class KediRuntime:
         hooks = profile.hooks
         guards = profile.guards
         if (hooks is not None and hooks.active) or (guards is not None and guards.active):
-            capabilities = getattr(adapter, "capabilities", None)
-            shortname = getattr(adapter, "shortname", type(adapter).__name__)
-            if not isinstance(capabilities, AdapterCapabilities) or capabilities.hooks is None:
+            capabilities = declared_capabilities(adapter)
+            shortname = adapter_shortname(adapter)
+            if capabilities is None or capabilities.hooks is None:
                 raise AgentProfileOverrideUnsupported(
                     f"Agent hooks are not supported by adapter {shortname!r}"
                 )
@@ -774,9 +763,10 @@ class KediRuntime:
         """Reject a direct-mode call that needs an agent: an adapter without direct requests,
         or a setting only agent mode has (``K-AGENT-ONLY``)."""
         from kedi.agent_adapter.direct import SupportsDirectRequest, agent_only_settings
+        from kedi.agent_adapter.telemetry import adapter_shortname
 
         if not isinstance(adapter, SupportsDirectRequest):
-            name = getattr(adapter, "shortname", type(adapter).__name__)
+            name = adapter_shortname(adapter)
             raise KediExecutionError(
                 f"{name!r} cannot make a direct request: it runs in agent mode. "
                 f"Write > agent: {name}"

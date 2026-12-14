@@ -10,6 +10,7 @@ from .meta import (
     AdapterCapabilities,
     AdapterCapability,
     adapter_capability_names,
+    declared_capabilities,
 )
 
 RequirementStatus = Literal["satisfied", "missing", "unresolved"]
@@ -133,13 +134,13 @@ def validate_adapter_requirements(
     requirements: tuple[AdapterCapability, ...],
     origins: Mapping[str, Sequence[Any]] | None = None,
 ) -> tuple[RequirementCheck, ...]:
-    capabilities = getattr(adapter, "capabilities", None)
+    from .telemetry import adapter_shortname
+
+    capabilities = declared_capabilities(adapter)
     checks = check_adapter_requirements(
-        capabilities=capabilities if isinstance(capabilities, AdapterCapabilities) else None,
-        requirements=requirements,
-        origins=origins,
+        capabilities=capabilities, requirements=requirements, origins=origins
     )
-    adapter_name = getattr(adapter, "shortname", type(adapter).__name__)
+    adapter_name = adapter_shortname(adapter)
     for check in checks:
         if check.status == "satisfied" and not _implements_declared_protocol(adapter, check.name):
             raise MissingAdapterCapabilityError(
@@ -149,7 +150,7 @@ def validate_adapter_requirements(
             )
         if (
             check.status == "unresolved"
-            and isinstance(capabilities, AdapterCapabilities)
+            and capabilities is not None
             and check.name in capabilities.negotiated_capabilities
         ):
             continue

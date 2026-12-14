@@ -210,9 +210,10 @@ class NativeSubagentOwner:
             raise KediExecutionError(
                 f"Subagent profile {subagent!r} is not allowed in the current profile"
             )
+        from kedi.agent_adapter.meta import adapter_supports
+
         adapter = self.runtime._resolve_adapter(parent_profile)
-        capabilities = getattr(adapter, "capabilities", None)
-        if capabilities is None or not capabilities.supports("background_subagents"):
+        if not adapter_supports(adapter, "background_subagents"):
             raise KediExecutionError("The parent adapter does not support background subagents")
         definition = dict(parent_profile.subagent_bindings).get(subagent)
         if definition is None:

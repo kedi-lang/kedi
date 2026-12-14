@@ -12,7 +12,7 @@ from pydantic import TypeAdapter
 from kedi.agent_adapter.events import bind_agent_run, current_agent_run_identity
 from kedi.agent_adapter.hooks import prepared_prompt
 from kedi.agent_adapter.invocation import observe_invocations
-from kedi.agent_adapter.meta import AdapterCapabilities
+from kedi.agent_adapter.meta import adapter_supports, declared_capabilities
 from kedi.agent_adapter.request.context import (
     conversation_sandbox_scope,
     notify_request_observers,
@@ -404,10 +404,7 @@ async def _run_child(
 
 
 def _uses_native_approvals(adapter: object) -> bool:
-    capabilities = getattr(adapter, "capabilities", None)
-    return isinstance(capabilities, AdapterCapabilities) and capabilities.supports(
-        "native_approvals"
-    )
+    return adapter_supports(adapter, "native_approvals")
 
 
 def _task_with_verified_history(turns: tuple[SubagentTurn, ...], task: str) -> str:
@@ -454,6 +451,6 @@ def _child_request(
         output=output,
         instructions=instruction_parts,
         profile=profile,
-        capabilities=getattr(adapter, "capabilities", None),
+        capabilities=declared_capabilities(adapter),
         tools=tools,
     ).render()

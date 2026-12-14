@@ -11,6 +11,7 @@ from threading import Lock
 from typing import Any, cast
 
 from kedi.agent_adapter.invocation import InvocationUsage
+from kedi.agent_adapter.meta import adapter_supports, declared_capabilities
 from kedi.agent_adapter.subagents import (
     DelegationResult,
     SubagentConversationContext,
@@ -343,11 +344,10 @@ class SubagentCoordinator:
             bind_current_delegation_run(run_id)
             started = self.runs.transition(run_id, "running")
             self.events.append(SubagentStarted(started))
-            capabilities = getattr(child_adapter, "capabilities", None)
             control = control_for_run(
                 self,
                 run_id,
-                capabilities,
+                declared_capabilities(child_adapter),
                 report_to_parent=parent_profile.offers_control_tool("send_subagent_input"),
             )
             with self._task_lock:
@@ -780,10 +780,11 @@ class SubagentCoordinator:
         """Refuse token limits, before the child runs, on an adapter that cannot count them."""
 
         limited = self.usage_limits.token_limit_names()
-        capabilities = getattr(adapter, "capabilities", None)
-        if limited and not (capabilities is not None and capabilities.supports("token_usage")):
+        if limited and not adapter_supports(adapter, "token_usage"):
+            from kedi.agent_adapter.telemetry import adapter_shortname
+
             raise KediExecutionError(
-                f"Adapter {getattr(adapter, 'shortname', type(adapter).__name__)!r} reports no "
+                f"Adapter {adapter_shortname(adapter)!r} reports no "
                 f"token usage, so the subagent {', '.join(limited)} cannot be enforced"
             )
 

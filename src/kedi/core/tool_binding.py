@@ -88,6 +88,7 @@ def _resolve_agent_tool_specs(
     artifact_manager: ArtifactManager | None = None,
 ) -> tuple[Any, ...]:
     """Resolve explicit Kedi tools plus the opt-in project-local skill tools."""
+    from kedi.agent_adapter.meta import adapter_supports
     from kedi.agent_adapter.telemetry import adapter_shortname
     from kedi.core.capabilities import resolve_deferred_tool_specs, subagent_catalog_profile
 
@@ -125,15 +126,11 @@ def _resolve_agent_tool_specs(
 
     catalog_profile = subagent_catalog_profile(profile)
     if catalog_profile.subagents:
-        from kedi.agent_adapter.meta import AdapterCapabilities
         from kedi.agent_adapter.subagents import subagent_tool_specs
         from kedi.agent_adapter.subagents.workflow import dynamic_workflow_tool_spec
         from kedi.agent_profile import AgentSubagentUnsupported
 
-        capabilities = getattr(adapter, "capabilities", None)
-        if not isinstance(capabilities, AdapterCapabilities) or not capabilities.supports(
-            "subagents"
-        ):
+        if not adapter_supports(adapter, "subagents"):
             raise AgentSubagentUnsupported(
                 "Active adapter does not support Kedi subagent delegation"
             )
@@ -146,7 +143,7 @@ def _resolve_agent_tool_specs(
                 subagent_tool_specs(
                     self,
                     catalog_profile,
-                    supports_background=capabilities.supports("background_subagents"),
+                    supports_background=adapter_supports(adapter, "background_subagents"),
                     activation_profile=profile,
                     control_tools=profile.subagent_control_tools,
                 )
@@ -154,9 +151,8 @@ def _resolve_agent_tool_specs(
     from kedi.agent_adapter.subagents.control import current_live_input
     from kedi.agent_adapter.subagents.messaging import input_tool_specs
 
-    capabilities = getattr(adapter, "capabilities", None)
     live_control = current_live_input()
-    if capabilities is not None and capabilities.supports("live_subagent_input"):
+    if adapter_supports(adapter, "live_subagent_input"):
         specs.extend(
             input_tool_specs(
                 self,
@@ -175,16 +171,12 @@ def _resolve_agent_tool_specs(
         has_tools=bool(specs),
     )
     if artifact_contract_needed:
-        from kedi.agent_adapter.meta import AdapterCapabilities
         from kedi.agent_adapter.tools.execution import with_approval, with_artifact_result
         from kedi.agent_adapter.tools.specs import SupportsToolRegistration
         from kedi.artifacts import ArtifactCapabilityError, artifact_tool_specs
 
-        capabilities = getattr(adapter, "capabilities", None)
-        if (
-            not isinstance(adapter, SupportsToolRegistration)
-            or not isinstance(capabilities, AdapterCapabilities)
-            or not capabilities.supports("artifacts")
+        if not isinstance(adapter, SupportsToolRegistration) or not adapter_supports(
+            adapter, "artifacts"
         ):
             raise ArtifactCapabilityError(
                 "Active adapter does not support Kedi artifact references and tools"
@@ -243,12 +235,9 @@ def _validate_unique_tool_names(specs: list[Any]) -> None:
 
 
 def _adapter_uses_native_approvals(adapter: Any) -> bool:
-    from kedi.agent_adapter.meta import AdapterCapabilities
+    from kedi.agent_adapter.meta import adapter_supports
 
-    capabilities = getattr(adapter, "capabilities", None)
-    return isinstance(capabilities, AdapterCapabilities) and capabilities.supports(
-        "native_approvals"
-    )
+    return adapter_supports(adapter, "native_approvals")
 
 
 def _skill_base_dir(self: KediRuntime) -> Path:
@@ -370,9 +359,8 @@ def _artifact_contract_needed(
                 "disable artifacts for this profile"
             )
         return False
-    from kedi.agent_adapter.meta import AdapterCapabilities
+    from kedi.agent_adapter.meta import adapter_supports
 
-    capabilities = getattr(adapter, "capabilities", None)
-    if isinstance(capabilities, AdapterCapabilities) and capabilities.supports("artifacts"):
+    if adapter_supports(adapter, "artifacts"):
         return True
     return policy.is_explicit or has_tools

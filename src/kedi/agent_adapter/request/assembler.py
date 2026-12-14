@@ -91,11 +91,13 @@ def conversation_lane_identity(
 ) -> str:
     """Fingerprint continuation inputs without exposing their values in the lane name."""
 
+    from ..telemetry import adapter_shortname
+
     default_model = getattr(adapter, "default_model", None)
     model = default_model() if callable(default_model) else None
     payload = {
         "adapter": f"{type(adapter).__module__}.{type(adapter).__qualname__}",
-        "shortname": getattr(adapter, "shortname", type(adapter).__name__),
+        "shortname": adapter_shortname(adapter),
         "default_model": model,
         "model": getattr(profile, "model", None),
         "fallback_models": getattr(profile, "fallback_models", None),

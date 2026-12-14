@@ -160,11 +160,10 @@ def capture_stream_kind(output_type: Any) -> StreamKind | None:
 def streams(adapter: Any, kind: StreamKind) -> bool:
     """Whether ``adapter`` can publish this kind of stream."""
 
-    from .agent_adapter.meta import AdapterCapabilities
+    from .agent_adapter.meta import adapter_supports
 
     capability, _ = _STREAM_CAPABILITIES[kind]
-    capabilities = getattr(adapter, "capabilities", None)
-    return isinstance(capabilities, AdapterCapabilities) and capabilities.supports(capability)
+    return adapter_supports(adapter, capability)
 
 
 def require_stream_capability(adapter: Any, kind: StreamKind, chunk: Any) -> None:
@@ -172,8 +171,10 @@ def require_stream_capability(adapter: Any, kind: StreamKind, chunk: Any) -> Non
 
     if streams(adapter, kind):
         return
+    from .agent_adapter.telemetry import adapter_shortname
+
     _, published = _STREAM_CAPABILITIES[kind]
-    shortname = getattr(adapter, "shortname", type(adapter).__name__)
+    shortname = adapter_shortname(adapter)
     raise ValueError(
         f"Adapter {shortname!r} does not stream {published}, so it cannot run a "
         f"Stream[{_type_name(chunk)}] capture"
