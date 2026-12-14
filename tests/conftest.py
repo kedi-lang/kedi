@@ -66,6 +66,20 @@ def _reset_kedi_configuration() -> Iterator[None]:
 
 
 @pytest.fixture(autouse=True)
+def _no_background_artifact_cleanup(monkeypatch: pytest.MonkeyPatch) -> None:
+    """Keep artifact inventories out of the process-wide cleanup thread.
+
+    Tests drive expiry with fake clocks and call ``cleanup_expired`` themselves. The real
+    thread would read the same fake clock and delete expired artifacts on its own schedule,
+    so under load it raced the test's own cleanup. The thread itself is tested with
+    ``ArtifactCleanupService`` instances of its own.
+    """
+    from kedi.artifacts.cleanup import cleanup_service
+
+    monkeypatch.setattr(cleanup_service, "register", lambda target: None)
+
+
+@pytest.fixture(autouse=True)
 def _isolated_idle_history(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
     """Keep CLI tests from loading or rewriting the user's readline history."""
     monkeypatch.setenv("KEDI_HISTORY", str(tmp_path / "idle-history"))
