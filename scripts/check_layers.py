@@ -30,6 +30,7 @@ FRONTENDS = (
     "kedi.explain",
     "kedi._interactive",
     # The REPL's old top-level names, kept as aliases of their modules in kedi._interactive.
+    "kedi.idle",
     "kedi.idle_input",
     "kedi.interactive_session",
     "kedi.integrations",
