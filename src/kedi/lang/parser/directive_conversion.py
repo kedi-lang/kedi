@@ -5,15 +5,18 @@ from typing import TYPE_CHECKING, List, Literal, cast
 
 from tree_sitter import Node
 
-from kedi.agent_adapter.hooks import HOOK_EVENT_NAMES
-from kedi.agent_adapter.meta import adapter_capability_names
-from kedi.agent_profile.codemode import CODEMODE_SETTING_FIELDS
-from kedi.agent_profile.settings import (
-    MODEL_SETTING_KEYS,
-    is_valid_model_setting_key,
-)
 from kedi.artifacts import ARTIFACT_POLICY_INPUT_FIELDS, ArtifactPolicy, ArtifactPolicyError
-from kedi.directive_values import DIRECTIVE_RULES, FIELD_RULES, names_judge, parse_field
+from kedi.directive_values import (
+    CODEMODE_SETTING_FIELDS,
+    DIRECTIVE_RULES,
+    FIELD_RULES,
+    HOOK_EVENT_NAMES,
+    MODEL_SETTING_KEYS,
+    adapter_capability_names,
+    is_valid_model_setting_key,
+    names_judge,
+    parse_field,
+)
 from kedi.lang.ast import (
     AdapterDirectiveStmt,
     AgentConnectionField,

@@ -2,9 +2,16 @@ from __future__ import annotations
 
 from contextlib import AbstractContextManager
 from dataclasses import dataclass, field
-from typing import TYPE_CHECKING, Any, Literal, Protocol, TypeVar, get_args
+from typing import TYPE_CHECKING, Any, Literal, Protocol, TypeVar
 
 from typing_extensions import runtime_checkable
+
+from kedi.directive_values import (
+    AdapterCapability as AdapterCapability,
+)
+from kedi.directive_values import (
+    adapter_capability_names as adapter_capability_names,
+)
 
 from ..resolved_types import ResolvedKediType
 
@@ -44,46 +51,6 @@ HookCapabilityEvent = Literal[
     "post_tool_use_failure",
     "post_tool_result_failure",
 ]
-AdapterCapability = Literal[
-    "capabilities",
-    "deferred_tools",
-    "structured_output",
-    "tool_registration",
-    "mcp",
-    "profile_override",
-    "model_override",
-    "model_fallback",
-    "effort",
-    "settings",
-    "codemode",
-    "codemode_submit_outputs",
-    "native_approvals",
-    "native_approval_handler",
-    "subagents",
-    "background_subagents",
-    "live_subagent_input",
-    "subagent_interrupt",
-    "artifacts",
-    "native_artifacts",
-    "stateful_history",
-    "history_replay",
-    "history_processing",
-    "native_compaction",
-    "stream_events",
-    "text_deltas",
-    "audio_deltas",
-    "partial_outputs",
-    "sessions",
-    "request_budget",
-    "tool_attempt_budget",
-    "token_usage",
-    "media_input",
-    "image_output",
-    "audio_output",
-    "native_structured_output",
-    "native_tool_calling",
-    "hooks",
-]
 
 
 def implements_method(value: object, name: str, *, protocol_stubs: bool = False) -> bool:
@@ -109,12 +76,6 @@ def implements_method(value: object, name: str, *, protocol_stubs: bool = False)
 
 def _is_kedi_protocol(owner: type) -> bool:
     return bool(getattr(owner, "_is_protocol", False)) and owner.__module__.startswith("kedi.")
-
-
-def adapter_capability_names() -> frozenset[str]:
-    """Return the public requirement vocabulary from the canonical capability type."""
-
-    return frozenset(get_args(AdapterCapability))
 
 
 @dataclass(frozen=True, slots=True, kw_only=True)
