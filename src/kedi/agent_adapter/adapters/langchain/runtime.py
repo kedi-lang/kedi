@@ -25,7 +25,7 @@ from kedi.agent_adapter.codemode.submissions import MissingOutputCorrections
 from kedi.agent_adapter.compaction.archive import HistoryArchiveSettings, cache_epoch_key
 from kedi.agent_adapter.compaction.langchain_archive import LangChainArtifactHistoryProcessor
 from kedi.agent_adapter.conversation import AdapterConversationContext
-from kedi.agent_adapter.history_processing import (
+from kedi.agent_adapter.history.processing import (
     HistoryProcessingError,
     HistoryProcessorRunner,
     rebase_history_cache_key,

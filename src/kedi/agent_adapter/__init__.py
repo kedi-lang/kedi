@@ -1,6 +1,15 @@
 from importlib import import_module
 from typing import TYPE_CHECKING, Any
 
+from kedi.agent_adapter.history.processing import (
+    HistoryProcessingError,
+    HistoryProcessingValidationError,
+    HistoryProcessorCallback,
+    HistoryProcessorCondition,
+    HistoryProcessorContext,
+    HistoryProcessorState,
+)
+
 from .approvals.policy import ApprovalCancelled
 from .compaction.models import HistoryOrigin
 from .conversation import (
@@ -22,14 +31,6 @@ from .events import (
     AsyncAgentEventQueue,
     bind_agent_event_dispatcher,
     observe_agent_events,
-)
-from .history_processing import (
-    HistoryProcessingError,
-    HistoryProcessingValidationError,
-    HistoryProcessorCallback,
-    HistoryProcessorCondition,
-    HistoryProcessorContext,
-    HistoryProcessorState,
 )
 from .hooks import (
     HOOK_EVENT_NAMES,

@@ -9,10 +9,10 @@ from typing import Any, cast
 import pytest
 
 from kedi._interactive.persistence import SessionDumpError, SessionLoadError
+from kedi._interactive.session import InteractiveSession, load_session
 from kedi.agent_adapter.conversation import ConversationState
 from kedi.artifacts import ArtifactManager, ArtifactPolicy
 from kedi.artifacts.errors import ArtifactExpiredError, ArtifactReleasedError
-from kedi.interactive_session import InteractiveSession, load_session
 from kedi.lang.compiler.environment import ScopeFrame
 from tests.interactive_helpers import inspect_fragment
 from tests.mock_adapter import MockAdapter
@@ -84,7 +84,7 @@ def factory():
     _fresh_process(
         """
 import sys
-from kedi.interactive_session import InteractiveSession
+from kedi._interactive.session import InteractiveSession
 with InteractiveSession.load(sys.argv[1], trusted=True) as s:
     s.execute("[inspection: Any] = `(get(), item.value(), bump(), get(), item.value())`")
     assert s._env['inspection'] == (10,10,11,11,11)
@@ -408,7 +408,7 @@ class NoSerializer(importlib.abc.MetaPathFinder):
             raise ModuleNotFoundError('cloudpickle deliberately unavailable')
 
 sys.meta_path.insert(0, NoSerializer())
-from kedi.interactive_session import InteractiveSession
+from kedi._interactive.session import InteractiveSession
 from kedi._interactive.persistence import SessionDumpError
 path = Path(sys.argv[1])
 with InteractiveSession() as session:

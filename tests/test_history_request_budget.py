@@ -17,12 +17,12 @@ from pydantic_ai.usage import RequestUsage
 
 from kedi.agent_adapter import LangChainAdapter, PydanticAdapter
 from kedi.agent_adapter.compaction.models import HistoryOrigin
-from kedi.agent_adapter.history_provenance import (
+from kedi.agent_adapter.history.provenance import (
     LINEAGE_STATE_KEY,
     HistoryLineage,
     HistoryLineageEntry,
 )
-from kedi.agent_adapter.request_budget import (
+from kedi.agent_adapter.request.budget import (
     HISTORY_USAGE_KEY,
     ModelRequestBudget,
     ModelRequestBudgetError,
@@ -317,7 +317,7 @@ def test_restored_untyped_checkpoint_cannot_override_conservative_estimate(adapt
 
 
 def test_measured_checkpoint_is_invalid_for_another_lane_key_or_modified_value():
-    from kedi.agent_adapter.request_budget import measured_history_tokens
+    from kedi.agent_adapter.request.budget import measured_history_tokens
 
     state = {"pydantic_messages": [{"content": "known"}]}
     capture_history_usage(state, "pydantic_messages", input_tokens=100, output_tokens=10)
@@ -331,7 +331,7 @@ def test_measured_checkpoint_is_invalid_for_another_lane_key_or_modified_value()
 def test_usage_checkpoint_roundtrips_storage_without_losing_native_history(key):
     import json
 
-    from kedi.agent_adapter.request_budget import (
+    from kedi.agent_adapter.request.budget import (
         decode_history_usage_state,
         encode_history_usage_state,
     )
@@ -347,7 +347,7 @@ def test_usage_checkpoint_roundtrips_storage_without_losing_native_history(key):
     "mutation", ["changed-history", "negative-tokens", "unknown-key", "missing-digest"]
 )
 def test_stored_usage_checkpoint_is_validated_before_trusting_its_estimate(mutation):
-    from kedi.agent_adapter.request_budget import (
+    from kedi.agent_adapter.request.budget import (
         decode_history_usage_state,
         encode_history_usage_state,
     )

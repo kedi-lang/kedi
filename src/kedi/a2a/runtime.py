@@ -30,7 +30,7 @@ from kedi.agent_profile import AgentProfile
 from kedi.agent_surface import AgentSurface
 from kedi.artifacts import ArtifactManager
 from kedi.lang import compile_program, parse_program
-from kedi.module_registry import resolve_module_path
+from kedi.packages.modules import resolve_module_path
 from kedi.run_budget import assert_run_budget_supported, run_budget_scope
 from kedi.source_loading import load_kedi_source_bundle
 

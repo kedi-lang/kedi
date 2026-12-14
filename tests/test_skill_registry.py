@@ -6,7 +6,7 @@ import pytest
 from click.testing import CliRunner
 
 import kedi.cli as cli_module
-import kedi.skill_registry as skill_registry
+import kedi.packages.skills as skill_registry
 from kedi.agent_profile.skills import MAX_SKILL_BYTES
 
 

@@ -424,7 +424,7 @@ class SubagentScope:
         self._owner = owner
         self._owns_lifetime = existing is None
         if self._owns_lifetime:
-            from kedi.agent_adapter.request_budget import ModelRequestBudget
+            from kedi.agent_adapter.request.budget import ModelRequestBudget
             from kedi.run_budget import run_budget_scope
 
             self._run_budget_scope = run_budget_scope(self.runtime.run_budget)

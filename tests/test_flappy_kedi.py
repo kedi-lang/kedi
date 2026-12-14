@@ -105,7 +105,7 @@ def test_worker_budget_supports_the_full_requested_round(game, monkeypatch, max_
     from flappy_kedi.pilot import Answer, serve
     from pydantic_ai.models.test import TestModel
 
-    from kedi.agent_adapter.request_budget import ModelRequestBudget
+    from kedi.agent_adapter.request.budget import ModelRequestBudget
 
     class Channel:
         answers = 0

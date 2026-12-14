@@ -13,7 +13,7 @@ from urllib.error import HTTPError, URLError
 from urllib.parse import quote, urljoin, urlsplit
 from urllib.request import HTTPRedirectHandler, Request, build_opener
 
-from .package_manifest import validate_package_name
+from kedi.packages.manifest import validate_package_name
 
 REGISTRY_URL_ENV = "KEDI_REGISTRY_URL"
 DEFAULT_REGISTRY_URL = "https://registry.kedi-lang.org"

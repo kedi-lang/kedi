@@ -2,7 +2,7 @@
 
 from typing import Any
 
-from kedi.interactive_session import InteractiveSession
+from kedi._interactive.session import InteractiveSession
 from kedi.promise import force
 
 

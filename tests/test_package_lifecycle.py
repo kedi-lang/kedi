@@ -16,9 +16,10 @@ from pathlib import Path
 
 import pytest
 
-from kedi import package_dependencies, package_lifecycle
-from kedi.package_lifecycle import RUNTIME_DIRECTORY, lifecycle_record
-from kedi.package_registry import INSTALL_RECEIPT_NAME, install_package, remove_package
+from kedi.packages import dependencies as package_dependencies
+from kedi.packages import lifecycle as package_lifecycle
+from kedi.packages.lifecycle import RUNTIME_DIRECTORY, lifecycle_record
+from kedi.packages.registry import INSTALL_RECEIPT_NAME, install_package, remove_package
 
 SRC = Path(__file__).resolve().parents[1] / "src"
 

@@ -2199,7 +2199,7 @@ def test_runner_scopes_generous_configurable_model_budgets(
     tmp_path: Path,
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
-    from kedi.agent_adapter.request_budget import ModelRequestBudget, ModelRequestBudgetLimits
+    from kedi.agent_adapter.request.budget import ModelRequestBudget, ModelRequestBudgetLimits
 
     captured: dict[str, Any] = {}
 
@@ -2238,7 +2238,7 @@ def test_runner_treats_model_request_budget_exhaustion_as_verifiable(
     tmp_path: Path,
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
-    from kedi.agent_adapter.request_budget import ModelRequestBudgetError
+    from kedi.agent_adapter.request.budget import ModelRequestBudgetError
     from kedi.errors import KediExecutionError
 
     terminals: list[TerminalSession] = []

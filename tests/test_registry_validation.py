@@ -12,9 +12,9 @@ import pytest
 from click.testing import CliRunner
 
 import kedi.cli as cli
-import kedi.package_audit as audit
-import kedi.package_registry as packages
-import kedi.registry_api as api
+import kedi.packages.audit as audit
+import kedi.packages.registry as packages
+import kedi.packages.registry_api as api
 
 
 def package_payload():

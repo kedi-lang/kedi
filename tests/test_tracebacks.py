@@ -6,17 +6,6 @@ import pytest
 from click.testing import CliRunner
 
 from kedi.cli import main as cli_main
-from kedi.error_rendering import (
-    RenderStyle,
-    _best_python_trace_frame_index,
-    _column_caret,
-    _inline_python_source_caret,
-    _line_at,
-    _role_style,
-    _span_caret,
-    render_execution_error,
-    render_parse_error,
-)
 from kedi.errors import (
     KediExecutionError,
     KediKeyExecutionError,
@@ -29,6 +18,17 @@ from kedi.errors import (
     build_execution_error,
     frame_label,
     python_error_message,
+)
+from kedi.errors.rendering import (
+    RenderStyle,
+    _best_python_trace_frame_index,
+    _column_caret,
+    _inline_python_source_caret,
+    _line_at,
+    _role_style,
+    _span_caret,
+    render_execution_error,
+    render_parse_error,
 )
 from kedi.executors.base import DefaultExecutor
 from kedi.lang import compile_program, parse_program

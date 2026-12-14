@@ -18,8 +18,8 @@ import pytest
 from kedi.agent_adapter import LangChainAdapter, PydanticAdapter
 from kedi.lang import compile_program, parse_program
 from kedi.lsp.features.diagnostics import compute_diagnostics
-from kedi.module_registry import clear_installed_module_cache
-from kedi.package_registry import install_package
+from kedi.packages.modules import clear_installed_module_cache
+from kedi.packages.registry import install_package
 
 FIXTURES = Path(__file__).parent / "fixtures"
 PROMPT = "[reply] << Hi.\n= <reply>\n"
@@ -114,7 +114,7 @@ def test_an_adapter_the_package_names_no_class_for_is_refused(
 
 def test_an_inner_model_replaces_the_package_model() -> None:
     from kedi.agent_profile import AgentProfile
-    from kedi.package_adapters import PackageModel
+    from kedi.packages.adapters import PackageModel
 
     model = PackageModel(package="fal", prefix="fal", classes=(("pydantic", "a:B"),))
     outer = AgentProfile(model="fal/outer", package_model=model)
@@ -193,7 +193,7 @@ def test_a_profile_snapshot_keeps_its_package_model() -> None:
     from kedi._interactive import persistence
     from kedi._interactive.persistence import SessionValueDecoder, SessionValueEncoder
     from kedi.agent_profile import AgentProfile
-    from kedi.package_adapters import PackageModel
+    from kedi.packages.adapters import PackageModel
 
     model = PackageModel(package="fal", prefix="fal", classes=(("pydantic", "kedi_fal:Image"),))
     profile = AgentProfile(model="fal/flux", package_model=model)
@@ -215,7 +215,7 @@ def test_a_profile_snapshot_keeps_its_package_model() -> None:
 
 def test_a_model_entry_needs_a_class() -> None:
     from kedi.lang import PackageModelDecl
-    from kedi.package_manifest import validate_package_model
+    from kedi.packages.manifest import validate_package_model
 
     with pytest.raises(ValueError, match="names no model class"):
         validate_package_model(PackageModelDecl(prefix="fal"))

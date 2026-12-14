@@ -60,7 +60,7 @@ from kedi.lsp.module_surface import (
     resolved_import_path,
 )
 from kedi.lsp.parsing import parse_program
-from kedi.module_registry import describe_module_search_paths, module_search_paths
+from kedi.packages.modules import describe_module_search_paths, module_search_paths
 
 from .capability_state import _AdapterDiagnosticState, _profile_adapter_state
 from .media import media_names

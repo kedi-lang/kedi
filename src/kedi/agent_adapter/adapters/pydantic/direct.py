@@ -32,7 +32,7 @@ from kedi.agent_adapter.direct import (
     written_answer,
 )
 from kedi.agent_adapter.invocation import InvocationUsage, report_invocation
-from kedi.agent_adapter.request_retry import request_retry_limit
+from kedi.agent_adapter.request.retry import request_retry_limit
 from kedi.run_budget import admit_run_operation, assert_no_hidden_model_retries
 
 if TYPE_CHECKING:
@@ -40,7 +40,7 @@ if TYPE_CHECKING:
     from pydantic_ai.models import Model, ModelRequestParameters
     from pydantic_ai.models.instrumented import InstrumentationSettings
 
-    from kedi.streams import FieldSink, StreamBuffer
+    from kedi.realtime.streams import FieldSink, StreamBuffer
 
     from .adapter import PydanticAdapter
 
@@ -324,7 +324,7 @@ async def _streamed_request(
         ToolCallPartDelta,
     )
 
-    from kedi.streams import FieldSink, StreamBuffer
+    from kedi.realtime.streams import FieldSink, StreamBuffer
 
     fields = stream if isinstance(stream, FieldSink) else None
     buffer = stream if isinstance(stream, StreamBuffer) else None
@@ -399,7 +399,7 @@ def _record(
 
     from pydantic_ai.messages import ModelMessagesTypeAdapter, TextPart
 
-    from kedi.agent_adapter.request_budget import capture_history_usage
+    from kedi.agent_adapter.request.budget import capture_history_usage
 
     answer = replace(response, parts=[TextPart(answer_text(value))])
     messages = [*history, request, answer]

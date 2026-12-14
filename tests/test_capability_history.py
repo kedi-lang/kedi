@@ -22,7 +22,7 @@ from kedi.agent_adapter.compaction import (
     PydanticHistoryArchiveSettings,
 )
 from kedi.agent_adapter.compaction.pydantic_codec import PydanticHistoryCodec
-from kedi.agent_adapter.history_processing import HistoryProcessorRunner
+from kedi.agent_adapter.history.processing import HistoryProcessorRunner
 from kedi.agent_adapter.tools.scope import artifact_admission_scope
 from kedi.artifacts import ArtifactManager, ArtifactPolicy
 

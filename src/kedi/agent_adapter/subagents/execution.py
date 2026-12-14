@@ -408,7 +408,7 @@ def _uses_native_approvals(adapter: object) -> bool:
 
 
 def _task_with_verified_history(turns: tuple[SubagentTurn, ...], task: str) -> str:
-    from kedi.agent_adapter.request_budget import project_media_payloads
+    from kedi.agent_adapter.request.budget import project_media_payloads
 
     # A media capture is stored as a data URI; the child reads a short label, not base64.
     history, _ = project_media_payloads(

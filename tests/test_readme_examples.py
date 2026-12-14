@@ -89,7 +89,7 @@ def test_readme_python_api_returns_the_capture(monkeypatch):
 
 
 def test_readme_repl_preserves_typed_captures_between_inputs():
-    from kedi.idle import IdleConsole
+    from kedi._interactive.idle import IdleConsole
 
     transcript = re.search(
         r"<!-- kedi-repl-example -->\n\n```console\n([\s\S]*?)\n```", README.read_text()

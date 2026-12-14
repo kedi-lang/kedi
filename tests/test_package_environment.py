@@ -12,12 +12,13 @@ from pathlib import Path
 
 import pytest
 
-from kedi import package_environment, package_registry
-from kedi.package_adapters import package_adapters
-from kedi.package_dependencies import find_uv
-from kedi.package_environment import ENVIRONMENT_DIRECTORY
-from kedi.package_manifest import load_package_manifest, validate_package_metadata
-from kedi.package_registry import INSTALL_RECEIPT_NAME, install_package, remove_package
+from kedi.packages import environment as package_environment
+from kedi.packages import registry as package_registry
+from kedi.packages.adapters import package_adapters
+from kedi.packages.dependencies import find_uv
+from kedi.packages.environment import ENVIRONMENT_DIRECTORY
+from kedi.packages.manifest import load_package_manifest, validate_package_metadata
+from kedi.packages.registry import INSTALL_RECEIPT_NAME, install_package, remove_package
 
 UV = find_uv()
 needs_uv = pytest.mark.skipif(UV is None, reason="uv is not installed")

@@ -15,8 +15,12 @@ from typing import Protocol, TypeVar
 from packaging.requirements import Requirement
 from packaging.version import Version
 
-from .lang import PackageMetadata
-from .package_manifest import PACKAGE_MANIFEST_NAME, load_package_manifest, parse_kedi_requirement
+from kedi.lang import PackageMetadata
+from kedi.packages.manifest import (
+    PACKAGE_MANIFEST_NAME,
+    load_package_manifest,
+    parse_kedi_requirement,
+)
 
 
 class _HasMetadata(Protocol):

@@ -431,7 +431,7 @@ def _early_fields(
     it is without the setting."""
 
     from kedi.agent_profile.settings import early_fields_enabled
-    from kedi.streams import streams
+    from kedi.realtime.streams import streams
 
     if not (early_fields_enabled(profile.settings) and parallel and fields):
         return None
@@ -530,7 +530,7 @@ def _invoke_text_parts(
     captures = {capture_key: capture_tools} if capture_key is not None and capture_tools else {}
     _check_capture_tools(captures, captured_tool_specs)
     self._assert_profile_override_supported(block_profile, adapter)
-    from kedi.streams import (
+    from kedi.realtime.streams import (
         FieldSink,
         KediStream,
         StreamBuffer,
@@ -1065,7 +1065,7 @@ def _kedi_run(
         block_profile, adapter, captured_tool_specs
     )
     from kedi.agent_adapter.request.media import output_media_kind
-    from kedi.streams import FieldSink, StreamBuffer, publish_stream
+    from kedi.realtime.streams import FieldSink, StreamBuffer, publish_stream
 
     early = _early_fields(
         self,

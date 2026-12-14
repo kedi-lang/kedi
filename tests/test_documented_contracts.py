@@ -9,7 +9,7 @@ from typing_extensions import get_protocol_members
 
 from kedi.agent_adapter import AgentAdapter
 from kedi.agent_adapter.registry import known_adapter_shortnames
-from kedi.agent_adapter.request_budget import SupportsHistoryTokenEstimate
+from kedi.agent_adapter.request.budget import SupportsHistoryTokenEstimate
 from kedi.agent_adapter.subagents import SupportsSubagentExecution
 
 ROOT = Path(__file__).resolve().parents[1]

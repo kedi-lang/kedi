@@ -2,6 +2,8 @@ import os as _os
 
 _os.environ["PYDANTIC_AI_NO_BANNER"] = "1"
 
+from kedi._interactive.session import InteractiveSession, dump_session, load_session
+
 from ._interactive import SessionDumpError, SessionLoadError, SessionPersistenceError
 from ._version import __version__
 from .agent_adapter import (
@@ -103,7 +105,6 @@ from .executors.debug import (
     default_debug_export_path,
 )
 from .explain import ExplainedCall, ExplainReport, explain
-from .interactive_session import InteractiveSession, dump_session, load_session
 from .judges import Judge, JudgeError, JudgeResult
 from .promise import KediPromise, KediPromiseLeak, force
 from .run_budget import RunBudget, RunBudgetExceeded

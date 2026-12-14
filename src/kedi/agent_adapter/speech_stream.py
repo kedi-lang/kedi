@@ -20,7 +20,7 @@ from typing import TYPE_CHECKING, Any, cast
 from kedi.media import Audio, MediaError
 
 if TYPE_CHECKING:
-    from kedi.streams import AudioChunk
+    from kedi.realtime.streams import AudioChunk
 
 SPEECH_STREAM_METHOD = "kedi_speech_stream"
 
@@ -28,7 +28,7 @@ SPEECH_STREAM_METHOD = "kedi_speech_stream"
 def speech_streams() -> bool:
     """Whether the call in progress is a ``Stream[Audio]`` call."""
 
-    from kedi.streams import audio_stream_requested
+    from kedi.realtime.streams import audio_stream_requested
 
     return audio_stream_requested()
 
@@ -48,8 +48,8 @@ async def speak_streamed(
 
     from kedi.agent_adapter.events import agent_event_run
     from kedi.agent_adapter.invocation import InvocationUsage, report_invocation
+    from kedi.realtime.streams import audio_delta_sink, publish_speech
     from kedi.run_budget import admit_run_operation
-    from kedi.streams import audio_delta_sink, publish_speech
 
     method = getattr(model, SPEECH_STREAM_METHOD, None)
     if not callable(method):

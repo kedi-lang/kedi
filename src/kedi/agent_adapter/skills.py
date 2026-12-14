@@ -14,7 +14,7 @@ from kedi.agent_profile.skills import (
     SkillsSettings,
 )
 from kedi.artifacts.stream import ArtifactStream
-from kedi.package_registry import kedi_home
+from kedi.packages.registry import kedi_home
 from kedi.telemetry import (
     TelemetryAsset,
     asset_fingerprint,

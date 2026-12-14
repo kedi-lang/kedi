@@ -26,7 +26,7 @@ from kedi.agent_adapter.approvals.telemetry import (
 )
 from kedi.agent_adapter.invocation import InvocationUsage
 from kedi.agent_adapter.meta import AdapterCapabilities
-from kedi.agent_adapter.request_budget import ModelRequestBudget
+from kedi.agent_adapter.request.budget import ModelRequestBudget
 from kedi.agent_adapter.skills import SkillStore
 from kedi.agent_adapter.subagents.execution import _subagent_run_span
 from kedi.agent_adapter.subagents.workflow import _dynamic_workflow_span

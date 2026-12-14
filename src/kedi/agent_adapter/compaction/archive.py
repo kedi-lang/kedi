@@ -11,10 +11,10 @@ from dataclasses import dataclass, replace
 from hashlib import sha256
 from typing import Generic, TypeVar, cast
 
+from kedi.agent_adapter.request.budget import MediaPayload, map_media_payloads
 from kedi.artifacts import ArtifactError, ArtifactHandle, ArtifactManager, ArtifactPolicy
 from kedi.artifacts.tools import MEDIA_ARTIFACT_SOURCE
 
-from ..request_budget import MediaPayload, map_media_payloads
 from ..tools.scope import current_artifact_admission
 from .checkpoint import render_checkpoint
 from .codecs import AdapterHistoryCodec, conservative_token_estimate, fingerprint_sequence

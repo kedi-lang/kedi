@@ -12,8 +12,8 @@ from kedi.agent_adapter.adapters.langchain.fallback import (
     response_started,
     retain_fallback_continuation_reset,
 )
-from kedi.agent_adapter.request_retry import wait_for_request_retry
-from kedi.streams import stream_started
+from kedi.agent_adapter.request.retry import wait_for_request_retry
+from kedi.realtime.streams import stream_started
 
 
 @dataclass
@@ -41,7 +41,7 @@ class LangChainTextStreamMiddleware(AgentMiddleware):
 
     async def awrap_model_call(self, request: Any, handler: Any) -> Any:
         from kedi.agent_adapter.events import current_agent_run_identity
-        from kedi.streams import text_delta_sink
+        from kedi.realtime.streams import text_delta_sink
 
         identity = current_agent_run_identity()
         if text_delta_sink(None if identity is None else identity.run_id) is None:

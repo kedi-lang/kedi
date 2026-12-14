@@ -41,7 +41,7 @@ async def test_rewritten_history_is_retained_across_http_retries_and_admitted_ea
     async def sleep(delay: float) -> None:
         await asyncio.sleep(0)
 
-    monkeypatch.setattr("kedi.agent_adapter.request_retry.sleep", sleep)
+    monkeypatch.setattr("kedi.agent_adapter.request.retry.sleep", sleep)
 
     def respond(request: httpx.Request) -> httpx.Response:
         bodies.append(json.loads(request.content))

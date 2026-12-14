@@ -525,7 +525,7 @@ def test_hover_and_definition_on_imported_module_name_uses_module_docstring(tmp_
 
 
 def test_hover_and_definition_on_internal_registry_module_name():
-    from kedi.module_registry import internal_module_path
+    from kedi.packages.modules import internal_module_path
 
     internal_path = internal_module_path("this")
     assert internal_path is not None

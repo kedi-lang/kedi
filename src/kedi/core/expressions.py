@@ -250,7 +250,7 @@ def _invoke_procedure(self: KediRuntime, fn: Callable[..., Any], args: Sequence[
         session_owner: Any = None
         session_owner_token: Any = None
         if depth == 0:
-            from kedi.agent_adapter.request_budget import ModelRequestBudget
+            from kedi.agent_adapter.request.budget import ModelRequestBudget
             from kedi.agent_adapter.subagents.native import NativeSubagentOwner
 
             if self._request_budget.get() is None:
@@ -260,7 +260,7 @@ def _invoke_procedure(self: KediRuntime, fn: Callable[..., Any], args: Sequence[
             if self._native_subagent_owner.get() is None:
                 native_owner = NativeSubagentOwner(self)
                 native_owner_token = self._native_subagent_owner.set(native_owner)
-            from kedi.sessions import SessionOwner
+            from kedi.realtime.sessions import SessionOwner
 
             # Every outermost invocation owns the sessions its body opens.
             session_owner = SessionOwner()

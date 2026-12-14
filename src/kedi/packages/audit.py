@@ -10,10 +10,14 @@ from dataclasses import dataclass
 from pathlib import Path
 from typing import Any
 
-from .package_graph import installed_metadata, satisfies
-from .package_manifest import PACKAGE_MANIFEST_NAME, parse_kedi_requirement, validate_package_name
-from .package_registry import INSTALL_RECEIPT_NAME, package_registry_root
-from .registry_api import HTTPRegistryAPIClient, RegistryAuditRecord
+from kedi.packages.graph import installed_metadata, satisfies
+from kedi.packages.manifest import (
+    PACKAGE_MANIFEST_NAME,
+    parse_kedi_requirement,
+    validate_package_name,
+)
+from kedi.packages.registry import INSTALL_RECEIPT_NAME, package_registry_root
+from kedi.packages.registry_api import HTTPRegistryAPIClient, RegistryAuditRecord
 
 MAX_INSTALL_RECEIPT_BYTES = 64 * 1024
 _COMMIT_RE = re.compile(r"^[0-9a-f]{40}$")

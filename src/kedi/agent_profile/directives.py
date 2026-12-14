@@ -3,6 +3,8 @@ from __future__ import annotations
 from collections.abc import Sequence
 from typing import TYPE_CHECKING, Any, cast
 
+from kedi.packages.adapters import PackageAdapter
+
 from ..agent_adapter.approvals.policy import ApprovalHandler, ApprovalPolicy
 from ..agent_adapter.registry import SelectionDirective, selection_error, validate_adapter_selection
 from ..agent_adapter.requirements import normalize_adapter_requirements
@@ -10,7 +12,6 @@ from ..artifacts import ArtifactPolicy, normalize_artifact_policy
 from ..directive_values import parse_field, validate_field
 from ..effort import EffortValue, validate_effort
 from ..errors import KediExecutionError
-from ..package_adapters import PackageAdapter
 from ..run_budget import RunBudget
 from .codemode import normalize_codemode_settings
 from .compaction import normalize_compaction_settings

@@ -26,7 +26,7 @@ def skip_retry_sleep(monkeypatch: pytest.MonkeyPatch) -> None:
     async def sleep(delay: float) -> None:
         pass
 
-    monkeypatch.setattr("kedi.agent_adapter.request_retry.sleep", sleep)
+    monkeypatch.setattr("kedi.agent_adapter.request.retry.sleep", sleep)
 
 
 def response(text: str = "done") -> ModelResponse:

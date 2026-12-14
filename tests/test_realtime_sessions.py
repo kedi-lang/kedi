@@ -832,7 +832,7 @@ except Exception:
     ],
 )
 def test_a_known_realtime_model_makes_a_realtime_session(model: str, realtime: bool) -> None:
-    from kedi.sessions import session_is_realtime
+    from kedi.realtime.sessions import session_is_realtime
 
     assert session_is_realtime(model) is realtime
 
@@ -896,7 +896,7 @@ def test_text_and_images_go_first_as_context_for_a_spoken_turn(voice: FakeRealti
 def test_a_streamed_audio_value_is_heard_live(voice: FakeRealtimeModel) -> None:
     from concurrent.futures import Future
 
-    from kedi.streams import AudioChunk, KediStream, StreamBuffer
+    from kedi.realtime.streams import AudioChunk, KediStream, StreamBuffer
 
     buffer = StreamBuffer()
     for _ in range(2):
@@ -961,7 +961,7 @@ def test_a_user_speaking_over_the_model_cuts_its_reply(voice: FakeRealtimeModel)
 
 def test_the_realtime_setting_decides_whatever_the_model(voice: FakeRealtimeModel) -> None:
     from kedi.lsp.features import diagnostics as lsp_diagnostics
-    from kedi.sessions import session_is_realtime
+    from kedi.realtime.sessions import session_is_realtime
 
     assert session_is_realtime("openai/gpt-5", True) and not session_is_realtime(
         "openai/gpt-realtime", False
@@ -986,7 +986,7 @@ def test_the_realtime_setting_decides_whatever_the_model(voice: FakeRealtimeMode
 def _mic(*chunks: Any, value: Any = None) -> Any:
     from concurrent.futures import Future
 
-    from kedi.streams import KediStream, StreamBuffer
+    from kedi.realtime.streams import KediStream, StreamBuffer
 
     buffer = StreamBuffer()
     for chunk in chunks:
@@ -998,7 +998,7 @@ def _mic(*chunks: Any, value: Any = None) -> Any:
 
 
 def test_a_stream_that_is_not_pcm_is_an_error_event(voice: FakeRealtimeModel) -> None:
-    from kedi.streams import AudioChunk
+    from kedi.realtime.streams import AudioChunk
 
     seen: list[str] = []
     source = """> session [call]: voice:
@@ -1018,7 +1018,7 @@ def test_interrupt_after_a_streamed_turn_and_images_without_speech(
     voice: FakeRealtimeModel,
 ) -> None:
     from kedi.media import Image
-    from kedi.streams import AudioChunk
+    from kedi.realtime.streams import AudioChunk
 
     photo = Image.from_bytes(b"\x89PNG\r\n\x1a\n" + b"\0" * 16, "image/png")
     seen: list[str] = []
@@ -1184,7 +1184,7 @@ def test_a_reply_the_model_starts_itself_counts_against_the_budget(
 
 
 def test_a_turn_with_two_streams_hears_both(voice: FakeRealtimeModel) -> None:
-    from kedi.streams import AudioChunk
+    from kedi.realtime.streams import AudioChunk
 
     first = _mic(AudioChunk(b"\x10\x00" * 2400, 24000, "pcm16"))
     second = _mic(AudioChunk(b"\x10\x00" * 1200, 24000, "pcm16"))
@@ -1276,7 +1276,7 @@ def test_a_lazy_adapter_holds_a_realtime_session(voice: FakeRealtimeModel) -> No
 
 
 def test_google_vertex_live_models_are_realtime() -> None:
-    from kedi.sessions import session_is_realtime
+    from kedi.realtime.sessions import session_is_realtime
 
     assert session_is_realtime("google-vertex/gemini-3.1-flash-live-preview")
 
@@ -1305,7 +1305,7 @@ def test_an_image_alone_is_not_a_turn(voice: FakeRealtimeModel) -> None:
 def test_interrupt_stops_live_audio_that_is_still_streaming(voice: FakeRealtimeModel) -> None:
     from concurrent.futures import Future
 
-    from kedi.streams import AudioChunk, KediStream, StreamBuffer
+    from kedi.realtime.streams import AudioChunk, KediStream, StreamBuffer
 
     buffer = StreamBuffer()
     buffer.publish(AudioChunk(b"\x10\x00" * 2400, 24000, "pcm16"))
@@ -1369,7 +1369,7 @@ def test_a_late_transcript_keeps_its_turns_credit(voice: FakeRealtimeModel) -> N
 def _failing_mic(error: BaseException) -> Any:
     from concurrent.futures import Future
 
-    from kedi.streams import AudioChunk, KediStream, StreamBuffer
+    from kedi.realtime.streams import AudioChunk, KediStream, StreamBuffer
 
     buffer = StreamBuffer()
     buffer.publish(AudioChunk(b"\x10\x00" * 2400, 24000, "pcm16"))
@@ -1458,7 +1458,7 @@ def test_a_text_value_is_a_note_not_a_turn(voice: FakeRealtimeModel) -> None:
 
 
 def test_input_after_a_live_stream_waits_for_it(voice: FakeRealtimeModel) -> None:
-    from kedi.streams import AudioChunk
+    from kedi.realtime.streams import AudioChunk
 
     mic = _mic(*(AudioChunk(b"\x10\x00" * 2400, 24000, "pcm16") for _ in range(2)))
     source = """> session [call]: voice:
@@ -1510,7 +1510,7 @@ def _heard_once(voice: FakeRealtimeModel) -> Any:
 def _live_mic() -> tuple[Any, Any]:
     from concurrent.futures import Future
 
-    from kedi.streams import AudioChunk, KediStream, StreamBuffer
+    from kedi.realtime.streams import AudioChunk, KediStream, StreamBuffer
 
     buffer = StreamBuffer()
     buffer.publish(AudioChunk(b"\x10\x00" * 2400, 24000, "pcm16"))

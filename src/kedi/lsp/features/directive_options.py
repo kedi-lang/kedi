@@ -96,7 +96,7 @@ def _imported_adapter_names(
 
     from pathlib import Path
 
-    from kedi.package_adapters import imported_package_adapters
+    from kedi.packages.adapters import imported_package_adapters
 
     modules = _IMPORT_LINE.findall(source)
     if not modules:

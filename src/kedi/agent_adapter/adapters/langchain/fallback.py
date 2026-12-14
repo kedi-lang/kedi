@@ -17,8 +17,8 @@ from langchain_core.messages import AIMessage, HumanMessage
 from langchain_core.outputs import ChatGenerationChunk, GenerationChunk
 
 from kedi.agent_adapter.compaction.langchain_codec import _langchain_has_signed_reasoning
-from kedi.agent_adapter.history_processing import HistoryProcessingError
-from kedi.agent_adapter.request_retry import transient_provider_error
+from kedi.agent_adapter.history.processing import HistoryProcessingError
+from kedi.agent_adapter.request.retry import transient_provider_error
 from kedi.agent_adapter.responses_session import model_responses_turn
 
 _MODEL_KEY = "kedi_fallback_model"

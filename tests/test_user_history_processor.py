@@ -36,7 +36,7 @@ from kedi.agent_adapter.adapters.pydantic.history_processing import (
     PydanticHistoryMessageCodec,
 )
 from kedi.agent_adapter.conversation import AdapterConversationContext, ConversationState
-from kedi.agent_adapter.history_processing import (
+from kedi.agent_adapter.history.processing import (
     HistoryProcessorRunner,
     rebase_history_cache_key,
 )

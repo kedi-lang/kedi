@@ -28,10 +28,10 @@ FRONTENDS = (
     "kedi.a2a",
     "kedi.api",
     "kedi.explain",
-    "kedi.idle",
+    "kedi._interactive",
+    # The REPL's old top-level names, kept as aliases of their modules in kedi._interactive.
     "kedi.idle_input",
     "kedi.interactive_session",
-    "kedi._interactive",
     "kedi.integrations",
 )
 # Importers outside the frontends allowed to import one, each with its reason. The package root,

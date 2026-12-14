@@ -10,7 +10,7 @@ from pydantic_ai.models.function import FunctionModel
 
 from kedi.agent_adapter import LangChainAdapter, PydanticAdapter
 from kedi.agent_adapter.conversation import AdapterConversationContext
-from kedi.agent_adapter.history_provenance import LINEAGE_STATE_KEY, history_source_scope
+from kedi.agent_adapter.history.provenance import LINEAGE_STATE_KEY, history_source_scope
 from kedi.agent_profile import AgentProfile, HistoryProcessingSettings
 from kedi.lang import compile_program, parse_program
 from tests.mock_adapter import MockAdapter

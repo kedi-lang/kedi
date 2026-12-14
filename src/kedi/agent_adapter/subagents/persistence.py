@@ -10,7 +10,7 @@ from tempfile import NamedTemporaryFile
 from threading import Lock
 from typing import Any
 
-from kedi.agent_adapter.request_budget import decode_history_usage_state, encode_history_usage_state
+from kedi.agent_adapter.request.budget import decode_history_usage_state, encode_history_usage_state
 
 from . import DelegationResult, SubagentTurn
 from .runs import SubagentRun

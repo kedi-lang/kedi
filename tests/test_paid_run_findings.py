@@ -17,7 +17,7 @@ from pydantic_ai.messages import (
 from pydantic_ai.models.function import FunctionModel
 
 from kedi.agent_adapter.adapters import LangChainAdapter, PydanticAdapter
-from kedi.agent_adapter.request_budget import (
+from kedi.agent_adapter.request.budget import (
     ModelRequestBudget,
     ModelRequestBudgetError,
 )

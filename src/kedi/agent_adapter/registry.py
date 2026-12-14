@@ -11,7 +11,7 @@ from kedi.errors import KediExecutionError
 from .meta import AdapterCapabilities, AgentAdapter, AgentAdapterKind
 
 if TYPE_CHECKING:
-    from kedi.package_adapters import PackageAdapter
+    from kedi.packages.adapters import PackageAdapter
 
 
 @dataclass(frozen=True)
@@ -212,8 +212,8 @@ def package_runtime_environment(package: str) -> dict[str, str]:
     with it. The bridge SDKs keep their preflight cache in ``KEDI_BRIDGE_CACHE``; a bridge's own
     files (a harness's home) go under ``KEDI_PACKAGE_RUNTIME_DIR``."""
 
-    from kedi.package_lifecycle import RUNTIME_DIRECTORY
-    from kedi.package_registry import installed_package_root
+    from kedi.packages.lifecycle import RUNTIME_DIRECTORY
+    from kedi.packages.registry import installed_package_root
 
     runtime = installed_package_root(package) / RUNTIME_DIRECTORY
     runtime.mkdir(exist_ok=True)
@@ -231,8 +231,8 @@ def build_package_adapter(adapter: PackageAdapter, model: str | None) -> AgentAd
         from .adapters.jsonrpc import JsonRpcAdapter
 
         if adapter.environment == "uv":
-            from kedi.package_environment import environment_ready
-            from kedi.package_registry import installed_package_root
+            from kedi.packages.environment import environment_ready
+            from kedi.packages.registry import installed_package_root
 
             if not environment_ready(installed_package_root(adapter.package)):
                 raise KediExecutionError(

@@ -16,7 +16,7 @@ from kedi.decisions import capture_decision_evidence
 from kedi.effort import pydantic_effort_value
 
 if TYPE_CHECKING:
-    from kedi.streams import DeltaSink
+    from kedi.realtime.streams import DeltaSink
 
 
 def _langchain_uses_explicit_cache_blocks(model: Any | None) -> bool:

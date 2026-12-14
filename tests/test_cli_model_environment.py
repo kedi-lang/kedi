@@ -8,10 +8,10 @@ from click.testing import CliRunner
 from pydantic_ai.messages import ModelResponse, ToolCallPart
 from pydantic_ai.models.function import FunctionModel
 
+from kedi._interactive.session import InteractiveSession
 from kedi.agent_adapter import PydanticAdapter
 from kedi.agent_adapter.conversation import ConversationState
 from kedi.engine import SequentialEngine
-from kedi.interactive_session import InteractiveSession
 from kedi.lang.parser.diagnostics import KediParseError
 
 

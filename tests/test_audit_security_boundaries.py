@@ -29,8 +29,8 @@ from kedi.forms import _python_use
 from kedi.lang import PackageMetadata, parse_program
 from kedi.lang.ast import ProcDefStmt
 from kedi.lang.parser import parser
-from kedi.package_manifest import validate_package_metadata
-from kedi.registry_api import HTTPRegistryAPIClient, RegistryAPIError
+from kedi.packages.manifest import validate_package_metadata
+from kedi.packages.registry_api import HTTPRegistryAPIClient, RegistryAPIError
 from kedi.run_budget import RunBudgetExceeded
 
 
@@ -264,7 +264,7 @@ def test_remote_manifest_rejects_direct_url_dependencies(url):
 def test_remote_package_rejects_url_dependencies_before_installation(
     tmp_path, monkeypatch, source_kind
 ):
-    import kedi.package_registry as packages
+    import kedi.packages.registry as packages
     from tests.test_package_dependencies import package_source
 
     manifest = package_source(tmp_path / "source", "example @ file:///tmp/untrusted.whl")
@@ -339,7 +339,7 @@ def test_registry_rejects_redirect_before_contacting_another_origin():
 def test_registry_preserves_same_origin_redirects():
     from urllib.request import Request
 
-    from kedi.registry_api import _SameOriginRedirectHandler
+    from kedi.packages.registry_api import _SameOriginRedirectHandler
 
     request = _SameOriginRedirectHandler().redirect_request(
         Request("https://registry.example.test/old"),

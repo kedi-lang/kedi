@@ -32,8 +32,8 @@ import sys
 from dataclasses import dataclass
 from pathlib import Path
 
-from .lang import PackageMetadata
-from .package_dependencies import find_uv
+from kedi.lang import PackageMetadata
+from kedi.packages.dependencies import find_uv
 
 ENVIRONMENT_DIRECTORY = ".kedi-env"
 UV_SYNC = ("sync", "--frozen", "--no-dev", "--no-install-project")
@@ -54,7 +54,7 @@ class ProjectSource:
 def parse_environment_project(value: str) -> ProjectSource:
     """``git+https://github.com/OWNER/REPOSITORY@<commit>``: a repository and the exact commit, as
     ``kedi add git+https://…`` takes a repository. A tag or branch can move; a commit cannot."""
-    from .package_registry import _git_https_url
+    from kedi.packages.registry import _git_https_url
 
     source, separator, commit = value.strip().rpartition("@")
     if not separator or not _COMMIT_RE.fullmatch(commit):
@@ -138,7 +138,7 @@ def install_environment(
 def _check_out_project(project: ProjectSource, destination: Path) -> Path:
     """Fetches the one commit, without history or tags, checks it out, and drops ``.git``: the
     commit is the content's identity, and nothing reads the repository afterwards."""
-    from .package_registry import _run_git
+    from kedi.packages.registry import _run_git
 
     destination.mkdir(parents=True)
     context = f"Could not check out the environment project {project.repository}@{project.commit}"

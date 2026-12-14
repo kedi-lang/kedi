@@ -29,7 +29,7 @@ if TYPE_CHECKING:
     from kedi.agent_adapter.request import AgentRunRequest
     from kedi.agent_adapter.tools.specs import ToolSpec
     from kedi.agent_profile import AgentProfile
-    from kedi.streams import FieldSink, StreamBuffer
+    from kedi.realtime.streams import FieldSink, StreamBuffer
 
 # The output object's key for the calls of uncaptured tools.
 TOOL_CALLS_KEY = "kedi_tool_calls"
@@ -464,7 +464,7 @@ async def send_with_fallback(
     the next one; any other error is raised. Once ``stream`` has published, nothing is sent again.
     """
 
-    from kedi.agent_adapter.request_retry import transient_provider_error, wait_for_request_retry
+    from kedi.agent_adapter.request.retry import transient_provider_error, wait_for_request_retry
 
     index = attempt = 0
     while True:

@@ -6,7 +6,7 @@ import pytest
 
 import kedi
 from kedi.agent_adapter import A2AAdapter, WebGPUAdapter
-from kedi.agent_adapter.request_budget import ModelRequestBudgetLimits
+from kedi.agent_adapter.request.budget import ModelRequestBudgetLimits
 from kedi.core.engines import shared_thread_engine
 from kedi.engine import ThreadEngine
 from kedi.lang import compile_program, parse_program

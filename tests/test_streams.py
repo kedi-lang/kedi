@@ -35,8 +35,8 @@ from kedi.lang import compile_program, parse_program
 from kedi.lsp.features import capability_state
 from kedi.lsp.features import diagnostics as lsp_diagnostics
 from kedi.lsp.python_virtual.document import compute_python_virtual_document
+from kedi.realtime.streams import Commentary, KediStream, StreamBuffer, publish_stream
 from kedi.run_budget import RunBudgetExceeded
-from kedi.streams import Commentary, KediStream, StreamBuffer, publish_stream
 from tests.mock_adapter import MockAdapter
 
 PRELUDE = "@inspect(path: str) -> str:\n  = fine\n> approval: allow\n> use: inspect\n"
@@ -537,7 +537,7 @@ def test_raw_text_includes_commentary_before_a_tool_and_the_value_is_the_answer(
 
 
 def test_raw_text_sink_ignores_runs_the_call_does_not_own() -> None:
-    from kedi.streams import DeltaSink
+    from kedi.realtime.streams import DeltaSink
 
     buffer = StreamBuffer()
     sink = DeltaSink(buffer, {"own"}, "text")

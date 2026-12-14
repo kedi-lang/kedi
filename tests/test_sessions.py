@@ -516,7 +516,7 @@ def test_a_text_session_attaches_a_streams_value() -> None:
     from concurrent.futures import Future
 
     from kedi.media import Image
-    from kedi.streams import KediStream, StreamBuffer
+    from kedi.realtime.streams import KediStream, StreamBuffer
 
     buffer = StreamBuffer()
     buffer.end()
@@ -548,7 +548,7 @@ def test_renaming_a_session_reaches_its_close() -> None:
 def test_a_text_sessions_failed_stream_is_an_error_event() -> None:
     from concurrent.futures import Future
 
-    from kedi.streams import KediStream, StreamBuffer
+    from kedi.realtime.streams import KediStream, StreamBuffer
 
     buffer = StreamBuffer()
     buffer.end()

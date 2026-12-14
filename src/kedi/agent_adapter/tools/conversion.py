@@ -43,7 +43,7 @@ from kedi.lang.procedure_schema import (
     procedure_tool_name,
 )
 from kedi.media import media_kinds
-from kedi.module_registry import internal_module_path
+from kedi.packages.modules import internal_module_path
 from kedi.tool_context import kedi_tool_call_context
 
 _FILESYSTEM_READ_ONLY_PROCEDURES = frozenset(

@@ -92,8 +92,8 @@ def _execute_conversation_call(
         RunRequestAssembler,
         media_summaries,
     )
+    from kedi.agent_adapter.request.budget import ModelRequestBudget
     from kedi.agent_adapter.request.protocol import request_protocol
-    from kedi.agent_adapter.request_budget import ModelRequestBudget
     from kedi.core.request_execution import execute_request
 
     frames = self.current_trace_frames()

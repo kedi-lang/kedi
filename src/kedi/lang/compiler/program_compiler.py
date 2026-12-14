@@ -25,7 +25,7 @@ from kedi.lang.ast import JudgeDefStmt, ModuleImport, Program, ProgramWithValida
 from kedi.lang.compiler.procedure_compiler import ProcedureCompiler
 from kedi.lang.compiler.statement_compiler import StatementCompiler, StatementExecutor
 from kedi.lang.compiler.type_system import register_type
-from kedi.module_registry import resolve_module_path
+from kedi.packages.modules import resolve_module_path
 from kedi.run_budget import RunBudget
 from kedi.source_loading import CompositeSourceMap, load_kedi_source_bundle
 from kedi.telemetry import capture_enabled, runtime_span

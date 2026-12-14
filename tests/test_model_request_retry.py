@@ -28,7 +28,7 @@ from pydantic_ai.models.function import AgentInfo, FunctionModel
 from kedi.agent_adapter.adapters import LangChainAdapter, PydanticAdapter
 from kedi.agent_adapter.execution import RunDeadlineExceeded, use_run_deadline
 from kedi.agent_adapter.invocation import observe_invocations
-from kedi.agent_adapter.request_retry import (
+from kedi.agent_adapter.request.retry import (
     request_retry_limit,
     retry_delay,
     wait_for_request_retry,
@@ -51,7 +51,7 @@ def skip_retry_sleep(monkeypatch: pytest.MonkeyPatch) -> None:
     async def sleep(delay: float) -> None:
         assert delay >= 0
 
-    monkeypatch.setattr("kedi.agent_adapter.request_retry.sleep", sleep)
+    monkeypatch.setattr("kedi.agent_adapter.request.retry.sleep", sleep)
 
 
 def scripted_adapter(
@@ -318,7 +318,7 @@ def test_connection_failures_are_retried_and_counted(kind: str) -> None:
 def test_connection_failure_classification() -> None:
     import openai
 
-    from kedi.agent_adapter.request_retry import connection_failure, transient_provider_error
+    from kedi.agent_adapter.request.retry import connection_failure, transient_provider_error
 
     request = httpx.Request("POST", "https://provider.invalid/v1")
     timeout = openai.APITimeoutError(request=request)
@@ -341,7 +341,7 @@ def test_cancellation_and_deadline_interrupt_retry_backoff(
         entered = True
         await asyncio.sleep(60)
 
-    monkeypatch.setattr("kedi.agent_adapter.request_retry.sleep", sleep)
+    monkeypatch.setattr("kedi.agent_adapter.request.retry.sleep", sleep)
 
     def respond(messages: Sequence[Any], names: set[str]) -> Reply:
         raise ModelHTTPError(429, "test", {})
@@ -383,7 +383,7 @@ async def test_retry_after_seconds_are_honored_without_retrying_early(
     async def sleep(delay: float) -> None:
         delays.append(delay)
 
-    monkeypatch.setattr("kedi.agent_adapter.request_retry.sleep", sleep)
+    monkeypatch.setattr("kedi.agent_adapter.request.retry.sleep", sleep)
     assert await wait_for_request_retry(provider_error_with_retry_after("7"), attempt=1, retries=2)
     assert delays == [7]
     assert not await wait_for_request_retry(
@@ -623,7 +623,7 @@ async def test_concurrent_request_retries_isolate_profiles_and_usage(
     async def wait_for_both(delay: float) -> None:
         await asyncio.wait_for(both_started.wait(), timeout=2)
 
-    monkeypatch.setattr("kedi.agent_adapter.request_retry.sleep", wait_for_both)
+    monkeypatch.setattr("kedi.agent_adapter.request.retry.sleep", wait_for_both)
     adapter = scripted_adapter(kind, respond)
     usages = []
 

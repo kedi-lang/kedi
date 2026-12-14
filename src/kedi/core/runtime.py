@@ -111,7 +111,7 @@ class KediRuntime:
         self._selected_adapters: dict[tuple[str, str | None], AgentAdapter[Any]] = {}
         # Adapters whose connection the runtime launched for a profile command; closed with it.
         self._connection_adapters: dict[tuple[Any, ...], AgentAdapter[Any]] = {}
-        from kedi.package_adapters import PackageAdapterTable
+        from kedi.packages.adapters import PackageAdapterTable
 
         # The adapters this module's imported packages declare (> import: pi, then > agent: pi).
         self.package_adapters = PackageAdapterTable()
@@ -156,7 +156,7 @@ class KediRuntime:
         )
         # The sessions the outermost invocation opened (#248).
         self._session_owner: ContextVar[Any | None] = ContextVar("kedi_session_owner", default=None)
-        from kedi.agent_adapter.request_budget import ModelRequestBudget
+        from kedi.agent_adapter.request.budget import ModelRequestBudget
 
         self._request_budget: ContextVar[ModelRequestBudget | None] = ContextVar(
             "kedi_model_request_budget",

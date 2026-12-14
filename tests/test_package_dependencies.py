@@ -10,8 +10,8 @@ from unittest.mock import Mock
 
 import pytest
 
-from kedi import package_dependencies
-from kedi.package_registry import add_package, install_package
+from kedi.packages import dependencies as package_dependencies
+from kedi.packages.registry import add_package, install_package
 
 
 def package_source(root: Path, dependency: str = "example>=1") -> Path:

@@ -64,7 +64,7 @@ def test_decision_types_validate_native_annotations() -> None:
 
 def test_decision_exports_are_visible_to_editor_without_execution() -> None:
     from kedi.lsp.module_surface import load_imported_surface
-    from kedi.module_registry import resolve_module_path
+    from kedi.packages.modules import resolve_module_path
 
     imported = load_imported_surface(
         resolve_module_path("decisions", source_path=None), set(), "decisions"

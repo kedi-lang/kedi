@@ -76,7 +76,7 @@ from kedi.agent_adapter.compaction.archive import HistoryArchiveSettings
 from kedi.agent_adapter.conversation import AdapterConversationContext
 from kedi.agent_adapter.direct import DirectOutput
 from kedi.agent_adapter.events import agent_event_run, current_agent_run_identity
-from kedi.agent_adapter.history_processing import (
+from kedi.agent_adapter.history.processing import (
     HistoryProcessorCallback,
     HistoryProcessorCondition,
     HistoryProcessorRunner,
@@ -145,7 +145,7 @@ from kedi.run_budget import current_run_budget
 if TYPE_CHECKING:
     from pydantic_ai.tools import Tool as PydanticTool
 
-    from kedi.package_adapters import PackageModel
+    from kedi.packages.adapters import PackageModel
 
 
 def _takes_tools(model: object) -> bool:
@@ -310,7 +310,7 @@ class PydanticAdapter(HookRegistrationMixin, Agent[AgentDepsT, OutputDataT]):
         if not isinstance(tool_reason, bool):
             raise TypeError("tool_reason must be a boolean")
         self.tool_reason = tool_reason
-        from kedi.agent_adapter.request_retry import request_retry_limit
+        from kedi.agent_adapter.request.retry import request_retry_limit
 
         self.request_retries = request_retry_limit({}, request_retries)
         from .fallback import fallback_models as normalize_fallback_models
