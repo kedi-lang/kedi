@@ -21,24 +21,36 @@ from tests.mock_adapter import MockAdapter
 
 
 class ConcurrencyProbeAdapter(MockAdapter):
-    """A mock adapter that sleeps per call and records the peak number of in-flight calls."""
+    """A mock adapter that sleeps per call and records the peak number of in-flight calls.
 
-    def __init__(self, delay: float = 0.1) -> None:
+    With ``overlap``, a call waits (up to ``OVERLAP_TIMEOUT``) until that many calls have been
+    in flight at once. Calls that run concurrently meet at once; a sleep alone let a loaded
+    machine finish the first call before it started the second.
+    """
+
+    OVERLAP_TIMEOUT = 10.0
+
+    def __init__(self, delay: float = 0.1, *, overlap: int = 1) -> None:
         super().__init__()
         self._delay = delay
+        self._overlap = overlap
         self._inflight = 0
         self.max_inflight = 0
-        self._probe_lock = threading.Lock()
+        self._probe = threading.Condition()
 
     def produce_sync(self, *, template: str, output_schema: Any = None, **kwargs: Any) -> Any:
-        with self._probe_lock:
+        with self._probe:
             self._inflight += 1
             self.max_inflight = max(self.max_inflight, self._inflight)
+            self._probe.notify_all()
+            self._probe.wait_for(
+                lambda: self.max_inflight >= self._overlap, timeout=self.OVERLAP_TIMEOUT
+            )
         try:
             time.sleep(self._delay)
             return super().produce_sync(template=template, output_schema=output_schema, **kwargs)
         finally:
-            with self._probe_lock:
+            with self._probe:
                 self._inflight -= 1
 
 
@@ -129,7 +141,7 @@ CHAINS_SRC = (
 
 
 def test_independent_templates_run_concurrently() -> None:
-    adapter = ConcurrencyProbeAdapter(delay=0.15)
+    adapter = ConcurrencyProbeAdapter(delay=0.01, overlap=2)
     out = _run(INDEPENDENT_SRC, adapter, ThreadEngine(max_workers=4))
     assert out == "a-value-b-value"
     assert adapter.max_inflight >= 2, "independent templates should overlap"
@@ -137,7 +149,7 @@ def test_independent_templates_run_concurrently() -> None:
 
 def test_two_chains_pipeline_in_parallel() -> None:
     # A->B and C->D: the two chain heads (A, C) overlap; each chain serializes internally.
-    adapter = ConcurrencyProbeAdapter(delay=0.15)
+    adapter = ConcurrencyProbeAdapter(delay=0.01, overlap=2)
     out = _run(CHAINS_SRC, adapter, ThreadEngine(max_workers=4))
     assert out == "b-value+d-value"
     assert adapter.max_inflight >= 2, "independent chains should overlap"
