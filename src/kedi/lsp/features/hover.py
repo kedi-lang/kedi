@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+from collections.abc import Callable
 from typing import Any, Optional, Sequence
 
 from lsprotocol import types as lsp
@@ -37,7 +38,6 @@ from kedi.lang.ast import (
     OptimizeSpan,
     OutputSegment,
     PackageMetadata,
-    ProcDefStmt,
     ProcedureDef,
     ProfileAdapterEntry,
     ProfileAgentEntry,
@@ -89,7 +89,7 @@ from kedi.lang.ast import (
     VariableInitBlockStmt,
     VariableInitStmt,
 )
-from kedi.lang.call_arg_access import iter_call_arg_nested
+from kedi.lang.ast_walk import iter_child_nodes
 from kedi.lang.parser import KediParseError
 from kedi.lang.parser.parser import parse as _ts_parse
 from kedi.lsp.ast_helpers import is_public_export_name
@@ -444,10 +444,9 @@ def _position_in_comment(source: str, pos: lsp.Position) -> bool:
 def _smallest_enclosing(prog, pos: lsp.Position):
     """Walk the AST and return the deepest node whose ``loc`` contains ``pos``.
 
-    Used by both ``compute_hover`` (fallback) and any future feature
-    that wants "what's under the cursor" granularity. The walk is
-    explicit per AST class to stay fast on large files — no generic
-    dataclass reflection.
+    Used by both ``compute_hover`` (fallback) and any future feature that wants "what's
+    under the cursor" granularity. Children come from :func:`iter_child_nodes`, whose
+    table names each class's child fields, so the walk reads no others.
     """
     best = None
 
@@ -458,219 +457,10 @@ def _smallest_enclosing(prog, pos: lsp.Position):
         loc = node.loc
         if loc is None or not _position_inside(pos, loc):
             return
-        # Provisionally accept this node, then try children for a
-        # tighter match.
+        # Provisionally accept this node, then try its children for a tighter match.
         best = node
-        # Procedure → body + optimize spans + auto spec
-        if isinstance(node, ProcedureDef):
-            if node.tool is not None:
-                visit(node.tool)
-            for stmt in node.body:
-                visit(stmt)
-            if node.auto_spec is not None:
-                visit(node.auto_spec)
-            for span in node.optimize_spans or []:
-                visit(span)
-            return
-        if isinstance(node, ProfileDefStmt):
-            for conditional in node.conditional_members:
-                visit(conditional.consequence)
-                visit(conditional.alternative)
-            for member in node.defer_members:
-                visit(member)
-            for member in node.agent_members:
-                visit(member)
-            for member in node.adapter_members:
-                visit(member)
-            for member in node.model_members:
-                visit(member)
-            for member in node.fallback_members:
-                visit(member)
-            for member in node.effort_members:
-                visit(member)
-            for member in node.approval_members:
-                visit(member)
-            for member in node.hooks_members:
-                visit(member)
-            for member in node.guards_members:
-                visit(member)
-            for member in node.history_members:
-                visit(member)
-            for member in node.skills_members:
-                visit(member)
-            for member in node.codemode_members:
-                visit(member)
-            for member in node.requires_members:
-                visit(member)
-            for member in node.system_members:
-                visit(member)
-            for member in node.mcp_members:
-                visit(member)
-            for member in node.settings_members:
-                visit(member)
-            for member in node.artifacts_members:
-                visit(member)
-            for member in node.output_members:
-                visit(member)
-            for member in node.subagent_members:
-                visit(member)
-            for member in node.max_agents_members:
-                visit(member)
-            for member in node.retries_members:
-                visit(member)
-            for member in node.workflow_members:
-                visit(member)
-            return
-        if isinstance(node, JudgeDefStmt):
-            for directive in node.directives:
-                visit(directive)
-            return
-        if isinstance(node, (AgentDirectiveStmt, ProfileAgentEntry)):
-            for field in node.connection_fields:
-                visit(field)
-            return
-        if isinstance(node, AgentConnectionField):
-            for field in node.fields:
-                visit(field)
-            return
-        if isinstance(node, SystemDirectiveStmt):
-            for line in node.template_lines:
-                visit(line)
-            return
-        if isinstance(node, HistoryDirectiveStmt):
-            for field in node.fields:
-                visit(field)
-            return
-        if isinstance(node, HooksDirectiveStmt):
-            for field in node.fields:
-                visit(field)
-            return
-        if isinstance(node, SkillsDirectiveStmt):
-            for field in node.fields:
-                visit(field)
-            return
-        if isinstance(node, CodeModeDirectiveStmt):
-            for field in node.fields:
-                visit(field)
-            return
-        if isinstance(node, McpDirectiveStmt):
-            for field in node.fields:
-                visit(field)
-            return
-        if isinstance(node, SettingsDirectiveStmt):
-            for field in node.fields:
-                visit(field)
-            return
-        if isinstance(node, ArtifactsDirectiveStmt):
-            for field in node.fields:
-                visit(field)
-            return
-        if isinstance(node, ProfileMcpEntry):
-            for field in node.fields:
-                visit(field)
-            return
-        if isinstance(node, ProfileSettingsEntry):
-            for field in node.fields:
-                visit(field)
-            return
-        if isinstance(node, ProfileHistoryEntry):
-            for field in node.fields:
-                visit(field)
-            return
-        if isinstance(node, ProfileHooksEntry):
-            for field in node.fields:
-                visit(field)
-            return
-        if isinstance(node, ProfileSkillsEntry):
-            for field in node.fields:
-                visit(field)
-            return
-        if isinstance(node, ProfileCodeModeEntry):
-            for field in node.fields:
-                visit(field)
-            return
-        if isinstance(node, ProfileArtifactsEntry):
-            for field in node.fields:
-                visit(field)
-            return
-        if isinstance(node, ProfileSystemEntry):
-            for line in node.template_lines:
-                visit(line)
-            return
-        if isinstance(node, ProcDefStmt) and node.proc is not None:
-            visit(node.proc)
-            return
-        if isinstance(node, TaskGroupStmt):
-            for arm in node.arms:
-                visit(arm.wait)
-                for stmt in arm.body or []:
-                    visit(stmt)
-            return
-        if isinstance(node, IfStmt):
-            for segment in node.condition_segments or []:
-                visit(segment)
-            for stmt in node.body:
-                visit(stmt)
-            for stmt in node.else_body or []:
-                visit(stmt)
-            return
-        if isinstance(node, LoopStmt):
-            for stmt in node.body:
-                visit(stmt)
-            for stmt in node.map_body or []:
-                visit(stmt)
-            return
-        if isinstance(node, ConditionalLoopStmt):
-            for segment in node.condition_segments or []:
-                visit(segment)
-            for stmt in node.body:
-                visit(stmt)
-            return
-        if isinstance(node, OptimizeSpan):
-            for tl in node.template_lines or []:
-                visit(tl)
-            return
-        # Statements with segment children
-        if isinstance(node, TemplateBlock):
-            for line in node.lines:
-                visit(line)
-            return
-        if isinstance(node, TemplateLine):
-            for seg in node.segments:
-                visit(seg)
-            return
-        if isinstance(node, (ReturnStmt, ShowStmt)):
-            for seg in node.segments:
-                visit(seg)
-            return
-        if isinstance(node, (VariableInitStmt, AssignmentStmt)):
-            for seg in node.expr:
-                visit(seg)
-            return
-        # Type defs descend into fields
-        if isinstance(node, TypeDef):
-            for f in node.fields:
-                visit(f)
-            return
-        # Validation suites (only present on ProgramWithValidation)
-        if isinstance(node, TestSuite):
-            for case in node.cases:
-                visit(case)
-            return
-        if isinstance(node, EvalSuite):
-            for ds in node.datasets.values():
-                visit(ds)
-            for ds in node.test_datasets.values():
-                visit(ds)
-            for m in node.metrics:
-                visit(m)
-            return
-        # Segment containers: CallSegment may have nested args
-        if isinstance(node, CallSegment):
-            for arg in node.args:
-                for inner in iter_call_arg_nested(arg):
-                    visit(inner)
-            return
+        for child in iter_child_nodes(node):
+            visit(child)
 
     ordered_toplevel = prog.ordered_toplevel if hasattr(prog, "ordered_toplevel") else []
     if ordered_toplevel:
@@ -737,282 +527,357 @@ def _capture_markdown(name: str, tools: Sequence[str]) -> str:
     )
 
 
+def _describe_type_field(node: Any) -> str | None:
+    ann = node.type_annotation or "str"
+    default = f" = `{node.default_expr}`" if node.default_expr is not None else ""
+    return f"**Type field** `{node.name}: {ann}{default}` — member of a Kedi type."
+
+
+def _describe_package_metadata(node: Any) -> str | None:
+    lines = [f"**Kedi package** `{node.name}`"]
+    if node.version is not None:
+        lines.append(f"Version: `{node.version}`")
+    if node.source is not None:
+        lines.append(f"Source: `{node.source}`; `main.kedi` is the package root module.")
+    if node.python_requirement is not None:
+        lines.append(f"Python: `{node.python_requirement}`")
+    if node.python_dependencies:
+        lines.append("Python dependencies: `" + "`, `".join(node.python_dependencies) + "`")
+    if node.kedi_dependencies:
+        lines.append("Kedi dependencies: `" + "`, `".join(node.kedi_dependencies) + "`")
+    return "\n\n".join(lines)
+
+
+def _describe_template_block(node: Any) -> str | None:
+    line_count = len(node.lines)
+    return (
+        f"**Template block** · {line_count} lines · one model call\n\n"
+        "Lines are joined into a single prompt. Fields from this block become available "
+        "after the call completes."
+    )
+
+
+def _describe_template_line(node: Any) -> str | None:
+    return "**Template line**\n\nPart of the surrounding template block's single model call."
+
+
+def _describe_raw_invoke_stmt(node: Any) -> str | None:
+    if node.tools:
+        return f"**Raw model invoke** {_capture_markdown(node.name, node.tools)}"
+    if node.type_annotation in (None, "str"):
+        return (
+            f"**Raw model invoke** `{node.name}: str`\n\n"
+            "Raw model response from the active adapter. No structured output schema is used."
+        )
+    return (
+        f"**Raw model invoke** `{node.name}: {node.type_annotation}`\n\n"
+        "The prompt is sent unchanged; the active adapter returns this type through "
+        "native structured output."
+    )
+
+
+def _describe_variable_init_stmt(node: Any) -> str | None:
+    ann = node.type_annotation or "str"
+    return f"`{node.name}: {ann}`\n\nVariable initialized in the current scope."
+
+
+def _describe_variable_init_block_stmt(node: Any) -> str | None:
+    ann = node.type_annotation or "str"
+    return (
+        f"`{node.name}: {ann}`\n\n"
+        "The Python block result initializes this variable in the current scope."
+    )
+
+
+def _describe_assignment_stmt(node: Any) -> str | None:
+    return (
+        f"**Assignment** `{node.name}`\n\n"
+        "Updates the nearest visible Kedi binding while preserving its declared type."
+    )
+
+
+def _describe_assignment_block_stmt(node: Any) -> str | None:
+    return (
+        f"**Python assignment** `{node.name}`\n\n"
+        "The Python block result updates the nearest visible Kedi binding."
+    )
+
+
+def _describe_return_stmt(node: Any) -> str | None:
+    return "**Return**\n\nEnds this procedure or regular program invocation immediately."
+
+
+def _describe_show_stmt(node: Any) -> str | None:
+    return (
+        "**Display** `> show:`\n\nDisplays a value once and continues execution without returning."
+    )
+
+
+def _describe_return_block_stmt(node: Any) -> str | None:
+    return (
+        "**Python return**\n\n"
+        "The Python value becomes the procedure or program result without string rendering."
+    )
+
+
+def _describe_task_group_stmt(node: Any) -> str | None:
+    return (
+        "**Task group** `> task_group:`\n\n"
+        "Processes ready subagent results in isolated lexical scopes and joins all work. "
+        "A process cannot return from the enclosing procedure."
+    )
+
+
+def _describe_if_stmt(node: Any) -> str | None:
+    if node.condition_segments is not None:
+        return (
+            "**Model-classified condition** `> if: claim`\n\n"
+            "Renders the claim through Kedi template substitutions and continues only when "
+            "the active adapter establishes it as true. Python values must use "
+            "``<`expression`>``; bare backticks are reserved for deterministic conditions."
+        )
+    return (
+        "**Conditional branch** ``> if: `condition`:``\n\n"
+        "Evaluates the embedded Python expression once. It must return an exact `bool`; "
+        "only the selected Kedi body executes."
+    )
+
+
+def _describe_loop_stmt(node: Any) -> str | None:
+    continuation = (
+        " Its attached map stage continues each iteration in that iteration's isolated scope."
+        if node.map_body is not None
+        else ""
+    )
+    return (
+        f"**Iterable loop** `{node.binder}`\n\n"
+        "Evaluates the embedded Python expression once and requires an `Iterable`. "
+        "Each iteration has an isolated child scope."
+        f"{continuation}"
+    )
+
+
+def _describe_conditional_loop_stmt(node: Any) -> str | None:
+    if node.condition_segments is not None:
+        return (
+            "**Model-classified loop** `> loop: claim`\n\n"
+            "Re-renders and classifies the claim before every iteration. The loop stops when "
+            "the claim cannot be established as true. Python values must use "
+            "``<`expression`>``; bare backticks are reserved for deterministic loops."
+        )
+    return (
+        "**Conditional loop** ``> loop: `condition`:``\n\n"
+        "Re-evaluates the exact-`bool` Python condition before every iteration."
+    )
+
+
+def _describe_backtick_line_stmt(node: Any) -> str | None:
+    return "**Inline Python statement** `` `…` `` — side-effecting Python line."
+
+
+def _describe_python_block(node: Any) -> str | None:
+    return "**Python block** — top-level ```python``` runs once as the module prelude."
+
+
+def _describe_auto_spec(node: Any) -> str | None:
+    return "**`> auto:`** — AI-generated procedure prompt; body is the spec."
+
+
+def _describe_optimize_span(node: Any) -> str | None:
+    return f"**`> optimize: {node.name}:`** — GEPA / DSPy optimisation target."
+
+
+def _describe_profile_output_entry(node: Any) -> str | None:
+    return (
+        f"**Subagent output** `> output: {node.type_annotation}`\n\n"
+        "Default structured result type used when `delegate_task` omits `final_schema`. "
+        "An explicit delegation schema takes precedence."
+    )
+
+
+def _describe_profile_max_agents_entry(node: Any) -> str | None:
+    return (
+        f"**Subagent budget** `> max_agents: {node.value}`\n\n"
+        "Maximum descendant subagent invocations that this profile invocation may start."
+    )
+
+
+def _describe_profile_workflow_entry(node: Any) -> str | None:
+    if node.mode == "dynamic":
+        return (
+            "**Dynamic subagent workflow** `> workflow: dynamic`\n\n"
+            "Exposes one `run_workflow(code: str)` tool. Workflow code may call the "
+            "profile's direct subagents concurrently and returns its final expression."
+        )
+    if node.mode == "blocking":
+        return (
+            "**Blocking subagent workflow** `> workflow: blocking`\n\n"
+            "Exposes only a synchronous `delegate_task`: no `background` argument, "
+            "continuation, wait, cancel, status or live-input tools, and children get "
+            "no channel back to this profile."
+        )
+    selection = (
+        ""
+        if node.tools is None
+        else "\n\nControl tools offered besides `delegate_task`: "
+        + ", ".join(f"`{name}`" for name in node.tools)
+        + "."
+    )
+    return (
+        "**Delegated subagent workflow** `> workflow: delegate`\n\n"
+        "Exposes the standard delegation and subagent lifecycle tools. This is the "
+        "default when `> workflow:` is omitted." + selection
+    )
+
+
+def _describe_profile_defer_entry(node: Any) -> str | None:
+    return (
+        "**`> defer:`**\n\nDefaults to `false`: tools and guidance are available when "
+        "the capability is used. `true` requires native on-demand loading before its "
+        "tools can execute. A Python expression must return a boolean."
+    )
+
+
+def _describe_text_segment(node: Any) -> str | None:
+    text = (node.text or "").strip()
+    preview = text[:40] + ("…" if len(text) > 40 else "")
+    return f"**Text segment** — literal text in the prompt: `{preview}`."
+
+
+def _describe_input_segment(node: Any) -> str | None:
+    return f"**Input segment** `<{node.name}>` — substituted from a parameter or local."
+
+
+def _describe_output_segment(node: Any) -> str | None:
+    if node.tools:
+        return _capture_markdown(node.name, node.tools)
+    ann = node.type_annotation or "str"
+    return (
+        f"`{node.name}: {ann}`\n\n"
+        "Structured field generated by the containing model call. Available after the call completes."
+    )
+
+
+def _describe_call_segment(node: Any) -> str | None:
+    return f"**Call segment** `<{node.name}(...)>` — invokes another procedure inline."
+
+
+def _describe_python_expr_segment(node: Any) -> str | None:
+    return (
+        "**Inline Python expression**\n\n"
+        "Evaluated in the current Kedi environment and inserted into the surrounding expression or prompt."
+    )
+
+
+def _describe_eval_suite(node: Any) -> str | None:
+    return f"**`@eval: {node.procedure_name}:`** — evaluation block."
+
+
+def _describe_test_suite(node: Any) -> str | None:
+    return f"**`@test: {node.procedure_name}:`** — test block."
+
+
+def _describe_test_case(node: Any) -> str | None:
+    return f"**Test case** `{node.name}` — assertion body evaluated by its test suite."
+
+
+def _describe_eval_dataset(node: Any) -> str | None:
+    return f"**Dataset** `> data: {node.name}` — input rows for evaluation."
+
+
+def _describe_eval_metric(node: Any) -> str | None:
+    return f"**Metric** `> metric: {node.name}` — scoring function for `@eval:`."
+
+
+# Each node type's hover description; a subclass without its own uses its nearest base's.
+_DESCRIBERS: dict[type, Callable[[Any], str | None]] = {
+    ProcedureDef: _proc_signature_markdown,
+    TypeDef: _type_signature_markdown,
+    TypeField: _describe_type_field,
+    PackageMetadata: _describe_package_metadata,
+    TemplateBlock: _describe_template_block,
+    TemplateLine: _describe_template_line,
+    RawInvokeStmt: _describe_raw_invoke_stmt,
+    VariableInitStmt: _describe_variable_init_stmt,
+    VariableInitBlockStmt: _describe_variable_init_block_stmt,
+    AssignmentStmt: _describe_assignment_stmt,
+    AssignmentBlockStmt: _describe_assignment_block_stmt,
+    ReturnStmt: _describe_return_stmt,
+    ShowStmt: _describe_show_stmt,
+    ReturnBlockStmt: _describe_return_block_stmt,
+    TaskGroupStmt: _describe_task_group_stmt,
+    IfStmt: _describe_if_stmt,
+    LoopStmt: _describe_loop_stmt,
+    ConditionalLoopStmt: _describe_conditional_loop_stmt,
+    BacktickLineStmt: _describe_backtick_line_stmt,
+    PythonBlock: _describe_python_block,
+    AutoSpec: _describe_auto_spec,
+    OptimizeSpan: _describe_optimize_span,
+    ModelDirectiveStmt: _model_directive_markdown,
+    FallbackDirectiveStmt: _fallback_directive_markdown,
+    ProfileFallbackEntry: _fallback_directive_markdown,
+    AgentDirectiveStmt: _agent_directive_markdown,
+    AgentConnectionField: _agent_connection_field_markdown,
+    AdapterDirectiveStmt: _adapter_directive_markdown,
+    EffortDirectiveStmt: _effort_directive_markdown,
+    RetriesDirectiveStmt: _retries_directive_markdown,
+    ApprovalDirectiveStmt: _approval_directive_markdown,
+    HooksDirectiveStmt: _hooks_directive_markdown,
+    JudgeDefStmt: _judge_markdown,
+    GuardsDirectiveStmt: _guards_markdown,
+    ProfileGuardsEntry: _guards_markdown,
+    HistoryDirectiveStmt: _history_directive_markdown,
+    SkillsDirectiveStmt: _skills_directive_markdown,
+    CodeModeDirectiveStmt: _codemode_directive_markdown,
+    RequiresDirectiveStmt: _requires_directive_markdown,
+    ProfileRequiresEntry: _requires_directive_markdown,
+    ToolDeclaration: _tool_declaration_markdown,
+    SystemDirectiveStmt: _system_directive_markdown,
+    McpDirectiveStmt: _mcp_directive_markdown,
+    McpField: _mcp_field_markdown,
+    SettingsDirectiveStmt: _settings_directive_markdown,
+    SettingsField: _settings_field_markdown,
+    ArtifactsDirectiveStmt: _artifacts_directive_markdown,
+    ArtifactsField: _artifacts_field_markdown,
+    ProfileAgentEntry: _profile_agent_entry_markdown,
+    ProfileAdapterEntry: _profile_adapter_entry_markdown,
+    ProfileModelEntry: _profile_model_entry_markdown,
+    ProfileEffortEntry: _profile_effort_entry_markdown,
+    ProfileRetriesEntry: _profile_retries_entry_markdown,
+    ProfileApprovalEntry: _profile_approval_entry_markdown,
+    ProfileHooksEntry: _profile_hooks_entry_markdown,
+    ProfileHistoryEntry: _profile_history_entry_markdown,
+    ProfileSkillsEntry: _profile_skills_entry_markdown,
+    ProfileCodeModeEntry: _profile_codemode_entry_markdown,
+    ProfileSystemEntry: _profile_system_entry_markdown,
+    ProfileMcpEntry: _profile_mcp_entry_markdown,
+    ProfileSettingsEntry: _profile_settings_entry_markdown,
+    ProfileArtifactsEntry: _profile_artifacts_entry_markdown,
+    ProfileOutputEntry: _describe_profile_output_entry,
+    ProfileMaxAgentsEntry: _describe_profile_max_agents_entry,
+    ProfileWorkflowEntry: _describe_profile_workflow_entry,
+    UseDirectiveStmt: _use_directive_markdown,
+    ProfileDefStmt: _profile_signature_markdown,
+    ProfileDeferEntry: _describe_profile_defer_entry,
+    TextSegment: _describe_text_segment,
+    InputSegment: _describe_input_segment,
+    OutputSegment: _describe_output_segment,
+    CallSegment: _describe_call_segment,
+    PythonExprSegment: _describe_python_expr_segment,
+    EvalSuite: _describe_eval_suite,
+    TestSuite: _describe_test_suite,
+    TestCase: _describe_test_case,
+    EvalDataset: _describe_eval_dataset,
+    EvalMetric: _describe_eval_metric,
+}
+
+
 def _describe_ast_node(node) -> Optional[str]:
     """Per-node hover description used by :func:`_generic_hover`."""
-    if isinstance(node, ProcedureDef):
-        return _proc_signature_markdown(node)
-    if isinstance(node, TypeDef):
-        return _type_signature_markdown(node)
-    if isinstance(node, TypeField):
-        ann = node.type_annotation or "str"
-        default = f" = `{node.default_expr}`" if node.default_expr is not None else ""
-        return f"**Type field** `{node.name}: {ann}{default}` — member of a Kedi type."
-    if isinstance(node, PackageMetadata):
-        lines = [f"**Kedi package** `{node.name}`"]
-        if node.version is not None:
-            lines.append(f"Version: `{node.version}`")
-        if node.source is not None:
-            lines.append(f"Source: `{node.source}`; `main.kedi` is the package root module.")
-        if node.python_requirement is not None:
-            lines.append(f"Python: `{node.python_requirement}`")
-        if node.python_dependencies:
-            lines.append("Python dependencies: `" + "`, `".join(node.python_dependencies) + "`")
-        if node.kedi_dependencies:
-            lines.append("Kedi dependencies: `" + "`, `".join(node.kedi_dependencies) + "`")
-        return "\n\n".join(lines)
-    if isinstance(node, TemplateBlock):
-        line_count = len(node.lines)
-        return (
-            f"**Template block** · {line_count} lines · one model call\n\n"
-            "Lines are joined into a single prompt. Fields from this block become available "
-            "after the call completes."
-        )
-    if isinstance(node, TemplateLine):
-        return "**Template line**\n\nPart of the surrounding template block's single model call."
-    if isinstance(node, RawInvokeStmt) and node.tools:
-        return f"**Raw model invoke** {_capture_markdown(node.name, node.tools)}"
-    if isinstance(node, RawInvokeStmt):
-        if node.type_annotation in (None, "str"):
-            return (
-                f"**Raw model invoke** `{node.name}: str`\n\n"
-                "Raw model response from the active adapter. No structured output schema is used."
-            )
-        return (
-            f"**Raw model invoke** `{node.name}: {node.type_annotation}`\n\n"
-            "The prompt is sent unchanged; the active adapter returns this type through "
-            "native structured output."
-        )
-    if isinstance(node, VariableInitStmt):
-        ann = node.type_annotation or "str"
-        return f"`{node.name}: {ann}`\n\nVariable initialized in the current scope."
-    if isinstance(node, VariableInitBlockStmt):
-        ann = node.type_annotation or "str"
-        return (
-            f"`{node.name}: {ann}`\n\n"
-            "The Python block result initializes this variable in the current scope."
-        )
-    if isinstance(node, AssignmentStmt):
-        return (
-            f"**Assignment** `{node.name}`\n\n"
-            "Updates the nearest visible Kedi binding while preserving its declared type."
-        )
-    if isinstance(node, AssignmentBlockStmt):
-        return (
-            f"**Python assignment** `{node.name}`\n\n"
-            "The Python block result updates the nearest visible Kedi binding."
-        )
-    if isinstance(node, ReturnStmt):
-        return "**Return**\n\nEnds this procedure or regular program invocation immediately."
-    if isinstance(node, ShowStmt):
-        return "**Display** `> show:`\n\nDisplays a value once and continues execution without returning."
-    if isinstance(node, ReturnBlockStmt):
-        return (
-            "**Python return**\n\n"
-            "The Python value becomes the procedure or program result without string rendering."
-        )
-    if isinstance(node, TaskGroupStmt):
-        return (
-            "**Task group** `> task_group:`\n\n"
-            "Processes ready subagent results in isolated lexical scopes and joins all work. "
-            "A process cannot return from the enclosing procedure."
-        )
-    if isinstance(node, IfStmt):
-        if node.condition_segments is not None:
-            return (
-                "**Model-classified condition** `> if: claim`\n\n"
-                "Renders the claim through Kedi template substitutions and continues only when "
-                "the active adapter establishes it as true. Python values must use "
-                "``<`expression`>``; bare backticks are reserved for deterministic conditions."
-            )
-        return (
-            "**Conditional branch** ``> if: `condition`:``\n\n"
-            "Evaluates the embedded Python expression once. It must return an exact `bool`; "
-            "only the selected Kedi body executes."
-        )
-    if isinstance(node, LoopStmt):
-        continuation = (
-            " Its attached map stage continues each iteration in that iteration's isolated scope."
-            if node.map_body is not None
-            else ""
-        )
-        return (
-            f"**Iterable loop** `{node.binder}`\n\n"
-            "Evaluates the embedded Python expression once and requires an `Iterable`. "
-            "Each iteration has an isolated child scope."
-            f"{continuation}"
-        )
-    if isinstance(node, ConditionalLoopStmt):
-        if node.condition_segments is not None:
-            return (
-                "**Model-classified loop** `> loop: claim`\n\n"
-                "Re-renders and classifies the claim before every iteration. The loop stops when "
-                "the claim cannot be established as true. Python values must use "
-                "``<`expression`>``; bare backticks are reserved for deterministic loops."
-            )
-        return (
-            "**Conditional loop** ``> loop: `condition`:``\n\n"
-            "Re-evaluates the exact-`bool` Python condition before every iteration."
-        )
-    if isinstance(node, BacktickLineStmt):
-        return "**Inline Python statement** `` `…` `` — side-effecting Python line."
-    if isinstance(node, PythonBlock):
-        return "**Python block** — top-level ```python``` runs once as the module prelude."
-    if isinstance(node, AutoSpec):
-        return "**`> auto:`** — AI-generated procedure prompt; body is the spec."
-    if isinstance(node, OptimizeSpan):
-        return f"**`> optimize: {node.name}:`** — GEPA / DSPy optimisation target."
-    if isinstance(node, ModelDirectiveStmt):
-        return _model_directive_markdown(node)
-    if isinstance(node, (FallbackDirectiveStmt, ProfileFallbackEntry)):
-        return _fallback_directive_markdown(node)
-    if isinstance(node, AgentDirectiveStmt):
-        return _agent_directive_markdown(node)
-    if isinstance(node, AgentConnectionField):
-        return _agent_connection_field_markdown(node)
-    if isinstance(node, AdapterDirectiveStmt):
-        return _adapter_directive_markdown(node)
-    if isinstance(node, EffortDirectiveStmt):
-        return _effort_directive_markdown(node)
-    if isinstance(node, RetriesDirectiveStmt):
-        return _retries_directive_markdown(node)
-    if isinstance(node, ApprovalDirectiveStmt):
-        return _approval_directive_markdown(node)
-    if isinstance(node, HooksDirectiveStmt):
-        return _hooks_directive_markdown(node)
-    if isinstance(node, JudgeDefStmt):
-        return _judge_markdown(node)
-    if isinstance(node, (GuardsDirectiveStmt, ProfileGuardsEntry)):
-        return _guards_markdown(node)
-    if isinstance(node, HistoryDirectiveStmt):
-        return _history_directive_markdown(node)
-    if isinstance(node, SkillsDirectiveStmt):
-        return _skills_directive_markdown(node)
-    if isinstance(node, CodeModeDirectiveStmt):
-        return _codemode_directive_markdown(node)
-    if isinstance(node, (RequiresDirectiveStmt, ProfileRequiresEntry)):
-        return _requires_directive_markdown(node)
-    if isinstance(node, ToolDeclaration):
-        return _tool_declaration_markdown(node)
-    if isinstance(node, SystemDirectiveStmt):
-        return _system_directive_markdown(node)
-    if isinstance(node, McpDirectiveStmt):
-        return _mcp_directive_markdown(node)
-    if isinstance(node, McpField):
-        return _mcp_field_markdown(node)
-    if isinstance(node, SettingsDirectiveStmt):
-        return _settings_directive_markdown(node)
-    if isinstance(node, SettingsField):
-        return _settings_field_markdown(node)
-    if isinstance(node, ArtifactsDirectiveStmt):
-        return _artifacts_directive_markdown(node)
-    if isinstance(node, ArtifactsField):
-        return _artifacts_field_markdown(node)
-    if isinstance(node, ProfileAgentEntry):
-        return _profile_agent_entry_markdown(node)
-    if isinstance(node, ProfileAdapterEntry):
-        return _profile_adapter_entry_markdown(node)
-    if isinstance(node, ProfileModelEntry):
-        return _profile_model_entry_markdown(node)
-    if isinstance(node, ProfileEffortEntry):
-        return _profile_effort_entry_markdown(node)
-    if isinstance(node, ProfileRetriesEntry):
-        return _profile_retries_entry_markdown(node)
-    if isinstance(node, ProfileApprovalEntry):
-        return _profile_approval_entry_markdown(node)
-    if isinstance(node, ProfileHooksEntry):
-        return _profile_hooks_entry_markdown(node)
-    if isinstance(node, ProfileHistoryEntry):
-        return _profile_history_entry_markdown(node)
-    if isinstance(node, ProfileSkillsEntry):
-        return _profile_skills_entry_markdown(node)
-    if isinstance(node, ProfileCodeModeEntry):
-        return _profile_codemode_entry_markdown(node)
-    if isinstance(node, ProfileSystemEntry):
-        return _profile_system_entry_markdown(node)
-    if isinstance(node, ProfileMcpEntry):
-        return _profile_mcp_entry_markdown(node)
-    if isinstance(node, ProfileSettingsEntry):
-        return _profile_settings_entry_markdown(node)
-    if isinstance(node, ProfileArtifactsEntry):
-        return _profile_artifacts_entry_markdown(node)
-    if isinstance(node, ProfileOutputEntry):
-        return (
-            f"**Subagent output** `> output: {node.type_annotation}`\n\n"
-            "Default structured result type used when `delegate_task` omits `final_schema`. "
-            "An explicit delegation schema takes precedence."
-        )
-    if isinstance(node, ProfileMaxAgentsEntry):
-        return (
-            f"**Subagent budget** `> max_agents: {node.value}`\n\n"
-            "Maximum descendant subagent invocations that this profile invocation may start."
-        )
-    if isinstance(node, ProfileWorkflowEntry):
-        if node.mode == "dynamic":
-            return (
-                "**Dynamic subagent workflow** `> workflow: dynamic`\n\n"
-                "Exposes one `run_workflow(code: str)` tool. Workflow code may call the "
-                "profile's direct subagents concurrently and returns its final expression."
-            )
-        if node.mode == "blocking":
-            return (
-                "**Blocking subagent workflow** `> workflow: blocking`\n\n"
-                "Exposes only a synchronous `delegate_task`: no `background` argument, "
-                "continuation, wait, cancel, status or live-input tools, and children get "
-                "no channel back to this profile."
-            )
-        selection = (
-            ""
-            if node.tools is None
-            else "\n\nControl tools offered besides `delegate_task`: "
-            + ", ".join(f"`{name}`" for name in node.tools)
-            + "."
-        )
-        return (
-            "**Delegated subagent workflow** `> workflow: delegate`\n\n"
-            "Exposes the standard delegation and subagent lifecycle tools. This is the "
-            "default when `> workflow:` is omitted." + selection
-        )
-    if isinstance(node, UseDirectiveStmt):
-        return _use_directive_markdown(node)
-    if isinstance(node, ProfileDefStmt):
-        return _profile_signature_markdown(node)
-    if isinstance(node, ProfileDeferEntry):
-        return (
-            "**`> defer:`**\n\nDefaults to `false`: tools and guidance are available when "
-            "the capability is used. `true` requires native on-demand loading before its "
-            "tools can execute. A Python expression must return a boolean."
-        )
-    if isinstance(node, TextSegment):
-        text = (node.text or "").strip()
-        preview = text[:40] + ("…" if len(text) > 40 else "")
-        return f"**Text segment** — literal text in the prompt: `{preview}`."
-    if isinstance(node, InputSegment):
-        return f"**Input segment** `<{node.name}>` — substituted from a parameter or local."
-    if isinstance(node, OutputSegment) and node.tools:
-        return _capture_markdown(node.name, node.tools)
-    if isinstance(node, OutputSegment):
-        ann = node.type_annotation or "str"
-        return (
-            f"`{node.name}: {ann}`\n\n"
-            "Structured field generated by the containing model call. Available after the call completes."
-        )
-    if isinstance(node, CallSegment):
-        return f"**Call segment** `<{node.name}(...)>` — invokes another procedure inline."
-    if isinstance(node, PythonExprSegment):
-        return (
-            "**Inline Python expression**\n\n"
-            "Evaluated in the current Kedi environment and inserted into the surrounding expression or prompt."
-        )
-    if isinstance(node, EvalSuite):
-        return f"**`@eval: {node.procedure_name}:`** — evaluation block."
-    if isinstance(node, TestSuite):
-        return f"**`@test: {node.procedure_name}:`** — test block."
-    if isinstance(node, TestCase):
-        return f"**Test case** `{node.name}` — assertion body evaluated by its test suite."
-    if isinstance(node, EvalDataset):
-        return f"**Dataset** `> data: {node.name}` — input rows for evaluation."
-    if isinstance(node, EvalMetric):
-        return f"**Metric** `> metric: {node.name}` — scoring function for `@eval:`."
+    for cls in type(node).__mro__:
+        describe = _DESCRIBERS.get(cls)
+        if describe is not None:
+            return describe(node)
     return None
 
 
