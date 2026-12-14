@@ -5,6 +5,7 @@ from __future__ import annotations
 from collections.abc import Callable
 from typing import Any
 
+from ...core.rows import evaluation_row
 from ...lang.ast import EvalMetric, ProcedureDef
 from ...lang.compiler import _eval_python_inline, _execute_python_block
 from ...lang.compiler.environment import KediRuntime
@@ -80,15 +81,16 @@ class MetricFactory:
                 # Set _current_env before execution so rt.m() calls work
                 token = self.runtime._current_env.set(metric_env)
                 try:
-                    if metric_def.is_block:
-                        val = _execute_python_block(metric_def.code, self.runtime, metric_env)
-                    else:
-                        val = _eval_python_inline(self.runtime, metric_def.code, metric_env)
+                    # Each example is one row: it starts from empty history and artifacts (#409).
+                    with evaluation_row():
+                        if metric_def.is_block:
+                            val = _execute_python_block(metric_def.code, self.runtime, metric_env)
+                        else:
+                            val = _eval_python_inline(self.runtime, metric_def.code, metric_env)
+                        # Process result - must return (float, str | None)
+                        return normalize_metric_result(val)
                 finally:
                     self.runtime._current_env.reset(token)
-
-                # Process result - must return (float, str | None)
-                return normalize_metric_result(val)
 
             except Exception as e:
                 # Metric execution failed - return 0.0 score with error

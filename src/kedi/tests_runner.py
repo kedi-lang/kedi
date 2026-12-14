@@ -5,6 +5,7 @@ from dataclasses import dataclass
 from pathlib import Path
 from typing import Any, List, Optional
 
+from .core.rows import evaluation_row
 from .forms import Form
 from .lang import compile_program, parse_program
 from .lang.ast import EvalSuite, TestSuite
@@ -120,15 +121,17 @@ def run_tests(
         case_results: List[TestCaseResult] = []
         for c in suite.cases:
             try:
-                if c.is_block:
-                    from .lang.compiler import _execute_python_block
+                # Each case is one row: it starts from empty history and artifacts (#409).
+                with evaluation_row():
+                    if c.is_block:
+                        from .lang.compiler import _execute_python_block
 
-                    _execute_python_block(c.code, rt, {})
-                else:
-                    # Backtick expression or statement: evaluate via inline python helper
-                    from .lang.compiler import _eval_python_inline
+                        _execute_python_block(c.code, rt, {})
+                    else:
+                        # Backtick expression or statement: evaluate via inline python helper
+                        from .lang.compiler import _eval_python_inline
 
-                    _eval_python_inline(rt, c.code, {})
+                        _eval_python_inline(rt, c.code, {})
                 case_results.append(TestCaseResult(name=c.name, success=True))
             except Exception as e:
                 case_results.append(TestCaseResult(name=c.name, success=False, error=str(e)))
@@ -258,11 +261,12 @@ def run_evals(
                 score: float = 0.0
                 feedback: Optional[str] = None
                 try:
-                    if m.is_block:
-                        val = _execute_python_block(m.code, rt, {})
-                    else:
-                        val = _eval_python_inline(rt, m.code, {})
-                    score, feedback = normalize_metric_result(val)
+                    with evaluation_row():
+                        if m.is_block:
+                            val = _execute_python_block(m.code, rt, {})
+                        else:
+                            val = _eval_python_inline(rt, m.code, {})
+                        score, feedback = normalize_metric_result(val)
                 except Exception as e:
                     score = 0.0
                     feedback = f"error: {e}"
@@ -324,12 +328,14 @@ def run_evals(
                             if expected_val is not None:
                                 metric_env["expected"] = expected_val
 
-                            if m.is_block:
-                                val = _execute_python_block(m.code, rt, metric_env)
-                            else:
-                                val = _eval_python_inline(rt, m.code, metric_env)
-
-                            score_val, feedback_val = normalize_metric_result(val)
+                            # Each example is one row: it starts from empty history and
+                            # artifacts, whatever earlier rows did (#409).
+                            with evaluation_row():
+                                if m.is_block:
+                                    val = _execute_python_block(m.code, rt, metric_env)
+                                else:
+                                    val = _eval_python_inline(rt, m.code, metric_env)
+                                score_val, feedback_val = normalize_metric_result(val)
 
                             eval_scores.append(score_val)
                             if feedback_val:

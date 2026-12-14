@@ -71,6 +71,15 @@ class ArtifactManager:
         self._cleanup_interval_seconds = 60.0
         self._closed = False
 
+    def empty_copy(self) -> ArtifactManager:
+        """A new, empty inventory with its own session, stored the way this one stores."""
+
+        return ArtifactManager(
+            monotonic=self._monotonic,
+            wall_clock=self._wall_clock,
+            durable_root=self._durable_root,
+        )
+
     @property
     def cleanup_interval_seconds(self) -> float:
         with self._lock:

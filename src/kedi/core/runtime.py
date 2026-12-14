@@ -192,7 +192,7 @@ class KediRuntime:
             raise ValueError("loop_iteration_limit must be a positive integer")
         self.loop_iteration_limit = loop_iteration_limit
         self._implicit_conversation_state: ConversationState | None = None
-        self.artifacts = (
+        self._artifacts = (
             conversation_state.artifacts if conversation_state is not None else ArtifactManager()
         )
         from kedi.agent_adapter.subagents.coordinator import (
@@ -224,6 +224,26 @@ class KediRuntime:
             usage_limits=subagent_usage_limits,
             state_path=subagent_state_path,
         )
+
+    @property
+    def artifacts(self) -> ArtifactManager:
+        """This runtime's artifact inventory; inside an evaluation row, the row's copy (#409)."""
+
+        from kedi.core.rows import current_row
+
+        row = current_row()
+        if row is None:
+            return self._artifacts
+        return row.conversation(self._conversation_owner(), self._artifacts).artifacts
+
+    @artifacts.setter
+    def artifacts(self, manager: ArtifactManager) -> None:
+        self._artifacts = manager
+
+    def _conversation_owner(self) -> object:
+        """What this runtime's conversation is: the one the host passed in, or its own history."""
+
+        return self.conversation_state if self.conversation_state is not None else self
 
     # Expressions
     def i(self, key: str) -> InputExpr:
@@ -307,7 +327,7 @@ class KediRuntime:
             if runtime._implicit_conversation_state is not None:
                 cleanups.append(runtime._implicit_conversation_state.close)
             if runtime.conversation_state is None:
-                cleanups.append(runtime.artifacts.close)
+                cleanups.append(runtime._artifacts.close)
             cleanups.append(lambda runtime=runtime: _tracing.clear_python_origins(runtime))
             for adapter in runtime._connection_adapters.values():
                 # Connection adapters own a process and close it (AdapterFactory.owns_connection).
