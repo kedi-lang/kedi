@@ -2151,3 +2151,20 @@ def test_package_registry_handles_commit_collision_and_platform_copy_flags(
     monkeypatch.delattr(package_registry.os, "O_NOFOLLOW", raising=False)
     package_registry._copy_regular_file(source, tmp_path / "copied.kedi")
     assert (tmp_path / "copied.kedi").read_text(encoding="utf-8") == "= copied\n"
+
+
+def test_a_failed_compile_keeps_its_error_when_closing_the_program_fails(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    from kedi.core.runtime import KediRuntime
+
+    async def failing_close(self: KediRuntime) -> None:
+        raise OSError("close failed")
+
+    monkeypatch.setattr(KediRuntime, "aclose", failing_close)
+    (tmp_path / "helper.kedi").write_text("[boom] = `int('init failed')`\n", encoding="utf-8")
+    with pytest.raises(Exception, match="init failed") as raised:
+        compile_program(
+            parse_program("> import: helper\n= `1`\n", source_path=str(tmp_path / "main.kedi"))
+        )
+    assert raised.value.__notes__ == ["Closing the partially compiled program failed: close failed"]

@@ -330,3 +330,40 @@ def test_the_editor_skips_what_it_cannot_read(registry: Path, tmp_path: Path) ->
         "> import: pi\n> agent: p", None, lsp.Position(line=1, character=len("> agent: p"))
     )
     assert "pi" not in [item.label for item in items]
+
+
+@pytest.mark.parametrize("in_host_loop", [False, True], ids=["sync", "in-host-loop"])
+def test_a_failed_module_initialization_closes_the_bridge_it_opened(
+    registry: Path, tmp_path: Path, monkeypatch: pytest.MonkeyPatch, in_host_loop: bool
+) -> None:
+    # The module's top level launches the bridge, then fails: the failed compile closes it.
+    from kedi.agent_adapter.adapters.jsonrpc import JsonRpcAdapter
+
+    install(tmp_path, "pi", bridge("pi"))
+    closed: list[JsonRpcAdapter] = []
+    close = JsonRpcAdapter.aclose
+
+    async def recording_close(self: JsonRpcAdapter) -> None:
+        closed.append(self)
+        await close(self)
+
+    monkeypatch.setattr(JsonRpcAdapter, "aclose", recording_close)
+    (tmp_path / "helper.kedi").write_text(
+        "> import: pi\n> agent: pi\n[reply] << Say hello.\n[boom] = `int('init failed')`\n",
+        encoding="utf-8",
+    )
+    main = tmp_path / "main.kedi"
+
+    def compile_main() -> None:
+        compile_program(parse_program("> import: helper\n= `1`\n", source_path=str(main)))
+
+    async def host() -> None:
+        # Synchronous Kedi code on a running host loop closes on a loop of its own.
+        compile_main()
+
+    with pytest.raises(Exception, match="init failed"):
+        if in_host_loop:
+            asyncio.run(host())
+        else:
+            compile_main()
+    assert len(closed) == 1

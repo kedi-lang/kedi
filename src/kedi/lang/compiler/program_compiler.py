@@ -137,6 +137,14 @@ def compile_program(
             return runtime
         except BaseException as exc:
             active.set_attribute("error.type", type(exc).__name__)
+            # Module initialization may already have opened bridges and sessions: the
+            # partial program closes with its imported modules before the error propagates.
+            from kedi.agent_adapter.execution import run_sync
+
+            try:
+                run_sync(compiler.rt.aclose())
+            except BaseException as cleanup_error:  # noqa: BLE001 - the compile error wins
+                exc.add_note(f"Closing the partially compiled program failed: {cleanup_error}")
             raise
 
 
