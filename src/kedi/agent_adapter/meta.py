@@ -293,6 +293,25 @@ class AdapterCapabilities:
         return self.capability_status(feature) is True
 
 
+def declared_capabilities(adapter: object) -> AdapterCapabilities | None:
+    """What ``adapter`` declares it supports, or None when it declares nothing.
+
+    ``AgentAdapter`` declares ``capabilities``, but a minimal custom adapter may leave it
+    out: Kedi then treats every capability as unsupported where it gates a feature, and as
+    unknown where it reports requirements. This is the one place that reads it.
+    """
+
+    capabilities = getattr(adapter, "capabilities", None)
+    return capabilities if isinstance(capabilities, AdapterCapabilities) else None
+
+
+def adapter_supports(adapter: object, feature: AdapterCapability) -> bool:
+    """Whether ``adapter`` declares ``feature``; an adapter that declares nothing does not."""
+
+    capabilities = declared_capabilities(adapter)
+    return capabilities is not None and capabilities.supports(feature)
+
+
 @dataclass(frozen=True, slots=True)
 class AdapterDescriptor:
     """Import-safe metadata for an adapter implementation."""

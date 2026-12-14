@@ -85,6 +85,7 @@ def _execute_conversation_call(
     from uuid import uuid4
 
     from kedi.agent_adapter.hooks import HookRegistrationMixin, prepared_agent_hook_run
+    from kedi.agent_adapter.meta import declared_capabilities
     from kedi.agent_adapter.request import (
         AdapterRunOutcome,
         ConversationCoordinates,
@@ -152,7 +153,7 @@ def _execute_conversation_call(
                     call_kind=call_kind,
                     direct=direct,
                     native=native,
-                    protocol=request_protocol(getattr(adapter, "capabilities", None)),
+                    protocol=request_protocol(declared_capabilities(adapter)),
                 )
                 return execute(request)
 
@@ -193,7 +194,7 @@ def _execute_conversation_call(
                     call_kind=call_kind,
                     direct=direct,
                     native=native,
-                    protocol=request_protocol(getattr(adapter, "capabilities", None)),
+                    protocol=request_protocol(declared_capabilities(adapter)),
                 )
                 adapter_scope = (
                     adapter.conversation_scope(conversation)

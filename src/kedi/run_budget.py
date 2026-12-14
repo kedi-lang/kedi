@@ -159,7 +159,9 @@ def assert_run_budget_supported(adapter: object, *, opaque_tools: bool = False) 
     ledger = _ledger.get()
     if ledger is None:
         return
-    capabilities = getattr(adapter, "capabilities", None)
+    from kedi.agent_adapter.meta import declared_capabilities
+
+    capabilities = declared_capabilities(adapter)
     dimensions: tuple[tuple[BudgetDimension, str], ...] = (
         ("request", "request_budget"),
         ("tool_attempt", "tool_attempt_budget"),

@@ -213,7 +213,9 @@ class Judge:
         with replace_block_agent_profile_scope(profile):
             adapter = rt._concrete_adapter(rt._resolve_adapter(profile))
             if not isinstance(adapter, SupportsDirectRequest):
-                shortname = getattr(adapter, "shortname", type(adapter).__name__)
+                from .agent_adapter.telemetry import adapter_shortname
+
+                shortname = adapter_shortname(adapter)
                 raise JudgeError(
                     f"judge {self.name!r} sends one direct request, which the {shortname!r} "
                     "adapter cannot make: give the judge its own > adapter: pydantic (or "

@@ -283,13 +283,15 @@ def _prompt_event(
     prompt: str,
     media: tuple[MediaSummary, ...] = (),
 ) -> UserPromptSubmitRequest:
+    from ..telemetry import adapter_shortname
+
     profile = getattr(adapter, "active_profile", None)
     return UserPromptSubmitRequest(
         run_id=identity.run_id,
         parent_run_id=identity.parent_run_id,
         agent_name=identity.agent_name,
         profile_name=getattr(profile, "name", None),
-        adapter_shortname=cast(str, getattr(adapter, "shortname", type(adapter).__name__)),
+        adapter_shortname=adapter_shortname(adapter),
         sequence=0,
         content=prompt,
         media=media,
