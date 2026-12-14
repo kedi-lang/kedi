@@ -4,8 +4,8 @@ from typing import TYPE_CHECKING, cast
 
 from tree_sitter import Node
 
-from kedi.agent_profile.capabilities import CAPABILITY_DIRECTIVES
 from kedi.directive_values import (
+    CAPABILITY_DIRECTIVES,
     WORKFLOW_BACKGROUND_TOOLS,
     WORKFLOW_CONTROL_TOOLS,
     WORKFLOW_MODES,

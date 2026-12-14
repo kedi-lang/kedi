@@ -7,6 +7,10 @@ from hashlib import sha256
 from inspect import unwrap
 from typing import TYPE_CHECKING
 
+from kedi.directive_values import (
+    CAPABILITY_DIRECTIVES as CAPABILITY_DIRECTIVES,
+)
+
 from ..agent_adapter.approvals.policy import ApprovalPolicy
 from ..errors import KediExecutionError, KediTraceFrame
 from .hooks import HookSettings
@@ -18,11 +22,6 @@ if TYPE_CHECKING:
     from .definitions import ProfileDefinition
     from .mcp import McpServerSpec
     from .profile import AgentProfile
-
-
-CAPABILITY_DIRECTIVES = frozenset(
-    {"instructions", "use", "mcp", "subagent", "approval", "hooks", "requires", "defer"}
-)
 
 
 @dataclass(frozen=True, slots=True, kw_only=True)

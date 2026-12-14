@@ -8,7 +8,7 @@ MATRIX_ENV_ROOT ?= /tmp/kedi-python-matrix
 # pytest-xdist workers for the test targets; `make prod PYTEST_WORKERS=0` runs in one process.
 PYTEST_WORKERS ?= auto
 
-.PHONY: all format check-formatted lint ty basedpyright check check-docs check-skill-docs check-locks check-release tests coverage check-coverage check-matrix playground-tree-sitter prod
+.PHONY: all format check-formatted lint ty basedpyright check check-layers check-docs check-skill-docs check-locks check-release tests coverage check-coverage check-matrix playground-tree-sitter prod
 
 all: format check tests
 
@@ -37,7 +37,12 @@ basedpyright:
 	@$(UV) run --group dev basedpyright src
 	@printf "$(GREEN)✔ basedpyright check complete.$(RESET)\n"
 
-check: lint check-formatted ty basedpyright
+check: lint check-formatted check-layers ty basedpyright
+
+check-layers:
+	@printf "$(BLUE)==>$(RESET) Checking import layers...\n"
+	@python3 scripts/check_layers.py
+	@printf "$(GREEN)✔ Import layers hold.$(RESET)\n"
 
 check-docs:
 	@printf "$(BLUE)==>$(RESET) Checking extension DSL docs are synced...\n"

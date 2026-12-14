@@ -2,31 +2,14 @@ from __future__ import annotations
 
 from collections.abc import Sequence
 from dataclasses import dataclass
-from typing import Any, Final, Mapping, TypedDict
+from typing import Any, Mapping, TypedDict
 
-CODEMODE_LIMIT_FIELDS: Final[frozenset[str]] = frozenset(
-    {
-        "default_search_limit",
-        "max_search_limit",
-        "max_hydrated_tools",
-        "max_discovery_result_bytes",
-        "max_code_chars",
-        "max_nested_calls",
-        "max_concurrent_calls",
-        "max_tool_result_bytes",
-        "max_total_tool_result_bytes",
-        "max_print_bytes",
-        "max_memory_bytes",
-        "max_feed_seconds",
-        "request_timeout",
-    }
+from kedi.directive_values import (
+    CODEMODE_LIMIT_FIELDS as CODEMODE_LIMIT_FIELDS,
 )
-CODEMODE_SETTING_FIELDS: Final[frozenset[str]] = CODEMODE_LIMIT_FIELDS | {
-    "enabled",
-    "preload_tools",
-    "snapshots",
-    "submit_outputs",
-}
+from kedi.directive_values import (
+    CODEMODE_SETTING_FIELDS as CODEMODE_SETTING_FIELDS,
+)
 
 
 class CodeModeLimitValues(TypedDict):

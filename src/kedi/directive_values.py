@@ -7,7 +7,7 @@ import re
 from collections.abc import Mapping, Sequence
 from dataclasses import dataclass
 from pathlib import Path
-from typing import Any
+from typing import Any, Final, Literal, TypeAlias, get_args
 
 
 @dataclass(frozen=True)
@@ -390,3 +390,231 @@ def validate_field(scope: str, name: str, value: Any, *, adapter: str | None = N
             f"{scope}.{name}: None is not a reset value; omit the field to use its default or inherited value"
         )
     return value
+
+
+# Name lists the parser validates against, owned here so that the parser needs no agent layer.
+
+# The `> settings:` keys Kedi and each built-in adapter accept.
+KEDI_RUNTIME_SETTING_KEYS: Final[frozenset[str]] = frozenset(
+    {
+        "tool_reason",
+        "media_limit",
+        "context_limit",
+        "request_retries",
+        "voice",
+        "early_fields",
+        "realtime",
+    }
+)
+
+PYDANTIC_MODEL_SETTING_KEYS: Final[frozenset[str]] = frozenset(
+    {
+        "decision_boolean_threshold",
+        "decision_tool_call_threshold",
+        "max_tokens",
+        "temperature",
+        "top_p",
+        "timeout",
+        "parallel_tool_calls",
+        "tool_choice",
+        "seed",
+        "presence_penalty",
+        "frequency_penalty",
+        "logit_bias",
+        "stop_sequences",
+        "extra_headers",
+        "thinking",
+        "service_tier",
+        "extra_body",
+        "response_cache",
+        "response_cache_ttl",
+    }
+)
+
+
+LANGCHAIN_MODEL_SETTING_KEYS: Final[frozenset[str]] = frozenset(
+    {
+        "decision_boolean_threshold",
+        "decision_tool_call_threshold",
+        "api_key",
+        "base_url",
+        "callbacks",
+        "configurable_fields",
+        "configurable_prefix",
+        "disable_streaming",
+        "extra_body",
+        "extra_headers",
+        "response_cache",
+        "response_cache_ttl",
+        "frequency_penalty",
+        "logit_bias",
+        "max_retries",
+        "max_tokens",
+        "metadata",
+        "model_kwargs",
+        "organization",
+        "parallel_tool_calls",
+        "presence_penalty",
+        "rate_limiter",
+        "reasoning",
+        "reasoning_effort",
+        "seed",
+        "stop",
+        "stop_sequences",
+        "stream_usage",
+        "streaming",
+        "tags",
+        "temperature",
+        "timeout",
+        "tool_choice",
+        "top_p",
+    }
+)
+
+CLAUDE_AGENT_SETTING_KEYS: Final[frozenset[str]] = frozenset(
+    {
+        "allowed_tools",
+        "cwd",
+        "disallowed_tools",
+        "env",
+        "fallback_model",
+        "max_budget_usd",
+        "max_turns",
+        "permission_mode",
+        "tools",
+    }
+)
+
+CODEX_AGENT_SETTING_KEYS: Final[frozenset[str]] = frozenset(
+    {
+        "approval_policy",
+        "config",
+        "cwd",
+        "model_provider",
+        "personality",
+        "sandbox",
+        "service_tier",
+        "summary",
+        "timeout",
+    }
+)
+
+ACP_AGENT_SETTING_KEYS: Final[frozenset[str]] = frozenset(
+    {
+        "cwd",
+        "env",
+        "timeout",
+    }
+)
+
+MODEL_SETTING_KEYS: Final[frozenset[str]] = (
+    KEDI_RUNTIME_SETTING_KEYS
+    | PYDANTIC_MODEL_SETTING_KEYS
+    | LANGCHAIN_MODEL_SETTING_KEYS
+    | CLAUDE_AGENT_SETTING_KEYS
+    | CODEX_AGENT_SETTING_KEYS
+    | ACP_AGENT_SETTING_KEYS
+)
+
+
+def is_valid_model_setting_key(name: str) -> bool:
+    return name in MODEL_SETTING_KEYS
+
+
+# The `> codemode:` setting fields.
+CODEMODE_LIMIT_FIELDS: Final[frozenset[str]] = frozenset(
+    {
+        "default_search_limit",
+        "max_search_limit",
+        "max_hydrated_tools",
+        "max_discovery_result_bytes",
+        "max_code_chars",
+        "max_nested_calls",
+        "max_concurrent_calls",
+        "max_tool_result_bytes",
+        "max_total_tool_result_bytes",
+        "max_print_bytes",
+        "max_memory_bytes",
+        "max_feed_seconds",
+        "request_timeout",
+    }
+)
+CODEMODE_SETTING_FIELDS: Final[frozenset[str]] = CODEMODE_LIMIT_FIELDS | {
+    "enabled",
+    "preload_tools",
+    "snapshots",
+    "submit_outputs",
+}
+
+
+# The events a `> hooks:` block can name.
+HookEventName: TypeAlias = Literal[
+    "user_prompt_submit",
+    "pre_tool_use",
+    "post_tool_use",
+    "post_tool_use_failure",
+    "post_tool_result_failure",
+]
+
+HOOK_EVENT_NAMES: tuple[HookEventName, ...] = (
+    "user_prompt_submit",
+    "pre_tool_use",
+    "post_tool_use",
+    "post_tool_use_failure",
+    "post_tool_result_failure",
+)
+
+
+# What an adapter can declare it supports, and a `> requires:` block can ask for.
+AdapterCapability = Literal[
+    "capabilities",
+    "deferred_tools",
+    "structured_output",
+    "tool_registration",
+    "mcp",
+    "profile_override",
+    "model_override",
+    "model_fallback",
+    "effort",
+    "settings",
+    "codemode",
+    "codemode_submit_outputs",
+    "native_approvals",
+    "native_approval_handler",
+    "subagents",
+    "background_subagents",
+    "live_subagent_input",
+    "subagent_interrupt",
+    "artifacts",
+    "native_artifacts",
+    "stateful_history",
+    "history_replay",
+    "history_processing",
+    "native_compaction",
+    "stream_events",
+    "text_deltas",
+    "audio_deltas",
+    "partial_outputs",
+    "sessions",
+    "request_budget",
+    "tool_attempt_budget",
+    "token_usage",
+    "media_input",
+    "image_output",
+    "audio_output",
+    "native_structured_output",
+    "native_tool_calling",
+    "hooks",
+]
+
+
+def adapter_capability_names() -> frozenset[str]:
+    """Return the public requirement vocabulary from the canonical capability type."""
+
+    return frozenset(get_args(AdapterCapability))
+
+
+# The directives a `> capability:` block may hold.
+CAPABILITY_DIRECTIVES = frozenset(
+    {"instructions", "use", "mcp", "subagent", "approval", "hooks", "requires", "defer"}
+)

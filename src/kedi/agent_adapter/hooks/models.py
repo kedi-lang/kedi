@@ -6,27 +6,19 @@ from dataclasses import dataclass, field
 from types import MappingProxyType
 from typing import Any, Literal, TypeAlias, cast
 
+from kedi.directive_values import (
+    HOOK_EVENT_NAMES as HOOK_EVENT_NAMES,
+)
+from kedi.directive_values import (
+    HookEventName as HookEventName,
+)
+
 from ...errors import KediExecutionError
 from ..request.media import MediaSummary
 from ..tools.records import ToolCallRecord
 
-HookEventName: TypeAlias = Literal[
-    "user_prompt_submit",
-    "pre_tool_use",
-    "post_tool_use",
-    "post_tool_use_failure",
-    "post_tool_result_failure",
-]
 ToolOrigin: TypeAlias = Literal["kedi", "mcp", "adapter_native", "provider_builtin"]
 HookDecisionKind: TypeAlias = Literal["continue", "deny", "edit"]
-
-HOOK_EVENT_NAMES: tuple[HookEventName, ...] = (
-    "user_prompt_submit",
-    "pre_tool_use",
-    "post_tool_use",
-    "post_tool_use_failure",
-    "post_tool_result_failure",
-)
 
 
 def validate_hook_event_name(value: str) -> HookEventName:

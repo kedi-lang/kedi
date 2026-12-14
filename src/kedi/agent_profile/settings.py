@@ -1,137 +1,36 @@
 from __future__ import annotations
 
 from collections.abc import Mapping
-from typing import Any, Final
+from typing import Any
 
+from kedi.directive_values import (
+    ACP_AGENT_SETTING_KEYS as ACP_AGENT_SETTING_KEYS,
+)
 from kedi.directive_values import ADAPTER_RULES, parse_scalar, validate_field
+from kedi.directive_values import (
+    CLAUDE_AGENT_SETTING_KEYS as CLAUDE_AGENT_SETTING_KEYS,
+)
+from kedi.directive_values import (
+    CODEX_AGENT_SETTING_KEYS as CODEX_AGENT_SETTING_KEYS,
+)
+from kedi.directive_values import (
+    KEDI_RUNTIME_SETTING_KEYS as KEDI_RUNTIME_SETTING_KEYS,
+)
+from kedi.directive_values import (
+    LANGCHAIN_MODEL_SETTING_KEYS as LANGCHAIN_MODEL_SETTING_KEYS,
+)
+from kedi.directive_values import (
+    MODEL_SETTING_KEYS as MODEL_SETTING_KEYS,
+)
+from kedi.directive_values import (
+    PYDANTIC_MODEL_SETTING_KEYS as PYDANTIC_MODEL_SETTING_KEYS,
+)
+from kedi.directive_values import (
+    is_valid_model_setting_key as is_valid_model_setting_key,
+)
 
 SettingValue = Any
 SettingsMap = Mapping[str, SettingValue]
-
-KEDI_RUNTIME_SETTING_KEYS: Final[frozenset[str]] = frozenset(
-    {
-        "tool_reason",
-        "media_limit",
-        "context_limit",
-        "request_retries",
-        "voice",
-        "early_fields",
-        "realtime",
-    }
-)
-
-PYDANTIC_MODEL_SETTING_KEYS: Final[frozenset[str]] = frozenset(
-    {
-        "decision_boolean_threshold",
-        "decision_tool_call_threshold",
-        "max_tokens",
-        "temperature",
-        "top_p",
-        "timeout",
-        "parallel_tool_calls",
-        "tool_choice",
-        "seed",
-        "presence_penalty",
-        "frequency_penalty",
-        "logit_bias",
-        "stop_sequences",
-        "extra_headers",
-        "thinking",
-        "service_tier",
-        "extra_body",
-        "response_cache",
-        "response_cache_ttl",
-    }
-)
-
-
-LANGCHAIN_MODEL_SETTING_KEYS: Final[frozenset[str]] = frozenset(
-    {
-        "decision_boolean_threshold",
-        "decision_tool_call_threshold",
-        "api_key",
-        "base_url",
-        "callbacks",
-        "configurable_fields",
-        "configurable_prefix",
-        "disable_streaming",
-        "extra_body",
-        "extra_headers",
-        "response_cache",
-        "response_cache_ttl",
-        "frequency_penalty",
-        "logit_bias",
-        "max_retries",
-        "max_tokens",
-        "metadata",
-        "model_kwargs",
-        "organization",
-        "parallel_tool_calls",
-        "presence_penalty",
-        "rate_limiter",
-        "reasoning",
-        "reasoning_effort",
-        "seed",
-        "stop",
-        "stop_sequences",
-        "stream_usage",
-        "streaming",
-        "tags",
-        "temperature",
-        "timeout",
-        "tool_choice",
-        "top_p",
-    }
-)
-
-CLAUDE_AGENT_SETTING_KEYS: Final[frozenset[str]] = frozenset(
-    {
-        "allowed_tools",
-        "cwd",
-        "disallowed_tools",
-        "env",
-        "fallback_model",
-        "max_budget_usd",
-        "max_turns",
-        "permission_mode",
-        "tools",
-    }
-)
-
-CODEX_AGENT_SETTING_KEYS: Final[frozenset[str]] = frozenset(
-    {
-        "approval_policy",
-        "config",
-        "cwd",
-        "model_provider",
-        "personality",
-        "sandbox",
-        "service_tier",
-        "summary",
-        "timeout",
-    }
-)
-
-ACP_AGENT_SETTING_KEYS: Final[frozenset[str]] = frozenset(
-    {
-        "cwd",
-        "env",
-        "timeout",
-    }
-)
-
-MODEL_SETTING_KEYS: Final[frozenset[str]] = (
-    KEDI_RUNTIME_SETTING_KEYS
-    | PYDANTIC_MODEL_SETTING_KEYS
-    | LANGCHAIN_MODEL_SETTING_KEYS
-    | CLAUDE_AGENT_SETTING_KEYS
-    | CODEX_AGENT_SETTING_KEYS
-    | ACP_AGENT_SETTING_KEYS
-)
-
-
-def is_valid_model_setting_key(name: str) -> bool:
-    return name in MODEL_SETTING_KEYS
 
 
 def tool_reason_enabled(settings: SettingsMap, *, default: bool = False) -> bool:
