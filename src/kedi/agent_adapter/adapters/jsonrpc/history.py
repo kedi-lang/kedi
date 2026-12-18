@@ -55,6 +55,11 @@ class TranscriptHistoryCodec:
             storage_format="native",
         )
 
+    def without_bound_reasoning(self, message: JsonObject) -> JsonObject:
+        # A bridge replays its reasoning (`providerData`) to its own provider, which Kedi does not
+        # know, so the bridge owns what a rewrite invalidates there.
+        return message
+
 
 def _entry(index: int, message: Any) -> NativeHistoryEntryRef:
     encoded, media_tokens = projected_json_bytes(message)
