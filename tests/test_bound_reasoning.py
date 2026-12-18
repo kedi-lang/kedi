@@ -8,6 +8,7 @@ block. The block is bound to a different conversation." The blocks before the ed
 from __future__ import annotations
 
 import asyncio
+from pathlib import Path
 from typing import Any
 
 import pytest
@@ -24,7 +25,15 @@ from pydantic_ai.messages import (
 
 from kedi.agent_adapter.adapters.langchain.history_processing import LangChainHistoryMessageCodec
 from kedi.agent_adapter.adapters.pydantic.history_processing import PydanticHistoryMessageCodec
+from kedi.agent_adapter.compaction import (
+    PydanticArtifactHistoryProcessor,
+    PydanticHistoryArchiveSettings,
+)
+from kedi.agent_adapter.compaction.archive import HistoryArchiveSettings
+from kedi.agent_adapter.compaction.langchain_archive import LangChainArtifactHistoryProcessor
 from kedi.agent_adapter.history.processing import HistoryProcessorRunner
+from kedi.agent_adapter.tools.scope import artifact_admission_scope
+from kedi.artifacts import ArtifactManager, ArtifactPolicy
 
 
 def _thinking(text: str, provider: str = "anthropic") -> ThinkingPart:
@@ -189,3 +198,63 @@ def test_a_langchain_call_keeps_its_tool_calls_without_its_reasoning():
     stripped = LangChainHistoryMessageCodec().without_bound_reasoning(call)
     assert stripped is not None
     assert (stripped.content, stripped.tool_calls[0]["id"]) == ([], "c")
+
+
+def _archive(processor: Any, messages: list[Any], tmp_path: Path) -> list[Any]:
+    manager = ArtifactManager(session_id="bound-reasoning")
+    policy = ArtifactPolicy.patch({"enabled": True, "store": "file", "path": tmp_path})
+    with artifact_admission_scope(manager=manager, policy=policy):
+        return processor(list(messages))
+
+
+_SETTINGS = {
+    "threshold_tokens": 5000,
+    "preserve_recent_tokens": 1500,
+    "minimum_reduction_tokens": 1000,
+}
+
+
+def _log(part: int) -> str:
+    return "\n".join(f"Part {part}, line {i}: pallet audit complete." for i in range(120))
+
+
+def test_the_pydantic_archive_drops_the_reasoning_after_its_checkpoint(tmp_path: Path):
+    messages: list[Any] = [
+        ModelRequest(parts=[UserPromptPart("Hi.")]),
+        ModelResponse(parts=[_thinking("hi"), TextPart("Hello.")]),
+        ModelRequest(parts=[UserPromptPart("Read the log.")]),
+    ]
+    for part in (1, 2, 3):
+        messages += [
+            ModelResponse(
+                parts=[_thinking(f"t{part}"), ToolCallPart("read", {"part": part}, f"c{part}")]
+            ),
+            ModelRequest(parts=[ToolReturnPart("read", _log(part), tool_call_id=f"c{part}")]),
+        ]
+    processor = PydanticArtifactHistoryProcessor(PydanticHistoryArchiveSettings(**_SETTINGS))
+    archived = _archive(processor, messages, tmp_path)
+
+    assert _pydantic_kinds(archived) == [
+        "user-prompt", "thinking,text", "user-prompt", "user-prompt", "tool-call", "tool-return"
+    ]  # fmt: skip
+
+
+def test_the_langchain_archive_drops_the_reasoning_after_its_checkpoint(tmp_path: Path):
+    messages: list[Any] = [
+        HumanMessage("Hi."),
+        AIMessage([_lc_thinking("hi"), {"type": "text", "text": "Hello."}]),
+        HumanMessage("Read the log."),
+    ]
+    for part in (1, 2, 3):
+        call = {"name": "read", "args": {"part": part}, "id": f"c{part}"}
+        use = {"type": "tool_use", "id": f"c{part}", "name": "read", "input": {"part": part}}
+        messages += [
+            AIMessage([_lc_thinking(f"t{part}"), use], tool_calls=[call]),
+            ToolMessage(_log(part), tool_call_id=f"c{part}"),
+        ]
+    processor = LangChainArtifactHistoryProcessor(HistoryArchiveSettings(**_SETTINGS))
+    archived = _archive(processor, messages, tmp_path)
+
+    kinds = _langchain_kinds(archived)
+    assert kinds[:3] == ["human", "ai,thinking,text", "human"]
+    assert kinds[-2:] == ["ai,tool_use", "tool"]
