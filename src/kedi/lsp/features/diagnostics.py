@@ -28,6 +28,7 @@ from kedi.lang.ast import (
     TypeApply,
     TypeExpr,
     TypeLiteral,
+    TypePython,
     TypeRef,
     TypeUnion,
     VariableInitBlockStmt,
@@ -187,7 +188,7 @@ def _annotated_type_diagnostics(
     prog: Union[Program, ProgramWithValidation],
 ) -> List[lsp.Diagnostic]:
     out: List[lsp.Diagnostic] = []
-    for expr in _iter_type_exprs(prog):
+    for expr in (*_iter_type_exprs(prog), *_iter_capture_type_exprs(prog)):
         _collect_annotated_type_diagnostics(expr, out)
     return out
 
@@ -486,6 +487,15 @@ def _iter_stmt_type_exprs(stmt):
         yield from _iter_stmt_type_exprs(child)
 
 
+def _iter_capture_type_exprs(prog: Union[Program, ProgramWithValidation]):
+    """The types of raw captures (``[x: Type] << ...``). ``_iter_type_exprs`` leaves them out:
+    the stream check reads it as every position where a stream is misplaced."""
+    for statements in (prog.toplevel_body, *(proc.body for proc in _all_procedures(prog))):
+        for stmt in _iter_control_statements(statements):
+            if isinstance(stmt, RawInvokeStmt):
+                yield stmt.type_expr
+
+
 def _collect_annotated_type_diagnostics(
     expr: Optional[TypeExpr],
     out: List[lsp.Diagnostic],
@@ -503,39 +513,74 @@ def _collect_annotated_type_diagnostics(
             )
     if isinstance(expr, TypeApply):
         if expr.name == "Annotated" and expr.loc is not None:
-            if len(expr.args) == 1:
-                out.append(
-                    _warning(
-                        expr.loc,
-                        "K-ANNOTATED-DESCRIPTION",
-                        "Annotated[type] is accepted as the runtime type, but Kedi "
-                        "Annotated metadata should include a string description: "
-                        'Annotated[type, "description"].',
-                    )
-                )
-            elif len(expr.args) > 2:
-                out.append(
-                    _warning(
-                        expr.loc,
-                        "K-ANNOTATED-EXTRA",
-                        'Kedi uses only Annotated[type, "description"]; extra Annotated '
-                        "metadata is ignored.",
-                    )
-                )
-            elif len(expr.args) == 2 and not _is_string_type_literal(expr.args[1]):
-                out.append(
-                    _warning(
-                        expr.loc,
-                        "K-ANNOTATED-DESCRIPTION",
-                        'Kedi Annotated metadata expects Annotated[type, "description"]; '
-                        "the second argument should be a string literal.",
-                    )
-                )
+            _collect_annotated_metadata_diagnostics(expr, expr.loc, out)
         for arg in expr.args:
             _collect_annotated_type_diagnostics(arg, out)
     elif isinstance(expr, TypeUnion):
         _collect_annotated_type_diagnostics(expr.left, out)
         _collect_annotated_type_diagnostics(expr.right, out)
+
+
+def _collect_annotated_metadata_diagnostics(
+    expr: TypeApply,
+    span: Span,
+    out: List[lsp.Diagnostic],
+) -> None:
+    """Warn about ``Annotated[type, *metadata]`` that Kedi cannot use, by the runtime's own
+    reading (``resolved_types._description`` and the type compiler): the first string is the
+    description as long as only validation metadata precedes it; a backtick expression is kept
+    as validation metadata or decision criteria; anything else does nothing. A backtick is never
+    evaluated here, so nothing that depends on its value is reported: not the backtick itself,
+    and not a description that follows it (the runtime keeps one after ``Constraints(...)`` and
+    drops one after a value that is not validation metadata)."""
+    metadata = expr.args[1:]
+    if not metadata:
+        out.append(
+            _warning(
+                span,
+                "K-ANNOTATED-DESCRIPTION",
+                "Annotated[type] is accepted as the runtime type, but Kedi "
+                "Annotated metadata should include a string description: "
+                'Annotated[type, "description"].',
+            )
+        )
+        return
+    strings = [index for index, item in enumerate(metadata) if _is_string_type_literal(item)]
+    computed = {index for index, item in enumerate(metadata) if isinstance(item, TypePython)}
+    if not strings and not computed:
+        out.append(
+            _warning(
+                span,
+                "K-ANNOTATED-DESCRIPTION",
+                'Kedi Annotated metadata expects Annotated[type, "description"]; '
+                "the second argument should be a string literal or a backtick expression "
+                "such as `Constraints(...)`.",
+            )
+        )
+        return
+    described = bool(strings) and all(index in computed for index in range(strings[0]))
+    for index, item in enumerate(metadata):
+        if index in computed or (described and index == strings[0]):
+            continue
+        if strings and index == strings[0]:
+            out.append(
+                _warning(
+                    item.loc or span,
+                    "K-ANNOTATED-DESCRIPTION",
+                    "Kedi reads the description only as the first metadata argument (validation "
+                    "metadata in backticks may precede it), so this one is dropped. Write "
+                    'Annotated[type, "description", ...].',
+                )
+            )
+        else:
+            out.append(
+                _warning(
+                    item.loc or span,
+                    "K-ANNOTATED-EXTRA",
+                    "Kedi keeps one string description and backtick metadata such as "
+                    "`Constraints(...)`; this extra Annotated metadata is ignored.",
+                )
+            )
 
 
 def _is_string_type_literal(expr: TypeExpr) -> bool:

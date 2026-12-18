@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import re
 from pathlib import Path
 from types import SimpleNamespace
 from typing import Any
@@ -121,6 +122,60 @@ def test_diagnostics_warns_when_annotated_has_extra_metadata():
     assert len(diags) == 1
     assert diags[0].code == "K-ANNOTATED-EXTRA"
     assert "extra Annotated metadata is ignored" in diags[0].message
+
+
+def test_diagnostics_warns_when_annotated_metadata_beside_the_description_does_nothing():
+    src = '~Person(name: Annotated[str, "Full name", int])\n= ok\n'
+    diags = lsp_diagnostics_module.compute_diagnostics(src, "example.kedi")
+
+    assert [diag.code for diag in diags] == ["K-ANNOTATED-EXTRA"]
+    # The warning sits on the argument that does nothing, not on the whole annotation.
+    assert diags[0].range.start.character == src.index("int]")
+
+
+def test_diagnostics_warns_when_annotated_description_is_not_the_first_metadata():
+    # Kedi drops a description that follows metadata it cannot use (issue #436).
+    src = '~Person(name: Annotated[str, int, "Full name"])\n= ok\n'
+    diags = lsp_diagnostics_module.compute_diagnostics(src, "example.kedi")
+
+    assert sorted(diag.code for diag in diags) == ["K-ANNOTATED-DESCRIPTION", "K-ANNOTATED-EXTRA"]
+    described = next(diag for diag in diags if diag.code == "K-ANNOTATED-DESCRIPTION")
+    assert "first metadata argument" in described.message
+
+
+@pytest.mark.parametrize(
+    "annotation",
+    [
+        'Annotated[float, "Evaluation score", `Constraints(ge=0, le=2)`]',
+        "Annotated[int, `Constraints(ge=1, le=5)`]",
+        'Annotated[int, `Constraints(ge=1)`, "Count"]',
+    ],
+)
+def test_diagnostics_accept_backtick_annotated_metadata(annotation: str) -> None:
+    # Kedi applies backtick metadata (Constraints, decision criteria), so none of it is "extra"
+    # and a description beside it is optional (issue #436).
+    prelude = "```\nfrom kedi import Constraints\n```\n"
+    fields = f"~Review(score: {annotation})\n[score: {annotation}] = `1`\n"
+    template = f">> Score: [value: {annotation}]\n= ok\n"
+
+    assert lsp_diagnostics_module.compute_diagnostics(prelude + fields + template, "x.kedi") == []
+
+
+def test_annotated_diagnostics_cover_raw_invoke_captures():
+    src = "[score: Annotated[float]] << Score the answer.\n= `score`\n"
+    diags = lsp_diagnostics_module.compute_diagnostics(src, "example.kedi")
+
+    assert [diag.code for diag in diags] == ["K-ANNOTATED-DESCRIPTION"]
+
+
+def test_dsl_guide_constraints_examples_have_no_editor_warnings():
+    guide = (Path(__file__).parents[1] / "docs" / "KEDI_DSL.md").read_text()
+    section = guide.split("### Validation Constraints", 1)[1].split("\n## ", 1)[0]
+    examples = re.findall(r"````kedi\n(.*?)````", section, re.DOTALL)
+
+    assert len(examples) == 2
+    for source in examples:
+        assert lsp_diagnostics_module.compute_diagnostics(source, "example.kedi") == []
 
 
 def test_diagnostics_ignore_comments_inside_directive_bodies():

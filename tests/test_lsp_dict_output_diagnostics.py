@@ -154,7 +154,4 @@ def test_open_dict_output_lint_does_not_execute_python(tmp_path: Path) -> None:
     diagnostics = compute_diagnostics(source, "example.kedi")
 
     assert not marker.exists()
-    assert [diagnostic.code for diagnostic in diagnostics] == [
-        "K-ANNOTATED-EXTRA",
-        "K-OUTPUT-OPEN-DICT",
-    ]
+    assert [diagnostic.code for diagnostic in diagnostics] == ["K-OUTPUT-OPEN-DICT"]
