@@ -29,6 +29,7 @@ from kedi.agent_adapter.adapters.langchain.middleware import (
     _langchain_approval_middleware,
     _langchain_cache_middleware,
 )
+from kedi.agent_adapter.adapters.langchain.structured import agent_response_format
 from kedi.agent_adapter.adapters.langchain.tools import (
     _langchain_mcp_server_configs,
     _langchain_projection_tools,
@@ -465,7 +466,7 @@ class LangChainAdapter(HookRegistrationMixin):
                 # LangChain validates a Pydantic response format with validate_python, which
                 # rejects JSON text for strict fields such as dates. Give it the JSON Schema and
                 # validate the model's JSON ourselves, inside the correction loop.
-                response_format=response_schema,
+                response_format=agent_response_format(model, response_schema),
                 system_prompt=system_prompt,
                 middleware=self._middleware_for_run(
                     model,
@@ -520,7 +521,7 @@ class LangChainAdapter(HookRegistrationMixin):
                 tools=tools,
                 # Match ordinary typed calls: use native structured output when
                 # the model supports it, with LangChain's tool fallback otherwise.
-                response_format=output_schema,
+                response_format=agent_response_format(model, output_schema),
                 system_prompt=system_prompt,
                 middleware=self._middleware_for_run(
                     model,

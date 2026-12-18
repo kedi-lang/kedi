@@ -174,6 +174,11 @@ def _langchain_invocation_usage(
                     "cache_creation",
                     "cache_write_tokens",
                 )
+                # langchain-anthropic moves cache writes into per-TTL keys and zeroes
+                # cache_creation when Anthropic reports the TTL breakdown.
+                cache_write_tokens += _usage_int(
+                    input_details, "ephemeral_5m_input_tokens"
+                ) + _usage_int(input_details, "ephemeral_1h_input_tokens")
             output_tokens += _usage_int(usage, "output_tokens", "outputTokens")
             total_tokens += _usage_int(usage, "total_tokens", "totalTokens")
             requests += 1
@@ -244,6 +249,9 @@ def _apply_langchain_effort_settings(
     if effort is None:
         return
     mapped = pydantic_effort_value(effort)
+    if mapped == "minimal" and langchain_provider_cache_policy(model).provider == "anthropic":
+        # Claude's lowest effort is `low`; ChatAnthropic refuses `minimal`.
+        mapped = "low"
     existing = settings.get("reasoning", getattr(model, "reasoning", None))
     if (isinstance(model, str) and model.startswith("openrouter:")) or isinstance(
         existing, Mapping

@@ -75,3 +75,22 @@ def test_telemetry_leaves_unmeasured_counts_off_the_span() -> None:
     _set_token_attributes(span, InvocationUsage(input_tokens=3, output_tokens=1))  # pyright: ignore[reportArgumentType]
     assert attributes["gen_ai.usage.input_tokens"] == 3
     assert attributes["kedi.usage.uncached_input_tokens"] == 3
+
+
+def test_langchain_counts_anthropic_cache_writes_reported_per_ttl() -> None:
+    # langchain-anthropic zeroes cache_creation and reports the writes under their TTL.
+    message = SimpleNamespace(
+        usage_metadata={
+            "input_tokens": 11316,
+            "output_tokens": 15,
+            "total_tokens": 11331,
+            "input_token_details": {
+                "cache_read": 0,
+                "cache_creation": 0,
+                "ephemeral_5m_input_tokens": 11312,
+                "ephemeral_1h_input_tokens": 0,
+            },
+        }
+    )
+    usage = _langchain_invocation_usage({"messages": [message]})
+    assert (usage.cache_read_tokens, usage.cache_write_tokens) == (0, 11312)

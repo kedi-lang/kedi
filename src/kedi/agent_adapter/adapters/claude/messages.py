@@ -2,6 +2,7 @@ from __future__ import annotations
 
 import json
 from dataclasses import asdict, is_dataclass
+from decimal import Decimal
 from hashlib import sha256
 from typing import Any, Mapping, Sequence
 
@@ -110,13 +111,35 @@ def _set_claude_system_prompt(
     raise TypeError("Claude system_prompt must be a string or preset mapping")
 
 
+# Claude Code returns structured output as the input of a tool call, and a tool's input is an
+# object: an output whose schema is not an object (`bool`, `str`, a list) travels as this field.
+_WRAPPED_OUTPUT_FIELD = "value"
+
+
 def _output_json_schema(output_type: type[Any]) -> dict[str, Any]:
     if isinstance(output_type, type) and issubclass(output_type, BaseModel):
         return output_type.model_json_schema()
     schema = TypeAdapter(output_type).json_schema()
     # An unconstrained type has no schema of its own; keep the object shape the
     # SDK expects instead of sending an empty schema.
-    return schema or {"type": "object"}
+    if not schema:
+        return {"type": "object"}
+    if not _wraps_output(schema):
+        return schema
+    definitions = schema.pop("$defs", None)
+    wrapped: dict[str, Any] = {
+        "type": "object",
+        "properties": {_WRAPPED_OUTPUT_FIELD: schema},
+        "required": [_WRAPPED_OUTPUT_FIELD],
+        "additionalProperties": False,
+    }
+    if definitions is not None:
+        wrapped["$defs"] = definitions
+    return wrapped
+
+
+def _wraps_output(schema: Mapping[str, Any]) -> bool:
+    return bool(schema) and schema.get("type") != "object"
 
 
 def _structured_output_value(value: Any, output_type: type[Any]) -> Any:
@@ -128,7 +151,14 @@ def _structured_output_value(value: Any, output_type: type[Any]) -> Any:
         if isinstance(value, output_type):
             return value
         return output_type.model_validate(value, context=context)
-    return TypeAdapter(output_type).validate_python(value, context=context)
+    adapter = TypeAdapter(output_type)
+    if (
+        _wraps_output(adapter.json_schema())
+        and isinstance(value, Mapping)
+        and _WRAPPED_OUTPUT_FIELD in value
+    ):
+        value = value[_WRAPPED_OUTPUT_FIELD]
+    return adapter.validate_python(value, context=context)
 
 
 def _claude_final_text(message: Any, *, may_be_empty: bool) -> str:
@@ -249,16 +279,32 @@ def _claude_invocation_usage(result: Any) -> InvocationUsage:
     if not isinstance(usage, Mapping):
         return InvocationUsage.unmeasured(requests=requests)
     values = usage
-    input_tokens = _usage_int(values, "input_tokens", "inputTokens")
+    # Anthropic counts cached prompt tokens beside input_tokens; Kedi's input count includes
+    # them, as it does for the framework adapters.
+    cache_read_tokens = _usage_int(values, "cache_read_input_tokens", "cacheReadInputTokens")
+    cache_write_tokens = _usage_int(
+        values, "cache_creation_input_tokens", "cacheCreationInputTokens"
+    )
+    input_tokens = (
+        _usage_int(values, "input_tokens", "inputTokens") + cache_read_tokens + cache_write_tokens
+    )
     output_tokens = _usage_int(values, "output_tokens", "outputTokens")
     total_tokens = _usage_int(values, "total_tokens", "totalTokens")
     if total_tokens == 0:
         total_tokens = input_tokens + output_tokens
+    cost = getattr(result, "total_cost_usd", None)
     return InvocationUsage(
         requests=requests,
         input_tokens=input_tokens,
+        cache_read_tokens=cache_read_tokens,
+        cache_write_tokens=cache_write_tokens,
         output_tokens=output_tokens,
         total_tokens=total_tokens,
+        cost_usd=(
+            Decimal(str(cost))
+            if isinstance(cost, (int, float)) and not isinstance(cost, bool)
+            else None
+        ),
     )
 
 

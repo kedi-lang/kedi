@@ -11,6 +11,7 @@ import typing
 from contextvars import ContextVar
 from dataclasses import dataclass
 from datetime import date, datetime, time, timedelta
+from decimal import Decimal
 from importlib import import_module
 from re import Pattern
 from types import ModuleType, SimpleNamespace
@@ -2522,7 +2523,7 @@ def test_claude_adapter_supports_output_type_sync_and_tool_scope(
     assert events["options"][0]["output_format"]["schema"]["title"] == "DirectAnswer"
     assert "model" not in events["options"][0]
 
-    events["structured_output"] = "plain"
+    events["structured_output"] = {"value": "plain"}
     assert adapter.produce_sync("template", output_type=str) == "plain"
 
     spec = ToolSpec(fn=lambda: "ok", name="manual")
@@ -2540,6 +2541,96 @@ def test_claude_adapter_supports_output_type_sync_and_tool_scope(
         "type": "preset",
         "preset": "claude_code",
     }
+
+
+def test_claude_adapter_sends_an_output_that_is_not_an_object_inside_one(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    # Claude Code answers through a tool call, and the API refuses a tool input that is not an
+    # object ("input_schema.type: Input should be 'object'").
+    events = _install_fake_claude_sdk(monkeypatch)
+    adapter = ClaudeAdapter(model="claude")
+
+    events["structured_output"] = {"value": True}
+    assert adapter.produce_sync("Is it?", output_type=bool) is True
+    assert events["options"][0]["output_format"]["schema"] == {
+        "type": "object",
+        "properties": {"value": {"type": "boolean"}},
+        "required": ["value"],
+        "additionalProperties": False,
+    }
+
+    events["structured_output"] = {"value": [{"answer": "a"}, {"answer": "b"}]}
+    answers = adapter.produce_sync("List them.", output_type=list[DirectAnswer])
+    assert [item.answer for item in answers] == ["a", "b"]
+    schema = events["options"][1]["output_format"]["schema"]
+    assert schema["properties"]["value"]["items"] == {"$ref": "#/$defs/DirectAnswer"}
+    assert set(schema["$defs"]) == {"DirectAnswer"}
+
+    events["structured_output"] = {"counts": {"a": 1}}
+    assert adapter.produce_sync("Count.", output_type=dict[str, dict[str, int]]) == {
+        "counts": {"a": 1}
+    }
+    assert events["options"][2]["output_format"]["schema"]["type"] == "object"
+
+
+def test_claude_adapter_lets_its_own_output_and_tool_search_through_without_a_policy(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    events = _install_fake_claude_sdk(monkeypatch)
+    adapter = ClaudeAdapter(model="claude")
+    adapter.produce_sync("template", output_schema={"answer": str})
+    hook = events["options"][0]["hooks"]["PreToolUse"][0].hooks[0]
+
+    answer = asyncio.run(
+        hook({"tool_name": "StructuredOutput", "tool_input": {"answer": "ok"}}, "call", {})
+    )
+    assert answer["hookSpecificOutput"]["permissionDecision"] == "allow"
+    # ToolSearch loads deferred tool definitions, Kedi's own included; it only reads.
+    search = asyncio.run(
+        hook({"tool_name": "ToolSearch", "tool_input": {"query": "select:lookup"}}, "call", {})
+    )
+    assert search["hookSpecificOutput"]["permissionDecision"] == "allow"
+    write = asyncio.run(
+        hook({"tool_name": "Write", "tool_input": {"file_path": "notes.txt"}}, "call", {})
+    )
+    assert write["hookSpecificOutput"]["permissionDecision"] == "deny"
+
+
+def test_claude_adapter_runs_an_anthropic_model_id_by_its_claude_code_name(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    events = _install_fake_claude_sdk(monkeypatch)
+    adapter = ClaudeAdapter(model="anthropic/claude-sonnet-5-5")
+    adapter.invoke_sync(prompt="template")
+    with adapter.profile_override(AgentProfile(model="anthropic/claude-opus-5-5")):
+        adapter.invoke_sync(prompt="template")
+    ClaudeAdapter(model="claude-haiku-5-5").invoke_sync(prompt="template")
+
+    assert [options["model"] for options in events["options"]] == [
+        "claude-sonnet-5-5",
+        "claude-opus-5-5",
+        "claude-haiku-5-5",
+    ]
+    assert adapter.default_model() == "anthropic/claude-sonnet-5-5"
+
+
+def test_claude_codemode_without_mcp_servers_needs_no_fastmcp(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    from contextlib import AsyncExitStack
+
+    from kedi.agent_adapter.codemode import materialize_mcp_tool_specs
+
+    monkeypatch.setitem(sys.modules, "fastmcp", None)
+
+    async def materialize(specs: tuple[McpServerSpec, ...]) -> tuple[ToolSpec, ...]:
+        async with AsyncExitStack() as stack:
+            return await materialize_mcp_tool_specs(stack, specs, adapter_shortname="claude")
+
+    assert asyncio.run(materialize(())) == ()
+    with pytest.raises(ImportError, match="pip install fastmcp"):
+        asyncio.run(materialize((McpServerSpec(transport="http", url="http://localhost/mcp"),)))
 
 
 def test_claude_codemode_system_prompt_shapes() -> None:
@@ -3243,6 +3334,27 @@ def test_claude_subagent_tool_errors_and_usage_helpers(
     assert claude_messages_module._claude_invocation_usage(
         SimpleNamespace(usage={"totalTokens": 9}, num_turns=1)
     ) == InvocationUsage(requests=1, total_tokens=9)
+    # Claude Code's own prompt is mostly cached: those tokens and the reported cost count.
+    assert claude_messages_module._claude_invocation_usage(
+        SimpleNamespace(
+            usage={
+                "input_tokens": 2,
+                "cache_creation_input_tokens": 23368,
+                "cache_read_input_tokens": 100,
+                "output_tokens": 4,
+            },
+            num_turns=1,
+            total_cost_usd=0.0030476,
+        )
+    ) == InvocationUsage(
+        requests=1,
+        input_tokens=23470,
+        cache_read_tokens=100,
+        cache_write_tokens=23368,
+        output_tokens=4,
+        total_tokens=23474,
+        cost_usd=Decimal("0.0030476"),
+    )
     assert claude_messages_module._usage_int({"value": True}, "value") == 0
 
     inherited_hook = claude_hooks_module._claude_pre_tool_use_hook(
@@ -3330,21 +3442,27 @@ def test_claude_helpers_cover_mcp_and_serialization() -> None:
         },
     }
 
-    assert adapters_module._output_json_schema(str) == {"type": "string"}
-    assert adapters_module._output_json_schema(int) == {"type": "integer"}
-    assert adapters_module._output_json_schema(float) == {"type": "number"}
-    assert adapters_module._output_json_schema(bool) == {"type": "boolean"}
+    def wrapped(schema: dict[str, Any]) -> dict[str, Any]:
+        return {
+            "type": "object",
+            "properties": {"value": schema},
+            "required": ["value"],
+            "additionalProperties": False,
+        }
+
+    assert adapters_module._output_json_schema(str) == wrapped({"type": "string"})
+    assert adapters_module._output_json_schema(int) == wrapped({"type": "integer"})
+    assert adapters_module._output_json_schema(float) == wrapped({"type": "number"})
+    assert adapters_module._output_json_schema(bool) == wrapped({"type": "boolean"})
     assert adapters_module._output_json_schema(object) == {"type": "object"}
 
     # 3.11: generic output types get a real schema and validated values.
-    assert adapters_module._output_json_schema(list[str]) == {
-        "type": "array",
-        "items": {"type": "string"},
-    }
-    assert adapters_module._output_json_schema(typing.List[str]) == {
-        "type": "array",
-        "items": {"type": "string"},
-    }
+    assert adapters_module._output_json_schema(list[str]) == wrapped(
+        {"type": "array", "items": {"type": "string"}}
+    )
+    assert adapters_module._output_json_schema(typing.List[str]) == wrapped(
+        {"type": "array", "items": {"type": "string"}}
+    )
     assert adapters_module._output_json_schema(dict[str, int]) == {
         "type": "object",
         "additionalProperties": {"type": "integer"},
@@ -3353,8 +3471,14 @@ def test_claude_helpers_cover_mcp_and_serialization() -> None:
         "type": "object",
         "additionalProperties": {"type": "integer"},
     }
-    assert claude_messages_module._structured_output_value(["a", "b"], list[str]) == ["a", "b"]
+    assert claude_messages_module._structured_output_value({"value": ["a", "b"]}, list[str]) == [
+        "a",
+        "b",
+    ]
     assert claude_messages_module._structured_output_value({"a": 1}, dict[str, int]) == {"a": 1}
+    assert claude_messages_module._structured_output_value({"value": 1}, dict[str, int]) == {
+        "value": 1
+    }
     with pytest.raises(ValidationError, match="Input should be a valid string"):
         claude_messages_module._structured_output_value(["a", 1], list[str])
 

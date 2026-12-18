@@ -34,6 +34,8 @@ from kedi.agent_adapter.invocation import InvocationUsage, report_invocation
 from kedi.agent_adapter.request.retry import request_retry_limit
 from kedi.run_budget import admit_run_operation, assert_no_hidden_model_retries
 
+from .structured import native_output_keeps, native_structured_output
+
 if TYPE_CHECKING:
     from .adapter import LangChainAdapter
 
@@ -138,8 +140,7 @@ async def direct_request(
 def _structured(chat: Any, output: DirectOutput) -> Any:
     # The title names the output tool, which LangChain's parser reads the answer from.
     schema = {**dict(output.json_schema or {}), "title": OUTPUT_NAME}
-    profile = getattr(chat, "profile", None) or {}
-    if isinstance(profile, dict) and profile.get("structured_output") is True:
+    if native_structured_output(chat) and native_output_keeps(chat, schema):
         try:
             return chat.with_structured_output(schema, method="json_schema", include_raw=True)
         except (TypeError, ValueError, NotImplementedError):

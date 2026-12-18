@@ -159,7 +159,8 @@ def _claude_external_mcp_servers(profile: AgentProfile) -> dict[str, dict[str, A
     return configs
 
 
-_CLAUDE_READ_ONLY_TOOLS = frozenset({"Read", "Glob", "Grep", "WebFetch", "WebSearch"})
+# ToolSearch only loads the definitions of deferred tools, Kedi's own among them.
+_CLAUDE_READ_ONLY_TOOLS = frozenset({"Read", "Glob", "Grep", "WebFetch", "WebSearch", "ToolSearch"})
 
 
 _CLAUDE_KEDI_MCP_TOOL_PREFIX = "mcp__kedi__"
