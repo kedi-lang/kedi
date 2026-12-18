@@ -74,7 +74,8 @@ def media_limit_bytes(settings: SettingsMap, *, default: int | None = None) -> i
 
 
 def context_limit_tokens(settings: SettingsMap) -> int | None:
-    """The model's context window in tokens for Kedi's request ceiling; ``None`` keeps 200,000."""
+    """The context window `context_limit` sets for Kedi's request ceiling; ``None`` leaves the
+    model's known window, or 200,000."""
     value = settings.get("context_limit")
     if value is not None:
         validate_field("settings", "context_limit", value)

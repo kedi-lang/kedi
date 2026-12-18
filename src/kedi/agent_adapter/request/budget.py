@@ -99,6 +99,43 @@ class SupportsHistoryTokenEstimate(Protocol):
         ...
 
 
+@runtime_checkable
+class SupportsContextWindow(Protocol):
+    def context_window(self) -> int | None:
+        """The context window in tokens of the model the next request uses, when it is known."""
+        ...
+
+
+def model_context_window(model: object) -> int | None:
+    """A model's context window in tokens, or ``None`` when it is not known.
+
+    A LangChain model's profile names it (``max_input_tokens``); otherwise genai-prices, which
+    Pydantic AI prices requests with, records it by provider and model name. ``model`` is a
+    model object or an ID, ``provider:model`` or ``provider/model``. A provider genai-prices
+    does not know (``codex``) gives ``None``, not the window of a same-named model elsewhere.
+    """
+
+    profile = getattr(model, "profile", None)
+    if isinstance(profile, Mapping) and is_integer(window := profile.get("max_input_tokens")):
+        return window
+    if isinstance(model, str):
+        provider, separator, name = model.partition(":" if ":" in model else "/")
+        if not separator:
+            provider, name = "", model
+    else:
+        provider = getattr(model, "system", None) or ""
+        name = getattr(model, "model_name", None)
+    if not isinstance(name, str) or not name:
+        return None
+    from genai_prices import Usage, calc_price
+
+    try:
+        window = calc_price(Usage(), name, provider_id=provider or None).model.context_window
+    except LookupError:
+        return None
+    return window if window is not None and window > 0 else None
+
+
 @dataclass(frozen=True, slots=True, kw_only=True)
 class ModelRequestBudgetLimits:
     context_limit_tokens: int = _DEFAULT_CONTEXT_LIMIT_TOKENS

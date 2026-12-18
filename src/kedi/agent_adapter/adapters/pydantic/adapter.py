@@ -102,6 +102,7 @@ from kedi.agent_adapter.models import (
     is_decision_model_id,
     model_factory,
     model_template_prompt_mode,
+    without_sdk_retries,
 )
 from kedi.agent_adapter.output_schema import build_output_model
 from kedi.agent_adapter.pydantic_decisions import adopt_decision_model
@@ -433,6 +434,10 @@ class PydanticAdapter(HookRegistrationMixin, Agent[AgentDepsT, OutputDataT]):
         kwargs["validation_context"] = _with_media_names(kwargs.get("validation_context"))
         self._agent_init_kwargs = dict(kwargs)
         super().__init__(model, **kwargs)
+        # Pydantic AI may build the default model now, from the ID Kedi gave it.
+        built = getattr(self, "_model", None)
+        if isinstance(model, str) and isinstance(built, Model):
+            without_sdk_retries(built)
 
     @staticmethod
     def _validate_required_tool_calls(output: Any) -> Any:
@@ -1378,6 +1383,14 @@ class PydanticAdapter(HookRegistrationMixin, Agent[AgentDepsT, OutputDataT]):
         model = getattr(self, "_model", None)
         return model if isinstance(model, str) else None
 
+    def context_window(self) -> int | None:
+        """The context window of the model the next request uses, when it is known: by its
+        Kedi ID when it has one (``codex/...`` is not OpenAI's API model)."""
+        from kedi.agent_adapter.request.budget import model_context_window
+
+        named = self.active_profile.model or self.default_model()
+        return model_context_window(named if named is not None else self._agent_model_arg)
+
     def telemetry_model_name(self) -> str | None:
         if isinstance(self._agent_model_arg, str):
             return self._agent_model_arg
@@ -1403,6 +1416,9 @@ class PydanticAdapter(HookRegistrationMixin, Agent[AgentDepsT, OutputDataT]):
                 yield
                 return
             with self.override(**override_kwargs):
+                if isinstance(override_kwargs.get("model"), str):
+                    # Pydantic AI built the profile's model from the ID Kedi gave it.
+                    without_sdk_retries(native_model_override(self))
                 yield
         finally:
             if before_token is not None:

@@ -10,6 +10,7 @@ from kedi.agent_adapter.history.provenance import history_source_scope
 from kedi.agent_adapter.invocation import observe_invocations
 from kedi.agent_adapter.request import SchemaOutput, SubmittedOutput, TypedOutput
 from kedi.agent_adapter.request.budget import (
+    SupportsContextWindow,
     SupportsHistoryTokenEstimate,
     estimate_attachment_tokens,
 )
@@ -160,7 +161,12 @@ def execute_request(
             request.prompt.content,
             context=tuple(context),
             media_tokens=estimate_attachment_tokens(media),
-            context_limit_tokens=context_limit_tokens(profile.settings),
+            context_limit_tokens=(
+                context_limit_tokens(profile.settings)
+                or (
+                    adapter.context_window() if isinstance(adapter, SupportsContextWindow) else None
+                )
+            ),
             resume_state=resume_state,
             history_tokens=(
                 history_estimator.estimate_history_tokens(resume_state)

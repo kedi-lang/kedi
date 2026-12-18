@@ -15,6 +15,33 @@ can change the request prefix or continuation lane. Compaction establishes a
 new cache epoch. These are not equivalent to appending a user message to an
 otherwise identical request.
 
+A typed output's fields belong to the prefix too. On Anthropic models the
+output schema goes at the head of the request, as an output tool or as
+`output_config.format`, so a conversation turn that asks for other fields than
+the turn before reads nothing from the cache, however long the shared history
+is. On Pydantic AI that turn also writes a new cache entry, at 1.25 times the
+input price. Turns that ask for the same fields, and text turns, read the
+history from the cache:
+
+```kedi
+> history: enabled
+
+@code_of(valve: str) -> str:
+    >> What is the service code of valve <valve> in the manual? [code: str]
+    = `code`
+
+[manual] = `open("manual.md").read()`
+[ack] << Here is the valve manual: <manual> Reply with OK.
+[delta: str] = `code_of("Delta")`
+[kappa: str] = `code_of("Kappa")`
+```
+
+Both calls run the same template with the same `code` field, so the second one
+reads the manual from the cache. Two templates asking for `[delta_code: str]`
+and then `[kappa_code: str]` would each pay for the whole manual. When a
+conversation keeps resending a long document, keep each turn's output fields
+the same, or ask for text.
+
 A Python `history_processor=` callback or native `> history:` `processor` that
 returns semantically equivalent history is
 a no-op: Kedi preserves the native message objects, continuation state, and

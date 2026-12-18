@@ -10,6 +10,7 @@ import pytest
 from pydantic import BaseModel
 from pydantic_ai.messages import ModelMessage, ModelResponse, TextPart, ToolCallPart
 from pydantic_ai.models.function import AgentInfo, FunctionModel
+from pydantic_ai.models.test import TestModel
 
 from kedi.agent_adapter import PydanticAdapter
 from kedi.agent_adapter.direct import (
@@ -338,6 +339,26 @@ def test_a_transient_failure_is_retried_then_moves_to_the_fallback_model() -> No
         FunctionModel(throttled), fallback_models=[FunctionModel(_typed(3))], request_retries=1
     )
     assert _run(">> Count them: [count: int].\n= `count`\n", adapter) == 3
+    assert sent == ["primary", "primary"]
+
+
+def test_a_profile_model_moves_to_its_fallback_model() -> None:
+    # `> model:` puts another model in force; the fallback is still the one `> fallback:` names.
+    from kedi.agent_adapter.model_resolution import pydantic_model_resolution
+
+    sent: list[str] = []
+
+    def throttled(messages: list[ModelMessage], info: AgentInfo) -> ModelResponse:
+        sent.append("primary")
+        raise _Throttled
+
+    models = {"custom:primary": FunctionModel(throttled), "custom:backup": FunctionModel(_typed(3))}
+    source = (
+        "> model: custom/primary\n> fallback: custom/backup\n"
+        ">> Count them: [count: int].\n= `count`\n"
+    )
+    with pydantic_model_resolution(models.__getitem__):
+        assert _run(source, PydanticAdapter(TestModel(), request_retries=1)) == 3
     assert sent == ["primary", "primary"]
 
 

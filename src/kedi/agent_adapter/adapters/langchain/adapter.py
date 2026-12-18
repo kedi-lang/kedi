@@ -76,6 +76,7 @@ from kedi.agent_adapter.models import (
     model_factory,
     model_template_prompt_mode,
     release_model_connections,
+    without_sdk_retries,
 )
 from kedi.agent_adapter.output_schema import OutputCorrection, build_output_model
 from kedi.agent_adapter.prefix_cache import langchain_cache_settings
@@ -134,7 +135,7 @@ def _chat_model_instance(model: Any) -> Any:
         return model
     from langchain.chat_models import init_chat_model
 
-    return init_chat_model(model)
+    return without_sdk_retries(init_chat_model(model))
 
 
 def _takes_tools(model: Any) -> bool:
@@ -906,6 +907,14 @@ class LangChainAdapter(HookRegistrationMixin):
             raise RuntimeError("LangChain adapter requires a model.")
         return self._model
 
+    def context_window(self) -> int | None:
+        """The context window of the model the next request uses, when it is known: by its
+        Kedi ID when it has one (``codex/...`` is not OpenAI's API model)."""
+        from kedi.agent_adapter.request.budget import model_context_window
+
+        named = self.active_profile.model or self.default_model()
+        return model_context_window(named if named is not None else self._model_for_run())
+
     def _resolve_model(self, model: str, package_model: PackageModel | None = None) -> str | Any:
         factory = model_factory(model, "langchain", package_model)
         if factory is None:
@@ -1003,7 +1012,10 @@ class LangChainAdapter(HookRegistrationMixin):
                 "LangChainAdapter requires langchain optional dependencies. "
                 "Install with: uv add 'kedi[langchain]'"
             ) from exc
-        return init_chat_model(model, **settings)
+        chat = init_chat_model(model, **settings)
+        # Kedi built this model, so its request retries own the model's retries
+        # (docs/MODEL_REQUEST_RETRIES.md); a `max_retries` setting keeps the SDK's own.
+        return chat if "max_retries" in settings else without_sdk_retries(chat)
 
     async def _user_content(self, prompt: str, model: Any) -> str | HumanMessage:
         """Attach the request's media, unless the replayed history already holds it."""

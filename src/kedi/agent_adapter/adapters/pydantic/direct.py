@@ -68,7 +68,7 @@ async def direct_request(
 
     from kedi.agent_adapter.conversation import AdapterConversationContext
 
-    from .compat import effective_model
+    from .compat import effective_model, model_from_id
     from .messages import _capture_typesafe_decision_evidence
 
     profile = adapter.active_profile
@@ -102,9 +102,7 @@ async def direct_request(
     models = [
         model,
         *(
-            effective_model(
-                adapter, adapter._resolve_model(item) if isinstance(item, str) else item
-            )
+            model_from_id(adapter._resolve_model(item) if isinstance(item, str) else item)
             for item in (adapter.fallback_models if alternatives is None else alternatives)
         ),
     ]

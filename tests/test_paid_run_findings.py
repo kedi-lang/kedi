@@ -225,3 +225,15 @@ def test_slot_waiters_on_closed_loops_or_resolved_futures_are_skipped():
     finally:
         loop.close()
         asyncio.run(runtime.aclose())
+
+
+def test_the_ceiling_uses_the_model_window_when_it_is_known(monkeypatch: pytest.MonkeyPatch):
+    # Claude 5.5 has a 1M window; without `context_limit` the request is admitted (#442).
+    def respond(messages, info):
+        return ModelResponse(parts=[ToolCallPart(info.output_tools[0].name, {"response": 40000})])
+
+    monkeypatch.setattr(PydanticAdapter, "context_window", lambda self: 1_000_000)
+    runtime = compile_program(
+        parse_program(_counting_program()), agent=PydanticAdapter(FunctionModel(respond))
+    )
+    assert _run(runtime) == 40000

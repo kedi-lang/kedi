@@ -124,17 +124,25 @@ clears the chain. A profile override does not mutate the constructor's clients.
 
 ## Provider SDK Retries
 
-Kedi does not silently mutate a user-supplied SDK client's retry configuration.
-Its recovery happens after that client raises, so SDK retries and Kedi retries
-can compound. Set SDK `max_retries=0` when Kedi should own retry attempts, for
-example on `AsyncOpenAI` or `ChatOpenAI`. Codex models that Kedi builds itself
-(`codex_responses_model()` and `> model: codex/<model>`) come with SDK retries
-disabled, so Kedi's request retries own them and request budgets accept them.
+Kedi turns off the SDK's own retries on every model it builds, so its request
+retries are the whole policy there and request budgets accept the model:
+
+- a model named by its ID: `> model:`, `> fallback:`, or a string passed to
+  `PydanticAdapter(...)`, `LangChainAdapter(...)` or `fallback_models=[...]`;
+- Codex models (`codex_responses_model()` and `> model: codex/<model>`).
+
+On these models `request_retries: 0` means a single attempt. On LangChain, a
+`max_retries` model setting keeps the SDK's own retries for that model.
+
+Kedi does not change the retry configuration of a model or SDK client you build
+and pass in. Its recovery happens after that client raises, so SDK retries and
+Kedi retries can compound. Set SDK `max_retries=0` when Kedi should own retry
+attempts, for example on `AsyncOpenAI` or `ChatOpenAI`.
 
 A strict Kedi request budget continues to reject opaque or enabled SDK retries:
 otherwise attempts hidden inside the SDK cannot be admitted or counted at the
-model boundary. `request_retries: 0` disables Kedi retries only; it does not
-disable an SDK's own retry policy.
+model boundary. On a model you built, `request_retries: 0` disables Kedi
+retries only; it does not disable the SDK's own retry policy.
 
 Both native `pydantic_ai.capabilities.ModelFallback` selections and ordinary
 `pydantic_ai.models.fallback.FallbackModel` chains apply Kedi's admission guard
