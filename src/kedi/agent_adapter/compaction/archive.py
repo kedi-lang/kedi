@@ -17,7 +17,12 @@ from kedi.artifacts.tools import MEDIA_ARTIFACT_SOURCE
 
 from ..tools.scope import current_artifact_admission
 from .checkpoint import render_checkpoint
-from .codecs import AdapterHistoryCodec, conservative_token_estimate, fingerprint_sequence
+from .codecs import (
+    AdapterHistoryCodec,
+    conservative_token_estimate,
+    drop_bound_reasoning,
+    fingerprint_sequence,
+)
 from .models import CompactionCheckpoint, CompactionOutcome, HistoryRange, HistorySnapshot
 from .telemetry import compact_history_span
 
@@ -198,6 +203,10 @@ class ArtifactHistoryProcessor(Generic[MessageT], ABC):
                     updated[window.range.start],
                     provider_pressure.baseline_tokens,
                 )
+            # The reasoning after the checkpoint was bound to the archived exchanges.
+            updated, _ = drop_bound_reasoning(
+                self.codec.without_bound_reasoning, updated, window.range.start + 1
+            )
             telemetry.checkpoint_validated()
             telemetry.checkpoint_committed()
             telemetry.cache_epoch_advanced()
