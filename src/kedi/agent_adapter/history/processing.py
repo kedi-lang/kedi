@@ -9,10 +9,11 @@ from collections.abc import Awaitable, Callable, Generator, Sequence
 from contextlib import contextmanager
 from contextvars import ContextVar
 from copy import deepcopy
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from typing import Generic, Protocol, TypeAlias, TypeVar, cast
 
 from kedi.agent_adapter.compaction.classification import classify_snapshot
+from kedi.agent_adapter.compaction.codecs import drop_bound_reasoning
 from kedi.agent_adapter.compaction.models import (
     HistorySnapshot,
     HistoryUnitGroup,
@@ -107,6 +108,8 @@ class HistoryMessageCodec(Protocol[MessageT]):
     def clone(self, messages: Sequence[MessageT]) -> list[MessageT]: ...
 
     def inspect(self, messages: Sequence[MessageT]) -> HistorySnapshot: ...
+
+    def without_bound_reasoning(self, message: MessageT) -> MessageT | None: ...
 
 
 @dataclass(frozen=True, slots=True, kw_only=True)
@@ -349,6 +352,9 @@ class HistoryProcessorRunner(Generic[MessageT]):
 
         state.rewritten = True
         state.provenance.accept(source_snapshot, result, candidate_snapshot)
+        candidate, candidate_snapshot = self._drop_bound_reasoning(
+            source_snapshot, candidate, candidate_snapshot, state.provenance
+        )
         state.reset_continuation = True
         if state.conversation is not None:
             state.conversation.advance_cache_generation()
@@ -427,6 +433,41 @@ class HistoryProcessorRunner(Generic[MessageT]):
                 else None
             ),
         )
+
+    def _drop_bound_reasoning(
+        self,
+        source: HistorySnapshot,
+        candidate: list[MessageT],
+        snapshot: HistorySnapshot,
+        provenance: HistoryProvenance,
+    ) -> tuple[list[MessageT], HistorySnapshot]:
+        """Drop the bound reasoning after the first message the rewrite changed
+        (:func:`~kedi.agent_adapter.compaction.codecs.drop_bound_reasoning`)."""
+
+        edit = next(
+            (
+                index
+                for index, (before, after) in enumerate(zip(source.entries, snapshot.entries))
+                if before.fingerprint != after.fingerprint
+            ),
+            min(len(source.entries), len(snapshot.entries)),
+        )
+        kept, indices = drop_bound_reasoning(self.codec.without_bound_reasoning, candidate, edit)
+        if all(after is candidate[index] for after, index in zip(kept, indices, strict=True)) and (
+            len(kept) == len(candidate)
+        ):
+            return candidate, snapshot
+        kept_snapshot = self._inspect(kept, label="result")
+        # Each message keeps the lineage it was accepted with.
+        accepted = cast("HistorySnapshot", provenance.snapshot).entries
+        provenance.snapshot = replace(
+            kept_snapshot,
+            entries=tuple(
+                replace(entry, origins=accepted[index].origins)
+                for entry, index in zip(kept_snapshot.entries, indices, strict=True)
+            ),
+        )
+        return kept, kept_snapshot
 
     def _clone(self, messages: Sequence[MessageT], *, label: str) -> list[MessageT]:
         try:

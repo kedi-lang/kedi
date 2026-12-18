@@ -2,13 +2,14 @@ from __future__ import annotations
 
 import json
 import re
-from collections.abc import Callable, Mapping
+from collections.abc import Callable, Mapping, Sequence
 from hashlib import sha256
-from typing import Protocol, runtime_checkable
+from typing import Any, Protocol, TypeVar, runtime_checkable
 
 from .models import CompactionCheckpoint, HistoryRange, HistorySnapshot
 
 TokenCounter = Callable[[bytes], int]
+MessageT = TypeVar("MessageT")
 ESTIMATOR_VERSION = "utf8-div3-v1"
 _ARTIFACT_REF_PATTERN = re.compile(
     r"(?<![A-Za-z0-9_])(?:tool_call_result|template_output|artifact_code_result|artifact)_\d+"
@@ -37,6 +38,33 @@ class AdapterHistoryCodec(Protocol):
     ) -> dict[str, object]:
         """Replace one native interval while retaining all other values exactly."""
         ...
+
+    def without_bound_reasoning(self, message: Any) -> Any | None:
+        """The native message without the reasoning its provider binds to the messages before
+        it: the same object when it has none, ``None`` when nothing else is left."""
+        ...
+
+
+def drop_bound_reasoning(
+    strip: Callable[[MessageT], MessageT | None], messages: Sequence[MessageT], start: int
+) -> tuple[list[MessageT], list[int]]:
+    """Drop the bound reasoning of every message from ``start`` on, after an edit at ``start``.
+
+    Anthropic binds a thinking block to every message before it and to the thinking block
+    before it, so an edit invalidates each later block, an open tool turn's included: Claude
+    Opus 5.5 and Sonnet 5.5 refuse the request. The blocks before the edit stay valid. ``strip``
+    is a codec's ``without_bound_reasoning``; a message it leaves with nothing is dropped.
+    Returns the messages and each one's index in ``messages``.
+    """
+
+    kept: list[MessageT] = []
+    indices: list[int] = []
+    for index, message in enumerate(messages):
+        retained = strip(message) if index >= start else message
+        if retained is not None:
+            kept.append(retained)
+            indices.append(index)
+    return kept, indices
 
 
 class HistoryCodecRegistry:

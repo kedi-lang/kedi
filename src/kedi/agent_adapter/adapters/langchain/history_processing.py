@@ -27,6 +27,9 @@ class LangChainHistoryMessageCodec:
     def inspect(self, messages: Sequence[BaseMessage]):
         return self._codec.inspect({self.state_key: list(messages)})
 
+    def without_bound_reasoning(self, message: BaseMessage) -> BaseMessage | None:
+        return self._codec.without_bound_reasoning(message)
+
 
 def langchain_model_id(model: Any) -> str | None:
     for attribute in ("model_name", "model", "model_id"):

@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 from collections.abc import Mapping, Sequence
+from dataclasses import replace
 from datetime import datetime, timezone
 from typing import TYPE_CHECKING, Any, cast
 
@@ -85,6 +86,20 @@ class PydanticHistoryCodec:
             *current[window.end :],
         ]
         return result
+
+    def without_bound_reasoning(self, message: Any) -> Any | None:
+        from pydantic_ai.messages import ModelResponse, ThinkingPart
+
+        if not isinstance(message, ModelResponse):
+            return message
+        parts = [
+            part
+            for part in message.parts
+            if not (isinstance(part, ThinkingPart) and part.provider_name == "anthropic")
+        ]
+        if len(parts) == len(message.parts):
+            return message
+        return replace(message, parts=parts) if parts else None
 
     @staticmethod
     def _inspect_entry(index: int, raw: object) -> NativeHistoryEntryRef:

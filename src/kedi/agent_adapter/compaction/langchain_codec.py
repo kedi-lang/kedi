@@ -23,6 +23,9 @@ from .models import (
     NativeHistoryEntryRef,
 )
 
+# Anthropic's reasoning blocks in ChatAnthropic content, which the API binds to what precedes them.
+_ANTHROPIC_REASONING = frozenset({"thinking", "redacted_thinking"})
+
 
 class LangChainHistoryCodec:
     """Lossless inspector and range splicer for LangChain message history."""
@@ -74,6 +77,23 @@ class LangChainHistoryCodec:
             *current[window.end :],
         ]
         return result
+
+    def without_bound_reasoning(self, message: Any) -> Any | None:
+        from langchain_core.messages import AIMessage
+
+        content = message.content if isinstance(message, AIMessage) else None
+        if not isinstance(content, list):
+            return message
+        kept = [
+            block
+            for block in content
+            if not (isinstance(block, Mapping) and block.get("type") in _ANTHROPIC_REASONING)
+        ]
+        if len(kept) == len(content):
+            return message
+        if not kept and not message.tool_calls:
+            return None
+        return message.model_copy(update={"content": kept})
 
     @staticmethod
     def _inspect_entry(index: int, raw: object) -> NativeHistoryEntryRef:

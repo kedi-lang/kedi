@@ -36,6 +36,9 @@ class PydanticHistoryMessageCodec:
     def inspect(self, messages: Sequence[ModelMessage]):
         return self._codec.inspect({self.state_key: list(messages)})
 
+    def without_bound_reasoning(self, message: ModelMessage) -> ModelMessage | None:
+        return self._codec.without_bound_reasoning(message)
+
 
 class PydanticHistoryProcessingCapability(AbstractCapability[Any]):
     """Apply Kedi's validated user callback at Pydantic AI's durable history boundary."""
