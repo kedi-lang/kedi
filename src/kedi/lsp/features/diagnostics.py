@@ -528,9 +528,11 @@ def _collect_annotated_metadata_diagnostics(
 ) -> None:
     """Warn about ``Annotated[type, *metadata]`` that Kedi cannot use, by the runtime's own
     reading (``resolved_types._description`` and the type compiler): the first string is the
-    description as long as only backtick metadata precedes it; a backtick expression is kept as
-    validation metadata or decision criteria, and is never evaluated here; anything else does
-    nothing."""
+    description as long as only validation metadata precedes it; a backtick expression is kept
+    as validation metadata or decision criteria; anything else does nothing. A backtick is never
+    evaluated here, so nothing that depends on its value is reported: not the backtick itself,
+    and not a description that follows it (the runtime keeps one after ``Constraints(...)`` and
+    drops one after a value that is not validation metadata)."""
     metadata = expr.args[1:]
     if not metadata:
         out.append(
@@ -565,8 +567,8 @@ def _collect_annotated_metadata_diagnostics(
                 _warning(
                     item.loc or span,
                     "K-ANNOTATED-DESCRIPTION",
-                    "Kedi reads the description only as the first metadata argument (backtick "
-                    "metadata may precede it), so this one is dropped. Write "
+                    "Kedi reads the description only as the first metadata argument (validation "
+                    "metadata in backticks may precede it), so this one is dropped. Write "
                     'Annotated[type, "description", ...].',
                 )
             )
