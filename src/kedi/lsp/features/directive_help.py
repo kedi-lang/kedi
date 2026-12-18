@@ -785,7 +785,8 @@ def _setting_adapter_label(name: str) -> str:
     if name == "context_limit":
         return (
             "Kedi request setting for Pydantic AI and LangChain: the model's context window in "
-            "tokens (default 200000, at least 32768). Kedi rejects a request whose conservative "
+            "tokens (default: the model's own when Kedi knows it, otherwise 200000; at least "
+            "32768). Kedi rejects a request whose conservative "
             "size estimate exceeds 85% of it minus the output reserve, before sending it. "
             "Not sent to the model provider."
         )

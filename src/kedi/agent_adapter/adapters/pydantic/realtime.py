@@ -61,6 +61,7 @@ async def open_realtime_session(
     from .budget import ModelAdmissionCapability
     from .capabilities import _KediEmptyToolResultCapability
     from .history_processing import PydanticHistoryProcessingCapability
+    from .model_ids import ModelIdRetries
     from .request_retry import RequestRetryCapability
     from .speech import _voice_settings, realtime_model
 
@@ -69,6 +70,7 @@ async def open_realtime_session(
     request_only = (
         ModelAdmissionCapability,
         RequestRetryCapability,
+        ModelIdRetries,
         PydanticHistoryProcessingCapability,
         _KediEmptyToolResultCapability,
     )

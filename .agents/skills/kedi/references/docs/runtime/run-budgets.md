@@ -107,7 +107,13 @@ finally:
 ## Provider Retries Must Be Observable
 
 A strict generation count cannot silently ignore retries inside a provider SDK.
-For a finite `request_limit`, configure its actual client with `max_retries=0`.
+Kedi turns the SDK's own retries off on every model it builds from an ID
+(`> model:`, `> fallback:`, or a model string passed to an adapter), so a finite
+`request_limit` works with those models as written, and `request_retries` is
+their whole retry policy.
+
+A model you construct yourself keeps its client's policy. For a finite
+`request_limit`, configure its actual client with `max_retries=0`.
 Putting that field in Kedi `> settings:` does not configure every SDK's client.
 For example, a Pydantic OpenAI model can be constructed in the embedding host:
 
@@ -151,13 +157,20 @@ Before each model request, Kedi estimates its size and rejects a request that
 would not fit the model's context window, without sending it. The estimate is
 deliberately conservative: text counts one token per byte, three to four times
 the real count for English text. A request is admitted while the estimate stays
-within 85% of the context window minus a 16,384-token output reserve. With the
-default 200,000-token window that is 153,616 estimated tokens, about 150 KB of
-prompt, history and tool definitions.
+within 85% of the context window minus a 16,384-token output reserve.
 
-On Pydantic AI and LangChain, `context_limit` in `> settings:` sets the window in
-tokens for the requests in its scope (at least 32,768). Set it to the model's
-real context window to send larger documents or longer histories:
+On Pydantic AI and LangChain the window is the model's own when Kedi knows it:
+a LangChain model's profile names it, and for a Pydantic AI model Kedi reads it
+from genai-prices, the price data Pydantic AI already uses. Claude Opus 5.5,
+Sonnet 5.5 and Haiku 5.5 have 1,000,000 tokens. For a model Kedi does not know,
+including one behind a provider prefix genai-prices does not list (such as
+`codex/`), the window is 200,000 tokens: 153,616 estimated tokens, about 150 KB
+of prompt, history and tool definitions.
+
+`context_limit` in `> settings:` sets the window in tokens for the requests in
+its scope (at least 32,768), over the model's known window. Set it to the
+model's real context window when Kedi does not know it, to send larger
+documents or longer histories:
 
 ```kedi
 > settings:

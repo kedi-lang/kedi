@@ -364,11 +364,11 @@ def codex_responses_model(
 
     try:
         if adapter == "pydantic":
-            return _without_sdk_retries(
+            return without_sdk_retries(
                 codex_auth_helper.create_codex_responses_model(model_name, **factory_kwargs)
             )
         if adapter == "langchain":
-            return _without_sdk_retries(
+            return without_sdk_retries(
                 codex_auth_helper.create_codex_chat_openai(model_name, **factory_kwargs)
             )
     except FileNotFoundError as exc:
@@ -379,12 +379,12 @@ def codex_responses_model(
     raise ValueError(f"Unsupported Codex model adapter: {adapter!r}")
 
 
-def _without_sdk_retries(model: Any) -> Any:
-    """Kedi owns the retries of the Codex models it builds.
+def without_sdk_retries(model: Any) -> Any:
+    """Kedi owns the retries of the models it builds: Codex models and ``provider/model`` IDs.
 
     Kedi's adapters retry transient failures themselves (``request_retries``), and a request
-    budget refuses SDK retries it cannot count. codex-auth-helper takes no retry setting, so
-    its OpenAI clients are set to ``max_retries=0`` here.
+    budget refuses SDK retries it cannot count. The SDK clients of a model Kedi builds are set
+    to ``max_retries=0`` here; a model the caller supplies keeps its own policy.
     """
 
     provider = getattr(model, "provider", None)

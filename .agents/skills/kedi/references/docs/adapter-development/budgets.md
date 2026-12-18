@@ -87,9 +87,20 @@ Without the capability, a budget fails before the call: `Adapter
 Before each call, Kedi estimates the request (one token per byte of prompt,
 instructions, tool schemas, output schema, media, and history) and rejects it
 when the estimate exceeds 85 % of the context window minus a 16,384-token
-output reserve. The window is 200,000 tokens unless the profile sets
-`context_limit`. A stateful adapter can make the history part of the estimate
-exact by implementing `SupportsHistoryTokenEstimate`:
+output reserve. The window is the profile's `context_limit`; without one, the
+adapter's own answer when it implements `SupportsContextWindow`; otherwise
+200,000 tokens:
+
+```python
+def context_window(self) -> int | None:
+    """The context window in tokens of the model the next request uses, or None."""
+```
+
+The Pydantic AI and LangChain adapters answer with
+`kedi.agent_adapter.request.budget.model_context_window(model)`, which reads a
+LangChain model's profile or genai-prices. A stateful adapter can make the
+history part of the estimate exact by implementing
+`SupportsHistoryTokenEstimate`:
 
 ```python
 from collections.abc import Mapping

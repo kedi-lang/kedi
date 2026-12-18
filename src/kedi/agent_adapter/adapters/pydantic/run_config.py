@@ -214,6 +214,7 @@ def _run_kwargs(
     from kedi.agent_adapter.request.retry import request_retry_limit
 
     from .fallback import RequestFallbackCapability
+    from .model_ids import ModelIdRetries
     from .request_retry import RequestRetryCapability
 
     if budget is not None:
@@ -245,6 +246,7 @@ def _run_kwargs(
             request_retry_limit(self.active_profile.settings, self.request_retries)
         ),
     )
+    capabilities = _with_capability(capabilities, ModelIdRetries, ModelIdRetries)
     from .user_capabilities import deferred_run_capabilities
 
     deferred = deferred_run_capabilities(self, tool_specs)

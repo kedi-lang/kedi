@@ -147,12 +147,36 @@ def effective_model(
     agent: Agent[Any, Any],
     model: Model | str | None = None,
 ) -> Model:
-    """Resolve the model selected by run arguments, overrides, capabilities, or defaults."""
+    """Resolve the model selected by run arguments, overrides, capabilities, or defaults.
+
+    A model selected by its ID is built here, by Kedi, so its SDK retries are turned off: Kedi's
+    request retries own them (docs/MODEL_REQUEST_RETRIES.md). A model object is used as given.
+    """
+
+    from kedi.agent_adapter.models import without_sdk_retries
 
     try:
-        return agent._get_model_outside_run(model)
+        resolved = agent._get_model_outside_run(model)
     except AttributeError as exc:
         raise _unsupported_layout(exc) from exc
+    # A model selected by its ID reached this point only through `infer_model`: Pydantic AI
+    # refuses a configured ID that a capability would resolve with run dependencies.
+    by_id = isinstance(configured_prompt_model(agent, model), str)
+    return without_sdk_retries(resolved) if by_id else resolved
+
+
+def model_from_id(model: Model | str) -> Model:
+    """The model a fallback names: an ID is built as Pydantic AI builds it, its SDK retries off.
+
+    Unlike :func:`effective_model`, a model in force on the agent (a profile's) does not take
+    its place: a fallback is another model by definition.
+    """
+
+    from pydantic_ai.models import infer_model
+
+    from kedi.agent_adapter.models import without_sdk_retries
+
+    return without_sdk_retries(infer_model(model)) if isinstance(model, str) else model
 
 
 def native_model_override(agent: Agent[Any, Any]) -> object | None:
@@ -164,7 +188,7 @@ def native_model_override(agent: Agent[Any, Any]) -> object | None:
     return None if override is None else override.value
 
 
-def configured_prompt_model(agent: Agent[Any, Any], model: str | None) -> object:
+def configured_prompt_model(agent: Agent[Any, Any], model: Model | str | None) -> object:
     """Inspect static bindings without loading a provider or invoking a dynamic selector."""
     try:
         override = agent._override_model.get()
