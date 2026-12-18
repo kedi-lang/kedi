@@ -18,7 +18,15 @@ async def materialize_mcp_tool_specs(
 ) -> tuple[ToolSpec, ...]:
     """Expose profile MCP tools as lifecycle-owned local ToolSpecs."""
 
-    from fastmcp import Client
+    if not specs:
+        return ()
+    try:
+        from fastmcp import Client
+    except ImportError as exc:
+        raise ImportError(
+            f"MCP servers in CodeMode on the {adapter_shortname!r} adapter need the fastmcp "
+            "package: pip install fastmcp"
+        ) from exc
 
     tools: list[ToolSpec] = []
     for index, spec in enumerate(specs):

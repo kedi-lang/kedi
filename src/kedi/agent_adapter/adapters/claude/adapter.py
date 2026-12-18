@@ -87,6 +87,19 @@ CLAUDE_CODE_TOOLS_PRESET: Mapping[str, str] = {
 
 CLAUDE_CODE_PERMISSION_MODE = "acceptEdits"
 
+# The tool Claude Code answers a structured request with: Kedi asked for it, so no approval
+# policy stands between the model and its answer.
+CLAUDE_CODE_STRUCTURED_OUTPUT_TOOL = "StructuredOutput"
+
+
+def claude_code_model_name(model: str | None) -> str | None:
+    """Claude Code's name for a Kedi model ID: ``anthropic/claude-x`` runs as ``claude-x``."""
+
+    if model is None:
+        return None
+    provider, slash, name = model.partition("/")
+    return name if slash and provider == "anthropic" and name else model
+
 
 class ClaudeAdapter(HookRegistrationMixin):
     """Adapter for Anthropic's Claude Agent SDK harness."""
@@ -438,7 +451,7 @@ class ClaudeAdapter(HookRegistrationMixin):
         return {"max_turns": limits.request_limit}
 
     def _model_for_run(self) -> str | None:
-        return self.active_profile.model or self._model
+        return claude_code_model_name(self.active_profile.model or self._model)
 
     def _settings_for_run(self) -> dict[str, Any]:
         settings = {
@@ -546,7 +559,8 @@ class ClaudeAdapter(HookRegistrationMixin):
             profile=self.active_profile,
             tools=run_tools,
             approval_ceiling=self._approval_ceiling_var.get(),
-            passthrough_tool_names=(
+            passthrough_tool_names=frozenset({CLAUDE_CODE_STRUCTURED_OUTPUT_TOOL})
+            | (
                 frozenset(f"{_CLAUDE_KEDI_MCP_TOOL_PREFIX}{name}" for name in CONTROL_TOOL_NAMES)
                 if codemode_enabled
                 else frozenset()
