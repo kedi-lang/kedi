@@ -3,11 +3,15 @@
 Anthropic binds a thinking block to every message before it and to the thinking block before
 it. After an edit, Claude Opus 5.5 refuses each later block: "Invalid `signature` in `thinking`
 block. The block is bound to a different conversation." The blocks before the edit stay valid.
+
+A finished turn whose reply carries Anthropic thinking is not pinned: it leaves whole, like any
+finished turn. Signed reasoning of other providers still pins its turn.
 """
 
 from __future__ import annotations
 
 import asyncio
+from dataclasses import replace
 from pathlib import Path
 from typing import Any
 
@@ -23,6 +27,7 @@ from pydantic_ai.messages import (
     UserPromptPart,
 )
 
+from kedi.agent_adapter import HistoryProcessingValidationError
 from kedi.agent_adapter.adapters.langchain.history_processing import LangChainHistoryMessageCodec
 from kedi.agent_adapter.adapters.pydantic.history_processing import PydanticHistoryMessageCodec
 from kedi.agent_adapter.compaction import (
@@ -30,7 +35,10 @@ from kedi.agent_adapter.compaction import (
     PydanticHistoryArchiveSettings,
 )
 from kedi.agent_adapter.compaction.archive import HistoryArchiveSettings
+from kedi.agent_adapter.compaction.classification import classify_snapshot
 from kedi.agent_adapter.compaction.langchain_archive import LangChainArtifactHistoryProcessor
+from kedi.agent_adapter.compaction.langchain_codec import LangChainHistoryCodec
+from kedi.agent_adapter.compaction.pydantic_codec import PydanticHistoryCodec
 from kedi.agent_adapter.history.processing import HistoryProcessorRunner
 from kedi.agent_adapter.tools.scope import artifact_admission_scope
 from kedi.artifacts import ArtifactManager, ArtifactPolicy
@@ -42,6 +50,11 @@ def _thinking(text: str, provider: str = "anthropic") -> ThinkingPart:
 
 def _lc_thinking(text: str) -> dict[str, str]:
     return {"type": "thinking", "thinking": text, "signature": f"sig-{text}"}
+
+
+def _claude(content: list[Any], **fields: Any) -> AIMessage:
+    """A ChatAnthropic reply, which names its provider."""
+    return AIMessage(content, response_metadata={"model_provider": "anthropic"}, **fields)
 
 
 def _pydantic_kinds(messages: list[Any]) -> list[str]:
@@ -62,8 +75,7 @@ def _keep_last_turn(ctx: Any) -> Any:
 
 
 def _two_requests(runner: HistoryProcessorRunner, first: list[Any], reply: list[Any]) -> tuple:
-    """The live failure: an edit, then a tool turn the model opened on the edited history,
-    then another edit that cuts before that open turn."""
+    """An edit, then a tool turn the model opened on the edited history, then the next request."""
 
     async def run() -> tuple:
         with runner.run_scope(None):
@@ -101,18 +113,11 @@ def test_pydantic_drops_reasoning_after_each_edit_including_the_open_turn():
     runner = HistoryProcessorRunner(_keep_last_turn, PydanticHistoryMessageCodec())
     edited, again = _two_requests(runner, history, reply)
 
-    # The first edit cut before the codeword turn, whose reasoning protected it from removal.
-    assert _pydantic_kinds(edited) == [
-        "user-prompt", "text", "user-prompt", "text", "user-prompt"
-    ]  # fmt: skip
-    # The second cut before the open tool turn: its tool call stays, its reasoning goes.
-    assert _pydantic_kinds(again) == [
-        "user-prompt",
-        "text",
-        "user-prompt",
-        "tool-call",
-        "tool-return",
-    ]
+    # The first edit removed the codeword turn whole, reasoning included.
+    assert _pydantic_kinds(edited) == ["user-prompt", "text", "user-prompt"]
+    # A finished tool exchange is a group of its own, so the second edit cut before the open
+    # tool turn: its tool call stays, its reasoning goes.
+    assert _pydantic_kinds(again) == ["user-prompt", "tool-call", "tool-return"]
     assert len(reply[0].parts) == 2
 
 
@@ -124,13 +129,13 @@ def test_langchain_drops_reasoning_after_each_edit_including_the_open_turn():
         ToolMessage("143", tool_call_id="b1"),
         AIMessage("143"),
         HumanMessage("Codeword?"),
-        AIMessage([_lc_thinking("codeword"), {"type": "text", "text": "HERON"}]),
+        _claude([_lc_thinking("codeword"), {"type": "text", "text": "HERON"}]),
         HumanMessage("Ready?"),
         AIMessage("Yes"),
         HumanMessage("Balance again?"),
     ]
     reply = [
-        AIMessage(
+        _claude(
             [_lc_thinking("again"), tool_use],
             tool_calls=[{"name": "balance", "args": {}, "id": "b2"}],
         ),
@@ -139,9 +144,9 @@ def test_langchain_drops_reasoning_after_each_edit_including_the_open_turn():
     runner = HistoryProcessorRunner(_keep_last_turn, LangChainHistoryMessageCodec())
     edited, again = _two_requests(runner, history, reply)
 
-    assert _langchain_kinds(edited) == ["human", "ai,text", "human", "ai", "human"]
-    assert _langchain_kinds(again) == ["human", "ai", "human", "ai,tool_use", "tool"]
-    assert again[3].tool_calls[0]["id"] == "b2"
+    assert _langchain_kinds(edited) == ["human", "ai", "human"]
+    assert _langchain_kinds(again) == ["human", "ai,tool_use", "tool"]
+    assert again[1].tool_calls[0]["id"] == "b2"
     assert reply[0].content[0]["type"] == "thinking"
 
 
@@ -185,12 +190,116 @@ def test_a_reply_left_with_nothing_is_dropped(adapter: str):
             HumanMessage("One."),
             AIMessage("1"),
             HumanMessage("Two."),
-            AIMessage([_lc_thinking("two")]),
+            _claude([_lc_thinking("two")]),
             HumanMessage("Three."),
         ]
-    runner = HistoryProcessorRunner(lambda ctx: ctx.keep_recent_groups(0), codec)
+    runner = HistoryProcessorRunner(lambda ctx: ctx.messages[2:], codec)
     edited = _one_request(runner, history)
     assert len(edited) == 2
+
+
+def test_a_finished_turn_with_anthropic_reasoning_leaves_whole():
+    history = [
+        ModelRequest(parts=[UserPromptPart("One.")]),
+        ModelResponse(parts=[_thinking("one"), TextPart("1")]),
+        ModelRequest(parts=[UserPromptPart("Two.")]),
+        ModelResponse(parts=[_thinking("two"), TextPart("2")]),
+        ModelRequest(parts=[UserPromptPart("Three.")]),
+    ]
+    runner = HistoryProcessorRunner(_keep_last_turn, PydanticHistoryMessageCodec())
+    edited = _one_request(runner, history)
+
+    # The first turn left whole; the reasoning after it was bound to it.
+    assert _pydantic_kinds(edited) == ["user-prompt", "text", "user-prompt"]
+    assert edited[1].parts[0].content == "2"
+
+
+def test_a_finished_langchain_turn_with_anthropic_reasoning_leaves_whole():
+    history = [
+        HumanMessage("One."),
+        _claude([_lc_thinking("one"), {"type": "text", "text": "1"}]),
+        HumanMessage("Two."),
+        _claude([_lc_thinking("two"), {"type": "text", "text": "2"}]),
+        HumanMessage("Three."),
+    ]
+    runner = HistoryProcessorRunner(_keep_last_turn, LangChainHistoryMessageCodec())
+    edited = _one_request(runner, history)
+
+    assert _langchain_kinds(edited) == ["human", "ai,text", "human"]
+    assert edited[1].content[0]["text"] == "2"
+
+
+@pytest.mark.parametrize(
+    ("provider", "pinned"), [("anthropic", False), ("openai", True), ("bedrock", True)]
+)
+def test_only_anthropic_reasoning_leaves_its_turn_unpinned(provider: str, pinned: bool):
+    history = [
+        ModelRequest(parts=[UserPromptPart("One.")]),
+        ModelResponse(parts=[_thinking("one", provider), TextPart("1")]),
+        ModelRequest(parts=[UserPromptPart("Two.")]),
+    ]
+    snapshot = classify_snapshot(PydanticHistoryCodec().inspect({"pydantic_messages": history}))
+
+    reply = snapshot.entries[1]
+    assert (reply.provider_required, reply.bound_reasoning) == (pinned, not pinned)
+    assert snapshot.groups[0].protected is pinned
+
+
+@pytest.mark.parametrize(
+    ("message", "pinned"),
+    [
+        (_claude([_lc_thinking("one"), {"type": "text", "text": "1"}]), False),
+        # Without its provider, a thinking block may come from a model whose rules are unknown.
+        (AIMessage([_lc_thinking("one"), {"type": "text", "text": "1"}]), True),
+        (
+            AIMessage(
+                [
+                    {
+                        "type": "reasoning_content",
+                        "reasoning_content": {"text": "one", "signature": "s"},
+                    }
+                ],
+                response_metadata={"model_provider": "bedrock_converse"},
+            ),
+            True,
+        ),
+    ],
+)
+def test_only_chat_anthropic_reasoning_leaves_its_turn_unpinned(message: AIMessage, pinned: bool):
+    history = [HumanMessage("One."), message, HumanMessage("Two.")]
+    snapshot = classify_snapshot(LangChainHistoryCodec().inspect({"langchain_messages": history}))
+
+    reply = snapshot.entries[1]
+    assert (reply.provider_required, reply.bound_reasoning) == (pinned, not pinned)
+    assert snapshot.groups[0].protected is pinned
+
+
+def test_a_processor_cannot_split_or_forge_anthropic_reasoning():
+    history = [
+        ModelRequest(parts=[UserPromptPart("One.")]),
+        ModelResponse(parts=[_thinking("call"), ToolCallPart("read", {}, tool_call_id="c")]),
+        ModelRequest(parts=[ToolReturnPart("read", "ok", tool_call_id="c")]),
+        ModelResponse(parts=[_thinking("one"), TextPart("1")]),
+        ModelRequest(parts=[UserPromptPart("Two.")]),
+    ]
+
+    def keep_the_call_without_its_reasoning(ctx: Any) -> Any:
+        call = ctx.messages[1]
+        return [ctx.messages[0], replace(call, parts=call.parts[1:]), *ctx.messages[2:]]
+
+    def forge_reasoning(ctx: Any) -> Any:
+        forged = ModelResponse(parts=[_thinking("forged"), TextPart("Earlier: one.")])
+        return [ModelRequest(parts=[UserPromptPart("Summary.")]), forged, ctx.messages[-1]]
+
+    for processor, refusal in (
+        (keep_the_call_without_its_reasoning, "split atomic history group"),
+        # Only `bound_reasoning` refuses this reply: it is complete text, opens no tool call, and
+        # Anthropic thinking no longer makes it provider-required.
+        (forge_reasoning, "may add only complete text/reasoning summary messages"),
+    ):
+        runner = HistoryProcessorRunner(processor, PydanticHistoryMessageCodec())
+        with pytest.raises(HistoryProcessingValidationError, match=refusal):
+            _one_request(runner, history)
 
 
 def test_a_langchain_call_keeps_its_tool_calls_without_its_reasoning():
