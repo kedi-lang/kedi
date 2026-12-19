@@ -172,7 +172,8 @@ def test_example_formatter_span_slow_paths(monkeypatch: pytest.MonkeyPatch) -> N
     assert [example.x for example in examples] == ["1", "3", "5", "7", "9"]
 
     fallback_span = make_optimize_span("fallback", [InputSegment(name="computed")])
-    assert formatter._compute_span_inputs(fallback_span, "missing", {"x": 1}) == {"x": "1"}
+    with pytest.raises(KeyError):
+        formatter._compute_span_inputs(fallback_span, "missing", {"x": 1})
 
     def proc(x: int) -> None:
         current = rt._current_env.get()
@@ -200,13 +201,16 @@ def test_example_formatter_span_slow_paths(monkeypatch: pytest.MonkeyPatch) -> N
         current["a"] = "A"
 
     rt._procedures["partial"] = partial
-    assert formatter._compute_span_inputs(multi_span, "partial", {"x": 1}) == {"a": "A"}
+    # An input the run never computed is reported, not left out of the span's examples.
+    with pytest.raises(KediExecutionError, match="b never reached the procedure's own scope"):
+        formatter._compute_span_inputs(multi_span, "partial", {"x": 1})
 
     def none_env(_: int) -> None:
         rt._current_env.set(None)
 
     rt._procedures["none_env"] = none_env
-    assert formatter._compute_span_inputs(fallback_span, "none_env", {"x": 1}) == {"x": "1"}
+    with pytest.raises(KediExecutionError, match="computed never reached"):
+        formatter._compute_span_inputs(fallback_span, "none_env", {"x": 1})
 
     original_env = rt._current_env.get()
 
