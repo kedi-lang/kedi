@@ -1,5 +1,8 @@
 from __future__ import annotations
 
+import logging
+import shutil
+import tempfile
 import time
 import warnings
 from collections.abc import Callable
@@ -21,6 +24,20 @@ from .services.gepa_metric_wrapper import GEPAMetricWrapper
 from .utils import normalize_optimized_prompt_prefix, span_to_instruction
 
 _GEPA_STATE_NAME = "gepa_state.bin"
+
+
+class _FailedEvaluations(logging.Handler):
+    """Count the examples DSPy could not run: its parallelizer logs each one and scores it 0."""
+
+    def __init__(self) -> None:
+        super().__init__(level=logging.ERROR)
+        self.count = 0
+        self.first: str | None = None
+
+    def emit(self, record: logging.LogRecord) -> None:
+        self.count += 1
+        # "Error for <example>: <exception>": the line ends with the exception.
+        self.first = self.first or record.getMessage().splitlines()[0][-300:]
 
 
 @dataclass(frozen=True, kw_only=True)
@@ -174,19 +191,46 @@ class GEPASession:
         self._reporter.emit(f"{'─' * 80}")
 
         compile_start = time.monotonic()
-        optimized_module = optimizer.compile(
-            student=dspy_module,
-            trainset=train_examples,
-            valset=val_examples,
-        )
+        failures = _FailedEvaluations()
+        dspy_logger = logging.getLogger("dspy.utils.parallelizer")
+        with tempfile.TemporaryDirectory() as saved:
+            # A run that evaluates nothing must leave an earlier checkpoint as it found it.
+            checkpoint = (
+                gepa_log_dir if gepa_log_dir is not None and gepa_log_dir.exists() else None
+            )
+            if checkpoint is not None:
+                shutil.copytree(checkpoint, Path(saved) / "state")
+            dspy_logger.addHandler(failures)
+            try:
+                optimized_module = optimizer.compile(
+                    student=dspy_module,
+                    trainset=train_examples,
+                    valset=val_examples,
+                )
+            finally:
+                dspy_logger.removeHandler(failures)
+            metric_calls = 0
+            progress = getattr(gepa_metric, "_progress", None)
+            if isinstance(progress, dict):
+                metric_calls = int(progress.get("count", 0))
+            if failures.count and not metric_calls:
+                if checkpoint is not None:
+                    shutil.rmtree(checkpoint)
+                    shutil.copytree(Path(saved) / "state", checkpoint)
+                raise RuntimeError(
+                    f"GEPA could not evaluate any example of span '{span.name}': all "
+                    f"{failures.count} evaluations failed, so nothing was saved. "
+                    f"The first failure: {failures.first}"
+                )
+        if failures.count:
+            self._reporter.emit(
+                f"   ⚠️  {failures.count} example evaluations failed and scored 0. "
+                f"The first failure: {failures.first}",
+                flush=True,
+            )
         compile_elapsed = time.monotonic() - compile_start
         compile_min = int(compile_elapsed) // 60
         compile_sec = int(compile_elapsed) % 60
-
-        metric_calls = 0
-        progress = getattr(gepa_metric, "_progress", None)
-        if isinstance(progress, dict):
-            metric_calls = int(progress.get("count", 0))
 
         self._reporter.emit(f"{'─' * 80}")
         self._reporter.emit(f"✅ GEPA optimization complete for span '{span.name}'")

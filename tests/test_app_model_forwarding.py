@@ -664,3 +664,23 @@ def test_run_program_cli_no_cache_removes_cache_after_run(tmp_path: Path) -> Non
     code, _out = app.run_program_cli(str(src), adapter="pydantic", model=None, use_cache=False)
     assert code == 0
     assert not cache.exists()
+
+
+def test_gepa_names_models_litellm_cannot_route_before_any_call(
+    tmp_path: Path,
+    monkeypatch: Any,
+) -> None:
+    source = tmp_path / "prog.kedi"
+    source.write_text("= ok\n", encoding="utf-8")
+    state = _patch_optimizer_services(monkeypatch)
+
+    code, msg = app.run_optimization_cli(
+        str(source),
+        optimizer="gepa",
+        optimizer_model="codex/gpt-6-luna",
+        reflection_model="codex/gpt-6.2-sol",
+    )
+
+    assert code == 1
+    assert "cannot route codex/gpt-6-luna, codex/gpt-6.2-sol" in msg
+    assert "optimized_dict" not in state

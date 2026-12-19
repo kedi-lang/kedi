@@ -11,6 +11,33 @@ from ..config import OptimizerConfig
 from ..thinking_lm import ThinkingStrippingLM
 
 
+def unroutable_models(*models: str | None) -> str | None:
+    """Name the models LiteLLM cannot route, before GEPA spends a call; None when all route."""
+    import litellm
+    from litellm.exceptions import BadRequestError
+
+    unroutable = []
+    quiet, litellm.suppress_debug_info = litellm.suppress_debug_info, True
+    try:
+        for model in models:
+            if model is None:
+                continue
+            try:
+                litellm.get_llm_provider(normalize_for_litellm(model))
+            except BadRequestError:
+                unroutable.append(model)
+    finally:
+        litellm.suppress_debug_info = quiet
+    if not unroutable:
+        return None
+    return (
+        f"GEPA reaches its models through LiteLLM, which cannot route {', '.join(unroutable)}. "
+        "Name LiteLLM models (provider/model, for example openai/gpt-6-luna) for "
+        "--optimizer-model and --optimizer-reflection-model. Kedi model ids LiteLLM does not "
+        "know, such as codex/..., are not available to GEPA."
+    )
+
+
 class DSPyConfigurationService:
     """Service for managing DSPy LM setup with proper token limits.
 

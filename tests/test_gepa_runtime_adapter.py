@@ -67,8 +67,8 @@ def test_gepa_keeps_media_calls_on_the_selected_runtime(
         optimizer="gepa",
         adapter="pydantic",
         adapter_model="test:media-runtime",
-        optimizer_model="mock/optimizer",
-        reflection_model="mock/reflection",
+        optimizer_model="openai/mock-optimizer",
+        reflection_model="openai/mock-reflection",
         max_metric_calls=6,
         quiet=True,
     )

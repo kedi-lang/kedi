@@ -228,12 +228,16 @@ def run_optimization_cli(
 
     if optimizer == "gepa":
         try:
-            from .optimization.services.dspy_config import DSPyConfigurationService
+            from .optimization.services.dspy_config import (
+                DSPyConfigurationService,
+                unroutable_models,
+            )
 
-            dspy_config_service = DSPyConfigurationService(config)
             main_model = config.optimizer_model or "openai/gpt-6-luna"
             config.optimizer_model = main_model
-            dspy_config_service.configure_main_lm(main_model)
+            if problem := unroutable_models(main_model, config.reflection_model):
+                return 1, problem
+            DSPyConfigurationService(config).configure_main_lm(main_model)
         except ImportError:
             return (
                 1,
