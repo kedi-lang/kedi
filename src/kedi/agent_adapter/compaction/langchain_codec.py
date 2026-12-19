@@ -180,6 +180,7 @@ class LangChainHistoryCodec:
             response_complete=message.additional_kwargs.get(RESPONSE_COMPLETE_METADATA_KEY) is True,
             unknown=unknown,
             provider_required=_langchain_has_signed_reasoning(message),
+            bound_reasoning=_langchain_has_bound_reasoning(message),
             searchable_text=encoded.decode("utf-8", errors="replace"),
             origins=(
                 tuple(
@@ -362,12 +363,33 @@ def _langchain_has_reasoning(message: object) -> bool:
     )
 
 
+def _langchain_has_bound_reasoning(message: object) -> bool:
+    """Anthropic thinking blocks in a ChatAnthropic reply (Bedrock Converse is `bedrock_converse`)."""
+    response = getattr(message, "response_metadata", {})
+    content = getattr(message, "content", None)
+    return (
+        isinstance(response, Mapping)
+        and response.get("model_provider") == "anthropic"
+        and isinstance(content, list)
+        and any(
+            isinstance(block, Mapping) and block.get("type") in _ANTHROPIC_REASONING
+            for block in content
+        )
+    )
+
+
 def _langchain_has_signed_reasoning(message: object) -> bool:
     additional = getattr(message, "additional_kwargs", {})
     response = getattr(message, "response_metadata", {})
     if _contains_provider_replay_data(additional) or _contains_provider_replay_data(response):
         return True
     content = getattr(message, "content", None)
+    if _langchain_has_bound_reasoning(message):
+        content = [
+            block
+            for block in cast("list[object]", content)
+            if not (isinstance(block, Mapping) and block.get("type") in _ANTHROPIC_REASONING)
+        ]
     return _contains_provider_replay_data(content)
 
 

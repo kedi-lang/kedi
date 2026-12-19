@@ -88,15 +88,11 @@ class PydanticHistoryCodec:
         return result
 
     def without_bound_reasoning(self, message: Any) -> Any | None:
-        from pydantic_ai.messages import ModelResponse, ThinkingPart
+        from pydantic_ai.messages import ModelResponse
 
         if not isinstance(message, ModelResponse):
             return message
-        parts = [
-            part
-            for part in message.parts
-            if not (isinstance(part, ThinkingPart) and part.provider_name == "anthropic")
-        ]
+        parts = [part for part in message.parts if not _is_bound_reasoning(part)]
         if len(parts) == len(message.parts):
             return message
         return replace(message, parts=parts) if parts else None
@@ -176,6 +172,7 @@ class PydanticHistoryCodec:
         has_mixed_system_prompt = any(
             isinstance(part, SystemPromptPart) for part in message.parts
         ) and any(not isinstance(part, SystemPromptPart) for part in message.parts)
+        bound_reasoning = any(_is_bound_reasoning(part) for part in message.parts)
         encoded, media_tokens = projected_json_bytes(canonical)
         fingerprint = fingerprint_value(canonical)
         return NativeHistoryEntryRef(
@@ -203,6 +200,7 @@ class PydanticHistoryCodec:
                 )
                 or any(
                     isinstance(part, ThinkingPart)
+                    and not _is_bound_reasoning(part)
                     and bool(
                         part.signature
                         or part.provider_details
@@ -210,8 +208,11 @@ class PydanticHistoryCodec:
                     )
                     for part in message.parts
                 )
-                or _contains_provider_replay_data(canonical)
+                or _contains_provider_replay_data(
+                    _without_bound_reasoning_parts(canonical) if bound_reasoning else canonical
+                )
             ),
+            bound_reasoning=bound_reasoning,
             searchable_text=encoded.decode("utf-8", errors="replace"),
             origins=tuple(
                 HistoryOrigin(
@@ -306,6 +307,27 @@ def _pydantic_entry_kind(
     if any(isinstance(part, ThinkingPart) for part in parts):
         return "reasoning"
     return "unknown"
+
+
+def _is_bound_reasoning(part: object) -> bool:
+    """Anthropic thinking, on every platform of the Messages API (Bedrock Converse is `bedrock`)."""
+    from pydantic_ai.messages import ThinkingPart
+
+    return isinstance(part, ThinkingPart) and part.provider_name == "anthropic"
+
+
+def _without_bound_reasoning_parts(canonical: Mapping[str, Any]) -> dict[str, Any]:
+    parts = canonical.get("parts", ())
+    return {
+        **canonical,
+        "parts": [
+            part
+            for part in parts
+            if not (
+                part.get("part_kind") == "thinking" and part.get("provider_name") == "anthropic"
+            )
+        ],
+    }
 
 
 def _contains_provider_replay_data(value: object) -> bool:

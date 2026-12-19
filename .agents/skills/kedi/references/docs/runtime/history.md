@@ -162,8 +162,11 @@ total retained group count may exceed `n`. No summary model is called and no
 token-budget fit is promised. Normal edit validation still applies.
 
 Protected groups do not count toward `n`. For example, if the newest completed
-cycle contains provider-required reasoning, `keep_recent_groups(1)` retains it
-and the newest unprotected completed cycle. Retention can therefore differ
+cycle contains provider-required reasoning (signed OpenAI Responses, Gemini or
+Bedrock Converse reasoning), `keep_recent_groups(1)` retains it and the newest
+unprotected completed cycle. Anthropic thinking does not protect its cycle. In
+the running cycle, each finished tool exchange is a group of its own and counts
+toward `n`. Retention can therefore differ
 between providers even for similar visible text. Inspect `group.protected` and
 `group.protected_reasons` when building a more selective policy; do not remove
 opaque replay data to force a smaller history.
@@ -255,8 +258,9 @@ older checkpoints without this optional field remain supported.
 ### Atomic Groups
 
 `group.entry_start` and `group.entry_end` are half-open indices into
-`ctx.messages`. Groups cover complete user/assistant cycles, including their
-tool exchanges. Keep or replace an eligible group as a whole. Redacting one
+`ctx.messages`. Groups cover user/assistant cycles, including their tool
+exchanges. In the running cycle, the prompt and each finished tool exchange are
+groups of their own. Keep or replace an eligible group as a whole. Redacting one
 message while retaining the rest of its original group is rejected; replace
 the entire eligible group with native text summary messages instead.
 
@@ -264,18 +268,25 @@ Use `group.closed`, `group.protected`, and `group.protected_reasons` to decide
 what is editable. Retained groups may be reordered within the same protected
 boundaries, but their internal message order must remain intact. Keep the last
 request message exactly, and preserve system messages, checkpoints, unfinished
-work, and provider-required records. A signed reasoning block can therefore
-protect its entire group.
+work, and provider-required records. Signed reasoning from OpenAI Responses,
+Gemini or Bedrock Converse can therefore protect its entire group.
 
-This conservative grouping does not expose individual completed tool exchanges
-inside an ongoing user cycle for arbitrary editing. Use `history_archive=` for
-the existing exact archival of long tool loops. Combining it with this callback
-does not allow the callback to remove the resulting checkpoints.
+Anthropic thinking does not protect its group: a finished group whose replies
+carry it may be removed whole, but the callback can neither edit such a reply
+nor add one. In LangChain this covers ChatAnthropic replies, which name their
+provider. Anthropic binds each thinking block to every message before it, so
+after an accepted edit Kedi drops the Anthropic thinking from the first changed
+message on, the open tool turn included, and drops a reply left empty.
+
+Use `history_archive=` for the existing exact archival of long tool loops; it
+drops the Anthropic thinking after its checkpoint in the same way. Combining it
+with this callback does not allow the callback to remove the resulting
+checkpoints.
 
 Kedi clones the callback input and accepted result. Before transport it rejects
 orphan tool results, partial lifecycle groups, an altered current request,
-fabricated provider/checkpoint records, and removal of pending or signed native
-state. Callback errors propagate; Kedi never silently sends the old history.
+fabricated provider/checkpoint records, and removal of pending or provider-required
+native state. Callback errors propagate; Kedi never silently sends the old history.
 
 `HistoryProcessingError` wraps callback/copy failures;
 `HistoryProcessingValidationError` identifies invalid edits. Cancellation

@@ -145,6 +145,9 @@ class NativeHistoryEntryRef:
     checkpoint: bool = False
     unknown: bool = False
     provider_required: bool = False
+    # Anthropic thinking: replayed unchanged while kept, removable only with its whole closed
+    # group, and dropped by Kedi after an earlier edit invalidates it.
+    bound_reasoning: bool = False
     response_complete: bool = False
     searchable_text: str = field(default="", repr=False, compare=False)
     origins: tuple[HistoryOrigin, ...] = field(default=(), compare=False)
