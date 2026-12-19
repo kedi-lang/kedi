@@ -173,3 +173,22 @@ def test_a_failure_callback_after_the_drain_ended_leaves_the_owner_clean() -> No
     failer.join(5)
 
     assert runtime._outstanding_owner() not in runtime._failed_owners
+
+
+def test_an_early_return_in_a_branch_still_runs_every_template() -> None:
+    # A return is not a failure: the drain after it cancels nothing.
+    src = (
+        "@p():\n"
+        "  >> slow first job [a]\n"
+        "  >> second job [b]\n"
+        "  >> third job [c]\n"
+        "  > if: `True`:\n"
+        "    = early\n"
+        "  = late\n\n"
+        "= <p()>\n"
+    )
+    adapter = ScriptedAdapter(fail=False)
+    runtime = compile_program(parse_program(src), adapter=adapter, engine=ThreadEngine(1))
+
+    assert runtime.run_main() == "early"
+    assert all(adapter.ran(word) for word in ("slow first job", "second job", "third job"))
