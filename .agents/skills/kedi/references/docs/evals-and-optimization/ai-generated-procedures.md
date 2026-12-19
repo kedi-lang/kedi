@@ -115,7 +115,7 @@ also under `--quiet`:
 
 ```text
 Code generation failed to produce passing tests.
-compare_versions: generation failed (stages used: 5); the last failure: 1 of 9 generated tests failed; the first, rejects_bad_input: Parameter 'a' does not match annotated type
+compare_versions: generation failed (stages used: 5); the last failure: 2 of 9 generated tests failed; the first, prerelease_precedence: Expected -1 for ('1.0.0-alpha', '1.0.0'), got 1
 ```
 
 The last failure is one of: the generated tests could not be translated or did
