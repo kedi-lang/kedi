@@ -8,6 +8,7 @@ import pytest
 from click.testing import CliRunner
 
 import kedi.cli as cli_module
+from kedi.codegen.runner import CodegenResult
 
 
 def _source(tmp_path: Path) -> Path:
@@ -355,9 +356,9 @@ def test_cli_test_forwards_codegen_flags_and_quiet(
     )
     calls: list[dict[str, Any]] = []
 
-    def fake_run_codegen(*args: Any, **kwargs: Any) -> bool:
+    def fake_run_codegen(*args: Any, **kwargs: Any) -> CodegenResult:
         calls.append(kwargs)
-        return True
+        return CodegenResult(ok=True)
 
     monkeypatch.setattr(app_module, "run_codegen", fake_run_codegen)
     result = CliRunner().invoke(

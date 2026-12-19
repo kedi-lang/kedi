@@ -81,7 +81,7 @@ def test_codegen_failure_removes_only_its_own_partial_block(
     target, attribute = {
         "tests": (manager.agent, "generate_tests"),
         "implementation": (manager.agent, "generate_impl"),
-        "validation": (manager, "run_tests_and_get_errors"),
+        "validation": (manager, "run_generated_tests"),
     }[phase]
     monkeypatch.setattr(target, attribute, fail)
     with pytest.raises(failure, match="generation interrupted"):
@@ -98,15 +98,15 @@ def test_partial_cache_is_regenerated_and_published_after_validation(
     source.write_text("@f() -> str:\n  > auto:\n    Return ok.\n")
     manager = CodegenManager(MockPassingAgent(), CodegenConfig(max_retries=1))
     manager.write_cache(source, "f", "@test: f:\n  > case: pending:\n    `assert True`\n", "")
-    validate = manager.run_tests_and_get_errors
+    validate = manager.run_generated_tests
     validations = []
 
-    def validate_pending(path: Path) -> str | None:
+    def validate_pending(path: Path) -> tuple[str, str] | None:
         assert not manager.is_cached(path, "f")
         validations.append(path)
         return validate(path)
 
-    monkeypatch.setattr(manager, "run_tests_and_get_errors", validate_pending)
+    monkeypatch.setattr(manager, "run_generated_tests", validate_pending)
     assert manager.orchestrate_generation(source, "@f() -> str:", "Return ok.", "")
     assert validations == [source]
     assert manager.is_cached(source, "f")

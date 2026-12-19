@@ -32,6 +32,8 @@ class CodegenManager:
         self.config = config or CodegenConfig()
         self.use_cache = use_cache
         self._reporter = reporter or CliReporter()
+        # One line per procedure whose generation failed, naming its last failure.
+        self.failures: list[str] = []
 
     def cache_path_for(self, source_path: Path) -> Path:
         return source_path.with_suffix(".cache.kedi")
@@ -182,16 +184,24 @@ class CodegenManager:
         except Exception as e:  # noqa: BLE001 - the parse error is fed back to the generator
             return str(e)
 
-    def run_tests_and_get_errors(self, source_path: Path) -> str | None:
-        """Run tests. Returns error message if they fail."""
+    def run_generated_tests(self, source_path: Path) -> tuple[str, str] | None:
+        """Run the generated tests: ``None`` when all pass, else the feedback for the generator
+        and a one-line summary for the user, naming the first failing test and its error."""
         try:
             results = run_tests(str(source_path))
-            failed = [c for s in results for c in s.cases if not c.success]
-            if failed:
-                return "\n".join(c.error or f"Test {c.name} failed" for c in failed)
-            return None
         except Exception as e:  # noqa: BLE001 - the test failure is fed back to the generator
-            return str(e)
+            return str(e), f"the generated tests could not run: {_last_line(str(e))}"
+        cases = [c for s in results for c in s.cases]
+        failed = [c for c in cases if not c.success]
+        if not failed:
+            return None
+        feedback = "\n".join(c.error or f"Test {c.name} failed" for c in failed)
+        first = failed[0]
+        summary = (
+            f"{len(failed)} of {len(cases)} generated tests failed; "
+            f"the first, {first.name}: {_last_line(first.error or 'failed')}"
+        )
+        return feedback, summary
 
     def context_for_generation(self, source_path: Path) -> ProgramContext:
         """Extract source context, falling back to an empty context on parse errors."""
@@ -271,6 +281,8 @@ class CodegenManager:
         impl_error_feedback = None
         python_tests = ""
         kedi_tests = ""
+        # What the user is told if no stage succeeds: the last failure, in one line.
+        last_failure = "no stage ran"
 
         for stage in range(self.config.max_retries):
             num_attempts = stage + 1  # Stage 1 → 1 attempt, Stage 2 → 2 attempts, etc.
@@ -291,6 +303,7 @@ class CodegenManager:
                         f"Previous Python tests:\n{python_tests}\n\n"
                         f"Translation error: {translate_error}"
                     )
+                    last_failure = f"the generated tests could not be translated: {translate_error}"
                     continue
 
                 # Verify tests compile
@@ -302,6 +315,9 @@ class CodegenManager:
                     break
 
                 test_error_feedback = f"Previous Python tests:\n{python_tests}\n\nKedi translation:\n{kedi_tests}\n\nError: {test_compile_error}"
+                last_failure = (
+                    f"the generated tests did not compile: {_last_line(test_compile_error)}"
+                )
 
             if not test_success:
                 continue
@@ -324,6 +340,7 @@ class CodegenManager:
                         f"Previous Python implementation:\n{python_impl}\n\n"
                         f"Translation error: {translate_error}"
                     )
+                    last_failure = f"the implementation could not be translated: {translate_error}"
                     continue
 
                 self.write_cache(source_path, name, kedi_tests, kedi_impl)
@@ -332,16 +349,20 @@ class CodegenManager:
                 impl_compile_error = self.verify_compilation(source_path)
                 if impl_compile_error:
                     impl_error_feedback = f"Previous Python implementation:\n{python_impl}\n\nKedi translation:\n{kedi_impl}\n\nCompilation error: {impl_compile_error}"
+                    last_failure = (
+                        f"the implementation did not compile: {_last_line(impl_compile_error)}"
+                    )
                     continue
 
                 # Implementation compiled, run tests
-                test_run_error = self.run_tests_and_get_errors(source_path)
-                if not test_run_error:
+                test_run = self.run_generated_tests(source_path)
+                if test_run is None:
                     self.write_cache(source_path, name, kedi_tests, kedi_impl, validated=True)
                     self._reporter.emit(" ✓", flush=True)
                     impl_success = True
                     break
 
+                test_run_error, last_failure = test_run
                 impl_error_feedback = f"Previous Python implementation:\n{python_impl}\n\nKedi translation:\n{kedi_impl}\n\nTest errors: {test_run_error}"
 
             if impl_success:
@@ -351,4 +372,15 @@ class CodegenManager:
             test_error_feedback = f"Previous tests may have been too strict or incorrect.\nLast implementation error: {impl_error_feedback}"
 
         self._reporter.emit(" ✗", flush=True)
+        self.failures.append(
+            f"{name}: generation failed (stages used: {self.config.max_retries}); "
+            f"the last failure: {last_failure}"
+        )
         return False
+
+
+def _last_line(text: str, limit: int = 300) -> str:
+    """The last non-empty line of an error, where Kedi and Python put the message, bounded."""
+    lines = [line.strip() for line in text.strip().splitlines() if line.strip()]
+    line = lines[-1] if lines else ""
+    return line if len(line) <= limit else line[: limit - 1] + "…"
