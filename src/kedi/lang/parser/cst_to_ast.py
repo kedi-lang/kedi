@@ -212,6 +212,10 @@ class _Walker:
         """Record an unpaired template delimiter on the error ``node``'s lines, if any."""
         return _cst_helpers._delimiter_error(self, node)
 
+    def _later_delimiter_error(self, node: Node, *, first_row: int) -> bool:
+        """Record the first unpaired delimiter in ``node``'s template text from ``first_row``."""
+        return _cst_helpers._later_delimiter_error(self, node, first_row=first_row)
+
     def _record_tree_error(self, node: Node) -> None:
         """Convert one ERROR / MISSING node into a parser diagnostic."""
         return _cst_helpers._record_tree_error(self, node)

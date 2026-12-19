@@ -77,6 +77,8 @@ if TYPE_CHECKING:
 def walk_program(self: _Walker) -> Union[Program, ProgramWithValidation]:
     root = self.tree.root_node
     if root.type != "source_file":
+        if self._later_delimiter_error(root, first_row=0):
+            raise KediParseError(self.diagnostics)
         raise KediParseError(
             [
                 KediDiagnostic(
@@ -360,7 +362,9 @@ def walk_program(self: _Walker) -> Union[Program, ProgramWithValidation]:
             prog.toplevel_body.append(stmt)
             prog.ordered_toplevel.append(stmt)
         elif t == "ERROR" or child.is_error:
-            if not self._delimiter_error(child):
+            if not self._delimiter_error(child) and not self._later_delimiter_error(
+                child, first_row=child.start_point[0] + 1
+            ):
                 self._error(
                     child,
                     self._parse_error_message(child, "unexpected source at top level"),
