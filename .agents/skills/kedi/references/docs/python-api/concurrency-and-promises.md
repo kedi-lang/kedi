@@ -112,8 +112,9 @@ non-resolving dictionary operations such as `globals().get("name")`,
 raw promise for forwarding. Call `kedi.force(...)` before concrete use.
 
 At the outermost return, Kedi drains all scheduled jobs, including unconsumed
-template calls. The first failure is raised; additional concurrent failures
-are logged.
+template calls. Once one of them fails, or the body raises, the jobs that have
+not started are cancelled and running ones finish. The first failure is raised;
+additional concurrent failures are logged.
 
 ## Thread Safety
 

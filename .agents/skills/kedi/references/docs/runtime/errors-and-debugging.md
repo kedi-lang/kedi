@@ -192,9 +192,10 @@ provider error means a representable request failed operationally.
 
 ## Concurrent Failures
 
-Parallel execution drains already-scheduled calls. The first failure is raised
-to the caller; additional concurrent failures are logged so they are not
-silently lost. The trace stack is context-local, so frames from concurrent
+Parallel execution drains already-scheduled calls; once a failure is seen,
+calls that have not started are cancelled and running ones finish. The first
+failure is raised to the caller; additional concurrent failures are logged so
+they are not silently lost. The trace stack is context-local, so frames from concurrent
 tasks do not belong to one shared mutable stack.
 
 Reproduce a concurrency issue sequentially for a simpler trace, but treat any

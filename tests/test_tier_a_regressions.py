@@ -72,22 +72,43 @@ class AlwaysFailAdapter(MockAdapter):
         raise RuntimeError("template boom")
 
 
+class StartedThenFailAdapter(MockAdapter):
+    """Signals that the template is running, then fails it a little later."""
+
+    def __init__(self) -> None:
+        super().__init__()
+        self.started = threading.Event()
+
+    def produce_sync(self, *, template: str, output_schema=None, **kwargs):  # type: ignore[override]
+        self.started.set()
+        threading.Event().wait(0.2)
+        raise RuntimeError("template boom")
+
+
 def test_a3_drain_runs_on_exceptional_exit_and_preserves_primary(
     caplog: pytest.LogCaptureFixture,
 ) -> None:
-    # The procedure schedules a (failing) template, then its body raises. The depth-0 drain must
-    # still run on the exceptional exit, await the outstanding job, and LOG its failure rather than
-    # mask the body's primary error.
+    # The procedure schedules a (failing) template, which is running when its body raises. The
+    # depth-0 drain must still run on the exceptional exit, await the running job, and LOG its
+    # failure rather than mask the body's primary error. (A job that had not started yet would be
+    # cancelled instead, #448.)
     src = (
         "@gen():\n"
         "  >> failing [x]\n"
         "  ```\n"
+        "  started.wait(5)\n"
         '  raise RuntimeError("body boom")\n'
         "  ```\n"
         "  = done\n\n"
         "= <gen()>\n"
     )
-    rt = compile_program(parse_program(src), adapter=AlwaysFailAdapter(), engine=ThreadEngine(2))
+    adapter = StartedThenFailAdapter()
+    rt = compile_program(
+        parse_program(src),
+        adapter=adapter,
+        engine=ThreadEngine(2),
+        runtime_globals={"started": adapter.started},
+    )
     with caplog.at_level(logging.ERROR, logger="kedi"):
         with pytest.raises(BaseException):
             rt.run_main()

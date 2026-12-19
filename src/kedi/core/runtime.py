@@ -121,6 +121,8 @@ class KediRuntime:
         # Outstanding produce Futures are owned by one outer invocation. Concurrent runs on the
         # same runtime must never drain or surface one another's work.
         self._outstanding: dict[object, list[Any]] = {}
+        # Owners whose drain saw a failure: their jobs that have not started do not start.
+        self._failed_owners: set[object] = set()
         self._outstanding_lock = Lock()
         self._origin_counter_lock = Lock()
         self._conversation_state_lock = Lock()
@@ -467,7 +469,7 @@ class KediRuntime:
 
     def _drain_outermost(self, primary_exc: BaseException | None) -> None:
         try:
-            self.drain()
+            self.drain(failed=primary_exc is not None)
         except BaseException as failure:
             if primary_exc is None:
                 raise
@@ -982,6 +984,10 @@ class KediRuntime:
         owner = self._outstanding_owner()
         with self._outstanding_lock:
             self._outstanding.setdefault(owner, []).append(future)
+            failed = owner in self._failed_owners
+        if failed:
+            # The owner's drain already saw a failure: new work does not start.
+            future.cancel()
 
     def _outstanding_owner(self) -> object:
         scope = self._processing_scope.get()
@@ -1018,35 +1024,63 @@ class KediRuntime:
         else:
             self._root_type_env_stack = value
 
-    def drain(self) -> None:
-        """Await every scheduled produce Future (parallel mode) at end of run.
+    def drain(self, *, failed: bool = False) -> None:
+        """Await every scheduled produce Future (parallel mode) at the end of an invocation.
 
-        Guarantees that even unconsumed templates execute (their side effects) and that any
-        failure surfaces. Fail-fast on the first error (matching today's behavior); additional
-        failures are logged loudly, never silently swallowed. Loops until no new work appears
-        (a drained template may have scheduled more).
+        On success every scheduled template runs, consumed or not, so its side effects fire.
+        Once a failure is seen - the invocation's body raised (``failed``) or a drained job
+        failed - this invocation's jobs that have not started are cancelled and new ones do not
+        start; running jobs finish. The first failure in scheduling order is raised and the
+        others are logged; never silently swallowed. Loops until no new work appears (a drained
+        template may have scheduled more).
         """
         import logging
+        from concurrent.futures import CancelledError
 
         owner = self._outstanding_owner()
         first_exc: BaseException | None = None
         extra: list[BaseException] = []
-        while True:
+
+        def cancel_unstarted() -> None:
             with self._outstanding_lock:
-                pending = self._outstanding.pop(owner, [])
-            if not pending:
-                break
-            for fut in pending:
-                try:
-                    self._engine.wait(fut)
-                    exc = None
-                except BaseException as failure:  # noqa: BLE001 - raised after every future is awaited
-                    exc = failure
-                if exc is not None:
-                    if first_exc is None:
-                        first_exc = exc
-                    else:
-                        extra.append(exc)
+                self._failed_owners.add(owner)
+                queued = [*drained, *self._outstanding.get(owner, ())]
+            for future in queued:
+                future.cancel()  # a no-op once the job runs or is done
+
+        def on_done(future: Any) -> None:
+            if not future.cancelled() and future.exception() is not None:
+                cancel_unstarted()
+
+        drained: list[Any] = []
+        try:
+            if failed:
+                cancel_unstarted()
+            while True:
+                with self._outstanding_lock:
+                    pending = self._outstanding.pop(owner, [])
+                    drained.extend(pending)
+                if not pending:
+                    break
+                for fut in pending:
+                    fut.add_done_callback(on_done)
+                for fut in pending:
+                    try:
+                        self._engine.wait(fut)
+                    except BaseException as failure:  # noqa: BLE001 - raised after every future is awaited
+                        if isinstance(failure, CancelledError):
+                            with self._outstanding_lock:
+                                if owner in self._failed_owners:
+                                    # Cancelled here after a failure, or failed on a job cancelled here.
+                                    continue
+                        if first_exc is None:
+                            first_exc = failure
+                        else:
+                            extra.append(failure)
+        finally:
+            with self._outstanding_lock:
+                # The unscoped owner key is reused by the next run on this thread.
+                self._failed_owners.discard(owner)
         for exc in extra:
             logging.getLogger("kedi").error(
                 "Suppressed additional template failure during drain: %r", exc

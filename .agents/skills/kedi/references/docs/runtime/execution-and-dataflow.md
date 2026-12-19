@@ -102,6 +102,8 @@ Parsing and structural failures prevent execution. Runtime type, Python,
 approval, tool, adapter, and model errors stop the affected flow and acquire
 Kedi trace frames as they propagate.
 
-In parallel mode, all already-scheduled jobs are drained. The first failure is
-raised and additional concurrent failures are logged. Unconsumed calls still
-run and can fail; discarding a model response does not discard its error.
+In parallel mode, already-scheduled jobs are drained. Unconsumed calls still
+run and can fail; discarding a model response does not discard its error. Once
+a failure is seen, jobs that have not started are cancelled and running ones
+finish. The first failure is raised and additional concurrent failures are
+logged.
