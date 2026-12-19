@@ -90,9 +90,11 @@ sequential execution when external effects require source ordering.
 
 ## Failure Draining
 
-Every scheduled template runs, including one whose output is never consumed.
-Before a scope returns or propagates another failure, Kedi drains its work. The
-first model failure is raised; additional concurrent failures are logged.
+When nothing fails, every scheduled template runs, including one whose output
+is never consumed. Before a scope returns or propagates a failure, Kedi drains
+its work. Once a failure is seen, the scope's jobs that have not started are
+cancelled and new ones do not start; running jobs finish. The first model
+failure is raised; additional concurrent failures are logged.
 
 This prevents silent background exceptions and resource leaks. It also means a
 fire-and-forget `>>` still has cost and can fail.
