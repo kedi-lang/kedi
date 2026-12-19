@@ -468,7 +468,7 @@ def maybe_run_codegen(
         agent_kind = agent or "pydantic_ai"
         max_retries = 5 if retries is None else retries
 
-        ok = run_codegen(
+        result = run_codegen(
             Path(source_path),
             agent_kind=agent_kind,
             model=model,
@@ -476,8 +476,11 @@ def maybe_run_codegen(
             use_cache=use_cache,
             quiet=quiet,
         )
-        if not ok:
-            return False, "Code generation failed to produce passing tests."
+        if not result.ok:
+            # The reasons travel in the message, so `--quiet` keeps them.
+            return False, "\n".join(
+                ("Code generation failed to produce passing tests.", *result.failures)
+            )
         return True, None
     except Exception as e:
         if isinstance(e, KediParseError):

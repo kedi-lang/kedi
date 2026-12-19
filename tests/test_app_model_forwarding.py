@@ -7,6 +7,7 @@ from typing import Any
 import pytest
 
 from kedi import app
+from kedi.codegen.runner import CodegenResult
 from kedi.lang.ast import (
     EvalDataset,
     EvalMetric,
@@ -551,12 +552,16 @@ def test_maybe_codegen_and_run_program_cli_paths(tmp_path: Path, monkeypatch: An
         procedures=[ProcedureDef(name="generated", params=[], ai_prompt="build it")],
     )
     monkeypatch.setattr(app, "parse_program", lambda *args, **kwargs: needs_codegen)
-    monkeypatch.setattr(app, "run_codegen", lambda *args, **kwargs: False)
+    failed = CodegenResult(
+        ok=False, failures=("generated: generation failed; the last failure: x",)
+    )
+    monkeypatch.setattr(app, "run_codegen", lambda *args, **kwargs: failed)
     assert app.maybe_run_codegen(str(source)) == (
         False,
-        "Code generation failed to produce passing tests.",
+        "Code generation failed to produce passing tests.\n"
+        "generated: generation failed; the last failure: x",
     )
-    monkeypatch.setattr(app, "run_codegen", lambda *args, **kwargs: True)
+    monkeypatch.setattr(app, "run_codegen", lambda *args, **kwargs: CodegenResult(ok=True))
     assert app.maybe_run_codegen(str(source), agent="mock", retries=1, use_cache=False) == (
         True,
         None,

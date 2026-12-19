@@ -302,25 +302,49 @@ def test_codegen_manager_reports_compile_and_test_errors(
 
     assert mgr.verify_compilation(src) is not None
 
-    monkeypatch.setattr(
-        manager_module,
-        "run_tests",
-        lambda _: [KediTestRunResult("proc", [KediTestCaseResult("case", False, "bad case")])],
+    def cases(*results: KediTestCaseResult) -> None:
+        monkeypatch.setattr(
+            manager_module, "run_tests", lambda _: [KediTestRunResult("proc", list(results))]
+        )
+
+    cases(KediTestCaseResult("case", True, None))
+    assert mgr.run_generated_tests(src) is None
+
+    # The generator gets every error as before; the user gets the first failing test's message.
+    cases(
+        KediTestCaseResult("ok", True, None),
+        KediTestCaseResult("case", False, "Kedi error: RuntimeError\n  bad case\n"),
+        KediTestCaseResult("other", False, "other error"),
     )
-    assert mgr.run_tests_and_get_errors(src) == "bad case"
-
-    monkeypatch.setattr(
-        manager_module,
-        "run_tests",
-        lambda _: [KediTestRunResult("proc", [KediTestCaseResult("case", False, None)])],
+    assert mgr.run_generated_tests(src) == (
+        "Kedi error: RuntimeError\n  bad case\n\nother error",
+        "2 of 3 generated tests failed; the first, case: bad case",
     )
-    assert mgr.run_tests_and_get_errors(src) == "Test case failed"
 
-    def raise_run_tests(_: str) -> list[KediTestRunResult]:
-        raise RuntimeError("runner failed")
+    cases(KediTestCaseResult("case", False, None))
+    assert mgr.run_generated_tests(src) == (
+        "Test case failed",
+        "1 of 1 generated tests failed; the first, case: failed",
+    )
 
-    monkeypatch.setattr(manager_module, "run_tests", raise_run_tests)
-    assert mgr.run_tests_and_get_errors(src) == "runner failed"
+    cases(KediTestCaseResult("case", False, "x" * 400))
+    summary = mgr.run_generated_tests(src)
+    assert summary is not None
+    assert summary[1] == "1 of 1 generated tests failed; the first, case: " + "x" * 299 + "…"
+
+    def raise_run_tests(message: str):
+        def run(_: str) -> list[KediTestRunResult]:
+            raise RuntimeError(message)
+
+        return run
+
+    monkeypatch.setattr(manager_module, "run_tests", raise_run_tests("runner failed"))
+    assert mgr.run_generated_tests(src) == (
+        "runner failed",
+        "the generated tests could not run: runner failed",
+    )
+    monkeypatch.setattr(manager_module, "run_tests", raise_run_tests(""))
+    assert mgr.run_generated_tests(src) == ("", "the generated tests could not run: ")
 
 
 def test_codegen_orchestrator_cached_and_failure_paths(
@@ -374,9 +398,14 @@ def test_codegen_orchestrator_cached_and_failure_paths(
     mgr = CodegenManager(agent, CodegenConfig(max_retries=2))
     verify_results = iter(["test compile failed", None, "impl compile failed", None])
     monkeypatch.setattr(mgr, "verify_compilation", lambda _: next(verify_results))
-    monkeypatch.setattr(mgr, "run_tests_and_get_errors", lambda _: "test failed")
+    monkeypatch.setattr(
+        mgr, "run_generated_tests", lambda _: ("test failed", "1 of 1 generated tests failed")
+    )
 
     assert not mgr.orchestrate_generation(src, "@f():", "prompt", "spec")
+    assert mgr.failures == [
+        "f: generation failed (stages used: 2); the last failure: 1 of 1 generated tests failed"
+    ]
     assert agent.test_feedbacks[0] is None
     assert agent.test_feedbacks[1] is not None
     assert agent.test_feedbacks[1].startswith("Previous Python tests:\n")
@@ -389,8 +418,14 @@ def test_codegen_orchestrator_cached_and_failure_paths(
     no_cache_agent = SequencedAgent()
     no_cache_mgr = CodegenManager(no_cache_agent, CodegenConfig(max_retries=1))
     monkeypatch.setattr(no_cache_mgr, "write_cache", lambda *args: None)
-    monkeypatch.setattr(no_cache_mgr, "verify_compilation", lambda _: "compile failed")
+    monkeypatch.setattr(
+        no_cache_mgr, "verify_compilation", lambda _: "Parse error:\n  compile failed"
+    )
     assert not no_cache_mgr.orchestrate_generation(src, "@f():", "prompt", "spec")
+    assert no_cache_mgr.failures == [
+        "f: generation failed (stages used: 1); "
+        "the last failure: the generated tests did not compile: compile failed"
+    ]
     assert not no_cache_mgr.cache_path_for(src).exists()
 
 
@@ -440,11 +475,12 @@ def test_codegen_orchestration_retries_on_def_wrapper_translation(
     mgr = CodegenManager(agent, CodegenConfig(max_retries=2))
     # Tests "compile" so the impl loop is reached; the impl then fails in translation.
     monkeypatch.setattr(mgr, "verify_compilation", lambda _: None)
-    monkeypatch.setattr(mgr, "run_tests_and_get_errors", lambda _: None)
+    monkeypatch.setattr(mgr, "run_generated_tests", lambda _: None)
     assert not mgr.orchestrate_generation(src, "@f():", "prompt", "spec")
     # A later attempt receives the translation rejection as feedback (and nothing was cached).
     assert any(fb and "Translation error" in fb for fb in agent.impl_feedbacks)
     assert not mgr.cache_path_for(src).exists()
+    assert "the last failure: the implementation could not be translated: " in mgr.failures[0]
 
 
 def test_codegen_orchestrator_happy_path(tmp_path: Path) -> None:
@@ -543,6 +579,10 @@ def test_codegen_prompt_builders_render_empty_and_full_contexts() -> None:
     assert "Greet a user." in test_prompt
     assert "Previous attempt failed with:\nNameError: missing" in test_prompt
     assert "try/except blocks, NOT pytest.raises" in test_prompt
+    # #451: the tests must fit the parameter check that runs before the body.
+    assert "validated against its annotation before the function body runs" in test_prompt
+    assert "Pass only values the annotations admit, and None only where" in test_prompt
+    assert "None, etc." not in test_prompt
 
     impl_prompt = build_implementation_prompt(
         "def greet(name: str) -> str:",
@@ -737,6 +777,7 @@ def test_codegen_runner_selects_agents_reconstructs_headers_and_runs_auto_specs(
             self.config = config
             self.use_cache = use_cache
             self.reporter = reporter
+            self.failures: list[str] = []
 
         def orchestrate_generation(
             self,
@@ -864,3 +905,102 @@ def test_split_top_level_commas_handles_escaped_quotes() -> None:
         'a: str = "x\\",y"',
         " b: int",
     ]
+
+
+class _NoneTestingAgent(MockPassingAgent):
+    """Writes what gpt-6-luna wrote in #451: a `None` argument expected to raise ValueError."""
+
+    def generate_tests(
+        self,
+        python_signature: str,
+        prompt: str,
+        context: ProgramContext,
+        previous_error: str | None = None,
+    ) -> str:
+        return (
+            "def test_ok():\n"
+            "    assert f('1') == 1, 'expected 1'\n\n"
+            "def test_none_raises_value_error():\n"
+            "    try:\n"
+            "        f(None)\n"
+            "    except ValueError:\n"
+            "        return\n"
+            "    assert False, 'expected ValueError'\n"
+        )
+
+    def generate_impl(
+        self,
+        python_signature: str,
+        prompt: str,
+        context: ProgramContext,
+        python_tests: str,
+        previous_error: str | None = None,
+    ) -> str:
+        return "if not isinstance(a, str):\n    raise ValueError('a')\nresult = 1\nreturn result\n"
+
+
+def test_a_failed_generation_names_its_last_failing_test_and_error(tmp_path: Path) -> None:
+    # The parameter check rejects `None` before the body, so no implementation can pass;
+    # the failure names the test and the check's message.
+    src = tmp_path / "none.kedi"
+    src.write_text("@f(a: str) -> int:\n  > auto:\n    Return 1.\n", encoding="utf-8")
+    mgr = CodegenManager(_NoneTestingAgent(), CodegenConfig(max_retries=1), reporter=NullReporter())
+
+    assert not mgr.orchestrate_generation(src, "@f(a: str) -> int:", "Return 1.", "")
+    assert mgr.failures == [
+        "f: generation failed (stages used: 1); the last failure: 1 of 2 generated tests failed; "
+        "the first, none_raises_value_error: Parameter 'a' does not match annotated type"
+    ]
+
+
+def test_run_codegen_reports_only_the_procedures_that_failed(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    from kedi.codegen import runner as runner_module
+
+    class FailsBad(_NoneTestingAgent):
+        def generate_tests(self, python_signature: str, *args: Any, **kwargs: Any) -> str:
+            if "def bad" in python_signature:
+                return (
+                    super().generate_tests(python_signature, *args, **kwargs).replace("f(", "bad(")
+                )
+            return MockPassingAgent.generate_tests(self, python_signature, *args, **kwargs)
+
+        def generate_impl(self, python_signature: str, *args: Any, **kwargs: Any) -> str:
+            if "def bad" in python_signature:
+                return super().generate_impl(python_signature, *args, **kwargs)
+            return MockPassingAgent.generate_impl(self, python_signature, *args, **kwargs)
+
+    monkeypatch.setattr(runner_module, "_select_agent", lambda kind, model: FailsBad())
+    src = tmp_path / "two.kedi"
+    src.write_text(
+        "@good(a: str) -> str:\n  > auto:\n    Return a.\n\n"
+        "@bad(a: str) -> int:\n  > auto:\n    Return 1.\n",
+        encoding="utf-8",
+    )
+
+    result = runner_module.run_codegen(src, max_retries=1, quiet=True)
+
+    assert not result
+    assert result.ok is False
+    assert len(result.failures) == 1
+    assert result.failures[0].startswith("bad: generation failed (stages used: 1)")
+    assert runner_module.CodegenResult(ok=True)
+
+
+def test_cli_quiet_codegen_failure_still_names_the_cause(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    from click.testing import CliRunner
+
+    from kedi.codegen import runner as runner_module
+
+    monkeypatch.setattr(runner_module, "_select_agent", lambda kind, model: _NoneTestingAgent())
+    src = tmp_path / "quiet.kedi"
+    src.write_text("@f(a: str) -> int:\n  > auto:\n    Return 1.\n\n= <f('1')>\n")
+
+    result = CliRunner().invoke(cli_main, [str(src), "--quiet", "--codegen-retries", "1"])
+
+    assert result.exit_code == 1
+    assert "Code generation failed to produce passing tests." in result.output
+    assert "none_raises_value_error: Parameter 'a' does not match annotated type" in result.output
