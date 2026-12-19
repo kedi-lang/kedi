@@ -63,7 +63,7 @@ def test_gepa_metric_wrapper_id_cache_rejects_stale_identity() -> None:
     wrapper = GEPAMetricWrapper()
     stored = SlotPrediction()
     other = SlotPrediction()
-    wrapper._prediction_id_cache[id(other)] = (stored, (0.25, "stale"))
+    wrapper._prediction_cache[id(other)] = (stored, (0.25, "stale"))
     assert wrapper._lookup_cached_feedback(other) is None
 
 
