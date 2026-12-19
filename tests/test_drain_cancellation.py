@@ -56,6 +56,35 @@ def test_a_failed_job_cancels_the_jobs_that_have_not_started() -> None:
     assert not adapter.ran("third job") and not adapter.ran("fourth job")
 
 
+def test_a_failure_cancels_an_earlier_job_still_waiting_for_its_dependency(
+    caplog: pytest.LogCaptureFixture,
+) -> None:
+    # The second job comes before the failing one but waits for the slow first job, so it has
+    # not started when the failure is seen. It is cancelled, as in a task group; the running
+    # first job finishes. The run happens on a thread so a hang fails instead of stalling.
+    src = ">> slow first job [a]\n>> second job after <a> [b]\n>> FAIL job [c]\n"
+    adapter = ScriptedAdapter(hold=1.0)
+    runtime = compile_program(parse_program(src), adapter=adapter, engine=ThreadEngine(2))
+    outcome: dict[str, BaseException] = {}
+
+    def run() -> None:
+        try:
+            runtime.run_main()
+        except BaseException as exc:  # noqa: BLE001 - asserted below
+            outcome["error"] = exc
+
+    runner = threading.Thread(target=run)
+    runner.start()
+    runner.join(10)
+
+    assert not runner.is_alive()
+    assert isinstance(outcome.get("error"), KediExecutionError)
+    assert "first template failed" in str(outcome["error"])
+    assert adapter.ran("slow first job")
+    assert not adapter.ran("second job")
+    assert "Suppressed additional template failure" not in caplog.text
+
+
 def test_a_body_failure_cancels_the_jobs_that_have_not_started() -> None:
     src = (
         ">> slow job [a]\n"
