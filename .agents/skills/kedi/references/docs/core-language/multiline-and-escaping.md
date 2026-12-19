@@ -118,6 +118,17 @@ character and its column and gives the escape:
 '<' at column 14 is never closed; write '\<' for a literal '<'
 ```
 
+A `<` or `[` with a partner is an error too when its content is not a
+substitution or an output capture, as in `[0-9]+`, `a < b and a > c` or
+`</tag>`. The error names the outermost such delimiter and its escape:
+
+```text
+'[' at column 9 starts an output capture, such as [name] or [name: Type], and what follows is not one; write '\[' for a literal '['
+```
+
+`> auto:` spec lines are template text and follow the same rules; see
+[AI-Generated Procedures](../evals-and-optimization/ai-generated-procedures.md).
+
 Arrows and comparisons need no escape: `->`, `=>`, `<-`, `<->`, `<=`, `<=>`
 and `>=` are plain text, so `>> Plan: fetch -> parse when <count> >= 3` reads as
 written. A substitution starts with `<` and a name, `<` or a backtick, so these

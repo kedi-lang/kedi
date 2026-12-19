@@ -1,8 +1,10 @@
-"""Unpaired delimiters in template text (#340).
+"""Unpaired and misused delimiters in template text (#340).
 
 In template text ``<``, ``>``, ``[``, ``]`` and the backtick are syntax. A delimiter without its
 partner is almost always a typo (``<field`` for ``<field>``), so it stays an error, and the error
-names the character, its column and the escape that writes it literally.
+names the character, its column and the escape that writes it literally. A paired ``<`` or
+``[`` whose content is not a substitution or an output capture (``[0-9]+``, ``a < b and a > c``,
+``</tag>``) gets the same escape in its error. ``> auto:`` spec lines are template text too.
 
 Arrows and comparisons are plain text, as the grammar's text scanner reads them: ``->``, ``=>``,
 ``<-``, ``<->``, ``<=``, ``<=>`` and ``>=``. They are text only where text is read: not in the
@@ -25,6 +27,8 @@ PLAIN_ANGLES = ("<->", "<=>", "<-", "<=", ">=", "->", "=>")
 # past their capture target below.
 _STATEMENT = re.compile(r"^\s*(?:>>\s?|>\s*(?:if|elif|loop|while|show|instructions)\s*:\s?|=\s?)")
 _OPERATOR = re.compile(r"\s*(?:<<|:=|=)\s?")
+# `> auto:` takes its spec as template lines in the indented body below it.
+_AUTO = re.compile(r"^\s*>\s*auto\s*:\s*(?:#.*)?$")
 
 
 def unpaired_delimiter(lines: Sequence[str], row: int) -> tuple[str, int, bool] | None:
@@ -32,10 +36,110 @@ def unpaired_delimiter(lines: Sequence[str], row: int) -> tuple[str, int, bool] 
     column, opened)``: ``opened`` when it is never closed, else it closes nothing. Columns count
     from 1. ``None`` when the line takes no template text or every delimiter has its partner."""
 
-    line = lines[row]
     start = _text_start(lines, row)
     if start is None:
         return None
+    unpaired, stack, _ = _scan(lines[row], start)
+    if unpaired is not None:
+        return unpaired
+    if stack:
+        char, position = stack[0][:2]
+        return char, position + 1, True
+    return None
+
+
+def first_unpaired_delimiter(
+    lines: Sequence[str], first: int, last: int
+) -> tuple[int, tuple[str, int, bool]] | None:
+    """The first row from ``first`` to ``last`` (inclusive) whose template text has an unpaired
+    delimiter, with what :func:`unpaired_delimiter` finds there. Rows inside a ``````` fence
+    are Python, not text, and are skipped; the fence is followed from the first line."""
+
+    in_fence = False
+    for row in range(min(last + 1, len(lines))):
+        line = lines[row]
+        if _opens_or_closes_fence(line):
+            in_fence = not in_fence
+            continue
+        if in_fence or row < first:
+            continue
+        found = unpaired_delimiter(lines, row)
+        if found is not None:
+            return row, found
+    return None
+
+
+def _opens_or_closes_fence(line: str) -> bool:
+    """A line that opens or closes a ``````` fence: one that starts with it, or a statement
+    whose text starts with it (``= ```python``), with an odd number of fence marks."""
+
+    if line.count("```") % 2 == 0:
+        return False
+    if line.lstrip().startswith("```"):
+        return True
+    start = _statement_text_start(line)
+    return start is not None and line[start:].startswith("```")
+
+
+def failed_delimiter(lines: Sequence[str], row: int, column: int) -> tuple[str, int] | None:
+    """The ``<`` or ``[`` of line ``row``'s template text whose content the parser failed on, as
+    ``(character, column)`` with the column counted from 1.
+
+    ``column`` (from 0) is where the parse error starts: inside a delimiter (``< b, 1 when a >``)
+    or on one (``[0-9]+``, ``</tag>``). Inside, it is the outermost one still open there, so a
+    capture with a broken type (``[tags: list[str str]]``) names the capture, not ``list[``.
+    ``None`` when the line takes no template text, the error starts before it or inside a
+    backtick span or escape, or no delimiter is open there."""
+
+    line = lines[row]
+    start = _text_start(lines, row)
+    if start is None or not start <= column < len(line):
+        return None
+    unpaired, stack, stopped = _scan(line, start, until=column)
+    if unpaired is not None or stopped != column:
+        return None
+    if stack:
+        char, position = stack[0][:2]
+        return char, position + 1
+    if line[column] in "<[":
+        return line[column], column + 1
+    return None
+
+
+def delimiter_message(char: str, column: int, opened: bool) -> str:
+    if char == "`":
+        return (
+            f"the backtick at column {column} is never closed; write '\\`' for a literal backtick"
+        )
+    escape = f"write '\\{char}' for a literal '{char}'"
+    if opened:
+        return f"'{char}' at column {column} is never closed; {escape}"
+    return f"'{char}' at column {column} closes nothing; {escape}"
+
+
+def failed_delimiter_message(char: str, column: int) -> str:
+    """A paired ``<`` or ``[`` whose content is not a substitution or an output capture."""
+
+    what = (
+        "a substitution, such as <name>, <f(args)> or <`expression`>"
+        if char == "<"
+        else "an output capture, such as [name] or [name: Type]"
+    )
+    return (
+        f"'{char}' at column {column} starts {what}, and what follows is not one; "
+        f"write '\\{char}' for a literal '{char}'"
+    )
+
+
+def _scan(
+    line: str, start: int, *, until: int | None = None
+) -> tuple[tuple[str, int, bool] | None, list[list[Any]], int]:
+    """Walk ``line``'s template text from ``start`` up to ``until`` (or its end).
+
+    Returns the first delimiter without a partner, as :func:`unpaired_delimiter` gives it (or
+    ``None``), the openers still open where the walk stopped, and that index. The index passes
+    ``until`` when ``until`` falls inside an escape or a backtick span."""
+
     continuation = _statement_text_start(line) is None
     # Each opener: its character, its column, the parentheses open inside it (for `<`), and
     # whether it is half of a `<<name>>` reference.
@@ -43,8 +147,9 @@ def unpaired_delimiter(lines: Sequence[str], row: int) -> tuple[str, int, bool] 
     # Where a `<name>` substitution last closed. The grammar reads a `>` right after it as `>>`,
     # so that `>` starts no comparison (`<name>>=3` is an error, `<<name>>>=3` is not).
     closed_single = -2
+    end = len(line) if until is None else until
     index = start
-    while index < len(line):
+    while index < end:
         char = line[index]
         if char == "\\":
             index += 2
@@ -61,7 +166,7 @@ def unpaired_delimiter(lines: Sequence[str], row: int) -> tuple[str, int, bool] 
         if char == "`":
             close = line.find("`", index + 1)
             if close < 0:
-                return "`", index + 1, True
+                return ("`", index + 1, True), stack, index
             index = close + 1
             continue
         if stack and stack[-1][0] == "<" and char in "()":
@@ -73,26 +178,12 @@ def unpaired_delimiter(lines: Sequence[str], row: int) -> tuple[str, int, bool] 
             stack.append([char, index, 0, double])
         elif char in _OPENERS:
             if not stack or stack[-1][0] != _OPENERS[char]:
-                return char, index + 1, False
+                return (char, index + 1, False), stack, index
             opener = stack.pop()
             if opener[0] == "<" and not opener[3]:
                 closed_single = index
         index += 1
-    if stack:
-        char, position = stack[0][:2]
-        return char, position + 1, True
-    return None
-
-
-def delimiter_message(char: str, column: int, opened: bool) -> str:
-    if char == "`":
-        return (
-            f"the backtick at column {column} is never closed; write '\\`' for a literal backtick"
-        )
-    escape = f"write '\\{char}' for a literal '{char}'"
-    if opened:
-        return f"'{char}' at column {column} is never closed; {escape}"
-    return f"'{char}' at column {column} closes nothing; {escape}"
+    return None, stack, index
 
 
 def _text_start(lines: Sequence[str], row: int) -> int | None:
@@ -106,12 +197,14 @@ def _text_start(lines: Sequence[str], row: int) -> int | None:
     if not stripped or stripped[0] in "@~>" or stripped.startswith("```"):
         return None
     # A continuation line belongs to the line above it with less indentation: it is template
-    # text only under a template, not in a directive's body, a type or an import list.
+    # text only under a template or as a `> auto:` spec line, not in another directive's body,
+    # a type or an import list.
     indent = len(lines[row]) - len(stripped)
     for above in reversed(lines[:row]):
         owner = above.lstrip()
         if owner and len(above) - len(owner) < indent:
-            return indent if _statement_text_start(above) is not None else None
+            takes_text = _statement_text_start(above) is not None or _AUTO.match(above)
+            return indent if takes_text else None
     return None
 
 

@@ -6,7 +6,13 @@ from typing import TYPE_CHECKING, List, Optional
 from tree_sitter import Node
 
 from kedi.lang.ast import Span
-from kedi.lang.parser.delimiters import delimiter_message, unpaired_delimiter
+from kedi.lang.parser.delimiters import (
+    delimiter_message,
+    failed_delimiter,
+    failed_delimiter_message,
+    first_unpaired_delimiter,
+    unpaired_delimiter,
+)
 from kedi.lang.parser.diagnostics import KediDiagnostic
 from kedi.lang.parser.escapes import dedent_block
 from kedi.source_loading import CompositeSourceMap
@@ -296,6 +302,31 @@ def _delimiter_error(self: _Walker, node: Node) -> bool:
     return True
 
 
+def _later_delimiter_error(self: _Walker, node: Node, *, first_row: int) -> bool:
+    """Record the first unpaired delimiter in the template text of ``node``'s rows from
+    ``first_row`` on; ``False`` if there is none.
+
+    Only for an error that would otherwise name nothing useful: a root that is not a
+    ``source_file``, or a top-level error spanning a procedure. There, a ``<`` that a spec or a
+    template line ends with (``... when a < b``) makes the parser fail at the procedure's
+    header. An unpaired delimiter in template text is an error whatever else is wrong, so
+    naming it is true; fenced Python is skipped."""
+
+    lines = self.source.decode("utf-8", "replace").split("\n")
+    found = first_unpaired_delimiter(lines, first_row, node.end_point[0])
+    if found is None:
+        return False
+    row, (char, column, opened) = found
+    _line_error(
+        self,
+        row,
+        delimiter_message(char, column, opened),
+        code="K-PARSE",
+        columns=(column, column + 1),
+    )
+    return True
+
+
 def _template_part(line: str) -> str:
     """``line`` with its backtick spans and its comment blanked, columns kept."""
 
@@ -432,7 +463,20 @@ def _parse_error_message(self: _Walker, node: Node, fallback: str) -> str:
             f"invalid identifier {invalid_identifier!r}: '-' cannot be used in "
             "Kedi identifiers; use '_' instead"
         )
-    return fallback
+    return _failed_delimiter_message(self.source, node) or fallback
+
+
+def _failed_delimiter_message(source: bytes, node: Node) -> str | None:
+    """Name the ``<`` or ``[`` of template text whose content the parser failed on, with the
+    escape that writes it literally; ``None`` when the error is not inside one."""
+
+    row, byte_column = node.start_point
+    raw_lines = source.split(b"\n")
+    # Tree-sitter counts columns in bytes; the scan counts characters.
+    column = len(raw_lines[row][:byte_column].decode("utf-8", "replace"))
+    lines = [raw.decode("utf-8", "replace") for raw in raw_lines]
+    found = failed_delimiter(lines, row, column)
+    return None if found is None else failed_delimiter_message(*found)
 
 
 _LEADING_ZERO_LITERAL = re.compile(r"Literal\[[^\]\n]*?(?<![\w.])(0\d+)(?![\w.])")

@@ -5,7 +5,11 @@ from __future__ import annotations
 import pytest
 
 from kedi.lang import parse_program
-from kedi.lang.parser.delimiters import unpaired_delimiter
+from kedi.lang.parser.delimiters import (
+    failed_delimiter,
+    first_unpaired_delimiter,
+    unpaired_delimiter,
+)
 from kedi.lang.parser.diagnostics import KediParseError
 
 PRELUDE = "[output] = `'o'`\n"
@@ -249,3 +253,131 @@ def test_continuation_lines_parse_exactly_when_the_delimiter_scan_finds_nothing(
         assert error.diagnostics[0].message.startswith(f"'{char}' at column {column} ")
     else:
         assert found is None
+
+
+CAPTURE = "an output capture, such as [name] or [name: Type]"
+SUBSTITUTION = "a substitution, such as <name>, <f(args)> or <`expression`>"
+FAILED = {
+    "a bracket expression": ("Match [0-9]+ only", "[0", CAPTURE),
+    "a comparison": ("Return 1 when a < b and a > c", "< b", SUBSTITUTION),
+    "a closing tag": ("Keep <b>bold</b> text", "</", SUBSTITUTION),
+    # Inside a broken capture or call, the outermost delimiter is named, not `list[`.
+    "a broken capture type": ("Tag it [tags: list[str str]]", "[tags", CAPTURE),
+    "a broken call": ("Call <f(a, [x y])> now", "<f", SUBSTITUTION),
+}
+
+
+@pytest.mark.parametrize("text_case", FAILED)
+@pytest.mark.parametrize("statement", ["template line", "raw invoke", "initialization", "return"])
+def test_a_paired_delimiter_that_starts_nothing_names_itself_and_its_escape(
+    statement: str, text_case: str
+) -> None:
+    text, mark, what = FAILED[text_case]
+    char = mark[0]
+    column = len(STATEMENTS[statement].split("{text}")[0]) + text.index(mark) + 1
+    diagnostic = _error(PRELUDE + STATEMENTS[statement].format(text=text))
+    assert diagnostic.message == (
+        f"'{char}' at column {column} starts {what}, and what follows is not one; "
+        f"write '\\{char}' for a literal '{char}'"
+    )
+
+
+AUTO = "@f(a: str, b: str) -> int:\n  > auto:\n    Compare the two strings.\n    {text}\n"
+
+
+@pytest.mark.parametrize("last", [False, True], ids=["mid-spec", "last-line"])
+@pytest.mark.parametrize(
+    ("text", "expected"),
+    [
+        ("Match [0-9]+ only", "'[' at column 11 starts an output capture"),
+        ("Return -1 when a < b, 1 when a > b", "'<' at column 22 starts a substitution"),
+        ("Keep the text between <tag> and </tag>", "'<' at column 37 starts a substitution"),
+        ("A list starts with [ here", "'[' at column 24 is never closed; write '\\['"),
+        ("Return -1 when a < b", "'<' at column 22 is never closed; write '\\<'"),
+        ("Return 1 when a > b", "'>' at column 21 closes nothing; write '\\>'"),
+        ("A list ends with ] here", "']' at column 22 closes nothing; write '\\]'"),
+    ],
+)
+def test_an_auto_spec_line_names_its_delimiter_and_its_escape(
+    text: str, expected: str, last: bool
+) -> None:
+    # `> auto:` takes its spec as template text, so its lines get the same errors as a `>>` line,
+    # also on the spec's last line, where the parser fails back at the procedure's header.
+    source = AUTO.format(text=text) + ("" if last else "    Return an int.\n")
+    diagnostic = _error(source)
+    assert diagnostic.message.startswith(expected)
+    assert diagnostic.span.start_line == 4
+
+
+@pytest.mark.parametrize(
+    "source",
+    [
+        "@f(a: str) -> str:\n  >> A is < b\n",
+        "@f(a: str) -> str:\n  >> A is < b\n\n@g() -> str:\n  = `1`\n",
+    ],
+    ids=["file-end", "before-another-procedure"],
+)
+def test_a_procedure_ending_in_an_unpaired_delimiter_names_it(source: str) -> None:
+    diagnostic = _error(source)
+    assert diagnostic.message.startswith("'<' at column 11 is never closed")
+    assert diagnostic.span.start_line == 2
+
+
+def test_the_scan_after_an_error_skips_fenced_python() -> None:
+    lines = ["```", ">> a < b", "```", "@f() -> str:", "  >> A is < b"]
+    assert first_unpaired_delimiter(lines, 0, 4) == (4, ("<", 11, True))
+    assert first_unpaired_delimiter(lines, 0, 3) is None
+    assert first_unpaired_delimiter(["= ```python", "[x] = a < b", "```"], 0, 2) is None
+
+
+@pytest.mark.parametrize(
+    "text",
+    [
+        "Match \\[0-9\\]+ only",
+        "Return -1 when a \\< b",
+        "Return <a> reversed",
+        "Keep `a < b` as is",
+    ],
+)
+def test_an_auto_spec_line_with_escapes_or_substitutions_parses(text: str) -> None:
+    parse_program(AUTO.format(text=text))
+
+
+def test_an_auto_spec_reaches_the_generator_as_written() -> None:
+    # Escapes get a spec line parsed; the generator reads the line as written, backslashes
+    # included. Decoding them would change what the generator sees, so it is pinned here.
+    program = parse_program(AUTO.format(text="Match \\[0-9\\]+ when a \\< b, on \\n, like \\d+"))
+    spec = program.procedures[0].auto_spec
+    assert spec is not None
+    assert (
+        spec.prompt == "Compare the two strings.\nMatch \\[0-9\\]+ when a \\< b, on \\n, like \\d+"
+    )
+
+
+@pytest.mark.parametrize(
+    ("line", "column", "found"),
+    [
+        (">> Match [0-9]+ only", 9, ("[", 10)),
+        (">> When a < b, 1 when a > b", 12, ("<", 11)),
+        (">> Keep <b>bold</b> text", 15, ("<", 16)),
+        (">> Tag [tags: list[str str]]", 23, ("[", 8)),
+        # An escape or a backtick span at the error is not a delimiter.
+        (">> Match \\[0-9]+ only", 10, None),
+        (">> Keep `a < b` text", 11, None),
+        # Before the template text, or on a line without any, nothing is named.
+        (">> Match [0-9]+ only", 1, None),
+        ("> model: openai:gpt-6-luna <x>", 27, None),
+        # With no delimiter open at the error, nothing is named.
+        (">> Match 0-9 only", 9, None),
+    ],
+)
+def test_the_failed_delimiter_is_the_outermost_one_open_at_the_error(
+    line: str, column: int, found: tuple[str, int] | None
+) -> None:
+    assert failed_delimiter([line], 0, column) == found
+
+
+def test_the_failed_delimiter_column_counts_characters_not_bytes() -> None:
+    # Tree-sitter counts bytes; `ğ` and `ş` take two each, and the column must not shift.
+    diagnostic = _error(PRELUDE + ">> Değiş [0-9]+ olsun\n")
+    assert diagnostic.message.startswith("'[' at column 10 starts an output capture")

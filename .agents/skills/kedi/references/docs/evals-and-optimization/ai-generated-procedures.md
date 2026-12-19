@@ -19,6 +19,18 @@ generated code rather than an ordinary executable template. In contrast,
 `> optimize:` requires a template starting with `>>`. Bare prompt beginnings
 remain invalid in ordinary procedure bodies.
 
+Spec lines are template text: `<`, `>`, `[`, `]` and backticks are syntax
+there, as in a `>>` line. A spec such as `Match [0-9]+` or `Return -1 when a < b`
+is an error that names the delimiter and its escape:
+
+```text
+'<' at column 22 is never closed; write '\<' for a literal '<'
+```
+
+Rephrase such text (`a run of digits`, `when a is less than b`) or escape it
+(`\[0-9\]+`, `a \< b`). The generator reads each spec line as written, escapes
+included.
+
 ## Procedure Signatures as Contracts
 
 Parameter names, type annotations, and the return type constrain generated
