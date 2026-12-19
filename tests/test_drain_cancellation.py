@@ -138,3 +138,38 @@ def test_a_failed_owner_admits_no_new_work() -> None:
     runtime._failed_owners.add(runtime._outstanding_owner())
     runtime._register_outstanding(late)
     assert late.cancelled()
+
+
+def test_a_failure_callback_after_the_drain_ended_leaves_the_owner_clean() -> None:
+    # A Future wakes its waiters before it runs its done callbacks, so the drain can end first.
+    from concurrent.futures import Future
+
+    runtime = compile_program(
+        parse_program("= done\n"), adapter=MockAdapter(), engine=ThreadEngine(2)
+    )
+    held = threading.Event()
+    release = threading.Event()
+    failing: Future = Future()
+
+    def hold(_future: Future) -> None:
+        held.set()
+        release.wait(5)
+
+    failing.add_done_callback(hold)  # runs before the drain's own callback
+    runtime._register_outstanding(failing)
+
+    def fail_once_the_drain_waits() -> None:
+        while len(failing._done_callbacks) < 2:  # the drain has attached its own callback
+            time.sleep(0.001)
+        failing.set_exception(RuntimeError("late"))
+
+    failer = threading.Thread(target=fail_once_the_drain_waits)
+
+    failer.start()
+    with pytest.raises(RuntimeError, match="late"):
+        runtime.drain()
+    assert held.wait(5)
+    release.set()
+    failer.join(5)
+
+    assert runtime._outstanding_owner() not in runtime._failed_owners

@@ -1040,9 +1040,14 @@ class KediRuntime:
         owner = self._outstanding_owner()
         first_exc: BaseException | None = None
         extra: list[BaseException] = []
+        closed = False
 
         def cancel_unstarted() -> None:
             with self._outstanding_lock:
+                if closed:
+                    # A Future wakes its waiters before running its callbacks: this one fired
+                    # after the drain ended, and the owner key may already serve the next run.
+                    return
                 self._failed_owners.add(owner)
                 queued = [*drained, *self._outstanding.get(owner, ())]
             for future in queued:
@@ -1080,6 +1085,7 @@ class KediRuntime:
         finally:
             with self._outstanding_lock:
                 # The unscoped owner key is reused by the next run on this thread.
+                closed = True
                 self._failed_owners.discard(owner)
         for exc in extra:
             logging.getLogger("kedi").error(
