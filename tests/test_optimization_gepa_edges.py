@@ -27,6 +27,16 @@ def test_dspy_introspection_finds_student_predictor() -> None:
     assert find_primary_predictor(StudentModule()) is not None
 
 
+def _scoring_gepa_metric(*_: object) -> float:
+    return 1.0
+
+
+# The progress a real wrapped metric records: every call produced a score.
+setattr(
+    _scoring_gepa_metric, "_progress", {"count": 1, "scored": 1, "errors": 0, "first_error": None}
+)
+
+
 def test_gepa_metric_wrapper_id_cache_survives_id_reuse() -> None:
     # 5.7: a non-weakref-able prediction cached by id() must not hand its
     # score to a different object that reuses the id after it is deleted.
@@ -63,7 +73,7 @@ def test_gepa_metric_wrapper_id_cache_rejects_stale_identity() -> None:
     wrapper = GEPAMetricWrapper()
     stored = SlotPrediction()
     other = SlotPrediction()
-    wrapper._prediction_id_cache[id(other)] = (stored, (0.25, "stale"))
+    wrapper._prediction_cache[id(other)] = (stored, (0.25, "stale"))
     assert wrapper._lookup_cached_feedback(other) is None
 
 
@@ -340,7 +350,7 @@ def test_gepa_optimizer_fake_compile_paths(
         build_module=lambda *args: SimpleNamespace()
     )
     cast(Any, optimizer).metric_wrapper = SimpleNamespace(
-        wrap_metric=lambda *args, **kwargs: lambda *_: 1.0
+        wrap_metric=lambda *args, **kwargs: _scoring_gepa_metric
     )
     cast(Any, optimizer).prompt_extractor = SimpleNamespace(
         extract_prompts=lambda module, spans: {spans[0].name: "optimized"}
@@ -428,7 +438,7 @@ def test_gepa_missing_extraction_warns_without_normalize_patch(
         build_module=lambda *args: SimpleNamespace()
     )
     cast(Any, optimizer).metric_wrapper = SimpleNamespace(
-        wrap_metric=lambda *args, **kwargs: lambda *_: 1.0
+        wrap_metric=lambda *args, **kwargs: _scoring_gepa_metric
     )
     cast(Any, optimizer).prompt_extractor = SimpleNamespace(
         extract_prompts=lambda module, spans: {}
@@ -481,7 +491,9 @@ def test_gepa_optimizer_reflection_and_proc_helpers(
         build_module=lambda *args: SimpleNamespace()
     )
     cast(Any, optimizer).metric_wrapper = SimpleNamespace(
-        wrap_metric=lambda *args, **kwargs: SimpleNamespace(_progress={"count": 3})
+        wrap_metric=lambda *args, **kwargs: SimpleNamespace(
+            _progress={"count": 3, "scored": 3, "errors": 0, "first_error": None}
+        )
     )
     cast(Any, optimizer).prompt_extractor = SimpleNamespace(
         extract_prompts=lambda module, spans: {spans[0].name: ""}

@@ -120,71 +120,46 @@ class DSPyExampleFormatter:
         if all(name in proc_inputs for name in span_input_names):
             return {name: str(proc_inputs[name]) for name in span_input_names}
 
-        # Slow path: span uses computed intermediate values — must run procedure.
+        # Slow path: the span reads values the procedure computes, so run it and capture them.
+        from kedi.errors import KediExecutionError
+
+        proc = self.runtime._procedures[proc_name]
         original_env = self.runtime._current_env.get()
+        captured_env: dict[str, Any] = {}
+
+        def capture_environment(env: dict[str, Any]) -> None:
+            nonlocal captured_env
+            if any(name in env for name in span_input_names):
+                captured_env = env
+
+        capture_token = self.runtime._procedure_env_observer.set(capture_environment)
         try:
-            # Find the procedure definition in the runtime
-            if hasattr(self.runtime, "_main") and self.runtime._main:
-                # Check if it's the main procedure
-                if (
-                    hasattr(self.runtime._main, "__name__")
-                    and self.runtime._main.__name__ == proc_name
-                ):
-                    # We need to get the AST, not the compiled function
-                    # This is tricky - we need access to the original AST
-                    pass
-
-            # Alternative: execute the procedure and capture environment
-            # We'll use a simpler approach: execute assignments before the span
-            proc = self.runtime._procedures.get(proc_name)
-            if not proc:
-                # Fallback: return proc_inputs as strings
-                return {k: str(v) for k, v in list(proc_inputs.items())[: len(span_input_names)]}
-
-            # Execute the procedure to populate the environment
-            # This will compute all the intermediate values including span inputs
-            args = list(proc_inputs.values())
-            captured_env: dict[str, Any] | None = None
-
-            def capture_environment(env: dict[str, Any]) -> None:
-                nonlocal captured_env
-                if any(name in env for name in span_input_names):
-                    captured_env = env
-
-            # Call the procedure - this will populate the runtime environment
-            # We need to intercept the environment at the point of the span
-            capture_token = self.runtime._procedure_env_observer.set(capture_environment)
-            try:
-                # Execute procedure
-                self.runtime._invoke_procedure(proc, args)
-
-                # Extract span input values from environment
-                span_input_values = {}
-                if captured_env is not None:
-                    for input_name in span_input_names:
-                        if input_name in captured_env:
-                            # force(): in parallel mode a template output is a KediPromise; resolve
-                            # it instead of letting str() raise KediPromiseLeak into the except below
-                            # (which would silently optimize against the truncated proc_inputs).
-                            span_input_values[input_name] = str(force(captured_env[input_name]))
-
-                if span_input_values:
-                    return span_input_values
-
-            finally:
-                self.runtime._procedure_env_observer.reset(capture_token)
-                if self.runtime._current_env.get() is not original_env:
-                    self.runtime._current_env.set(original_env)
-
+            self.runtime._invoke_procedure(proc, list(proc_inputs.values()))
+            # force(): in parallel mode a template output is a KediPromise; a failed one raises.
+            found = {
+                name: str(force(captured_env[name]))
+                for name in span_input_names
+                if name in captured_env
+            }
         except Exception as exc:
             # Optimizing against the procedure's own arguments instead would score every
             # candidate on the wrong inputs, so the run that fails is reported.
-            from kedi.errors import KediExecutionError
-
             raise KediExecutionError(
                 f"GEPA ran {proc_name!r} to compute the inputs of its span, and the run failed: "
                 f"{exc}"
             ) from exc
+        finally:
+            self.runtime._procedure_env_observer.reset(capture_token)
+            if self.runtime._current_env.get() is not original_env:
+                self.runtime._current_env.set(original_env)
 
-        # Fallback: return proc_inputs as strings
-        return {k: str(v) for k, v in list(proc_inputs.items())[: len(span_input_names)]}
+        missing = [name for name in span_input_names if name not in found]
+        if missing:
+            # The procedure's own arguments in their place would optimize the span blind.
+            raise KediExecutionError(
+                f"GEPA ran {proc_name!r} to compute the inputs of span {span.name!r}, but "
+                f"{', '.join(missing)} never reached the procedure's own scope. A span inside a "
+                "loop or another nested block cannot be optimized: its inputs exist only in "
+                "that block."
+            )
+        return found

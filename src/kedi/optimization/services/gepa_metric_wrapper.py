@@ -4,7 +4,6 @@ from __future__ import annotations
 
 import threading
 import time
-import weakref
 from collections.abc import Callable
 from typing import Any, Optional
 
@@ -42,15 +41,11 @@ class GEPAMetricWrapper:
 
     def __init__(self, *, reporter: Reporter | None = None) -> None:
         self._reporter = reporter or CliReporter()
-        self._prediction_cache: "weakref.WeakKeyDictionary[Any, tuple[float, Optional[str]]]" = (
-            weakref.WeakKeyDictionary()
-        )
-        # Fallback cache keyed by id() for objects that are not weakref-able.
-        # The prediction itself is kept alongside the value: without a strong
-        # reference a deleted prediction's id can be reused by a new object,
-        # which would then read the dead prediction's score. Lookups compare
-        # identity, so a stale entry never hits.
-        self._prediction_id_cache: dict[int, tuple[Any, tuple[float, Optional[str]]]] = {}
+        # Results by prediction identity: DSPy calls the metric again for a prediction it has
+        # scored. Equal predictions of different rows must not share a result, and
+        # `dspy.Prediction` compares and hashes by content. Keeping the prediction stops its
+        # id from being reused by a new object.
+        self._prediction_cache: dict[int, tuple[Any, tuple[float, Optional[str]]]] = {}
         # Serializes apply/restore of span.template_lines mutations across
         # concurrent metric callbacks. See class docstring.
         self._span_lock = threading.Lock()
@@ -73,8 +68,12 @@ class GEPAMetricWrapper:
         Returns:
             GEPA-compatible metric function
         """
-        progress = {
+        progress: dict[str, Any] = {
             "count": 0,
+            # Evaluations (cache hits aside) that produced a score, and those that raised.
+            "scored": 0,
+            "errors": 0,
+            "first_error": None,
             "total_score": 0.0,
             "best_score": float("-inf"),
             "start_time": time.monotonic(),
@@ -137,7 +136,15 @@ class GEPAMetricWrapper:
                                 optimized_prompt = self._extract_current_instructions(module_ref)
                                 prompt_handle = self._apply_prompt_prefix(span, optimized_prompt)
 
+                            raised_before = getattr(kedi_metric, "errors", 0)
                             score, feedback = kedi_metric(input_val, expected_output)
+                            if getattr(kedi_metric, "errors", 0) > raised_before:
+                                progress["errors"] += 1
+                                progress["first_error"] = progress["first_error"] or getattr(
+                                    kedi_metric, "last_error", None
+                                )
+                            else:
+                                progress["scored"] += 1
                             score_float = float(score)
                             feedback_text = self._stringify_feedback(feedback)
 
@@ -167,6 +174,10 @@ class GEPAMetricWrapper:
 
                 error_msg = traceback.format_exc()
                 with self._span_lock:
+                    progress["errors"] += 1
+                    progress["first_error"] = (
+                        progress["first_error"] or error_msg.strip().splitlines()[-1][:300]
+                    )
                     avg = progress["total_score"] / cnt
                     elapsed = time.monotonic() - progress["start_time"]
                     payload = ScoreWithFeedback(
@@ -289,28 +300,9 @@ class GEPAMetricWrapper:
         self,
         prediction: Any,
     ) -> Optional[tuple[float, Optional[str]]]:
-        """Fetch cached (score, feedback) tuple for a prediction object."""
-        if prediction is None:
-            return None
-        # Check attribute cache first for robustness
-        attr_val = getattr(prediction, "__kedi_metric_cache", None)
-        if attr_val is not None:
-            return attr_val
-        try:
-            cached = self._prediction_cache.get(prediction)
-        except TypeError:
-            cached = None
-        if cached is not None:
-            return cached
-        # Fallback by id(); the stored prediction must be this object, since
-        # an id can be reused once its owner is gone.
-        entry = self._prediction_id_cache.get(id(prediction))
-        if entry is None:
-            return None
-        stored, data = entry
-        if stored is not prediction:
-            return None
-        return data
+        """The (score, feedback) recorded for this very prediction object, if any."""
+        entry = self._prediction_cache.get(id(prediction))
+        return entry[1] if entry is not None and entry[0] is prediction else None
 
     def _store_cached_feedback(
         self,
@@ -318,21 +310,9 @@ class GEPAMetricWrapper:
         score: float,
         feedback: Optional[str],
     ) -> None:
-        """Persist (score, feedback) tuple for reuse."""
-        if prediction is None:
-            return
-        data = (score, feedback)
-        # Always attempt to set an attribute cache for direct retrieval
-        try:
-            setattr(prediction, "__kedi_metric_cache", data)
-        except Exception:  # noqa: BLE001 - a prediction that refuses attributes is cached by id
-            pass
-        try:
-            self._prediction_cache[prediction] = data
-        except TypeError:
-            # Not weakref-able; store by id() with a strong reference so the
-            # id cannot be reused by another object while the entry lives.
-            self._prediction_id_cache[id(prediction)] = (prediction, data)
+        """Record (score, feedback) for this prediction object."""
+        if prediction is not None:
+            self._prediction_cache[id(prediction)] = (prediction, (score, feedback))
 
     def _extract_current_instructions(self, module: dspy.Module) -> str | None:
         """Extract current optimized instructions from GEPA's module."""

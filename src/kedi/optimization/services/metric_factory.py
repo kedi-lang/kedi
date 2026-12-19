@@ -2,7 +2,6 @@
 
 from __future__ import annotations
 
-from collections.abc import Callable
 from typing import Any
 
 from ...core.rows import evaluation_row
@@ -32,68 +31,58 @@ class MetricFactory:
         metric_def: EvalMetric,
         procedure: ProcedureDef,
         dataset_name: str,
-    ) -> Callable[[Any, Any], tuple[float, str | None]]:
-        """Create metric function that calls procedure.
+    ) -> ProcedureMetric:
+        """Create the metric that runs ``metric_def`` over one dataset row of ``procedure``."""
+        return ProcedureMetric(self.runtime, metric_def, procedure, dataset_name)
 
-        The metric function:
-        - Receives (input_val, expected_output) from optimizer
-        - Executes metric code with dataset variable bound
-        - Metric code internally calls procedure and compares results
-        - Returns (score, feedback) tuple
 
-        Args:
-            metric_def: Metric definition from eval suite
-            procedure: Procedure being optimized
-            dataset_name: Name of dataset variable in metric code
+class ProcedureMetric:
+    """A metric over one procedure: ``(input, expected_output) -> (score, feedback)``.
 
-        Returns:
-            Metric function: (input, expected_output) -> (score, feedback)
-        """
+    Metric code that raises scores 0.0 with the error as its feedback; ``errors`` counts those
+    calls and ``last_error`` names the latest, so an optimizer can tell them from real zeros.
+    """
 
-        def metric_fn(input_val: Any, expected_output: Any) -> tuple[float, str | None]:
-            """Metric function called by optimizer.
+    def __init__(
+        self,
+        runtime: KediRuntime,
+        metric_def: EvalMetric,
+        procedure: ProcedureDef,
+        dataset_name: str,
+    ) -> None:
+        self.runtime = runtime
+        self.metric_def = metric_def
+        self.procedure = procedure
+        self.dataset_name = dataset_name
+        self.errors = 0
+        self.last_error: str | None = None
 
-            Args:
-                input_val: Input value(s) - single value or tuple for multi-param
-                expected_output: Expected output for comparison
+    def __call__(self, input_val: Any, expected_output: Any) -> tuple[float, str | None]:
+        try:
+            # The dataset variable holds the row's input; `expected` its expected output.
+            metric_env = {self.dataset_name: input_val, "expected": expected_output}
+            params = self.procedure.params
+            if len(params) == 1:
+                metric_env[params[0]] = input_val
+            elif isinstance(input_val, tuple):
+                # Multi-param: unpack the tuple into the parameter names.
+                metric_env.update(zip(params, input_val))
 
-            Returns:
-                (score, feedback) tuple
-            """
+            # The metric code calls the procedure; _current_env lets its model calls resolve.
+            token = self.runtime._current_env.set(metric_env)
             try:
-                # Prepare metric environment with dataset variable
-                # Dataset can be either input_val or (input_val, expected_output) tuple
-                metric_env = {dataset_name: input_val}
+                # Each example is one row: it starts from empty history and artifacts (#409).
+                with evaluation_row():
+                    if self.metric_def.is_block:
+                        val = _execute_python_block(self.metric_def.code, self.runtime, metric_env)
+                    else:
+                        val = _eval_python_inline(self.runtime, self.metric_def.code, metric_env)
+                    return normalize_metric_result(val)
+            finally:
+                self.runtime._current_env.reset(token)
 
-                # Also provide expected_output as a separate variable
-                metric_env["expected"] = expected_output
-
-                # If single param, also bind directly to param name for convenience
-                if len(procedure.params) == 1:
-                    metric_env[procedure.params[0]] = input_val
-                else:
-                    # Multi-param: unpack tuple into individual params
-                    if isinstance(input_val, tuple):
-                        for param_name, arg_val in zip(procedure.params, input_val):
-                            metric_env[param_name] = arg_val
-
-                # Execute metric code (which internally calls procedure)
-                # Set _current_env before execution so rt.m() calls work
-                token = self.runtime._current_env.set(metric_env)
-                try:
-                    # Each example is one row: it starts from empty history and artifacts (#409).
-                    with evaluation_row():
-                        if metric_def.is_block:
-                            val = _execute_python_block(metric_def.code, self.runtime, metric_env)
-                        else:
-                            val = _eval_python_inline(self.runtime, metric_def.code, metric_env)
-                        # Process result - must return (float, str | None)
-                        return normalize_metric_result(val)
-                finally:
-                    self.runtime._current_env.reset(token)
-
-            except Exception as e:  # noqa: BLE001 - user metric: a failure scores 0.0
-                # Metric execution failed - return 0.0 score with error
-                return (0.0, f"error: {e}")
-
-        return metric_fn
+        except Exception as e:  # noqa: BLE001 - user metric: a failure scores 0.0
+            self.errors += 1
+            # One line: a Kedi error carries its stack trace, and its end names the cause.
+            self.last_error = " ".join(f"{type(e).__name__}: {e}".split())[-300:]
+            return (0.0, f"error: {e}")
