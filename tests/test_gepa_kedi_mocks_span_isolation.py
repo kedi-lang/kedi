@@ -77,7 +77,7 @@ def test_span_inputs_keys_are_span_level(monkeypatch: pytest.MonkeyPatch):
     ```
   > metric: noop(cases):
     = ```
-    _ = proc(cases)
+    _ = proc(*cases)
     return (1.0, None)
     ```
 """
@@ -109,7 +109,7 @@ def test_span_input_values_are_computed_correctly(monkeypatch: pytest.MonkeyPatc
     ```
   > metric: noop(cases):
     = ```
-    _ = proc(cases)
+    _ = proc(*cases)
     return (1.0, None)
     ```
 """
@@ -144,7 +144,7 @@ def test_span_input_from_template_resolved_under_parallel(
     ```
   > metric: noop(cases):
     = ```
-    _ = proc(cases)
+    _ = proc(*cases)
     return (1.0, None)
     ```
 """
@@ -177,7 +177,7 @@ def test_all_training_examples_use_span_inputs(monkeypatch: pytest.MonkeyPatch):
     ```
   > metric: noop(cases):
     = ```
-    _ = proc(cases)
+    _ = proc(*cases)
     return (1.0, None)
     ```
 """
@@ -220,7 +220,7 @@ def test_span_uses_direct_param_still_isolated(monkeypatch: pytest.MonkeyPatch):
     ```
   > metric: noop(cases):
     = ```
-    _ = proc(cases)
+    _ = proc(*cases)
     return (1.0, None)
     ```
 """
@@ -289,7 +289,7 @@ def test_a_failing_run_for_span_inputs_is_reported(monkeypatch: pytest.MonkeyPat
     ```
   > metric: noop(cases):
     = ```
-    _ = proc(cases)
+    _ = proc(*cases)
     return (1.0, None)
     ```
 """

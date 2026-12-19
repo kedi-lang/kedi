@@ -31,10 +31,8 @@ def unroutable_models(*models: str | None) -> str | None:
     if not unroutable:
         return None
     return (
-        f"GEPA reaches its models through LiteLLM, which cannot route {', '.join(unroutable)}. "
-        "Name LiteLLM models (provider/model, for example openai/gpt-6-luna) for "
-        "--optimizer-model and --optimizer-reflection-model. Kedi model ids LiteLLM does not "
-        "know, such as codex/..., are not available to GEPA."
+        f"GEPA cannot use {', '.join(unroutable)}: its optimizer models run through DSPy and "
+        "LiteLLM, which cannot route them."
     )
 
 

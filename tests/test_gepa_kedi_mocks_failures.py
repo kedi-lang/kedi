@@ -411,3 +411,52 @@ def test_a_run_with_some_failed_evaluations_reports_them(
         _optimize_two_rows(rt, proc, param_types, metric)
 
     assert "example evaluations failed and scored 0. The first failure:" in capsys.readouterr().out
+
+
+def _metric_program(raises_for: str) -> str:
+    return f"""
+@generate(seed: str) -> int:
+  > optimize: guess:
+    >> Pick a number for <seed>: [y: int]
+  = `y`
+
+@eval: generate:
+  > data: ds:
+    = ```
+    return [("a", None), ("BROKEN-ROW", None)]
+    ```
+  > metric: score(ds):
+    = ```
+    if {raises_for}:
+        raise ValueError("the metric cannot score " + ds)
+    y = generate(ds)
+    return (1.0 if 40 <= y <= 60 else 0.0, None)
+    ```
+"""
+
+
+def test_a_run_whose_every_metric_call_raises_saves_nothing(monkeypatch: pytest.MonkeyPatch):
+    install_mock_dspy(monkeypatch)
+    _, rt, proc, param_types, _, metric = _prepare(_metric_program("True"))
+
+    with pytest.raises(
+        RuntimeError, match="metric evaluations raised, so nothing was saved"
+    ) as raised:
+        _optimize_two_rows(rt, proc, param_types, metric)
+
+    assert "ValueError the metric cannot score" in str(raised.value)
+
+
+def test_a_run_with_some_metric_errors_reports_them(
+    monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+):
+    install_mock_dspy(monkeypatch)
+    _, rt, proc, param_types, _, metric = _prepare(_metric_program('ds == "BROKEN-ROW"'))
+
+    with warnings.catch_warnings():
+        warnings.filterwarnings("ignore", message=".*appears unchanged.*")
+        _optimize_two_rows(rt, proc, param_types, metric)
+
+    out = capsys.readouterr().out
+    assert "metric evaluations raised and scored 0." in out
+    assert "ValueError the metric cannot score BROKEN-ROW" in out

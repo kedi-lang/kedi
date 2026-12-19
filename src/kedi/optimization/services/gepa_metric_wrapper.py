@@ -68,8 +68,12 @@ class GEPAMetricWrapper:
         Returns:
             GEPA-compatible metric function
         """
-        progress = {
+        progress: dict[str, Any] = {
             "count": 0,
+            # Evaluations (cache hits aside) that produced a score, and those that raised.
+            "scored": 0,
+            "errors": 0,
+            "first_error": None,
             "total_score": 0.0,
             "best_score": float("-inf"),
             "start_time": time.monotonic(),
@@ -132,7 +136,15 @@ class GEPAMetricWrapper:
                                 optimized_prompt = self._extract_current_instructions(module_ref)
                                 prompt_handle = self._apply_prompt_prefix(span, optimized_prompt)
 
+                            raised_before = getattr(kedi_metric, "errors", 0)
                             score, feedback = kedi_metric(input_val, expected_output)
+                            if getattr(kedi_metric, "errors", 0) > raised_before:
+                                progress["errors"] += 1
+                                progress["first_error"] = progress["first_error"] or getattr(
+                                    kedi_metric, "last_error", None
+                                )
+                            else:
+                                progress["scored"] += 1
                             score_float = float(score)
                             feedback_text = self._stringify_feedback(feedback)
 
@@ -162,6 +174,10 @@ class GEPAMetricWrapper:
 
                 error_msg = traceback.format_exc()
                 with self._span_lock:
+                    progress["errors"] += 1
+                    progress["first_error"] = (
+                        progress["first_error"] or error_msg.strip().splitlines()[-1][:300]
+                    )
                     avg = progress["total_score"] / cnt
                     elapsed = time.monotonic() - progress["start_time"]
                     payload = ScoreWithFeedback(

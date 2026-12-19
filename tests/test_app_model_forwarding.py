@@ -682,5 +682,5 @@ def test_gepa_names_models_litellm_cannot_route_before_any_call(
     )
 
     assert code == 1
-    assert "cannot route codex/gpt-6-luna, codex/gpt-6.2-sol" in msg
+    assert msg.startswith("GEPA cannot use codex/gpt-6-luna, codex/gpt-6.2-sol:")
     assert "optimized_dict" not in state

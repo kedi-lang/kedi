@@ -209,23 +209,36 @@ class GEPASession:
                 )
             finally:
                 dspy_logger.removeHandler(failures)
-            metric_calls = 0
-            progress = getattr(gepa_metric, "_progress", None)
-            if isinstance(progress, dict):
-                metric_calls = int(progress.get("count", 0))
+            progress = getattr(gepa_metric, "_progress")
+            metric_calls = int(progress["count"])
+            problem = None
             if failures.count and not metric_calls:
+                problem = (
+                    f"all {failures.count} evaluations failed, so nothing was saved. "
+                    f"The first failure: {failures.first}"
+                )
+            elif metric_calls and not progress["scored"]:
+                problem = (
+                    f"all {progress['errors']} metric evaluations raised, so nothing was saved. "
+                    f"The first error: {progress['first_error']}"
+                )
+            if problem is not None:
                 if checkpoint is not None:
                     shutil.rmtree(checkpoint)
                     shutil.copytree(Path(saved) / "state", checkpoint)
                 raise RuntimeError(
-                    f"GEPA could not evaluate any example of span '{span.name}': all "
-                    f"{failures.count} evaluations failed, so nothing was saved. "
-                    f"The first failure: {failures.first}"
+                    f"GEPA could not evaluate any example of span '{span.name}': {problem}"
                 )
         if failures.count:
             self._reporter.emit(
                 f"   ⚠️  {failures.count} example evaluations failed and scored 0. "
                 f"The first failure: {failures.first}",
+                flush=True,
+            )
+        if progress["errors"]:
+            self._reporter.emit(
+                f"   ⚠️  {progress['errors']} metric evaluations raised and scored 0. "
+                f"The first error: {progress['first_error']}",
                 flush=True,
             )
         compile_elapsed = time.monotonic() - compile_start
