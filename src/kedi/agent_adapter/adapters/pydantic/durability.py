@@ -14,6 +14,7 @@ from pydantic_ai.models.wrapper import WrapperModel
 from pydantic_ai.settings import ModelSettings
 
 from kedi import _durability
+from kedi.agent_adapter.tools.specs import ToolSpec
 
 
 class DurableModel(WrapperModel):
@@ -64,7 +65,8 @@ class KediDurabilityCapability(AbstractCapability[Any]):
     """
 
     hook: _durability._Hook
-    risk_of: Callable[[str], str | None]
+    spec_of: Callable[[str], ToolSpec | None]
+    """The scoped tool named so, for its declared risk and whether it is a Kedi procedure."""
 
     def get_wrapper_model(self, model: Model) -> Model | None:
         return None if isinstance(model, DurableModel) else DurableModel(model, self.hook)
@@ -72,6 +74,7 @@ class KediDurabilityCapability(AbstractCapability[Any]):
     async def wrap_tool_execute(
         self, ctx: Any, *, call: Any, tool_def: Any, args: Any, handler: Any
     ) -> Any:
+        spec = self.spec_of(tool_def.name)
         tool_call = _durability._ToolCall(
             "pydantic",
             "agent",
@@ -79,6 +82,7 @@ class KediDurabilityCapability(AbstractCapability[Any]):
             tool_def.name,
             args,
             call.tool_call_id,
-            self.risk_of(tool_def.name),
+            spec.risk if spec is not None else None,
+            procedure=spec is not None and spec.proc is not None,
         )
         return await self.hook.tool_call(tool_call, lambda: handler(args))

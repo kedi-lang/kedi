@@ -1342,12 +1342,12 @@ class LangChainAdapter(HookRegistrationMixin):
             ),
             LangChainToolMediaMiddleware(model, media_limit=self.active_media_limit),
             # Innermost: a durability hook (#119) records the call itself, retries outside it.
-            *([KediDurabilityMiddleware(hook, self._tool_risk)] if hook is not None else []),
+            *([KediDurabilityMiddleware(hook, self._tool_spec)] if hook is not None else []),
         ]
 
-    def _tool_risk(self, name: str) -> str | None:
-        """The declared risk of the scoped tool named ``name``."""
-        return next((spec.risk for spec in self.scoped_tool_specs if spec.name == name), None)
+    def _tool_spec(self, name: str) -> ToolSpec | None:
+        """The scoped tool named ``name``."""
+        return next((spec for spec in self.scoped_tool_specs if spec.name == name), None)
 
     @asynccontextmanager
     async def _projected_tools_for_run(

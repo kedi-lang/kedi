@@ -371,7 +371,7 @@ def _run_kwargs(
         capabilities = _with_capability(
             capabilities,
             KediDurabilityCapability,
-            lambda: KediDurabilityCapability(hook, self._tool_risk),
+            lambda: KediDurabilityCapability(hook, self._tool_spec),
         )
     run_kwargs["capabilities"] = self._with_telemetry_capability(capabilities)
     return run_kwargs

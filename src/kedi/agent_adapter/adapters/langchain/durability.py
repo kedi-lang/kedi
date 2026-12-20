@@ -8,6 +8,7 @@ from typing import Any
 from langchain.agents.middleware import AgentMiddleware
 
 from kedi import _durability
+from kedi.agent_adapter.tools.specs import ToolSpec
 
 
 class KediDurabilityMiddleware(AgentMiddleware):
@@ -17,10 +18,10 @@ class KediDurabilityMiddleware(AgentMiddleware):
     retries and fallbacks stay outside a recorded call.
     """
 
-    def __init__(self, hook: _durability._Hook, risk_of: Callable[[str], str | None]) -> None:
+    def __init__(self, hook: _durability._Hook, spec_of: Callable[[str], ToolSpec | None]) -> None:
         super().__init__()
         self._hook = hook
-        self._risk_of = risk_of
+        self._spec_of = spec_of
 
     def _model_request(self, request: Any) -> _durability._ModelRequest:
         return _durability._ModelRequest(
@@ -29,6 +30,7 @@ class KediDurabilityMiddleware(AgentMiddleware):
 
     def _tool_call(self, request: Any) -> _durability._ToolCall:
         call = request.tool_call
+        spec = self._spec_of(call["name"])
         return _durability._ToolCall(
             "langchain",
             "agent",
@@ -36,7 +38,8 @@ class KediDurabilityMiddleware(AgentMiddleware):
             call["name"],
             call.get("args", {}),
             call.get("id"),
-            self._risk_of(call["name"]),
+            spec.risk if spec is not None else None,
+            procedure=spec is not None and spec.proc is not None,
         )
 
     def wrap_model_call(self, request: Any, handler: Any) -> Any:

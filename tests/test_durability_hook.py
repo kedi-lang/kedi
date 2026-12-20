@@ -145,6 +145,7 @@ def test_agent_mode_requests_and_tool_calls_pass_the_hook(hook: Recorder, framew
         "read_only",
     )
     assert call.call_id and any("raw invoke w" in label for label in _labels(call.frames))
+    assert call.procedure is False  # a Python function
     started, finished = hook.events[0], hook.events[-1]
     assert started[0] == "started" and finished[0] == "finished" and finished[2] is None
 
@@ -198,9 +199,12 @@ def test_without_a_hook_nothing_changes() -> None:
 
 
 def test_langchain_sync_middleware_calls_pass_the_hook(hook: Recorder) -> None:
+    from types import SimpleNamespace
+
     from kedi.agent_adapter.adapters.langchain.durability import KediDurabilityMiddleware
 
-    middleware = KediDurabilityMiddleware(hook, lambda name: "mutating")
+    spec = SimpleNamespace(risk="mutating", proc=None)
+    middleware = KediDurabilityMiddleware(hook, lambda name: spec)  # type: ignore[arg-type]
 
     class Request:
         messages = [HumanMessage("hi")]
@@ -211,7 +215,7 @@ def test_langchain_sync_middleware_calls_pass_the_hook(hook: Recorder) -> None:
     [request] = hook.of("model_sync")
     [call] = hook.of("tool_sync")
     assert request.payload["request"] is not None
-    assert (call.name, call.risk, call.call_id) == ("save", "mutating", "t1")
+    assert (call.name, call.risk, call.call_id, call.procedure) == ("save", "mutating", "t1", False)
 
 
 def test_without_a_hook_runs_get_no_durability_layer() -> None:
@@ -585,3 +589,28 @@ def test_map_continuations_run_in_source_order_under_a_hook(hook: Recorder) -> N
     assert program.run_main() == "1,2,3"
     appends = [r for r in _python_runs(hook) if r.code == "note(out, x)"]
     assert [f.iteration for r in appends for f in r.frames if f.kind == "iteration"] == [0, 1, 2]
+
+
+PROCEDURE_TOOL = """@lookup(city: str) -> str:
+  > tool:
+      risk: read_only
+  = <city>: sunny
+> use: lookup
+[a] << Say hi
+[w] << Weather in Ankara?
+= <a> / <w>
+"""
+
+
+@pytest.mark.parametrize("framework", ["pydantic", "langchain"])
+def test_a_tool_call_says_whether_the_tool_is_a_kedi_procedure(
+    hook: Recorder, framework: str
+) -> None:
+    adapter = (
+        PydanticAdapter(scripted_pydantic())
+        if framework == "pydantic"
+        else LangChainAdapter(ScriptedChat())
+    )
+    assert compile_program(parse_program(PROCEDURE_TOOL), agent=adapter).run_main() == "hi / sunny"
+    [call] = hook.of("tool")
+    assert (call.name, call.risk, call.procedure) == ("lookup", "read_only", True)

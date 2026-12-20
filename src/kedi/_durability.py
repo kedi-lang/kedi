@@ -77,6 +77,9 @@ class _ToolCall:
     call_id: str | None
     risk: str | None
     """The tool's declared risk: ``read_only``, ``mutating`` or ``sensitive`` (None if unknown)."""
+    procedure: bool = False
+    """The tool is a Kedi procedure. What it does runs as calls of its own (requests, tool calls,
+    Python), so running it again with those answered from a record repeats nothing."""
 
 
 @dataclass(frozen=True)
