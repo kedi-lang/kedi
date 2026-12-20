@@ -73,6 +73,13 @@ Tests must be synchronous, undecorated, zero-argument functions; pytest fixtures
 and parametrization are not supported. Invalid Python or unsupported test shapes
 are reported back to the generator for another attempt.
 
+The generator is told the procedure's parameter contract: Kedi validates each
+argument against its annotation before the body runs, so a value the
+annotation does not admit (`None` for a `str` parameter) raises `TypeError` and
+never reaches the body. Tests therefore pass only values the annotations
+admit, and `None` only where an annotation allows it. A test that expects the
+body to reject such a value could never pass.
+
 ## Generate an Implementation
 
 After tests compile, the agent emits a Python function **body**, not a `def`
@@ -103,7 +110,17 @@ An implementation is accepted only when:
 4. all validation tests pass.
 
 If every stage fails, Kedi removes that procedure's failed cache block and the
-command fails.
+command fails. The error names each failed procedure and its last failure,
+also under `--quiet`:
+
+```text
+Code generation failed to produce passing tests.
+compare_versions: generation failed (stages used: 5); the last failure: 2 of 9 generated tests failed; the first, prerelease_precedence: Expected -1 for ('1.0.0-alpha', '1.0.0'), got 1
+```
+
+The last failure is one of: the generated tests could not be translated or did
+not compile, the implementation could not be translated or did not compile, or
+generated tests failed, with how many, the first failing test and its error.
 
 ## Cached Implementations
 

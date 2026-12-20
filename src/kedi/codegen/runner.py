@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+from dataclasses import dataclass
 from pathlib import Path
 from typing import List
 
@@ -38,6 +39,18 @@ def _select_agent(kind: str, model: str | None):
     return PydanticAIAgent(model=model)
 
 
+@dataclass(frozen=True)
+class CodegenResult:
+    """Whether every generated procedure passed its tests, and one line per one that did not,
+    naming its last failure. True exactly when ``ok`` is."""
+
+    ok: bool
+    failures: tuple[str, ...] = ()
+
+    def __bool__(self) -> bool:
+        return self.ok
+
+
 def run_codegen(
     source_path: Path,
     *,
@@ -47,7 +60,7 @@ def run_codegen(
     use_cache: bool = True,
     quiet: bool = False,
     reporter: Reporter | None = None,
-) -> bool:
+) -> CodegenResult:
     # Test and implementation generation reuse one adapter and its async clients.
     return run_sync(
         run_in_worker(
@@ -72,7 +85,7 @@ def _run_codegen(
     use_cache: bool,
     quiet: bool,
     reporter: Reporter | None,
-) -> bool:
+) -> CodegenResult:
     text = Path(source_path).read_text(encoding="utf-8")
     prog = parse_program(
         text,
@@ -102,4 +115,4 @@ def _run_codegen(
         header = _reconstruct_header(proc)
         ok = mgr.orchestrate_generation(Path(source_path), header, prompt, spec="")
         success_all = success_all and ok
-    return success_all
+    return CodegenResult(ok=success_all, failures=tuple(mgr.failures))
