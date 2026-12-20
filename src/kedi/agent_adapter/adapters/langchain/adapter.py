@@ -960,10 +960,13 @@ class LangChainAdapter(HookRegistrationMixin):
     def _hook_model(self) -> tuple[str, dict[str, Any]]:
         """For a durability hook (#119): the model the next request is written for (its Kedi ID
         when it has one, else its class), and the settings and effort the active profile gives
-        it, which a LangChain request does not hold. A fallback model changes none of them."""
+        it, which a LangChain request does not hold. Settings Kedi keeps to itself
+        (``request_retries``) are not among them. A fallback model changes none of them."""
         profile = self.active_profile
-        name = profile.model or self.default_model() or type(self._model_for_run()).__name__
-        return name, {"settings": dict(profile.settings), "effort": profile.effort}
+        model = self._model_for_run()
+        name = profile.model or self.default_model() or type(model).__name__
+        settings = langchain_model_settings(profile.settings, model)
+        return name, {"settings": settings, "effort": profile.effort}
 
     def _chat_model_for_run(self, model: Any = None) -> Any:
         model = self._model_for_run() if model is None else model

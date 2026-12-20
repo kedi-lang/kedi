@@ -560,14 +560,28 @@ def test_a_request_a_fallback_serves_keeps_the_name_of_the_model_it_was_written_
 def test_a_langchain_request_carries_the_settings_its_profile_gives_the_model(
     hook: Recorder,
 ) -> None:
-    """LangChain sets a setting on the model object, so the request itself does not show it."""
-    source = "> settings:\n    temperature: 0.2\n" + DIRECT
+    """LangChain sets a setting on the model object, so the request itself does not show it.
+    A setting Kedi keeps to itself (``request_retries``) is not handed over."""
+    source = "> settings:\n    temperature: 0.2\n    request_retries: 1\n" + DIRECT
     assert run(source, LangChainAdapter(ScriptedChat()), agent=False) == "hi / fig"
     assert run("> use: lookup\n" + source, LangChainAdapter(ScriptedChat()), agent=True)
     for request in hook.of("model"):
         assert (request.payload["settings"], request.payload["effort"]) == (
             {"temperature": 0.2},
             None,
+        )
+
+
+def test_a_langchain_request_is_named_by_its_models_kedi_id_and_carries_its_effort() -> None:
+    from kedi.agent_profile import AgentProfile
+
+    adapter = LangChainAdapter(ScriptedChat())
+    assert adapter._hook_model() == ("ScriptedChat", {"settings": {}, "effort": None})
+    profile = AgentProfile(model="openai/gpt-none", effort="low", settings={"temperature": 0.1})
+    with adapter.profile_override(profile):
+        assert adapter._hook_model() == (
+            "openai/gpt-none",
+            {"settings": {"temperature": 0.1}, "effort": "low"},
         )
 
 
