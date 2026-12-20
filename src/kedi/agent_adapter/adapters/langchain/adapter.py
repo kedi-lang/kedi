@@ -957,6 +957,14 @@ class LangChainAdapter(HookRegistrationMixin):
         )
         return settings
 
+    def _hook_model(self) -> tuple[str, dict[str, Any]]:
+        """For a durability hook (#119): the model the next request is written for (its Kedi ID
+        when it has one, else its class), and the settings and effort the active profile gives
+        it, which a LangChain request does not hold. A fallback model changes none of them."""
+        profile = self.active_profile
+        name = profile.model or self.default_model() or type(self._model_for_run()).__name__
+        return name, {"settings": dict(profile.settings), "effort": profile.effort}
+
     def _chat_model_for_run(self, model: Any = None) -> Any:
         model = self._model_for_run() if model is None else model
         settings = self._settings_for_run(model)
@@ -1342,7 +1350,11 @@ class LangChainAdapter(HookRegistrationMixin):
             ),
             LangChainToolMediaMiddleware(model, media_limit=self.active_media_limit),
             # Innermost: a durability hook (#119) records the call itself, retries outside it.
-            *([KediDurabilityMiddleware(hook, self._tool_spec)] if hook is not None else []),
+            *(
+                [KediDurabilityMiddleware(hook, self._tool_spec, *self._hook_model())]
+                if hook is not None
+                else []
+            ),
         ]
 
     def _tool_spec(self, name: str) -> ToolSpec | None:

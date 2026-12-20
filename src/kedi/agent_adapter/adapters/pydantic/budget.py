@@ -164,7 +164,7 @@ def budget_model(model: Model) -> Model:
         inner = model.wrapped
         if isinstance(inner, BudgetedModel):
             inner = inner.wrapped
-        return BudgetedModel(DurableModel(inner, model.hook))
+        return BudgetedModel(DurableModel(inner, model.hook, model.asked))
     if isinstance(model, WrapperModel):
         # copy.copy probes __setstate__ before `wrapped` exists, recursively
         # triggering WrapperModel.__getattr__. Preserve wrapper state directly.

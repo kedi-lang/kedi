@@ -5,8 +5,9 @@ A package installs one hook with :func:`_install`. While it is installed:
 
 - every model request (direct and agent mode, Pydantic AI and LangChain, and a decision model's
   ``decide``) is handed to the hook with ``send``, which sends it; the hook returns the response,
-  sent or replayed. The hook sits inside Kedi's admission and usage reporting, so a replayed
-  request is admitted and counted like a sent one;
+  sent or replayed. The request names the model the program wrote it for, so a hook can tell a
+  request moved to another model from the one it has an answer for. The hook sits inside Kedi's
+  admission and usage reporting, so a replayed request is admitted and counted like a sent one;
 - every tool call is handed to the hook the same way: an agent run's, and the ``@`` calls a
   direct-mode answer asks for;
 - every Python execution in the program body is handed to the hook with ``python``: an inline
@@ -62,7 +63,12 @@ class _ModelRequest:
     mode: Literal["agent", "direct", "decision"]
     frames: tuple[KediTraceFrame, ...]
     payload: dict[str, Any]
-    """The framework's own request parts (messages, settings, parameters, or LangChain's request)."""
+    """The framework's own request parts (messages, settings, parameters, or LangChain's request).
+    On LangChain also the settings Kedi gives the model, which the request itself does not hold."""
+    model: str
+    """The model the program wrote the request for: its Kedi ID, or the model's own name. A
+    fallback model that serves the request does not change it, so a request keeps one name on
+    every attempt."""
     streamed: bool = False
 
 
@@ -148,6 +154,11 @@ def _code_names(code: str) -> frozenset[str]:
         elif isinstance(node, (ast.Global, ast.Nonlocal)):
             names.update(node.names)
     return frozenset(names)
+
+
+def _model_name(model: Any) -> str:
+    """A Pydantic AI model as a request names it: its provider and its own name."""
+    return f"{model.system}:{model.model_name}"
 
 
 class _Hook(Protocol):

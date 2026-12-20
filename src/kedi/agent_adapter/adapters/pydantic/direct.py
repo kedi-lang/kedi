@@ -184,7 +184,7 @@ async def _send(
     if moved is not None:
         settings, messages = moved[0] or None, moved[1]
     return await _request(
-        model, messages, settings, _parameters(model, output), output.stream, instrument
+        model, messages, settings, _parameters(model, output), output.stream, instrument, primary
     )
 
 
@@ -250,8 +250,10 @@ async def _request(
     parameters: ModelRequestParameters,
     stream: StreamBuffer | FieldSink | None,
     instrument: InstrumentationSettings | bool | None,
+    asked: Model,
 ) -> ModelResponse:
-    """One request; ``instrument`` comes from :func:`_instrumentation`."""
+    """One request on ``model``, written for ``asked`` (the primary model, when ``model`` is a
+    fallback); ``instrument`` comes from :func:`_instrumentation`."""
 
     from .run_config import require_claim_threshold
 
@@ -265,7 +267,7 @@ async def _request(
     try:
         async with model._run_scope():  # pyright: ignore[reportPrivateUsage]
             response = await _provider_request(
-                model, messages, settings, parameters, stream, instrument
+                model, messages, settings, parameters, stream, instrument, asked
             )
     except BaseException:
         # A failed request still counts, with nothing measured.
@@ -295,6 +297,7 @@ async def _provider_request(
     parameters: ModelRequestParameters,
     stream: StreamBuffer | FieldSink | None,
     instrument: InstrumentationSettings | bool | None,
+    asked: Model,
 ) -> ModelResponse:
     """The provider call itself, inside admission and usage reporting. A durability hook
     (#119), when installed, receives it and decides whether it is sent."""
@@ -321,6 +324,7 @@ async def _provider_request(
         "direct",
         _durability._frames(),
         {"messages": messages, "settings": settings, "parameters": parameters},
+        _durability._model_name(asked),
         streamed=stream is not None,
     )
     return cast("ModelResponse", await hook.model_request(request, send))

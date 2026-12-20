@@ -50,7 +50,11 @@ class PydanticDecisionClient:
             return await self._model.decide(request, {})
         return await hook.model_request(
             _durability._ModelRequest(
-                "pydantic", "decision", _durability._frames(), {"request": request}
+                "pydantic",
+                "decision",
+                _durability._frames(),
+                {"request": request},
+                _durability._model_name(self._model),
             ),
             lambda: self._model.decide(request, {}),
         )

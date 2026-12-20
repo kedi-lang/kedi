@@ -98,6 +98,7 @@ def scripted_pydantic() -> FunctionModel:
 
 class ScriptedChat(BaseChatModel):
     names: list[str] = []
+    temperature: float = 0.0
 
     @property
     def _llm_type(self) -> str:
@@ -137,6 +138,10 @@ def test_agent_mode_requests_and_tool_calls_pass_the_hook(hook: Recorder, framew
     assert {r.adapter for r in requests} == {framework} and {r.mode for r in requests} == {"agent"}
     assert len(requests) == 3  # hi, the tool call, the final answer
     assert any("raw invoke w" in label for label in _labels(requests[-1].frames))
+    # Each request names the model the run was started on.
+    assert {r.model for r in requests} == {
+        "function:function:model:" if framework == "pydantic" else "ScriptedChat"
+    }
     [call] = hook.of("tool")
     assert (call.adapter, call.name, call.args, call.risk) == (
         framework,
@@ -162,6 +167,9 @@ def test_direct_mode_requests_pass_the_hook(hook: Recorder, framework: str) -> N
     assert [(r.adapter, r.mode, r.streamed) for r in requests] == [(framework, "direct", False)] * 2
     assert any("raw invoke b" in label for label in _labels(requests[-1].frames))
     assert "messages" in requests[-1].payload
+    assert {r.model for r in requests} == {
+        "function:function:model:" if framework == "pydantic" else "ScriptedChat"
+    }
 
 
 def test_the_hook_can_answer_without_sending(hook: Recorder) -> None:
@@ -204,7 +212,8 @@ def test_langchain_sync_middleware_calls_pass_the_hook(hook: Recorder) -> None:
     from kedi.agent_adapter.adapters.langchain.durability import KediDurabilityMiddleware
 
     spec = SimpleNamespace(risk="mutating", proc=None)
-    middleware = KediDurabilityMiddleware(hook, lambda name: spec)  # type: ignore[arg-type]
+    asked = {"settings": {"temperature": 0.2}, "effort": None}
+    middleware = KediDurabilityMiddleware(hook, lambda name: spec, "a/model", asked)  # type: ignore[arg-type]
 
     class Request:
         messages = [HumanMessage("hi")]
@@ -215,6 +224,7 @@ def test_langchain_sync_middleware_calls_pass_the_hook(hook: Recorder) -> None:
     [request] = hook.of("model_sync")
     [call] = hook.of("tool_sync")
     assert request.payload["request"] is not None
+    assert (request.model, request.payload["settings"]) == ("a/model", {"temperature": 0.2})
     assert (call.name, call.risk, call.call_id, call.procedure) == ("save", "mutating", "t1", False)
 
 
@@ -264,16 +274,20 @@ def test_a_decision_request_passes_the_hook(hook: Recorder) -> None:
     from kedi.agent_adapter.pydantic_decisions import PydanticDecisionClient
 
     class Decider:
+        system = "cloudflare"
+        model_name = "decider"
+
         async def decide(self, request: Any, settings: Any) -> str:
             return f"decided {request}"
 
     client = PydanticDecisionClient(Decider())  # type: ignore[arg-type]
     assert asyncio.run(client._decide("q")) == "decided q"  # type: ignore[arg-type]
     [request] = hook.of("model")
-    assert (request.adapter, request.mode, request.payload) == (
+    assert (request.adapter, request.mode, request.payload, request.model) == (
         "pydantic",
         "decision",
         {"request": "q"},
+        "cloudflare:decider",
     )
     _durability._uninstall()
     assert asyncio.run(client._decide("q")) == "decided q"  # type: ignore[arg-type]
@@ -289,7 +303,7 @@ def test_the_durable_model_refuses_streams_and_wraps_once(hook: Recorder) -> Non
     )
     from kedi.run_budget import RunBudget, run_budget_scope
 
-    capability = KediDurabilityCapability(hook, lambda name: None)
+    capability = KediDurabilityCapability(hook, lambda name: None, "a:model")
     durable = capability.get_wrapper_model(scripted_pydantic())
     assert isinstance(durable, DurableModel) and capability.get_wrapper_model(durable) is None
 
@@ -301,12 +315,13 @@ def test_the_durable_model_refuses_streams_and_wraps_once(hook: Recorder) -> Non
         asyncio.run(stream())
     # Under a budget, admission wraps the durable model from outside, once.
     with run_budget_scope(RunBudget(request_limit=5)):
-        for inner in (durable, DurableModel(BudgetedModel(scripted_pydantic()), hook)):
+        for inner in (durable, DurableModel(BudgetedModel(scripted_pydantic()), hook, "a:model")):
             prepared = budget_model(inner)
             assert isinstance(prepared, BudgetedModel) and isinstance(
                 prepared.wrapped, DurableModel
             )
             assert not isinstance(prepared.wrapped.wrapped, BudgetedModel)
+            assert prepared.wrapped.asked == "a:model"
 
 
 class Replaying(Recorder):
@@ -522,6 +537,38 @@ def test_a_typed_langchain_direct_request_carries_its_schema(hook: Recorder) -> 
     assert run(source, LangChainAdapter(Typed()), agent=False) == "21"
     [request] = hook.of("model")
     assert set(request.payload["schema"]["properties"]) == {"summary", "temp"}
+
+
+def test_a_request_a_fallback_serves_keeps_the_name_of_the_model_it_was_written_for(
+    hook: Recorder,
+) -> None:
+    """The first model fails and the ``> fallback:`` model answers. Both requests name the first
+    model: a hook that has the fallback's answer can give it to the first model's request."""
+
+    class Unavailable(Exception):
+        status_code = 503
+
+    def failing(messages: Any, info: Any) -> ModelResponse:
+        raise Unavailable("503 from the scripted provider")
+
+    source = "> fallback: test\n> settings:\n    request_retries: 0\n[a] << Say hi\n= <a>\n"
+    assert run(source, PydanticAdapter(FunctionModel(failing)), agent=False)
+    first, second = hook.of("model")
+    assert first.model == second.model == "function:function:failing:"
+
+
+def test_a_langchain_request_carries_the_settings_its_profile_gives_the_model(
+    hook: Recorder,
+) -> None:
+    """LangChain sets a setting on the model object, so the request itself does not show it."""
+    source = "> settings:\n    temperature: 0.2\n" + DIRECT
+    assert run(source, LangChainAdapter(ScriptedChat()), agent=False) == "hi / fig"
+    assert run("> use: lookup\n" + source, LangChainAdapter(ScriptedChat()), agent=True)
+    for request in hook.of("model"):
+        assert (request.payload["settings"], request.payload["effort"]) == (
+            {"temperature": 0.2},
+            None,
+        )
 
 
 def test_an_imported_procedure_runs_inside_the_callers_units(hook: Recorder, tmp_path: Any) -> None:

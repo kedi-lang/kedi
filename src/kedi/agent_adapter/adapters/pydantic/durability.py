@@ -24,9 +24,11 @@ class DurableModel(WrapperModel):
     fallbacks stay outside it: a replayed request is admitted and counted like a sent one.
     """
 
-    def __init__(self, wrapped: Model, hook: _durability._Hook) -> None:
+    def __init__(self, wrapped: Model, hook: _durability._Hook, asked: str) -> None:
         super().__init__(wrapped)
         self.hook = hook
+        self.asked = asked
+        """The run's model. ``wrapped`` may be a fallback that serves a request instead."""
 
     async def request(
         self,
@@ -43,6 +45,7 @@ class DurableModel(WrapperModel):
                 "settings": model_settings,
                 "parameters": model_request_parameters,
             },
+            self.asked,
         )
         return await self.hook.model_request(
             request,
@@ -67,9 +70,13 @@ class KediDurabilityCapability(AbstractCapability[Any]):
     hook: _durability._Hook
     spec_of: Callable[[str], ToolSpec | None]
     """The scoped tool named so, for its declared risk and whether it is a Kedi procedure."""
+    model: str
+    """The model the run was started on, as its requests name it."""
 
     def get_wrapper_model(self, model: Model) -> Model | None:
-        return None if isinstance(model, DurableModel) else DurableModel(model, self.hook)
+        if isinstance(model, DurableModel):
+            return None
+        return DurableModel(model, self.hook, self.model)
 
     async def wrap_tool_execute(
         self, ctx: Any, *, call: Any, tool_def: Any, args: Any, handler: Any

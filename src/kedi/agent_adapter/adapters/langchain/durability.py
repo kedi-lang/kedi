@@ -2,7 +2,7 @@
 
 from __future__ import annotations
 
-from collections.abc import Callable
+from collections.abc import Callable, Mapping
 from typing import Any
 
 from langchain.agents.middleware import AgentMiddleware
@@ -18,14 +18,27 @@ class KediDurabilityMiddleware(AgentMiddleware):
     retries and fallbacks stay outside a recorded call.
     """
 
-    def __init__(self, hook: _durability._Hook, spec_of: Callable[[str], ToolSpec | None]) -> None:
+    def __init__(
+        self,
+        hook: _durability._Hook,
+        spec_of: Callable[[str], ToolSpec | None],
+        model: str,
+        asked: Mapping[str, Any],
+    ) -> None:
+        """``model`` and ``asked``: :meth:`LangChainAdapter._hook_model` for the run."""
         super().__init__()
         self._hook = hook
         self._spec_of = spec_of
+        self._model = model
+        self._asked = asked
 
     def _model_request(self, request: Any) -> _durability._ModelRequest:
         return _durability._ModelRequest(
-            "langchain", "agent", _durability._frames(), {"request": request}
+            "langchain",
+            "agent",
+            _durability._frames(),
+            {"request": request, **self._asked},
+            self._model,
         )
 
     def _tool_call(self, request: Any) -> _durability._ToolCall:
