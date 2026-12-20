@@ -713,3 +713,25 @@ def test_a_tool_call_says_whether_the_tool_is_a_kedi_procedure(
     assert compile_program(parse_program(PROCEDURE_TOOL), agent=adapter).run_main() == "hi / sunny"
     [call] = hook.of("tool")
     assert (call.name, call.risk, call.procedure) == ("lookup", "read_only", True)
+
+
+def test_a_hook_counts_the_tool_attempts_a_call_admits_and_can_charge_them_again() -> None:
+    """A replayed tool call charges the run's `tool_attempt_limit` as it did when it ran."""
+    import contextvars
+    import threading
+
+    from kedi.run_budget import RunBudget, admit_run_operation, run_budget_scope
+
+    with _durability._counting_tool_attempts() as attempts:
+        admit_run_operation("tool_attempt")
+        admit_run_operation("request")
+        # A tool body on another thread, run in a copy of the call's context, counts too.
+        context = contextvars.copy_context()
+        worker = threading.Thread(target=context.run, args=(admit_run_operation, "tool_attempt"))
+        worker.start()
+        worker.join()
+    admit_run_operation("tool_attempt")  # outside the call: not counted
+    assert attempts == [2]
+    with run_budget_scope(RunBudget(tool_attempt_limit=3)) as ledger:
+        _durability._admit_tool_attempts(2)
+        assert ledger is not None and ledger.spent("tool_attempt") == 2

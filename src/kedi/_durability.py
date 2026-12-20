@@ -23,7 +23,9 @@ A package installs one hook with :func:`_install`. While it is installed:
   A loop iteration has a frame of its own (``kind="iteration"``, with its index), so the units of
   one iteration are told apart from another's whatever order the iterations run in;
 - map continuations run one after another, in source order, so a resume replays changes they
-  make to shared values in the order they were made.
+  make to shared values in the order they were made;
+- a hook counts the tool attempts a call admits (``_counting_tool_attempts``), so a replayed
+  call can charge the run's ``tool_attempt_limit`` the same (``_admit_tool_attempts``).
 
 With no hook installed, every call site goes straight to ``send``.
 
@@ -182,6 +184,10 @@ class _Hook(Protocol):
 
 
 _hook: _Hook | None = None
+_tool_attempts: ContextVar[list[int] | None] = ContextVar(
+    "kedi_durability_tool_attempts", default=None
+)
+"""The tool attempts admitted in the current tool call, while a hook counts them."""
 _runtimes: list[KediRuntime] = []
 _imported: ContextVar[tuple[KediRuntime, ...]] = ContextVar("kedi_durability_imported", default=())
 """The imported modules' runtimes the current call runs through, outermost first."""
@@ -199,6 +205,33 @@ def _uninstall() -> None:
 
 def _active() -> _Hook | None:
     return _hook
+
+
+@contextmanager
+def _counting_tool_attempts() -> Generator[list[int], None, None]:
+    """Count the tool attempts admitted inside: ``[n]``, also from a tool body that runs on
+    another thread (it holds the same list)."""
+    counter = [0]
+    token = _tool_attempts.set(counter)
+    try:
+        yield counter
+    finally:
+        _tool_attempts.reset(token)
+
+
+def _noted_admission(dimension: str) -> None:
+    """``admit_run_operation`` admitted one operation."""
+    counter = _tool_attempts.get()
+    if counter is not None and dimension == "tool_attempt":
+        counter[0] += 1
+
+
+def _admit_tool_attempts(count: int) -> None:
+    """Charge the attempts a replayed tool call made, as when it ran."""
+    from kedi.run_budget import admit_run_operation
+
+    for _ in range(count):
+        admit_run_operation("tool_attempt")
 
 
 def _python(
