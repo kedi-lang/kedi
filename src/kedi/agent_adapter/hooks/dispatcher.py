@@ -123,10 +123,17 @@ class HookDispatcher:
         return child
 
     async def dispatch(self, event: HookEvent) -> HookResult:
+        from kedi import _durability
+
         current = self._with_sequence(event)
         handlers = self._chain(current.event)
         if not handlers:
             return _default_result(current)
+        return await _durability._hook_event_async(
+            current, lambda: self._run_chain(current, handlers)
+        )
+
+    async def _run_chain(self, current: HookEvent, handlers: tuple[HookHandler, ...]) -> HookResult:
         with HookChainTelemetry(current, len(handlers)) as telemetry:
             edited = False
             try:
@@ -150,10 +157,15 @@ class HookDispatcher:
             return _final_result(current, edited)
 
     def dispatch_sync(self, event: HookEvent) -> HookResult:
+        from kedi import _durability
+
         current = self._with_sequence(event)
         handlers = self._chain(current.event)
         if not handlers:
             return _default_result(current)
+        return _durability._hook_event(current, lambda: self._run_chain_sync(current, handlers))
+
+    def _run_chain_sync(self, current: HookEvent, handlers: tuple[HookHandler, ...]) -> HookResult:
         with HookChainTelemetry(current, len(handlers)) as telemetry:
             edited = False
             try:

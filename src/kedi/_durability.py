@@ -27,6 +27,9 @@ A package installs one hook with :func:`_install`. While it is installed:
 - an approval a dynamic handler decides (a Python handler, a judge, the CLI's question) is handed
   to the hook with ``approval``, which asks the handler or answers with a recorded decision. A
   handler that keeps state across calls is told of a recorded answer (``restore``);
+- a hook event whose chain has handlers (``> hooks:`` and Python-registered handlers, and the
+  guards of ``> guards:``) is handed to the hook with ``hook_event``, which runs the chain or
+  answers with the recorded result: a denial, an edit, or nothing;
 - a hook counts the tool attempts a call admits (``_counting_tool_attempts``), so a replayed
   call can charge the run's ``tool_attempt_limit`` the same (``_admit_tool_attempts``).
 
@@ -105,6 +108,19 @@ class _Approval:
     tool: str
     arguments: Mapping[str, Any]
     risk: str
+
+
+@dataclass(frozen=True)
+class _HookEvent:
+    """One hook event whose chain has handlers to run."""
+
+    frames: tuple[KediTraceFrame, ...]
+    event: str
+    call_id: str | None
+    """The tool call the event is about, when it is about one."""
+    subject: Mapping[str, Any]
+    """What the handlers read that does not change between attempts: the tool and its
+    arguments, the prompt, the result, the error (not the run's id or the event's sequence)."""
 
 
 @dataclass(frozen=True)
@@ -199,6 +215,12 @@ class _Hook(Protocol):
 
     def approval(self, call: _Approval, decide: Callable[[], Any]) -> Any: ...
 
+    def hook_event(self, event: _HookEvent, run: Callable[[], Any]) -> Any: ...
+
+    async def hook_event_async(
+        self, event: _HookEvent, run: Callable[[], Awaitable[Any]]
+    ) -> Any: ...
+
     async def approval_async(
         self, call: _Approval, decide: Callable[[], Awaitable[Any]]
     ) -> Any: ...
@@ -241,6 +263,42 @@ def _approval_call(request: Any) -> _Approval | None:
         dict(request.arguments),
         request.risk,
     )
+
+
+_EVENT_FIELDS = (
+    "tool_name",
+    "native_tool_name",
+    "origin",
+    "arguments",
+    "content",
+    "result",
+    "error_type",
+    "error_message",
+)
+
+
+def _hook_call(event: Any) -> _HookEvent | None:
+    if _hook is None or not _runtimes:
+        return None
+    subject = {name: getattr(event, name) for name in _EVENT_FIELDS if hasattr(event, name)}
+    return _HookEvent(_frames(), event.event, getattr(event, "tool_call_id", None), subject)
+
+
+def _hook_event(event: Any, run: Callable[[], Any]) -> Any:
+    """A hook event's result: its chain run, or a recorded result."""
+    call = _hook_call(event)
+    hook = _hook
+    if call is None or hook is None:
+        return run()
+    return hook.hook_event(call, run)
+
+
+async def _hook_event_async(event: Any, run: Callable[[], Awaitable[Any]]) -> Any:
+    call = _hook_call(event)
+    hook = _hook
+    if call is None or hook is None:
+        return await run()
+    return await hook.hook_event_async(call, run)
 
 
 def _restored(handler: Any, request: Any, decision: Any) -> Any:

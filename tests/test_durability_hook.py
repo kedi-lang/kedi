@@ -68,6 +68,14 @@ class Recorder:
         self.events.append(("approval", call))
         return await decide()
 
+    def hook_event(self, event: _durability._HookEvent, run: Any) -> Any:
+        self.events.append(("hook_event", event))
+        return run()
+
+    async def hook_event_async(self, event: _durability._HookEvent, run: Any) -> Any:
+        self.events.append(("hook_event", event))
+        return await run()
+
     def of(self, kind: str) -> list[Any]:
         return [event[1] for event in self.events if event[0] == kind]
 
@@ -886,3 +894,49 @@ def test_a_recorded_approval_is_not_asked_and_the_cli_keeps_an_allow_for_the_run
         ).decision
         == "deny"
     )
+
+
+HOOKED = """```
+from kedi.agent_adapter.hooks.models import PreToolUseDecision
+SEEN = []
+def note_prompt(request):
+    SEEN.append("prompt")
+def city_upper(request):
+    SEEN.append("tool")
+    return PreToolUseDecision.edit({"city": request.arguments["city"].upper()})
+```
+> hooks:
+    user_prompt_submit: `note_prompt`
+    pre_tool_use: `city_upper`
+> use: lookup
+[w] << Weather in Ankara?
+= <w> / <`len(SEEN)`>
+"""
+
+
+@pytest.mark.parametrize("framework", ["pydantic", "langchain"])
+def test_a_hook_event_with_handlers_passes_the_hook(hook: Recorder, framework: str) -> None:
+    """A durable run records what a hook chain decided, with the tool call it is about."""
+    adapter = (
+        PydanticAdapter(scripted_pydantic())
+        if framework == "pydantic"
+        else LangChainAdapter(ScriptedChat())
+    )
+    assert run(HOOKED, adapter, agent=True) == "sunny / 2"
+    events = {e.event: e for e in hook.of("hook_event")}
+    assert set(events) == {"user_prompt_submit", "pre_tool_use"}
+    prompt, tool = events["user_prompt_submit"], events["pre_tool_use"]
+    assert prompt.call_id is None and "Weather in Ankara?" in prompt.subject["content"]
+    assert tool.call_id and tool.subject["tool_name"] == "lookup"
+    assert dict(tool.subject["arguments"]) == {"city": "Ankara"}
+    assert "run_id" not in tool.subject and "sequence" not in tool.subject
+    assert any("raw invoke w" in label for label in _labels(tool.frames))
+    # LangChain dispatches pre_tool_use before the recorded call, so the call holds the edit;
+    # Pydantic AI dispatches it inside the call, where a replayed call does not reach it.
+    [call] = hook.of("tool")
+    assert call.args == ({"city": "ANKARA"} if framework == "langchain" else {"city": "Ankara"})
+
+
+def test_without_a_hook_a_hook_events_chain_runs_directly() -> None:
+    assert _durability._active() is None
+    assert run(HOOKED, PydanticAdapter(scripted_pydantic()), agent=True) == "sunny / 2"
