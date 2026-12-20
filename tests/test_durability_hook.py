@@ -56,6 +56,10 @@ class Recorder:
         self.events.append(("tool_sync", call))
         return send()
 
+    def python(self, run: _durability._PythonRun, execute: Any) -> Any:
+        self.events.append(("python", run))
+        return execute()
+
     def of(self, kind: str) -> list[Any]:
         return [event[1] for event in self.events if event[0] == kind]
 
@@ -349,3 +353,168 @@ def test_a_replayed_request_is_still_admitted_against_the_budget(
             assert replaying.sent == (0 if replay else 2)
     finally:
         _durability._uninstall()
+
+
+PYTHON_BODY = """[items: list[str]] = `['a', 'b']`
+[out: list[str]] = `[]`
+> loop [item]: `items`:
+  `out.append(item)`
+[count: int] = ```
+return len(out)
+```
+> if: `count == 2`:
+  `out.append('two')`
+= <`'-'.join(out)`>
+"""
+
+
+def _python_runs(hook: Recorder) -> list[_durability._PythonRun]:
+    return hook.of("python")
+
+
+def test_python_in_the_program_body_passes_the_hook(hook: Recorder) -> None:
+    assert run(PYTHON_BODY, PydanticAdapter(scripted_pydantic()), agent=False) == "a-b-two"
+    runs = _python_runs(hook)
+    assert {r.kind for r in runs} == {"inline", "block", "side_effects"}
+    appends = [r for r in runs if r.code == "out.append(item)"]
+    assert [
+        frame.iteration for r in appends for frame in r.frames if frame.kind == "iteration"
+    ] == [0, 1]
+    assert [r.frames[-1].kind for r in appends] == ["python_side_effects"] * 2
+    assert appends[0].names() == frozenset({"out", "item"})
+    bindings = appends[-1].bindings()
+    assert bindings["out"] == ["a", "b", "two"] and bindings["item"] == "b"
+    [block] = [r for r in runs if r.kind == "block"]
+    assert block.code.strip() == "return len(out)" and block.names() == frozenset({"len", "out"})
+
+
+def test_the_hook_can_answer_python_and_write_bindings_back(hook: Recorder) -> None:
+    source = """[log: list[str]] = `[]`
+[y: int] = `1`
+`log.append('ran')`
+`y = 2`
+[x: int] = `40 + 2`
+= <`len(log)`> <`log[0]`> <y> <x>
+"""
+
+    def answer(run: _durability._PythonRun, execute: Any) -> Any:
+        hook.events.append(("python", run))
+        if run.code == "log.append('ran')":
+            run.rebind({}, {"log": ["recorded"]})
+            return None
+        if run.code == "y = 2":
+            run.rebind({"y": 3}, {})
+            return None
+        if run.code == "40 + 2":
+            return 7
+        return execute()
+
+    hook.python = answer  # type: ignore[method-assign]
+    assert run(source, PydanticAdapter(scripted_pydantic()), agent=False) == "1 recorded 3 7"
+
+
+def test_a_rebind_into_a_plain_mapping_also_updates_the_running_scope(hook: Recorder) -> None:
+    runtime = compile_program(
+        parse_program("= done\n"), adapter=PydanticAdapter(scripted_pydantic())
+    )
+    scope = {"total": 1}
+    token = runtime._current_env.set(scope)
+    try:
+        run_ = _durability._PythonRun("inline", (), "total", runtime, {"total": 1})
+        run_.rebind({"total": 5}, {})
+    finally:
+        runtime._current_env.reset(token)
+    assert scope["total"] == 5
+
+
+def test_python_outside_a_running_program_runs_directly(hook: Recorder) -> None:
+    runtime = compile_program(
+        parse_program("= done\n"), adapter=PydanticAdapter(scripted_pydantic())
+    )
+    assert _durability._python(runtime, "inline", "1", {}, lambda: 5) == 5
+    assert _python_runs(hook) == []
+
+
+def test_code_names_reads_expressions_statements_and_global_declarations() -> None:
+    assert _durability._code_names(" x + y.z ") == frozenset({"x", "y"})
+    assert _durability._code_names("for a in b:\n    c.append(a)") == frozenset({"a", "b", "c"})
+    assert _durability._code_names("def f():\n    global total\n    total = 1") == frozenset(
+        {"total"}
+    )
+    assert _durability._code_names("def (") == frozenset()
+
+
+LOOPS = """@collect(items: list[str]) -> str:
+  [out: list[str]] = `[]`
+  > loop [item]: `items`:
+    `out.append(item)`
+  [n: int] = `0`
+  > loop: `n < 2`:
+    `n += 1`
+  = <`','.join(out)`><n>
+
+[seen: list[str]] = `[]`
+[k: int] = `0`
+> loop: `k < 2`:
+  `k += 1`
+> loop [letter]: `['x', 'y']`:
+  [upper] = `letter.upper()`
+> map:
+  `seen.append(upper)`
+= <`collect(['p', 'q'])`> <`sorted(seen)`> <k>
+"""
+
+
+def test_every_loop_iteration_has_a_frame_with_its_index(hook: Recorder) -> None:
+    assert run(LOOPS, PydanticAdapter(scripted_pydantic()), agent=False) == 'p,q2 ["X","Y"] 2'
+
+    def iterations(code: str) -> list[int | None]:
+        return [
+            frame.iteration
+            for r in _python_runs(hook)
+            if r.code == code
+            for frame in r.frames
+            if frame.kind == "iteration"
+        ]
+
+    assert iterations("out.append(item)") == [0, 1]  # a procedure's loop over values
+    assert iterations("n += 1") == [0, 1]  # a procedure's conditional loop
+    assert iterations("k += 1") == [0, 1]  # a top-level conditional loop
+    assert iterations("letter.upper()") == [0, 1]  # a top-level loop over values
+    assert sorted(iterations("seen.append(upper)")) == [0, 1]  # its map continuations
+    [label] = {
+        frame.label
+        for r in _python_runs(hook)
+        if r.code == "k += 1"
+        for frame in r.frames
+        if frame.kind == "iteration" and frame.iteration == 1
+    }
+    assert label == "iteration 2"
+
+
+def test_an_error_in_a_loop_names_its_iteration() -> None:
+    from kedi.errors import KediExecutionError
+    from kedi.errors.rendering import render_execution_error
+
+    source = "> loop [n]: `[1, 0]`:\n  [x: float] = `1 / n`\n= done\n"
+    with pytest.raises(KediExecutionError) as info:
+        run(source, PydanticAdapter(scripted_pydantic()), agent=False)
+    assert [f.iteration for f in info.value.frames if f.kind == "iteration"] == [1]
+    assert "in iteration 2" in render_execution_error(info.value, use_color=False)
+
+
+def test_a_typed_langchain_direct_request_carries_its_schema(hook: Recorder) -> None:
+    class Typed(ScriptedChat):
+        def bind_tools(self, tools: Any, **kwargs: Any) -> "Typed":
+            return Typed()
+
+        def _generate(
+            self, messages: Any, stop: Any = None, run_manager: Any = None, **kw: Any
+        ) -> Any:
+            reply = AIMessage('{"summary": "sunny", "temp": 21}')
+            return ChatResult(generations=[ChatGeneration(message=reply)])
+
+    source = "~Weather(summary: str, temp: int)\n[w: Weather] << Weather in Ankara?\n= <`w.temp`>\n"
+    assert run(source, LangChainAdapter(Typed()), agent=False) == "21"
+    [request] = hook.of("model")
+    assert set(request.payload["schema"]["properties"]) == {"summary", "temp"}

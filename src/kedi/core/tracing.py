@@ -152,13 +152,7 @@ def _hydrate_frame(self: KediRuntime, frame: KediTraceFrame) -> KediTraceFrame:
     line = None
     if source_map is not None and hasattr(source_map, "get_line"):
         line = source_map.get_line(frame.span.source_path, frame.span.start_line)
-    return KediTraceFrame(
-        kind=frame.kind,
-        label=frame.label,
-        span=frame.span,
-        procedure_name=frame.procedure_name,
-        source_snippet=line,
-    )
+    return replace(frame, source_snippet=line)
 
 
 def clear_python_origins(self: KediRuntime) -> None:

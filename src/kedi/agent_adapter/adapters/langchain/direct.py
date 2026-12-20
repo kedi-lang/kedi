@@ -98,6 +98,7 @@ async def direct_request(
                     sent,
                     structured=not output.text,
                     stream=output.stream,
+                    schema=None if output.text else output.json_schema,
                 )
                 for candidate, runnable in candidates
             ],
@@ -149,7 +150,13 @@ def _structured(chat: Any, output: DirectOutput) -> Any:
 
 
 async def _request(
-    chat: Any, runnable: Any, messages: list[Any], *, structured: bool, stream: Any
+    chat: Any,
+    runnable: Any,
+    messages: list[Any],
+    *,
+    structured: bool,
+    stream: Any,
+    schema: Any = None,
 ) -> tuple[Any, Any]:
     from .runtime import _check_model_completion
 
@@ -157,7 +164,7 @@ async def _request(
     admit_run_operation("request")
     try:
         raw, parsed = await _provider_request(
-            runnable, messages, structured=structured, stream=stream
+            runnable, messages, structured=structured, stream=stream, schema=schema
         )
     except BaseException:
         report_invocation(
@@ -180,11 +187,12 @@ async def _request(
 
 
 async def _provider_request(
-    runnable: Any, messages: list[Any], *, structured: bool, stream: Any
+    runnable: Any, messages: list[Any], *, structured: bool, stream: Any, schema: Any = None
 ) -> tuple[Any, Any]:
     """The provider call itself, inside admission and usage reporting: the raw message and, for
     a typed call, what LangChain parsed. A durability hook (#119), when installed, receives it
-    and decides whether it is sent."""
+    and decides whether it is sent; ``schema`` is the typed answer's JSON schema, which the
+    runnable already carries, so a hook can tell two typed requests apart."""
     from kedi import _durability
 
     async def send() -> tuple[Any, Any]:
@@ -209,7 +217,7 @@ async def _provider_request(
         "langchain",
         "direct",
         _durability._frames(),
-        {"messages": messages, "structured": structured},
+        {"messages": messages, "structured": structured, "schema": schema},
         streamed=stream is not None,
     )
     return cast("tuple[Any, Any]", await hook.model_request(request, send))

@@ -14,6 +14,8 @@ class KediTraceFrame:
     span: Span | None = None
     procedure_name: str | None = None
     source_snippet: str | None = None
+    iteration: int | None = None
+    """An ``iteration`` frame's index in its loop, counted from 0."""
 
 
 @dataclass(frozen=True)

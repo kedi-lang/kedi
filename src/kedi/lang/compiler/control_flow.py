@@ -172,6 +172,16 @@ def loop_trace(
         yield
 
 
+@contextmanager
+def iteration_trace(rt: KediRuntime, index: int) -> Generator[None, None, None]:
+    """Name one loop iteration in the trace. Its requests and Python then have a call path of
+    their own, whatever order the iterations run in (#119)."""
+    with rt.trace_frame(
+        KediTraceFrame(kind="iteration", label=f"iteration {index + 1}", iteration=index)
+    ):
+        yield
+
+
 def assert_conditional_loop_capacity(rt: KediRuntime, completed_iterations: int) -> None:
     """Permit exactly the configured count and reject the next true iteration."""
     if completed_iterations >= rt.loop_iteration_limit:
@@ -281,7 +291,8 @@ def run_map_continuations(
                     attributes={"state": "started"},
                 )
                 try:
-                    continuation(index, frame)
+                    with iteration_trace(rt, index):
+                        continuation(index, frame)
                 except BaseException:  # noqa: BLE001 - retain the original map failure
                     add_counter(
                         "runtime",

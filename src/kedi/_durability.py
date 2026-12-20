@@ -9,8 +9,15 @@ A package installs one hook with :func:`_install`. While it is installed:
   request is admitted and counted like a sent one;
 - every tool call is handed to the hook the same way: an agent run's, and the ``@`` calls a
   direct-mode answer asks for;
-- ``KediRuntime.run_main`` reports its start and end, and requests and tool calls carry the
-  running program's trace frames, which name the Kedi statement that made them.
+- every Python execution in the program body is handed to the hook with ``python``: an inline
+  expression (a template's segment, ``[x] = `…```, a condition, a loop's values), a value block,
+  and a statement run for its effects. The hook runs it, or answers with a recorded value and
+  writes recorded bindings back. Definitions are not handed over: the prelude, type expressions,
+  defaults and directive values run on every attempt, because they rebuild what lives in memory;
+- ``KediRuntime.run_main`` reports its start and end, and requests, tool calls and Python carry
+  the running program's trace frames, which name the Kedi statement that made them. A loop
+  iteration has a frame of its own (``kind="iteration"``, with its index), so the units of one
+  iteration are told apart from another's whatever order the iterations run in.
 
 With no hook installed, every call site goes straight to ``send``.
 
@@ -31,9 +38,11 @@ Request paths (the ``admit_run_operation("request")`` sites) and where each stan
 
 from __future__ import annotations
 
-from collections.abc import Awaitable, Callable, Generator
+import ast
+from collections.abc import Awaitable, Callable, Generator, Mapping
 from contextlib import contextmanager
 from dataclasses import dataclass
+from functools import lru_cache
 from typing import TYPE_CHECKING, Any, Literal, Protocol
 
 if TYPE_CHECKING:
@@ -66,6 +75,74 @@ class _ToolCall:
     """The tool's declared risk: ``read_only``, ``mutating`` or ``sensitive`` (None if unknown)."""
 
 
+@dataclass(frozen=True)
+class _PythonRun:
+    """One Python execution in the program body, and the program bindings it can change."""
+
+    kind: Literal["inline", "block", "side_effects"]
+    frames: tuple[KediTraceFrame, ...]
+    code: str
+    runtime: KediRuntime
+    env: dict[str, Any]
+
+    def names(self) -> frozenset[str]:
+        """The names the code mentions. A binding it changes in place is one of them; a binding
+        rebound by a function it calls (``global x``) need not be."""
+        return _code_names(self.code)
+
+    def bindings(self) -> dict[str, Any]:
+        """Every program binding the code can write, by name, as its raw value: a pending
+        promise stays a promise."""
+        from kedi.lang.compiler.environment import build_python_env
+
+        env = build_python_env(self.runtime, self.env)
+        return {
+            name: dict.__getitem__(env, name)
+            for name in env.binding_owners()
+            if dict.__contains__(env, name)
+        }
+
+    def rebind(self, rebound: Mapping[str, Any], changed: Mapping[str, Any]) -> None:
+        """Leave the bindings as the code left them, from recorded values: ``rebound`` were
+        assigned (a type contract already accepted them), ``changed`` were changed in place."""
+        from kedi.lang.compiler.environment import ScopeFrame, build_python_env, write_owned_value
+
+        owners = build_python_env(self.runtime, self.env).binding_owners()
+        runtime_env = self.runtime._current_env.get()
+        for values, assigned in ((rebound, True), (changed, False)):
+            for name, value in values.items():
+                owner = owners[name]
+                if assigned:
+                    write_owned_value(owner, name, value)
+                else:
+                    dict.__setitem__(owner, name, value)
+                if (
+                    not isinstance(self.env, ScopeFrame)
+                    and isinstance(runtime_env, dict)
+                    and runtime_env is not owner
+                    and name in runtime_env
+                ):
+                    runtime_env[name] = value
+
+
+@lru_cache(maxsize=4096)
+def _code_names(code: str) -> frozenset[str]:
+    try:
+        tree = ast.parse(code.strip(), mode="eval")
+    except SyntaxError:
+        try:
+            tree = ast.parse(code)
+        except SyntaxError:
+            return frozenset()
+    names: set[str] = set()
+    for node in ast.walk(tree):
+        if isinstance(node, ast.Name):
+            names.add(node.id)
+        elif isinstance(node, (ast.Global, ast.Nonlocal)):
+            names.update(node.names)
+    return frozenset(names)
+
+
 class _Hook(Protocol):
     def run_started(self, runtime: KediRuntime) -> None: ...
 
@@ -80,6 +157,8 @@ class _Hook(Protocol):
     async def tool_call(self, call: _ToolCall, send: Callable[[], Awaitable[Any]]) -> Any: ...
 
     def tool_call_sync(self, call: _ToolCall, send: Callable[[], Any]) -> Any: ...
+
+    def python(self, run: _PythonRun, execute: Callable[[], Any]) -> Any: ...
 
 
 _hook: _Hook | None = None
@@ -98,6 +177,22 @@ def _uninstall() -> None:
 
 def _active() -> _Hook | None:
     return _hook
+
+
+def _python(
+    runtime: KediRuntime,
+    kind: Literal["inline", "block", "side_effects"],
+    code: str,
+    env: dict[str, Any],
+    execute: Callable[[], Any],
+) -> Any:
+    """Run one Python execution of a running program through the hook, if there is one."""
+    hook = _hook
+    if hook is None or runtime not in _runtimes:
+        return execute()
+    return hook.python(
+        _PythonRun(kind, runtime.current_trace_frames(), code, runtime, env), execute
+    )
 
 
 def _frames() -> tuple[KediTraceFrame, ...]:

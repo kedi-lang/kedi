@@ -97,6 +97,7 @@ from .control_flow import (
     evaluate_condition,
     evaluate_iterable,
     group_trace,
+    iteration_trace,
     loop_binding,
     loop_trace,
     managed_loop_iterator,
@@ -858,8 +859,9 @@ class StatementExecutor:
                 records: list[tuple[Any, AgentProfile]] = []
                 values = evaluate_iterable(self.rt, stmt, closure_env)
                 with managed_loop_iterator(values):
-                    for value in values:
+                    for index, value in enumerate(values):
                         with (
+                            iteration_trace(self.rt, index),
                             loop_binding(self.rt, closure_env, stmt.binder, value) as iteration_env,
                             run_budget_scope(RunBudget()),
                         ):
@@ -909,6 +911,7 @@ class StatementExecutor:
                 while evaluate_condition(self.rt, stmt, closure_env):
                     assert_conditional_loop_capacity(self.rt, completed_iterations)
                     with (
+                        iteration_trace(self.rt, completed_iterations),
                         child_scope(self.rt, closure_env) as iteration_env,
                         run_budget_scope(RunBudget()),
                     ):
