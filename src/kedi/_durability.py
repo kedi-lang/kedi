@@ -12,9 +12,11 @@ A package installs one hook with :func:`_install`. While it is installed:
   direct-mode answer asks for;
 - every Python execution in the program body is handed to the hook with ``python``: an inline
   expression (a template's segment, ``[x] = `…```, a condition, a loop's values), a value block,
-  and a statement run for its effects. The hook runs it, or answers with a recorded value and
-  writes recorded bindings back. Definitions are not handed over: the prelude, type expressions,
-  defaults and directive values run on every attempt, because they rebuild what lives in memory;
+  a statement run for its effects, and a directive's value (``> model:``, ``> effort:``,
+  ``> settings:`` and its kin, a profile's condition). The hook runs it, or answers with a
+  recorded value and writes recorded bindings back. Not handed over, so run on every attempt:
+  definitions (the prelude, type expressions, defaults), handlers (approval, hooks, a history
+  processor) and connections (MCP servers, an agent's connection);
 - ``KediRuntime.run_main`` reports its start and end, and requests, tool calls and Python carry
   the running program's trace frames, which name the Kedi statement that made them. A procedure
   imported from another module runs on that module's runtime: its frames follow the caller's.
@@ -92,7 +94,7 @@ class _ToolCall:
 class _PythonRun:
     """One Python execution in the program body, and the program bindings it can change."""
 
-    kind: Literal["inline", "block", "side_effects"]
+    kind: Literal["inline", "block", "side_effects", "directive"]
     frames: tuple[KediTraceFrame, ...]
     code: str
     runtime: KediRuntime
@@ -201,16 +203,40 @@ def _active() -> _Hook | None:
 
 def _python(
     runtime: KediRuntime,
-    kind: Literal["inline", "block", "side_effects"],
+    kind: Literal["inline", "block", "side_effects", "directive"],
     code: str,
     env: dict[str, Any],
     execute: Callable[[], Any],
+    *,
+    at: KediTraceFrame | None = None,
 ) -> Any:
-    """Run one Python execution of a running program through the hook, if there is one."""
+    """Run one Python execution of a running program through the hook, if there is one. ``at``:
+    a frame of its own (a directive's value has none on the trace stack), for its name only."""
     hook = _hook
     if hook is None or (runtime not in _runtimes and runtime not in _imported.get()):
         return execute()
-    return hook.python(_PythonRun(kind, _frames(), code, runtime, env), execute)
+    frames = _frames() + ((at,) if at is not None else ())
+    return hook.python(_PythonRun(kind, frames, code, runtime, env), execute)
+
+
+def _directive_value(
+    runtime: KediRuntime,
+    code: str,
+    env: dict[str, Any],
+    execute: Callable[[], Any],
+    *,
+    label: str,
+    span: Any = None,
+) -> Any:
+    """A directive's value computed by Python, through the hook."""
+    from kedi.errors import KediTraceFrame
+
+    frame = KediTraceFrame(kind="directive_value", label=label, span=span)
+    if runtime in _runtimes or runtime in _imported.get():
+        return _python(runtime, "directive", code, env, execute, at=frame)
+    # An imported definition's value, read where the program uses it.
+    with _entering(runtime):
+        return _python(runtime, "directive", code, env, execute, at=frame)
 
 
 @contextmanager

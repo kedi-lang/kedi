@@ -585,6 +585,44 @@ def test_a_langchain_request_is_named_by_its_models_kedi_id_and_carries_its_effo
         )
 
 
+DIRECTIVES = """```
+def approve(call):
+    return True
+FAST = True
+```
+> settings:
+    temperature: `0.5 if FAST else 0.1`
+> approval: `approve`
+> profile: quick:
+  > if: `FAST`:
+    > effort: `'low'`
+> use: quick
+[a] << Say hi
+= <a>
+"""
+
+
+def test_a_directives_value_passes_the_hook_and_a_handler_does_not(hook: Recorder) -> None:
+    """A durable run records what a directive's Python computes (#119): settings, a profile's
+    condition, the values it selects. A handler the run calls (an approval) is made again."""
+    assert run(DIRECTIVES, PydanticAdapter(scripted_pydantic()), agent=False) == "hi"
+    directives = {r.code: r for r in _python_runs(hook) if r.kind == "directive"}
+    assert set(directives) == {"0.5 if FAST else 0.1", "FAST", "'low'"}
+    labels = {code: r.frames[-1].label for code, r in directives.items()}
+    assert labels == {
+        "0.5 if FAST else 0.1": "settings temperature",
+        "FAST": "condition in quick",
+        "'low'": "effort value",
+    }
+    assert directives["0.5 if FAST else 0.1"].frames[-1].span.start_line == 7  # its own line
+    assert all(r.kind != "directive" or "approve" not in r.code for r in _python_runs(hook))
+
+
+def test_without_a_hook_a_directives_value_runs_directly() -> None:
+    assert _durability._active() is None
+    assert run(DIRECTIVES, PydanticAdapter(scripted_pydantic()), agent=False) == "hi"
+
+
 def test_an_imported_procedure_runs_inside_the_callers_units(hook: Recorder, tmp_path: Any) -> None:
     (tmp_path / "helpers.kedi").write_text(
         "@collect(x: str) -> str:\n  [out: list[str]] = `[]`\n"
