@@ -748,32 +748,47 @@ def validate_owned_value(
         ) from exc
 
 
-def _contains_lazy_value(value: Any, *, seen: set[int] | None = None) -> bool:
+_PLAIN = frozenset({str, bytes, bytearray, int, float, complex, bool, type(None)})
+"""Exact types that hold nothing: neither a promise nor an artifact can be inside one."""
+
+
+def _contains_lazy_value(value: Any) -> bool:
     from ...artifacts import ArtifactHandle
     from ...promise import KediPromise
 
-    if isinstance(value, (ArtifactHandle, KediPromise)):
+    return _holds_lazy_value(value, (ArtifactHandle, KediPromise), set())
+
+
+def _holds_lazy_value(value: Any, lazy: tuple[type, ...], seen: set[int]) -> bool:
+    if type(value) in _PLAIN:
+        return False
+    if isinstance(value, lazy):
         return True
-    seen = set() if seen is None else seen
     identity = id(value)
     if identity in seen:
         return False
     seen.add(identity)
     if isinstance(value, Mapping):
-        return any(
-            _contains_lazy_value(key, seen=seen) or _contains_lazy_value(item, seen=seen)
-            for key, item in value.items()
+        return _any_holds_lazy_value(value.keys(), lazy, seen) or _any_holds_lazy_value(
+            value.values(), lazy, seen
         )
     if isinstance(value, (list, tuple, set, frozenset)):
-        return any(_contains_lazy_value(item, seen=seen) for item in value)
+        return _any_holds_lazy_value(value, lazy, seen)
     if isinstance(value, BaseModel):
-        return _contains_lazy_value(value.__dict__, seen=seen)
+        return _holds_lazy_value(value.__dict__, lazy, seen)
     if dataclasses.is_dataclass(value) and not isinstance(value, type):
         return any(
-            _contains_lazy_value(getattr(value, item.name), seen=seen)
+            _holds_lazy_value(getattr(value, item.name), lazy, seen)
             for item in dataclasses.fields(value)
         )
     return False
+
+
+def _any_holds_lazy_value(items: Any, lazy: tuple[type, ...], seen: set[int]) -> bool:
+    # Most collections hold plain values only: tell that without a call per item.
+    if _PLAIN.issuperset(map(type, items)):
+        return False
+    return any(_holds_lazy_value(item, lazy, seen) for item in items)
 
 
 def _map_nested(value: Any, *, model: bool, memo: dict[int, Any]) -> Any:

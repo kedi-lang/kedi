@@ -1689,6 +1689,29 @@ def test_nested_environment_values_materialize_for_native_and_model_paths() -> N
         manager.close()
 
 
+def test_plain_collections_are_told_to_hold_no_pending_value_without_a_call_per_item(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """Every Python line looks inside each value it names for a pending answer or an artifact.
+    A collection of numbers and strings is told to hold none in one pass over its items' types,
+    so a line that names a list of 100,000 numbers does not make 100,000 calls."""
+    from kedi.lang.compiler import environment
+
+    calls = 0
+    original = environment._holds_lazy_value
+
+    def counting(value: Any, lazy: tuple[type, ...], seen: set[int]) -> bool:
+        nonlocal calls
+        calls += 1
+        return original(value, lazy, seen)
+
+    monkeypatch.setattr(environment, "_holds_lazy_value", counting)
+    plain = {"numbers": list(range(1000)), "words": ("a", "b") * 500, "flags": {True, None}}
+    assert native_value(plain) is plain
+    assert calls == 4  # the mapping and its three collections, not their 2,002 items
+    assert native_value("text") == "text" and model_value(7) == 7
+
+
 def test_conversation_serialization_release_and_close() -> None:
     state = ConversationState(session_id="conversation_edges")
 
