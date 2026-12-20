@@ -7,10 +7,11 @@ from contextvars import ContextVar, copy_context
 from copy import deepcopy
 from dataclasses import dataclass, field, replace
 from hashlib import sha256
-from typing import Any, Callable, Generator, Mapping, Sequence, cast
+from typing import Any, Awaitable, Callable, Generator, Mapping, Sequence, cast
 
 from pydantic import TypeAdapter
 
+from kedi import _durability
 from kedi.agent_adapter.adapters.codex.app_server import (
     CodexAppServerClient,
     CodexAppServerProtocolError,
@@ -370,6 +371,7 @@ class CodexAdapter(HookRegistrationMixin):
                 conversation = self._conversation_var.get()
                 tool_context = copy_context()
                 approval_context = copy_context()
+                notes = _durability._turn_notes_in(tool_context, approval_context)
                 submissions = run.submissions
                 # Missing submitted fields, then tools the call requires (`@` captures).
                 corrections = turn_corrections(
@@ -387,7 +389,10 @@ class CodexAdapter(HookRegistrationMixin):
                     )
                 )
                 if conversation is None:
-                    result = await self._client.run_stateless_turn(
+                    result = await self._turn(
+                        run,
+                        notes,
+                        self._client.run_stateless_turn,
                         thread_params=run.thread_params,
                         turn_params=run.turn_params,
                         tools=run.tools,
@@ -403,7 +408,10 @@ class CodexAdapter(HookRegistrationMixin):
                     self._raise_fatal_cell_error(run)
                 else:
                     thread_id = self._conversation_thread_id(conversation, run)
-                    result = await self._client.run_conversation_turn(
+                    result = await self._turn(
+                        run,
+                        notes,
+                        self._client.run_conversation_turn,
                         thread_id=thread_id,
                         thread_params=run.thread_params,
                         turn_params=run.turn_params,
@@ -440,6 +448,29 @@ class CodexAdapter(HookRegistrationMixin):
         finally:
             if run.codemode_bridge is not None:
                 await run.codemode_bridge.close()
+
+    async def _turn(
+        self,
+        run: _CodexRun,
+        notes: Any,
+        send: Callable[..., Awaitable[CodexTurnResult]],
+        **request: Any,
+    ) -> CodexTurnResult:
+        """One Codex turn; in a durable run, a unit (#119): its result is recorded, and on resume
+        replayed, the thread it ran on included."""
+        subject = {
+            "thread": request.get("thread_id") is not None,
+            "thread_params": run.thread_params,
+            "turn_params": run.turn_params,
+            "tools": sorted(tool.name for tool in self.scoped_tools),
+        }
+        return await _durability._harness_turn(
+            self.shortname,
+            subject,
+            notes,
+            lambda: send(**request),
+            unrecorded="code mode" if run.codemode_bridge is not None else None,
+        )
 
     @staticmethod
     def _raise_fatal_cell_error(run: _CodexRun) -> None:

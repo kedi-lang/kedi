@@ -137,6 +137,8 @@ class _Turn:
     adapter: str
     subject: Mapping[str, Any]
     """The request, without what differs between attempts (the run's id, the session's id)."""
+    unrecorded: str | None = None
+    """What the turn keeps outside its answer, which a record would lose (Codex's code mode)."""
 
 
 @dataclass(frozen=True)
@@ -297,12 +299,13 @@ def _active() -> _Hook | None:
     return None if _in_turn() else _hook
 
 
-def _turn_notes_in(context: Context) -> _TurnNotes | None:
-    """Notes for one harness run, set in ``context``, where its callbacks run."""
+def _turn_notes_in(*contexts: Context) -> _TurnNotes | None:
+    """Notes for one harness run, set in each of ``contexts``, where its callbacks run."""
     if _hook is None or not _runtimes:
         return None
     notes = _TurnNotes()
-    context.run(_turn_notes.set, notes)
+    for context in contexts:
+        context.run(_turn_notes.set, notes)
     return notes
 
 
@@ -311,6 +314,8 @@ async def _harness_turn(
     subject: Mapping[str, Any],
     notes: _TurnNotes | None,
     send: Callable[[], Awaitable[Any]],
+    *,
+    unrecorded: str | None = None,
 ) -> Any:
     """One harness turn, through the hook if there is one."""
     hook = _hook
@@ -330,7 +335,7 @@ async def _harness_turn(
             notes.active = False
         return _TurnRecord(value, tuple(notes.events))
 
-    record = await hook.harness_turn(_Turn(_frames(), adapter, subject), run)
+    record = await hook.harness_turn(_Turn(_frames(), adapter, subject, unrecorded), run)
     if not ran:
         from kedi.agent_adapter.invocation import report_invocation
         from kedi.run_budget import admit_run_operation
