@@ -37,6 +37,7 @@ from jsonschema.validators import validator_for
 from pydantic import TypeAdapter, ValidationError
 from pydantic_core import to_jsonable_python
 
+from kedi import _durability
 from kedi.agent_adapter.history.processing import HistoryProcessorRunner
 from kedi.realtime.streams import AudioChunk, audio_delta_sink, publish_speech
 
@@ -159,6 +160,8 @@ class _Run:
     """What a run's result commits: the bridge's ``state``, or its transcript ``messages``."""
     transcript_media: Mapping[str, JsonObject] = field(default_factory=dict)
     """The conversation's media by name, for ``media/get``."""
+    notes: Any = None
+    """What each turn does in Kedi, while a durable run records it (#119)."""
 
     def start(self, coroutine: Coroutine[Any, Any, None]) -> None:
         """Start a callback on the run's loop; called in the run's context."""
@@ -635,6 +638,7 @@ class JsonRpcAdapter(HookRegistrationMixin):
                 # The bridge streams speech only when asked, for a Stream[Audio] call.
                 speech=asyncio.Queue() if media == "audio" and speech_streams() else None,
             )
+            run.notes = _durability._turn_notes_in(context)
             required = required_groups(tools)
             params: JsonObject = {
                 "runId": run_id,
@@ -781,7 +785,7 @@ class JsonRpcAdapter(HookRegistrationMixin):
         judges = () if guards is None else guards.output
         for attempt in range(self._output_retries + 1):
             try:
-                result = await self._request_run(params)
+                result = await self._turn(run, params)
             except JsonRpcError as error:
                 # An interrupted attempt keeps the conversation so far for the next one.
                 data = error.data
@@ -835,6 +839,29 @@ class JsonRpcAdapter(HookRegistrationMixin):
             f"bridge {self.backend['name']!r} gave no valid answer after "
             f"{self._output_retries} corrections; the last: {correction}",
         )
+
+    async def _turn(self, run: _Run, params: JsonObject) -> JsonObject:
+        """One run request; in a durable run, a unit (#119): its answer, and which tools it
+        called, are recorded, and replayed on resume."""
+
+        async def send() -> tuple[JsonObject, list[str], list[str]]:
+            result = await self._request_run(params)
+            return result, sorted(run.called), sorted(run.attempted)
+
+        subject = {name: value for name, value in params.items() if name not in _PER_ATTEMPT}
+        if isinstance(subject.get("session"), dict):
+            subject["session"] = {k: v for k, v in subject["session"].items() if k != "id"}
+        if isinstance(subject.get("history"), list):
+            # Kedi names each message as it commits a turn; a replayed turn's get new names.
+            subject["history"] = [
+                {k: v for k, v in message.items() if k != "id"} for message in subject["history"]
+            ]
+        result, called, attempted = await _durability._harness_turn(
+            self.shortname, subject, run.notes, send
+        )
+        run.called.update(called)
+        run.attempted.update(attempted)
+        return result
 
     async def _request_run(self, params: JsonObject) -> JsonObject:
         try:
@@ -1290,6 +1317,11 @@ class JsonRpcAdapter(HookRegistrationMixin):
                 request_id, result={"ok": False, "error": f"Unknown Kedi tool: {name}"}
             )
             return
+        try:
+            _durability._harness_tool(self.shortname, tool)
+        except Exception as exc:  # noqa: BLE001 - a durable run refuses the call: the run stops
+            self._stop(request_id, run, exc)
+            return
         run.attempted.add(name)
         try:
             # Kedi counts the call before it runs, so a child's tool-call limit can stop it.
@@ -1435,6 +1467,10 @@ class _HookCall:
     result: Any = None
     error: Any = None
     interrupted: bool = False
+
+
+_PER_ATTEMPT: Final = frozenset({"runId", "subagent"})
+"""Parts of a run request that differ between attempts of a program: ids."""
 
 
 def _bridge_error(error: JsonObject) -> Exception:

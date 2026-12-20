@@ -30,6 +30,12 @@ A package installs one hook with :func:`_install`. While it is installed:
 - a hook event whose chain has handlers (``> hooks:`` and Python-registered handlers, and the
   guards of ``> guards:``) is handed to the hook with ``hook_event``, which runs the chain or
   answers with the recorded result: a denial, an edit, or nothing;
+- a harness turn (one ``run`` request to a JSON-RPC bridge) is handed to the hook with
+  ``harness_turn``, which runs it or answers with its record. What the turn did in Kedi while it
+  ran, run budget admissions and usage reports, is part of the record and done again on replay
+  (``_TurnNotes``). Kedi's own steps inside a turn (approvals, hooks, a judge's requests, tool
+  calls) are part of it, not units of their own; a Kedi procedure a turn calls is handed to the
+  hook with ``harness_tool`` first;
 - a hook counts the tool attempts a call admits (``_counting_tool_attempts``), so a replayed
   call can charge the run's ``tool_attempt_limit`` the same (``_admit_tool_attempts``).
 
@@ -55,8 +61,8 @@ from __future__ import annotations
 import ast
 from collections.abc import Awaitable, Callable, Generator, Mapping
 from contextlib import contextmanager
-from contextvars import ContextVar
-from dataclasses import dataclass
+from contextvars import Context, ContextVar
+from dataclasses import dataclass, field
 from functools import lru_cache
 from typing import TYPE_CHECKING, Any, Literal, Protocol
 
@@ -121,6 +127,34 @@ class _HookEvent:
     subject: Mapping[str, Any]
     """What the handlers read that does not change between attempts: the tool and its
     arguments, the prompt, the result, the error (not the run's id or the event's sequence)."""
+
+
+@dataclass(frozen=True)
+class _Turn:
+    """One harness turn: a request a harness answers with its own steps."""
+
+    frames: tuple[KediTraceFrame, ...]
+    adapter: str
+    subject: Mapping[str, Any]
+    """The request, without what differs between attempts (the run's id, the session's id)."""
+
+
+@dataclass(frozen=True)
+class _TurnRecord:
+    """What a harness turn gave back, and what it did in Kedi, in order: ``("admit", dimension)``
+    for a run budget admission, ``("usage", InvocationUsage)`` for a usage report."""
+
+    value: Any
+    events: tuple[tuple[str, Any], ...]
+
+
+@dataclass
+class _TurnNotes:
+    """What a harness turn does in Kedi while it runs. One per harness run, shared by its
+    callbacks, which run in a copy of the context taken before the turn starts."""
+
+    active: bool = False
+    events: list[tuple[str, Any]] = field(default_factory=list)
 
 
 @dataclass(frozen=True)
@@ -215,6 +249,10 @@ class _Hook(Protocol):
 
     def approval(self, call: _Approval, decide: Callable[[], Any]) -> Any: ...
 
+    async def harness_turn(self, turn: _Turn, run: Callable[[], Awaitable[Any]]) -> Any: ...
+
+    def harness_tool(self, adapter: str, tool: str, procedure: bool) -> None: ...
+
     def hook_event(self, event: _HookEvent, run: Callable[[], Any]) -> Any: ...
 
     async def hook_event_async(
@@ -246,12 +284,82 @@ def _uninstall() -> None:
     _hook = None
 
 
+_turn_notes: ContextVar[_TurnNotes | None] = ContextVar("kedi_durability_turn", default=None)
+
+
+def _in_turn() -> bool:
+    notes = _turn_notes.get()
+    return notes is not None and notes.active
+
+
 def _active() -> _Hook | None:
-    return _hook
+    """The hook, unless the code runs inside a harness turn, which is a unit as a whole."""
+    return None if _in_turn() else _hook
+
+
+def _turn_notes_in(context: Context) -> _TurnNotes | None:
+    """Notes for one harness run, set in ``context``, where its callbacks run."""
+    if _hook is None or not _runtimes:
+        return None
+    notes = _TurnNotes()
+    context.run(_turn_notes.set, notes)
+    return notes
+
+
+async def _harness_turn(
+    adapter: str,
+    subject: Mapping[str, Any],
+    notes: _TurnNotes | None,
+    send: Callable[[], Awaitable[Any]],
+) -> Any:
+    """One harness turn, through the hook if there is one."""
+    hook = _hook
+    if hook is None or notes is None:
+        return await send()
+    ran: list[bool] = []
+
+    async def run() -> _TurnRecord:
+        ran.append(True)
+        notes.events.clear()
+        notes.active = True
+        token = _turn_notes.set(notes)
+        try:
+            value = await send()
+        finally:
+            _turn_notes.reset(token)
+            notes.active = False
+        return _TurnRecord(value, tuple(notes.events))
+
+    record = await hook.harness_turn(_Turn(_frames(), adapter, subject), run)
+    if not ran:
+        from kedi.agent_adapter.invocation import report_invocation
+        from kedi.run_budget import admit_run_operation
+
+        # Replayed: what the turn did in Kedi is done again, in its order.
+        for kind, value in record.events:
+            if kind == "admit":
+                admit_run_operation(value)
+            else:
+                report_invocation(value)
+    return record.value
+
+
+def _harness_tool(adapter: str, tool: Any) -> None:
+    """A Kedi tool a harness calls inside its turn: the hook may refuse a Kedi procedure."""
+    hook = _hook
+    if hook is not None and _in_turn():
+        hook.harness_tool(adapter, tool.name, getattr(tool, "proc", None) is not None)
+
+
+def _noted_invocation(usage: Any) -> None:
+    """``report_invocation`` reported ``usage``."""
+    notes = _turn_notes.get()
+    if notes is not None and notes.active:
+        notes.events.append(("usage", usage))
 
 
 def _approval_call(request: Any) -> _Approval | None:
-    if _hook is None or not _runtimes:
+    if _hook is None or not _runtimes or _in_turn():
         return None
     from kedi.agent_adapter.tools.records import current_tool_call_tracker
 
@@ -278,7 +386,7 @@ _EVENT_FIELDS = (
 
 
 def _hook_call(event: Any) -> _HookEvent | None:
-    if _hook is None or not _runtimes:
+    if _hook is None or not _runtimes or _in_turn():
         return None
     subject = {name: getattr(event, name) for name in _EVENT_FIELDS if hasattr(event, name)}
     return _HookEvent(_frames(), event.event, getattr(event, "tool_call_id", None), subject)
@@ -357,6 +465,9 @@ def _noted_admission(dimension: str) -> None:
     counter = _tool_attempts.get()
     if counter is not None and dimension == "tool_attempt":
         counter[0] += 1
+    notes = _turn_notes.get()
+    if notes is not None and notes.active:
+        notes.events.append(("admit", dimension))
 
 
 def _admit_tool_attempts(count: int) -> None:

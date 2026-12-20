@@ -76,6 +76,16 @@ class Recorder:
         self.events.append(("hook_event", event))
         return await run()
 
+    async def harness_turn(self, turn: _durability._Turn, run: Any) -> Any:
+        record = await run()
+        self.events.append(("turn", turn, record))
+        return record
+
+    def harness_tool(self, adapter: str, tool: str, procedure: bool) -> None:
+        self.events.append(("harness_tool", adapter, tool, procedure))
+        if procedure:
+            raise RuntimeError(f"refused {tool}")
+
     def of(self, kind: str) -> list[Any]:
         return [event[1] for event in self.events if event[0] == kind]
 
@@ -940,3 +950,126 @@ def test_a_hook_event_with_handlers_passes_the_hook(hook: Recorder, framework: s
 def test_without_a_hook_a_hook_events_chain_runs_directly() -> None:
     assert _durability._active() is None
     assert run(HOOKED, PydanticAdapter(scripted_pydantic()), agent=True) == "sunny / 2"
+
+
+def _bridge(calls: list[Any]) -> Any:
+    """Kedi's reference JSON-RPC bridge in test mode: it asks for lookup, then answers."""
+    import json
+
+    from kedi.agent_adapter.adapters.jsonrpc import JsonRpcAdapter, reference_bridge_command
+
+    def model(call: Any) -> Any:
+        calls.append(call)
+        names = [tool["name"] for tool in call.tools]
+        last = max(i for i, m in enumerate(call.messages) if m["role"] == "user")
+        if names and not any(m["role"] == "tool" for m in call.messages[last + 1 :]):
+            arguments = {"city": "Ankara"}
+            return {
+                "parts": [
+                    {"type": "toolCall", "id": "t1", "name": names[0], "arguments": arguments}
+                ],
+                "usage": {"inputTokens": 3, "outputTokens": 1},
+            }
+        return json.dumps({"response": "done"}) if call.output else "done"
+
+    return JsonRpcAdapter(reference_bridge_command("http://127.0.0.1:9/v1"), test_model=model)
+
+
+BRIDGED = """> history: enabled
+> budget:
+    request_limit: 9
+> use: lookup
+[w] << Weather in Ankara?
+[b] << And then?
+= <w> / <b>
+"""
+
+
+def test_a_bridge_turn_passes_the_hook_with_what_it_did_in_kedi(hook: Recorder) -> None:
+    """A JSON-RPC run request is a turn: its answer, the tools it called, and what it did in Kedi
+    (admissions, usage) are handed to the hook. Steps inside it are not units of their own."""
+    from kedi.agent_adapter.invocation import InvocationUsage
+
+    calls: list[Any] = []
+    adapter = _bridge(calls)
+    try:
+        assert run(BRIDGED, adapter, agent=True) == "done / done"
+    finally:
+        adapter.close()
+    turns = [(event[1], event[2]) for event in hook.events if event[0] == "turn"]
+    assert len(turns) == 2 and hook.of("tool") == []
+    (first, record), (second, _) = turns
+    assert first.adapter == "rpc" and "runId" not in first.subject
+    assert any("raw invoke w" in label for label in _labels(first.frames))
+    result, called, attempted = record.value
+    assert called == attempted == ["lookup"] and result
+    admitted = sorted(value for kind, value in record.events if kind == "admit")
+    assert admitted == ["request", "request", "tool_attempt"]  # two model requests, one tool call
+    assert all(isinstance(v, InvocationUsage) for k, v in record.events if k == "usage")
+    # The second turn carries the first in its history, without the names Kedi gave messages.
+    assert second.subject["history"] and all("id" not in m for m in second.subject["history"])
+    assert ("harness_tool", "rpc", "lookup", False) in hook.events
+
+
+def test_a_replayed_bridge_turn_does_again_what_it_did_in_kedi() -> None:
+    """A hook that answers a turn from its record: the bridge is not asked, the recorded
+    admissions are charged and the usage reported again, and the conversation goes on."""
+    from kedi.agent_adapter.invocation import observe_invocations
+
+    recorded = Recorder()
+    _durability._install(recorded)
+    calls: list[Any] = []
+    adapter = _bridge(calls)
+    try:
+        assert run(BRIDGED, adapter, agent=True) == "done / done"
+    finally:
+        _durability._uninstall()
+    records = iter([event[2] for event in recorded.events if event[0] == "turn"])
+
+    class Replaying(Recorder):
+        async def harness_turn(self, turn: _durability._Turn, send: Any) -> Any:
+            return next(records)
+
+    _durability._install(Replaying())
+    asked = len(calls)
+    reports: list[Any] = []
+    try:
+        with observe_invocations(reports.append):
+            program = compile_program(
+                parse_program(BRIDGED.replace("request_limit: 9", "request_limit: 2")),
+                runtime_globals={"lookup": lookup},
+                agent=adapter,
+            )
+            with pytest.raises(Exception, match="budget"):
+                program.run_main()  # the replayed first turn used both requests
+    finally:
+        _durability._uninstall()
+        adapter.close()
+    assert len(calls) == asked and reports
+
+
+def test_a_kedi_procedure_a_bridge_calls_can_be_refused(hook: Recorder) -> None:
+    source = """@lookup_city(city: str) -> str:
+  > tool:
+      risk: read_only
+  = <city>: sunny
+> use: lookup_city
+[w] << Weather in Ankara?
+= <w>
+"""
+    adapter = _bridge([])
+    try:
+        with pytest.raises(Exception, match="refused lookup_city"):
+            run(source, adapter, agent=True)
+    finally:
+        adapter.close()
+    assert ("harness_tool", "rpc", "lookup_city", True) in hook.events
+
+
+def test_without_a_hook_a_bridge_turn_runs_directly() -> None:
+    assert _durability._active() is None
+    adapter = _bridge([])
+    try:
+        assert run(BRIDGED, adapter, agent=True) == "done / done"
+    finally:
+        adapter.close()
