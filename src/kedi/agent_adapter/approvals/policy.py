@@ -203,33 +203,19 @@ def resolve_tool_approval(
         return decision
 
     assert policy.handler is not None
+    handler = policy.handler
     with approval_span(
         request,
-        mechanism=approval_mechanism(policy.handler),
+        mechanism=approval_mechanism(handler),
     ) as telemetry:
         try:
             record_pending(telemetry)
             with _approval_handler_agent_scope():
-                result = policy.handler(request)
-                if inspect.isawaitable(result):
-                    try:
-                        asyncio.get_running_loop()
-                    except RuntimeError:
-                        from ..execution import run_sync
+                from kedi import _durability
 
-                        # The host's or the operation's loop when one is active.
-                        decision = run_sync(
-                            _resolve_awaitable(cast(Awaitable[ApprovalDecision], result))
-                        )
-                    else:
-                        if inspect.iscoroutine(result):
-                            result.close()
-                        raise RuntimeError(
-                            "async approval handlers require an async tool wrapper when called "
-                            "from an event loop"
-                        )
-                else:
-                    decision = _validated_decision(result)
+                decision = _durability._approval(
+                    request, handler, lambda: _decide(handler, request)
+                )
         except ApprovalCancelled:
             record_cancelled(telemetry)
             raise
@@ -278,23 +264,51 @@ async def resolve_tool_approval_async(
         try:
             record_pending(telemetry)
             with _approval_handler_agent_scope():
+                from kedi import _durability
+
                 handler = policy.handler
-                if isinstance(handler, SupportsAsyncApprovalResolution):
-                    result = handler.resolve_async(request)
-                elif inspect.iscoroutinefunction(handler) or inspect.iscoroutinefunction(
-                    getattr(handler, "__call__", None)
-                ):
-                    result = handler(request)
-                else:
-                    result = await _run_sync_handler(handler, request)
-                if inspect.isawaitable(result):
-                    result = await result
-                decision = _validated_decision(result)
+                decision = await _durability._approval_async(
+                    request, handler, lambda: _decide_async(handler, request)
+                )
         except ApprovalCancelled:
             record_cancelled(telemetry)
             raise
         record_decision(telemetry, decision)
         return decision
+
+
+def _decide(handler: ApprovalHandler, request: ApprovalRequest) -> ApprovalDecision:
+    """Ask a dynamic handler, from code with no running event loop."""
+    result = handler(request)
+    if not inspect.isawaitable(result):
+        return _validated_decision(result)
+    try:
+        asyncio.get_running_loop()
+    except RuntimeError:
+        from ..execution import run_sync
+
+        # The host's or the operation's loop when one is active.
+        return run_sync(_resolve_awaitable(cast(Awaitable[ApprovalDecision], result)))
+    if inspect.iscoroutine(result):
+        result.close()
+    raise RuntimeError(
+        "async approval handlers require an async tool wrapper when called from an event loop"
+    )
+
+
+async def _decide_async(handler: ApprovalHandler, request: ApprovalRequest) -> ApprovalDecision:
+    """Ask a dynamic handler, inside the caller's event loop."""
+    if isinstance(handler, SupportsAsyncApprovalResolution):
+        result: Any = handler.resolve_async(request)
+    elif inspect.iscoroutinefunction(handler) or inspect.iscoroutinefunction(
+        getattr(handler, "__call__", None)
+    ):
+        result = handler(request)
+    else:
+        result = await _run_sync_handler(handler, request)
+    if inspect.isawaitable(result):
+        result = await result
+    return _validated_decision(result)
 
 
 async def _run_sync_handler(

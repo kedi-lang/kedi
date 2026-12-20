@@ -24,6 +24,9 @@ A package installs one hook with :func:`_install`. While it is installed:
   one iteration are told apart from another's whatever order the iterations run in;
 - map continuations run one after another, in source order, so a resume replays changes they
   make to shared values in the order they were made;
+- an approval a dynamic handler decides (a Python handler, a judge, the CLI's question) is handed
+  to the hook with ``approval``, which asks the handler or answers with a recorded decision. A
+  handler that keeps state across calls is told of a recorded answer (``restore``);
 - a hook counts the tool attempts a call admits (``_counting_tool_attempts``), so a replayed
   call can charge the run's ``tool_attempt_limit`` the same (``_admit_tool_attempts``).
 
@@ -90,6 +93,18 @@ class _ToolCall:
     procedure: bool = False
     """The tool is a Kedi procedure. What it does runs as calls of its own (requests, tool calls,
     Python), so running it again with those answered from a record repeats nothing."""
+
+
+@dataclass(frozen=True)
+class _Approval:
+    """One approval a dynamic handler decides, for the tool call it is about."""
+
+    frames: tuple[KediTraceFrame, ...]
+    call_id: str | None
+    """The model's id for the call, when the call has one."""
+    tool: str
+    arguments: Mapping[str, Any]
+    risk: str
 
 
 @dataclass(frozen=True)
@@ -182,6 +197,12 @@ class _Hook(Protocol):
 
     def python(self, run: _PythonRun, execute: Callable[[], Any]) -> Any: ...
 
+    def approval(self, call: _Approval, decide: Callable[[], Any]) -> Any: ...
+
+    async def approval_async(
+        self, call: _Approval, decide: Callable[[], Awaitable[Any]]
+    ) -> Any: ...
+
 
 _hook: _Hook | None = None
 _tool_attempts: ContextVar[list[int] | None] = ContextVar(
@@ -205,6 +226,60 @@ def _uninstall() -> None:
 
 def _active() -> _Hook | None:
     return _hook
+
+
+def _approval_call(request: Any) -> _Approval | None:
+    if _hook is None or not _runtimes:
+        return None
+    from kedi.agent_adapter.tools.records import current_tool_call_tracker
+
+    tracker = current_tool_call_tracker()
+    return _Approval(
+        _frames(),
+        tracker.tool_call_id if tracker is not None else None,
+        request.tool_name,
+        dict(request.arguments),
+        request.risk,
+    )
+
+
+def _restored(handler: Any, request: Any, decision: Any) -> Any:
+    restore = getattr(handler, "restore", None)
+    if callable(restore):
+        restore(request, decision)
+    return decision
+
+
+def _approval(request: Any, handler: Any, decide: Callable[[], Any]) -> Any:
+    """A dynamic handler's approval decision, through the hook if there is one."""
+    call = _approval_call(request)
+    hook = _hook
+    if call is None or hook is None:
+        return decide()
+    asked: list[bool] = []
+
+    def ask() -> Any:
+        asked.append(True)
+        return decide()
+
+    decision = hook.approval(call, ask)
+    return decision if asked else _restored(handler, request, decision)
+
+
+async def _approval_async(request: Any, handler: Any, decide: Callable[[], Awaitable[Any]]) -> Any:
+    """The async counterpart of :func:`_approval`."""
+    call = _approval_call(request)
+    hook = _hook
+    if call is None or hook is None:
+        return await decide()
+    asked: list[bool] = []
+
+    async def ask() -> Any:
+        asked.append(True)
+        return await decide()
+
+    decision = await hook.approval_async(call, ask)
+    return decision if asked else _restored(handler, request, decision)
 
 
 @contextmanager

@@ -60,6 +60,14 @@ class Recorder:
         self.events.append(("python", run))
         return execute()
 
+    def approval(self, call: _durability._Approval, decide: Any) -> Any:
+        self.events.append(("approval", call))
+        return decide()
+
+    async def approval_async(self, call: _durability._Approval, decide: Any) -> Any:
+        self.events.append(("approval", call))
+        return await decide()
+
     def of(self, kind: str) -> list[Any]:
         return [event[1] for event in self.events if event[0] == kind]
 
@@ -735,3 +743,146 @@ def test_a_hook_counts_the_tool_attempts_a_call_admits_and_can_charge_them_again
     with run_budget_scope(RunBudget(tool_attempt_limit=3)) as ledger:
         _durability._admit_tool_attempts(2)
         assert ledger is not None and ledger.spent("tool_attempt") == 2
+
+
+APPROVED = """```
+from kedi.agent_adapter.approvals.policy import ApprovalDecision
+ASKED = []
+def approve(request):
+    ASKED.append(request.tool_name)
+    return ApprovalDecision.allow(reason="checked")
+```
+> approval: `approve`
+> use: save
+[a] << Say hi
+[w] << Weather in Ankara?
+= <a> / <w> / <`len(ASKED)`>
+"""
+
+
+@kedi.tool(risk="mutating")
+def save(city: str) -> str:
+    """Save the weather."""
+    return f"{city}: saved"
+
+
+@pytest.mark.parametrize("framework", ["pydantic", "langchain"])
+def test_an_approval_a_handler_decides_passes_the_hook(hook: Recorder, framework: str) -> None:
+    """A durable run records what a dynamic approval decided, with the tool call it is about."""
+
+    def respond(messages: Any, info: Any) -> ModelResponse:
+        returned = any(p.part_kind == "tool-return" for m in messages for p in m.parts)
+        text = " ".join(
+            str(p.content) for m in messages for p in m.parts if p.part_kind == "user-prompt"
+        )
+        if "Weather" in text and not returned:
+            return ModelResponse(parts=[ToolCallPart("save", {"city": "Ankara"}, "s1")])
+        return ModelResponse(parts=[TextPart("saved" if "Weather" in text else "hi")])
+
+    class SavingChat(ScriptedChat):
+        def _generate(
+            self, messages: Any, stop: Any = None, run_manager: Any = None, **kw: Any
+        ) -> Any:
+            last = max(i for i, m in enumerate(messages) if isinstance(m, HumanMessage))
+            text = str(messages[last].content)
+            returned = any(isinstance(m, ToolMessage) for m in messages[last + 1 :])
+            if "Weather" in text and not returned:
+                reply = AIMessage(
+                    "", tool_calls=[{"name": "save", "args": {"city": "Ankara"}, "id": "s1"}]
+                )
+            else:
+                reply = AIMessage("saved" if "Weather" in text else "hi")
+            return ChatResult(generations=[ChatGeneration(message=reply)])
+
+        def bind_tools(self, tools: Any, **kwargs: Any) -> "SavingChat":
+            return SavingChat()
+
+    adapter = (
+        PydanticAdapter(FunctionModel(respond))
+        if framework == "pydantic"
+        else LangChainAdapter(SavingChat())
+    )
+    program = compile_program(
+        parse_program(APPROVED), runtime_globals={"save": save}, agent=adapter
+    )
+    assert program.run_main() == "hi / saved / 1"
+    [call] = hook.of("approval")
+    assert (call.tool, call.arguments, call.risk, call.call_id) == (
+        "save",
+        {"city": "Ankara"},
+        "mutating",
+        "s1",
+    )
+    assert any("raw invoke w" in label for label in _labels(call.frames))
+
+
+def test_a_recorded_approval_is_not_asked_and_the_cli_keeps_an_allow_for_the_run() -> None:
+    """A hook that answers from its record never asks the handler; the CLI's handler still learns
+    that the tool was allowed for the rest of the run."""
+    from types import SimpleNamespace
+
+    from kedi.agent_adapter.approvals.cli import CliApprovalHandler
+    from kedi.agent_adapter.approvals.policy import (
+        ApprovalDecision,
+        ApprovalPolicy,
+        ApprovalRequest,
+        resolve_tool_approval,
+        resolve_tool_approval_async,
+    )
+
+    recorded = ApprovalDecision.allow(reason="allowed for this CLI run")
+
+    class Answering(Recorder):
+        def approval(self, call: _durability._Approval, decide: Any) -> Any:
+            self.events.append(("approval", call))
+            return recorded
+
+        async def approval_async(self, call: _durability._Approval, decide: Any) -> Any:
+            self.events.append(("approval", call))
+            return recorded
+
+    def never_asked(request: Any) -> str:
+        raise AssertionError("the CLI asked")
+
+    request = ApprovalRequest.create(
+        tool_name="save",
+        arguments={"city": "Ankara"},
+        risk="mutating",
+        adapter_shortname="pydantic",
+        description=None,
+        metadata=None,
+    )
+    answering = Answering()
+    _durability._install(answering)
+    _durability._runtimes.append(SimpleNamespace(current_trace_frames=lambda: ()))  # type: ignore[arg-type]
+    try:
+        for resolve in (
+            resolve_tool_approval,
+            lambda p, r: asyncio.run(resolve_tool_approval_async(p, r)),
+        ):
+            handler = CliApprovalHandler(prompt=never_asked, is_interactive=lambda: True)
+            assert resolve(ApprovalPolicy.dynamic(handler), request) == recorded
+            assert handler._always_allowed == {("save", "mutating")}
+        assert len(answering.of("approval")) == 2
+        # A recorded denial leaves the CLI's answers as they are; a handler with no restore is
+        # only answered.
+        handler = CliApprovalHandler(prompt=never_asked, is_interactive=lambda: True)
+        handler.restore(request, ApprovalDecision.deny(reason="no"))
+        assert handler._always_allowed == set()
+        assert resolve_tool_approval(ApprovalPolicy.dynamic(never_asked), request) == recorded
+        # A hook that asks: the handler decides, and nothing is restored.
+        _durability._install(Recorder())
+        decided = resolve_tool_approval(
+            ApprovalPolicy.dynamic(lambda r: ApprovalDecision.allow(reason="yes")), request
+        )
+        assert decided.reason == "yes"
+    finally:
+        _durability._runtimes.pop()
+        _durability._uninstall()
+    # A handler without restore is left as it is; with no running program, the handler decides.
+    assert (
+        resolve_tool_approval(
+            ApprovalPolicy.dynamic(lambda r: ApprovalDecision.deny()), request
+        ).decision
+        == "deny"
+    )
