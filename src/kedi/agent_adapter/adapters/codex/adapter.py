@@ -458,19 +458,37 @@ class CodexAdapter(HookRegistrationMixin):
     ) -> CodexTurnResult:
         """One Codex turn; in a durable run, a unit (#119): its result is recorded, and on resume
         replayed, the thread it ran on included."""
-        subject = {
+        return await _durability._harness_turn(
+            self.shortname,
+            self._turn_subject(run, request),
+            notes,
+            lambda: send(**request),
+            unrecorded="code mode" if run.codemode_bridge is not None else None,
+        )
+
+    def _turn_sync(
+        self,
+        run: _CodexRun,
+        notes: Any,
+        send: Callable[..., CodexTurnResult],
+        **request: Any,
+    ) -> CodexTurnResult:
+        """The synchronous counterpart of :meth:`_turn`."""
+        return _durability._harness_turn_sync(
+            self.shortname,
+            self._turn_subject(run, request),
+            notes,
+            lambda: send(**request),
+            unrecorded="code mode" if run.codemode_bridge is not None else None,
+        )
+
+    def _turn_subject(self, run: _CodexRun, request: Mapping[str, Any]) -> dict[str, Any]:
+        return {
             "thread": request.get("thread_id") is not None,
             "thread_params": run.thread_params,
             "turn_params": run.turn_params,
             "tools": sorted(tool.name for tool in self.scoped_tools),
         }
-        return await _durability._harness_turn(
-            self.shortname,
-            subject,
-            notes,
-            lambda: send(**request),
-            unrecorded="code mode" if run.codemode_bridge is not None else None,
-        )
 
     @staticmethod
     def _raise_fatal_cell_error(run: _CodexRun) -> None:
@@ -508,13 +526,17 @@ class CodexAdapter(HookRegistrationMixin):
             conversation = self._conversation_var.get()
             tool_context = copy_context()
             approval_context = copy_context()
+            notes = _durability._turn_notes_in(tool_context, approval_context)
             # Tools the call requires (`@` captures) get a follow-up turn when they are missing.
             corrections = turn_corrections(
                 run.submissions, retries=self._output_retries, tools=self.scoped_tools
             )
             follow_up = None if corrections is None else corrections.next
             if conversation is None:
-                result = self._client.run_stateless_turn_sync(
+                result = self._turn_sync(
+                    run,
+                    notes,
+                    self._client.run_stateless_turn_sync,
                     thread_params=run.thread_params,
                     turn_params=run.turn_params,
                     tools=run.tools,
@@ -527,7 +549,10 @@ class CodexAdapter(HookRegistrationMixin):
                 )
             else:
                 thread_id = self._conversation_thread_id(conversation, run)
-                result = self._client.run_conversation_turn_sync(
+                result = self._turn_sync(
+                    run,
+                    notes,
+                    self._client.run_conversation_turn_sync,
                     thread_id=thread_id,
                     thread_params=run.thread_params,
                     turn_params=run.turn_params,

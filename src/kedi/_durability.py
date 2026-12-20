@@ -253,6 +253,8 @@ class _Hook(Protocol):
 
     async def harness_turn(self, turn: _Turn, run: Callable[[], Awaitable[Any]]) -> Any: ...
 
+    def harness_turn_sync(self, turn: _Turn, run: Callable[[], Any]) -> Any: ...
+
     def harness_tool(self, adapter: str, tool: str, procedure: bool) -> None: ...
 
     def hook_event(self, event: _HookEvent, run: Callable[[], Any]) -> Any: ...
@@ -336,16 +338,49 @@ async def _harness_turn(
         return _TurnRecord(value, tuple(notes.events))
 
     record = await hook.harness_turn(_Turn(_frames(), adapter, subject, unrecorded), run)
-    if not ran:
-        from kedi.agent_adapter.invocation import report_invocation
-        from kedi.run_budget import admit_run_operation
+    return record.value if ran else _replayed_turn(record)
 
-        # Replayed: what the turn did in Kedi is done again, in its order.
-        for kind, value in record.events:
-            if kind == "admit":
-                admit_run_operation(value)
-            else:
-                report_invocation(value)
+
+def _harness_turn_sync(
+    adapter: str,
+    subject: Mapping[str, Any],
+    notes: _TurnNotes | None,
+    send: Callable[[], Any],
+    *,
+    unrecorded: str | None = None,
+) -> Any:
+    """The synchronous counterpart of :func:`_harness_turn`."""
+    hook = _hook
+    if hook is None or notes is None:
+        return send()
+    ran: list[bool] = []
+
+    def run() -> _TurnRecord:
+        ran.append(True)
+        notes.events.clear()
+        notes.active = True
+        token = _turn_notes.set(notes)
+        try:
+            value = send()
+        finally:
+            _turn_notes.reset(token)
+            notes.active = False
+        return _TurnRecord(value, tuple(notes.events))
+
+    record = hook.harness_turn_sync(_Turn(_frames(), adapter, subject, unrecorded), run)
+    return record.value if ran else _replayed_turn(record)
+
+
+def _replayed_turn(record: _TurnRecord) -> Any:
+    """A replayed turn's value, after what it did in Kedi is done again, in its order."""
+    from kedi.agent_adapter.invocation import report_invocation
+    from kedi.run_budget import admit_run_operation
+
+    for kind, value in record.events:
+        if kind == "admit":
+            admit_run_operation(value)
+        else:
+            report_invocation(value)
     return record.value
 
 

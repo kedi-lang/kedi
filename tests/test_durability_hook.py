@@ -81,6 +81,11 @@ class Recorder:
         self.events.append(("turn", turn, record))
         return record
 
+    def harness_turn_sync(self, turn: _durability._Turn, run: Any) -> Any:
+        record = run()
+        self.events.append(("turn", turn, record))
+        return record
+
     def harness_tool(self, adapter: str, tool: str, procedure: bool) -> None:
         self.events.append(("harness_tool", adapter, tool, procedure))
         if procedure:
@@ -1073,3 +1078,52 @@ def test_without_a_hook_a_bridge_turn_runs_directly() -> None:
         assert run(BRIDGED, adapter, agent=True) == "done / done"
     finally:
         adapter.close()
+
+
+def test_a_synchronous_turn_records_and_replays_what_it_did_in_kedi() -> None:
+    """Codex runs its turns from synchronous code too: the same record, and the same replay."""
+    from types import SimpleNamespace
+
+    from kedi.agent_adapter.invocation import (
+        InvocationUsage,
+        observe_invocations,
+        report_invocation,
+    )
+    from kedi.run_budget import RunBudget, admit_run_operation, run_budget_scope
+
+    recorder = Recorder()
+    _durability._install(recorder)
+    _durability._runtimes.append(SimpleNamespace(current_trace_frames=lambda: ()))  # type: ignore[arg-type]
+    try:
+        notes = _durability._TurnNotes()
+
+        def turn() -> str:
+            admit_run_operation("request")
+            report_invocation(InvocationUsage(requests=1))
+            return "answer"
+
+        assert _durability._harness_turn_sync("codex", {"x": 1}, notes, turn) == "answer"
+        [(_, call, record)] = [e for e in recorder.events if e[0] == "turn"]
+        assert call.adapter == "codex" and call.unrecorded is None
+        assert [kind for kind, _ in record.events] == ["admit", "usage"]
+
+        class Replaying(Recorder):
+            def harness_turn_sync(self, turn: _durability._Turn, send: Any) -> Any:
+                return record
+
+        _durability._install(Replaying())
+        reports: list[Any] = []
+        with (
+            run_budget_scope(RunBudget(request_limit=5)) as ledger,
+            observe_invocations(reports.append),
+        ):
+            assert (
+                _durability._harness_turn_sync("codex", {"x": 1}, notes, lambda: "not run")
+                == "answer"
+            )
+            assert ledger is not None and ledger.spent("request") == 1 and len(reports) == 1
+        # Without notes (no durable run when the harness started), the turn just runs.
+        assert _durability._harness_turn_sync("codex", {}, None, lambda: "plain") == "plain"
+    finally:
+        _durability._runtimes.pop()
+        _durability._uninstall()
