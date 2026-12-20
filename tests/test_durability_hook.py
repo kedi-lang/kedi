@@ -518,3 +518,70 @@ def test_a_typed_langchain_direct_request_carries_its_schema(hook: Recorder) -> 
     assert run(source, LangChainAdapter(Typed()), agent=False) == "21"
     [request] = hook.of("model")
     assert set(request.payload["schema"]["properties"]) == {"summary", "temp"}
+
+
+def test_an_imported_procedure_runs_inside_the_callers_units(hook: Recorder, tmp_path: Any) -> None:
+    (tmp_path / "helpers.kedi").write_text(
+        "@collect(x: str) -> str:\n  [out: list[str]] = `[]`\n"
+        "  > loop [i]: `[x, x + x]`:\n    `out.append(i)`\n"
+        "  [said] << Say hi to <x>\n  = <`'+'.join(out)`> <said>\n"
+        "> export:\n  collect\n"
+    )
+    runtime = compile_program(
+        parse_program(
+            "> import: helpers\n[r] = <collect(a)>\n= <r>\n",
+            source_path=str(tmp_path / "main.kedi"),
+        ),
+        adapter=PydanticAdapter(scripted_pydantic()),
+    )
+    assert runtime.run_main() == "a+aa hi"
+    appends = [r for r in _python_runs(hook) if r.code == "out.append(i)"]
+    assert [r.runtime is not runtime for r in appends] == [True, True]  # the module's runtime
+    for index, python in enumerate(appends):
+        labels = _labels(python.frames)
+        # The caller's statement first, then the module's procedure, loop and iteration.
+        assert labels.index("variable initialization r") < labels.index(f"iteration {index + 1}")
+    [request] = hook.of("model")
+    assert "variable initialization r" in _labels(request.frames)
+    assert any(frame.procedure_name == "collect" for frame in request.frames)
+
+
+def test_without_a_hook_an_imported_procedure_adds_nothing(tmp_path: Any) -> None:
+    (tmp_path / "helpers.kedi").write_text(
+        "@twice(x: str) -> str:\n  = <x><x>\n> export:\n  twice\n"
+    )
+    runtime = compile_program(
+        parse_program("> import: helpers\n= <twice(a)>\n", source_path=str(tmp_path / "main.kedi")),
+        adapter=PydanticAdapter(scripted_pydantic()),
+    )
+    assert runtime.run_main() == "aa"
+    assert _durability._imported.get() == ()
+
+
+MAP_ORDER = """```
+import time
+def note(out, x):
+    if x == 1:
+        time.sleep(0.3)  # without the source order, 2 and 3 would come first
+    out.append(str(x))
+```
+[out: list[str]] = `[]`
+> loop [n]: `[1, 2, 3]`:
+  [x: int] = `n`
+> map:
+  `note(out, x)`
+= <`','.join(out)`>
+"""
+
+
+def test_map_continuations_run_in_source_order_under_a_hook(hook: Recorder) -> None:
+    from kedi.engine import ThreadEngine
+
+    program = compile_program(
+        parse_program(MAP_ORDER),
+        adapter=PydanticAdapter(scripted_pydantic()),
+        engine=ThreadEngine(4),
+    )
+    assert program.run_main() == "1,2,3"
+    appends = [r for r in _python_runs(hook) if r.code == "note(out, x)"]
+    assert [f.iteration for r in appends for f in r.frames if f.kind == "iteration"] == [0, 1, 2]

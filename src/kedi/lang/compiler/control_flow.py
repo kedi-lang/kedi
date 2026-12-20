@@ -7,6 +7,7 @@ from contextlib import contextmanager
 from time import perf_counter
 from typing import Any
 
+from kedi import _durability
 from kedi.realtime.streams import named_session, named_stream
 
 from ...core import KediRuntime
@@ -282,7 +283,9 @@ def run_map_continuations(
                 attributes={"state": "scheduled"},
             )
             futures: list[Any] = []
-            serialized = defines_scoped_names(stmt.map_body)
+            # A durable run replays what continuations change in shared values in the order they
+            # made the changes, so it runs them in source order (#119).
+            serialized = defines_scoped_names(stmt.map_body) or _durability._active() is not None
 
             def execute(index: int, frame: ScopeFrame) -> None:
                 add_counter(

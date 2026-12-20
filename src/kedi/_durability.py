@@ -15,9 +15,12 @@ A package installs one hook with :func:`_install`. While it is installed:
   writes recorded bindings back. Definitions are not handed over: the prelude, type expressions,
   defaults and directive values run on every attempt, because they rebuild what lives in memory;
 - ``KediRuntime.run_main`` reports its start and end, and requests, tool calls and Python carry
-  the running program's trace frames, which name the Kedi statement that made them. A loop
-  iteration has a frame of its own (``kind="iteration"``, with its index), so the units of one
-  iteration are told apart from another's whatever order the iterations run in.
+  the running program's trace frames, which name the Kedi statement that made them. A procedure
+  imported from another module runs on that module's runtime: its frames follow the caller's.
+  A loop iteration has a frame of its own (``kind="iteration"``, with its index), so the units of
+  one iteration are told apart from another's whatever order the iterations run in;
+- map continuations run one after another, in source order, so a resume replays changes they
+  make to shared values in the order they were made.
 
 With no hook installed, every call site goes straight to ``send``.
 
@@ -41,6 +44,7 @@ from __future__ import annotations
 import ast
 from collections.abc import Awaitable, Callable, Generator, Mapping
 from contextlib import contextmanager
+from contextvars import ContextVar
 from dataclasses import dataclass
 from functools import lru_cache
 from typing import TYPE_CHECKING, Any, Literal, Protocol
@@ -163,6 +167,8 @@ class _Hook(Protocol):
 
 _hook: _Hook | None = None
 _runtimes: list[KediRuntime] = []
+_imported: ContextVar[tuple[KediRuntime, ...]] = ContextVar("kedi_durability_imported", default=())
+"""The imported modules' runtimes the current call runs through, outermost first."""
 
 
 def _install(hook: _Hook) -> None:
@@ -188,16 +194,33 @@ def _python(
 ) -> Any:
     """Run one Python execution of a running program through the hook, if there is one."""
     hook = _hook
-    if hook is None or runtime not in _runtimes:
+    if hook is None or (runtime not in _runtimes and runtime not in _imported.get()):
         return execute()
-    return hook.python(
-        _PythonRun(kind, runtime.current_trace_frames(), code, runtime, env), execute
-    )
+    return hook.python(_PythonRun(kind, _frames(), code, runtime, env), execute)
+
+
+@contextmanager
+def _entering(runtime: KediRuntime) -> Generator[None, None, None]:
+    """Run an imported module's procedure inside the calling program's units."""
+    if _hook is None or not _runtimes:
+        yield
+        return
+    token = _imported.set((*_imported.get(), runtime))
+    try:
+        yield
+    finally:
+        _imported.reset(token)
 
 
 def _frames() -> tuple[KediTraceFrame, ...]:
-    """The trace frames of the innermost running program, in the caller's context."""
-    return _runtimes[-1].current_trace_frames() if _runtimes else ()
+    """The trace frames of the innermost running program, then those of each imported module the
+    call runs through, in the caller's context."""
+    if not _runtimes:
+        return ()
+    frames = _runtimes[-1].current_trace_frames()
+    for runtime in _imported.get():
+        frames += runtime.current_trace_frames()
+    return frames
 
 
 @contextmanager
