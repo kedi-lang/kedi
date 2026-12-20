@@ -157,6 +157,14 @@ def budget_model(model: Model) -> Model:
             *(budget_model(child) for child in model.models),
             fallback_on=[on_exception, on_response],
         )
+    from .durability import DurableModel
+
+    if isinstance(model, DurableModel):
+        # Admission moves outside durability (#119), once: a replayed request is still counted.
+        inner = model.wrapped
+        if isinstance(inner, BudgetedModel):
+            inner = inner.wrapped
+        return BudgetedModel(DurableModel(inner, model.hook))
     if isinstance(model, WrapperModel):
         # copy.copy probes __setstate__ before `wrapped` exists, recursively
         # triggering WrapperModel.__getattr__. Preserve wrapper state directly.

@@ -14,7 +14,6 @@ exchange.
 from __future__ import annotations
 
 import json
-from collections.abc import Awaitable
 from functools import partial
 from typing import TYPE_CHECKING, Any, cast
 
@@ -152,54 +151,19 @@ def _structured(chat: Any, output: DirectOutput) -> Any:
 async def _request(
     chat: Any, runnable: Any, messages: list[Any], *, structured: bool, stream: Any
 ) -> tuple[Any, Any]:
-    """One request. A durability hook (#119), when installed, receives the request and decides
-    whether it is sent."""
-    from kedi import _durability
-
-    def send() -> Awaitable[tuple[Any, Any]]:
-        return _request_now(chat, runnable, messages, structured=structured, stream=stream)
-
-    hook = _durability._active()
-    if hook is None:
-        return await send()
-    request = _durability._ModelRequest(
-        "langchain",
-        "direct",
-        _durability._frames(),
-        {"messages": messages, "structured": structured},
-        streamed=stream is not None,
-    )
-    return cast("tuple[Any, Any]", await hook.model_request(request, send))
-
-
-async def _request_now(
-    chat: Any, runnable: Any, messages: list[Any], *, structured: bool, stream: Any
-) -> tuple[Any, Any]:
     from .runtime import _check_model_completion
 
     assert_no_hidden_model_retries(chat)
     admit_run_operation("request")
     try:
-        if stream is None:
-            result = await runnable.ainvoke(messages)
-        else:
-            # A ``Stream[str]`` call's text goes to the stream as it arrives.
-            result = None
-            async for chunk in runnable.astream(messages):
-                text = _text(chunk)
-                if text:
-                    stream.publish(text)
-                result = chunk if result is None else result + chunk
+        raw, parsed = await _provider_request(
+            runnable, messages, structured=structured, stream=stream
+        )
     except BaseException:
         report_invocation(
             InvocationUsage(requests=1, input_tokens=None, output_tokens=None, total_tokens=None)
         )
         raise
-    raw, parsed = (
-        (result.get("raw"), result.get("parsed"))
-        if structured and isinstance(result, dict)
-        else (result, None)
-    )
     _check_model_completion([raw])
     usage = getattr(raw, "usage_metadata", None) or {}
     details = usage.get("input_token_details") or {}
@@ -213,6 +177,42 @@ async def _request_now(
         )
     )
     return raw, parsed
+
+
+async def _provider_request(
+    runnable: Any, messages: list[Any], *, structured: bool, stream: Any
+) -> tuple[Any, Any]:
+    """The provider call itself, inside admission and usage reporting: the raw message and, for
+    a typed call, what LangChain parsed. A durability hook (#119), when installed, receives it
+    and decides whether it is sent."""
+    from kedi import _durability
+
+    async def send() -> tuple[Any, Any]:
+        if stream is None:
+            result = await runnable.ainvoke(messages)
+        else:
+            # A ``Stream[str]`` call's text goes to the stream as it arrives.
+            result = None
+            async for chunk in runnable.astream(messages):
+                text = _text(chunk)
+                if text:
+                    stream.publish(text)
+                result = chunk if result is None else result + chunk
+        if structured and isinstance(result, dict):
+            return result.get("raw"), result.get("parsed")
+        return result, None
+
+    hook = _durability._active()
+    if hook is None:
+        return await send()
+    request = _durability._ModelRequest(
+        "langchain",
+        "direct",
+        _durability._frames(),
+        {"messages": messages, "structured": structured},
+        streamed=stream is not None,
+    )
+    return cast("tuple[Any, Any]", await hook.model_request(request, send))
 
 
 def _read(output: DirectOutput, raw: Any, parsed: Any) -> tuple[Any, list[Any]]:

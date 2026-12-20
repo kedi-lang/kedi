@@ -435,9 +435,27 @@ async def run_tool_calls(
         )
         for call in calls
     ]
+    from kedi import _durability
+
+    hook = _durability._active()
     captured: dict[str, Any] = {}
     for call, ready in zip(calls, prepared, strict=True):
-        result = await ready.run()
+        if hook is None:
+            result = await ready.run()
+        else:
+            # A durability hook (#119) sees each call after its approval, before its body runs.
+            result = await hook.tool_call(
+                _durability._ToolCall(
+                    "langchain" if adapter_shortname == "langchain" else "pydantic",
+                    "direct",
+                    _durability._frames(),
+                    call.tool.name,
+                    call.arguments,
+                    None,
+                    call.tool.risk,
+                ),
+                ready.run,
+            )
         if call.capture is not None:
             captured[call.capture] = result
     if not captured:

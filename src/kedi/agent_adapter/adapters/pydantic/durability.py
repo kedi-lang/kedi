@@ -2,18 +2,63 @@
 
 from __future__ import annotations
 
-from collections.abc import Callable
+from collections.abc import AsyncGenerator, Callable
+from contextlib import asynccontextmanager
 from dataclasses import dataclass
 from typing import Any
 
 from pydantic_ai.capabilities.abstract import AbstractCapability
+from pydantic_ai.messages import ModelMessage, ModelResponse
+from pydantic_ai.models import Model, ModelRequestParameters
+from pydantic_ai.models.wrapper import WrapperModel
+from pydantic_ai.settings import ModelSettings
 
 from kedi import _durability
 
 
+class DurableModel(WrapperModel):
+    """Hands each model generation to the durability hook.
+
+    It is the innermost wrapper, so Kedi's request admission (``BudgetedModel``), retries and
+    fallbacks stay outside it: a replayed request is admitted and counted like a sent one.
+    """
+
+    def __init__(self, wrapped: Model, hook: _durability._Hook) -> None:
+        super().__init__(wrapped)
+        self.hook = hook
+
+    async def request(
+        self,
+        messages: list[ModelMessage],
+        model_settings: ModelSettings | None,
+        model_request_parameters: ModelRequestParameters,
+    ) -> ModelResponse:
+        request = _durability._ModelRequest(
+            "pydantic",
+            "agent",
+            _durability._frames(),
+            {
+                "messages": messages,
+                "settings": model_settings,
+                "parameters": model_request_parameters,
+            },
+        )
+        return await self.hook.model_request(
+            request,
+            lambda: super(DurableModel, self).request(
+                messages, model_settings, model_request_parameters
+            ),
+        )
+
+    @asynccontextmanager
+    async def request_stream(self, *args: Any, **kwargs: Any) -> AsyncGenerator[Any]:
+        raise NotImplementedError("a streamed agent request cannot pass the durability hook yet")
+        yield  # pragma: no cover - makes this an async generator
+
+
 @dataclass
 class KediDurabilityCapability(AbstractCapability[Any]):
-    """Hands each agent-mode model request and tool call to the durability hook.
+    """Hands each agent-mode model generation and tool call to the durability hook.
 
     Kedi adds it to a run only while a hook is installed, and the run keeps that hook.
     """
@@ -21,24 +66,15 @@ class KediDurabilityCapability(AbstractCapability[Any]):
     hook: _durability._Hook
     risk_of: Callable[[str], str | None]
 
-    async def wrap_model_request(self, ctx: Any, *, request_context: Any, handler: Any) -> Any:
-        request = _durability._ModelRequest(
-            "pydantic",
-            "agent",
-            _durability._frames(),
-            {
-                "messages": request_context.messages,
-                "settings": request_context.model_settings,
-                "parameters": request_context.model_request_parameters,
-            },
-        )
-        return await self.hook.model_request(request, lambda: handler(request_context))
+    def get_wrapper_model(self, model: Model) -> Model | None:
+        return None if isinstance(model, DurableModel) else DurableModel(model, self.hook)
 
     async def wrap_tool_execute(
         self, ctx: Any, *, call: Any, tool_def: Any, args: Any, handler: Any
     ) -> Any:
         tool_call = _durability._ToolCall(
             "pydantic",
+            "agent",
             _durability._frames(),
             tool_def.name,
             args,

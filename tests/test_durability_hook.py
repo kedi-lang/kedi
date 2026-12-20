@@ -4,6 +4,7 @@ is not decided; these tests pin only what a durable-execution package needs from
 
 from __future__ import annotations
 
+import asyncio
 from typing import Any
 
 import pytest
@@ -215,3 +216,136 @@ def test_without_a_hook_runs_get_no_durability_layer() -> None:
     adapter = LangChainAdapter(ScriptedChat())
     middleware = adapter._middleware_for_run(ScriptedChat(), [])
     assert not any(isinstance(item, KediDurabilityMiddleware) for item in middleware)
+
+
+TOOLS = """~Forecast(summary: str, rain: bool)
+
+@get_weather(city: str, day: str) -> Forecast:
+  > tool:
+      risk: read_only
+  = `Forecast(summary=f"{city} {day}: showers", rain=True)`
+
+"""
+
+
+def test_direct_mode_tool_captures_pass_the_hook(hook: Recorder) -> None:
+    def respond(messages: Any, info: Any) -> ModelResponse:
+        answer = {"weather": {"city": "Ankara", "day": "Friday"}, "plan": "Umbrella"}
+        return ModelResponse(parts=[ToolCallPart(info.output_tools[0].name, answer)])
+
+    source = TOOLS + (
+        "> use: get_weather\n"
+        ">> Ada lands in Ankara on Friday. The forecast is [weather @get_weather]; plan [plan].\n"
+        "= `(weather.summary, plan)`\n"
+    )
+    program = compile_program(
+        parse_program(source), adapter=PydanticAdapter(FunctionModel(respond))
+    )
+    assert program.run_main() == ("Ankara Friday: showers", "Umbrella")
+    [call] = hook.of("tool")
+    assert (call.mode, call.name, call.risk, call.call_id) == (
+        "direct",
+        "get_weather",
+        "read_only",
+        None,
+    )
+    assert call.args == {"city": "Ankara", "day": "Friday"}
+
+
+def test_a_decision_request_passes_the_hook(hook: Recorder) -> None:
+    from kedi.agent_adapter.pydantic_decisions import PydanticDecisionClient
+
+    class Decider:
+        async def decide(self, request: Any, settings: Any) -> str:
+            return f"decided {request}"
+
+    client = PydanticDecisionClient(Decider())  # type: ignore[arg-type]
+    assert asyncio.run(client._decide("q")) == "decided q"  # type: ignore[arg-type]
+    [request] = hook.of("model")
+    assert (request.adapter, request.mode, request.payload) == (
+        "pydantic",
+        "decision",
+        {"request": "q"},
+    )
+    _durability._uninstall()
+    assert asyncio.run(client._decide("q")) == "decided q"  # type: ignore[arg-type]
+
+
+def test_the_durable_model_refuses_streams_and_wraps_once(hook: Recorder) -> None:
+    from pydantic_ai.models import ModelRequestParameters
+
+    from kedi.agent_adapter.adapters.pydantic.budget import BudgetedModel, budget_model
+    from kedi.agent_adapter.adapters.pydantic.durability import (
+        DurableModel,
+        KediDurabilityCapability,
+    )
+    from kedi.run_budget import RunBudget, run_budget_scope
+
+    capability = KediDurabilityCapability(hook, lambda name: None)
+    durable = capability.get_wrapper_model(scripted_pydantic())
+    assert isinstance(durable, DurableModel) and capability.get_wrapper_model(durable) is None
+
+    async def stream() -> None:
+        async with durable.request_stream([], None, ModelRequestParameters()):
+            pass  # pragma: no cover - the stream is refused before it opens
+
+    with pytest.raises(NotImplementedError, match="streamed agent request"):
+        asyncio.run(stream())
+    # Under a budget, admission wraps the durable model from outside, once.
+    with run_budget_scope(RunBudget(request_limit=5)):
+        for inner in (durable, DurableModel(BudgetedModel(scripted_pydantic()), hook)):
+            prepared = budget_model(inner)
+            assert isinstance(prepared, BudgetedModel) and isinstance(
+                prepared.wrapped, DurableModel
+            )
+            assert not isinstance(prepared.wrapped.wrapped, BudgetedModel)
+
+
+class Replaying(Recorder):
+    """Records responses on the first run and answers from them, without sending, on the next."""
+
+    def __init__(self) -> None:
+        super().__init__()
+        self.cache: dict[int, Any] = {}
+        self.replay = False
+        self.sent = 0
+
+    async def model_request(self, request: _durability._ModelRequest, send: Any) -> Any:
+        index = len(self.of("model"))
+        self.events.append(("model", request))
+        if self.replay and index in self.cache:
+            return self.cache[index]
+        self.sent += 1
+        self.cache[index] = await send()
+        return self.cache[index]
+
+
+BUDGET = "> budget:\n    request_limit: 2\n[a] << Say hi\n[b] << Name a fruit after <a>\n[c] << Name a fruit after <b>\n= <c>\n"
+
+
+@pytest.mark.parametrize("framework", ["pydantic", "langchain"])
+@pytest.mark.parametrize("agent", [False, True])
+def test_a_replayed_request_is_still_admitted_against_the_budget(
+    framework: str, agent: bool
+) -> None:
+    """P1 test 5: replaying a run's requests does not reset its request budget."""
+    from kedi.run_budget import RunBudgetExceeded
+
+    replaying = Replaying()
+    _durability._install(replaying)
+    try:
+        for replay in (False, True):
+            replaying.replay, replaying.sent, replaying.events = replay, 0, []
+            adapter = (
+                PydanticAdapter(scripted_pydantic())
+                if framework == "pydantic"
+                else LangChainAdapter(ScriptedChat())
+            )
+            with pytest.raises(Exception) as info:
+                run(BUDGET, adapter, agent=agent)
+            assert isinstance(info.value, RunBudgetExceeded) or "RunBudgetExceeded" in str(
+                info.value
+            )
+            assert replaying.sent == (0 if replay else 2)
+    finally:
+        _durability._uninstall()

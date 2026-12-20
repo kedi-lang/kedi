@@ -3,9 +3,12 @@
 Not public API: the durability contract is not decided, and this module may change or go away.
 A package installs one hook with :func:`_install`. While it is installed:
 
-- every model request (direct and agent mode, Pydantic AI and LangChain) is handed to the hook
-  with ``send``, which sends it; the hook returns the response, sent or replayed;
-- every tool call made by an agent run is handed to the hook the same way;
+- every model request (direct and agent mode, Pydantic AI and LangChain, and a decision model's
+  ``decide``) is handed to the hook with ``send``, which sends it; the hook returns the response,
+  sent or replayed. The hook sits inside Kedi's admission and usage reporting, so a replayed
+  request is admitted and counted like a sent one;
+- every tool call is handed to the hook the same way: an agent run's, and the ``@`` calls a
+  direct-mode answer asks for;
 - ``KediRuntime.run_main`` reports its start and end, and requests and tool calls carry the
   running program's trace frames, which name the Kedi statement that made them.
 
@@ -29,7 +32,7 @@ _Framework = Literal["pydantic", "langchain"]
 @dataclass(frozen=True)
 class _ModelRequest:
     adapter: _Framework
-    mode: Literal["agent", "direct"]
+    mode: Literal["agent", "direct", "decision"]
     frames: tuple[KediTraceFrame, ...]
     payload: dict[str, Any]
     """The framework's own request parts (messages, settings, parameters, or LangChain's request)."""
@@ -39,6 +42,8 @@ class _ModelRequest:
 @dataclass(frozen=True)
 class _ToolCall:
     adapter: _Framework
+    mode: Literal["agent", "direct"]
+    """``direct``: a direct-mode ``@`` call, whose result is the tool's own value."""
     frames: tuple[KediTraceFrame, ...]
     name: str
     args: Any
@@ -87,7 +92,7 @@ def _frames() -> tuple[KediTraceFrame, ...]:
 
 
 @contextmanager
-def _running(runtime: KediRuntime) -> Generator[None]:
+def _running(runtime: KediRuntime) -> Generator[None, None, None]:
     hook = _hook
     if hook is None:
         yield

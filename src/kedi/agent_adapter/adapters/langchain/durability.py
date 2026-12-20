@@ -31,6 +31,7 @@ class KediDurabilityMiddleware(AgentMiddleware):
         call = request.tool_call
         return _durability._ToolCall(
             "langchain",
+            "agent",
             _durability._frames(),
             call["name"],
             call.get("args", {}),

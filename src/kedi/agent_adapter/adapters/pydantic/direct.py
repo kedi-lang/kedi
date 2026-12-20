@@ -251,36 +251,7 @@ async def _request(
     stream: StreamBuffer | FieldSink | None,
     instrument: InstrumentationSettings | bool | None,
 ) -> ModelResponse:
-    """One request; ``instrument`` comes from :func:`_instrumentation`. A durability hook
-    (#119), when installed, receives the request and decides whether it is sent."""
-    from kedi import _durability
-
-    def send() -> Awaitable[ModelResponse]:
-        return _request_now(model, messages, settings, parameters, stream, instrument)
-
-    hook = _durability._active()
-    if hook is None:
-        return await send()
-    request = _durability._ModelRequest(
-        "pydantic",
-        "direct",
-        _durability._frames(),
-        {"messages": messages, "settings": settings, "parameters": parameters},
-        streamed=stream is not None,
-    )
-    return cast("ModelResponse", await hook.model_request(request, send))
-
-
-async def _request_now(
-    model: Model,
-    messages: list[ModelMessage],
-    settings: Mapping[str, Any] | None,
-    parameters: ModelRequestParameters,
-    stream: StreamBuffer | FieldSink | None,
-    instrument: InstrumentationSettings | bool | None,
-) -> ModelResponse:
-
-    from pydantic_ai.direct import model_request
+    """One request; ``instrument`` comes from :func:`_instrumentation`."""
 
     from .run_config import require_claim_threshold
 
@@ -293,18 +264,9 @@ async def _request_now(
     model._refresh_http_client()  # pyright: ignore[reportPrivateUsage]
     try:
         async with model._run_scope():  # pyright: ignore[reportPrivateUsage]
-            if stream is None:
-                response = await model_request(
-                    model,
-                    messages,
-                    model_settings=cast("Any", settings),
-                    model_request_parameters=parameters,
-                    instrument=instrument,
-                )
-            else:
-                response = await _streamed_request(
-                    model, messages, settings, parameters, stream, instrument
-                )
+            response = await _provider_request(
+                model, messages, settings, parameters, stream, instrument
+            )
     except BaseException:
         # A failed request still counts, with nothing measured.
         report_invocation(
@@ -324,6 +286,44 @@ async def _request_now(
         )
     )
     return response
+
+
+async def _provider_request(
+    model: Model,
+    messages: list[ModelMessage],
+    settings: Mapping[str, Any] | None,
+    parameters: ModelRequestParameters,
+    stream: StreamBuffer | FieldSink | None,
+    instrument: InstrumentationSettings | bool | None,
+) -> ModelResponse:
+    """The provider call itself, inside admission and usage reporting. A durability hook
+    (#119), when installed, receives it and decides whether it is sent."""
+    from pydantic_ai.direct import model_request
+
+    from kedi import _durability
+
+    def send() -> Awaitable[ModelResponse]:
+        if stream is None:
+            return model_request(
+                model,
+                messages,
+                model_settings=cast("Any", settings),
+                model_request_parameters=parameters,
+                instrument=instrument,
+            )
+        return _streamed_request(model, messages, settings, parameters, stream, instrument)
+
+    hook = _durability._active()
+    if hook is None:
+        return await send()
+    request = _durability._ModelRequest(
+        "pydantic",
+        "direct",
+        _durability._frames(),
+        {"messages": messages, "settings": settings, "parameters": parameters},
+        streamed=stream is not None,
+    )
+    return cast("ModelResponse", await hook.model_request(request, send))
 
 
 async def _streamed_request(
