@@ -13,6 +13,20 @@ A package installs one hook with :func:`_install`. While it is installed:
   running program's trace frames, which name the Kedi statement that made them.
 
 With no hook installed, every call site goes straight to ``send``.
+
+Request paths (the ``admit_run_operation("request")`` sites) and where each stands:
+
+- **Through the hook:**
+  - direct mode, ``pydantic/direct.py`` and ``langchain/direct.py`` (``_provider_request``);
+  - agent mode on Pydantic AI, ``pydantic/budget.py``'s ``BudgetedModel``, which wraps the
+    durability ``DurableModel``;
+  - agent mode on LangChain, ``langchain/runtime.py``, outside the durability middleware;
+  - a decision model's ``decide``, which has no admission.
+- **Refused while a hook is installed:** a streamed agent request
+  (``DurableModel.request_stream``).
+- **Not through the hook,** so a durability package must refuse them: speech
+  (``pydantic/speech.py``, two sites, and ``agent_adapter/speech_stream.py``) and realtime
+  sessions (``realtime/sessions.py``, two sites).
 """
 
 from __future__ import annotations
