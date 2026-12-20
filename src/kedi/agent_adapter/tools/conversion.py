@@ -297,6 +297,9 @@ def _make_tool_function(
 
     @wraps(proc_fn)
     def _tool_function(**kwargs: Any) -> Any:
+        from kedi import _durability
+
+        _durability._procedure_called(procedure_tool_name(proc))
         call_kwargs = _validated_procedure_kwargs(rt, proc, proc_fn, kwargs)
         return retried_body(**call_kwargs)
 

@@ -34,8 +34,8 @@ A package installs one hook with :func:`_install`. While it is installed:
   ``harness_turn``, which runs it or answers with its record. What the turn did in Kedi while it
   ran, run budget admissions and usage reports, is part of the record and done again on replay
   (``_TurnNotes``). Kedi's own steps inside a turn (approvals, hooks, a judge's requests, tool
-  calls) are part of it, not units of their own; a Kedi procedure a turn calls is handed to the
-  hook with ``harness_tool`` first;
+  calls) are part of it, not units of their own; a Kedi procedure a turn calls, on any harness,
+  is handed to the hook with ``harness_tool`` first;
 - a hook counts the tool attempts a call admits (``_counting_tool_attempts``), so a replayed
   call can charge the run's ``tool_attempt_limit`` the same (``_admit_tool_attempts``).
 
@@ -156,6 +156,7 @@ class _TurnNotes:
     callbacks, which run in a copy of the context taken before the turn starts."""
 
     active: bool = False
+    adapter: str = ""
     events: list[tuple[str, Any]] = field(default_factory=list)
 
 
@@ -302,10 +303,11 @@ def _active() -> _Hook | None:
 
 
 def _turn_notes_in(*contexts: Context) -> _TurnNotes | None:
-    """Notes for one harness run, set in each of ``contexts``, where its callbacks run."""
+    """Notes for one harness run, set in each of ``contexts``, where its callbacks run. A harness
+    run inside a turn shares the turn's notes: what it does is part of that turn."""
     if _hook is None or not _runtimes:
         return None
-    notes = _TurnNotes()
+    notes = _turn_notes.get() if _in_turn() else _TurnNotes()
     for context in contexts:
         context.run(_turn_notes.set, notes)
     return notes
@@ -321,13 +323,14 @@ async def _harness_turn(
 ) -> Any:
     """One harness turn, through the hook if there is one."""
     hook = _hook
-    if hook is None or notes is None:
+    if hook is None or notes is None or _in_turn():
         return await send()
     ran: list[bool] = []
 
     async def run() -> _TurnRecord:
         ran.append(True)
         notes.events.clear()
+        notes.adapter = adapter
         notes.active = True
         token = _turn_notes.set(notes)
         try:
@@ -351,13 +354,14 @@ def _harness_turn_sync(
 ) -> Any:
     """The synchronous counterpart of :func:`_harness_turn`."""
     hook = _hook
-    if hook is None or notes is None:
+    if hook is None or notes is None or _in_turn():
         return send()
     ran: list[bool] = []
 
     def run() -> _TurnRecord:
         ran.append(True)
         notes.events.clear()
+        notes.adapter = adapter
         notes.active = True
         token = _turn_notes.set(notes)
         try:
@@ -384,11 +388,13 @@ def _replayed_turn(record: _TurnRecord) -> Any:
     return record.value
 
 
-def _harness_tool(adapter: str, tool: Any) -> None:
-    """A Kedi tool a harness calls inside its turn: the hook may refuse a Kedi procedure."""
+def _procedure_called(tool: str) -> None:
+    """A Kedi procedure's body is entered as a tool. Inside a harness turn, which replays whole,
+    the hook may refuse it: the procedure's writes to the program would be lost."""
+    notes = _turn_notes.get()
     hook = _hook
-    if hook is not None and _in_turn():
-        hook.harness_tool(adapter, tool.name, getattr(tool, "proc", None) is not None)
+    if hook is not None and notes is not None and notes.active:
+        hook.harness_tool(notes.adapter, tool, True)
 
 
 def _noted_invocation(usage: Any) -> None:
@@ -530,7 +536,8 @@ def _python(
     """Run one Python execution of a running program through the hook, if there is one. ``at``:
     a frame of its own (a directive's value has none on the trace stack), for its name only."""
     hook = _hook
-    if hook is None or (runtime not in _runtimes and runtime not in _imported.get()):
+    if hook is None or _in_turn() or (runtime not in _runtimes and runtime not in _imported.get()):
+        # Python inside a harness turn (a judge's, a handler's) is part of the turn.
         return execute()
     frames = _frames() + ((at,) if at is not None else ())
     return hook.python(_PythonRun(kind, frames, code, runtime, env), execute)

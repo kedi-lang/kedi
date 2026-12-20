@@ -1013,7 +1013,7 @@ def test_a_bridge_turn_passes_the_hook_with_what_it_did_in_kedi(hook: Recorder) 
     assert all(isinstance(v, InvocationUsage) for k, v in record.events if k == "usage")
     # The second turn carries the first in its history, without the names Kedi gave messages.
     assert second.subject["history"] and all("id" not in m for m in second.subject["history"])
-    assert ("harness_tool", "rpc", "lookup", False) in hook.events
+    assert not [e for e in hook.events if e[0] == "harness_tool"]  # lookup is not a procedure
 
 
 def test_a_replayed_bridge_turn_does_again_what_it_did_in_kedi() -> None:
@@ -1124,6 +1124,121 @@ def test_a_synchronous_turn_records_and_replays_what_it_did_in_kedi() -> None:
             assert ledger is not None and ledger.spent("request") == 1 and len(reports) == 1
         # Without notes (no durable run when the harness started), the turn just runs.
         assert _durability._harness_turn_sync("codex", {}, None, lambda: "plain") == "plain"
+    finally:
+        _durability._runtimes.pop()
+        _durability._uninstall()
+
+
+def _fake_codex(tmp_path: Any, name: str) -> tuple[Any, Any]:
+    import sys
+    from pathlib import Path
+
+    from kedi.agent_adapter.adapters.codex import CodexAdapter
+
+    server = Path(__file__).parent / "files" / "fake_codex_app_server.py"
+    log = tmp_path / f"{name}.jsonl"
+    adapter = CodexAdapter(
+        command=(sys.executable, str(server)),
+        env={"KEDI_CODEX_FAKE_LOG": str(log)},
+        request_timeout=5,
+        turn_timeout=5,
+    )
+    return adapter, log
+
+
+CONVERSATION = """> history: enabled
+[a] << first
+[b] << second
+= <a> | <b>
+"""
+
+
+def test_a_replayed_codex_turn_restores_its_thread_for_the_next_turn(tmp_path: Any) -> None:
+    """A Codex turn is a harness turn. Replayed in a new process (a new app server), it gives the
+    conversation the thread it ran on, and the next, live, turn resumes that thread."""
+    import json
+
+    recorder = Recorder()
+    _durability._install(recorder)
+    first, _ = _fake_codex(tmp_path, "first")
+    try:
+        answer = compile_program(parse_program(CONVERSATION), agent=first).run_main()
+    finally:
+        _durability._uninstall()
+        first.close()
+    turns = [event for event in recorder.events if event[0] == "turn"]
+    assert len(turns) == 2 and turns[0][1].adapter == "codex"
+    recorded = turns[0][2]
+    thread = recorded.value.thread_id
+    assert thread and turns[1][2].value.thread_id == thread
+
+    class FirstReplayed(Recorder):
+        def harness_turn_sync(self, turn: _durability._Turn, send: Any) -> Any:
+            if turn.subject["thread"]:
+                return super().harness_turn_sync(turn, send)
+            return recorded
+
+    _durability._install(FirstReplayed())
+    second, log = _fake_codex(tmp_path, "second")
+    try:
+        assert compile_program(parse_program(CONVERSATION), agent=second).run_main() == answer
+    finally:
+        _durability._uninstall()
+        second.close()
+    messages = [json.loads(line) for line in log.read_text().splitlines()]
+    starts = [m for m in messages if m.get("method") == "turn/start"]
+    assert len(starts) == 1 and starts[0]["params"]["threadId"] == thread
+    assert not [m for m in messages if m.get("method") == "thread/start"]
+
+
+def test_a_kedi_procedure_codex_calls_inside_its_turn_is_handed_to_the_hook(
+    hook: Recorder, tmp_path: Any
+) -> None:
+    source = """```
+CALLED = []
+```
+@lookup_city(city: str) -> str:
+  > tool:
+      risk: read_only
+  `CALLED.append(city)`
+  = <city>: sunny
+> use: lookup_city
+[w] << tool:lookup_city:{"city": "Ankara"}
+= <`len(CALLED)`>
+"""
+    adapter, _ = _fake_codex(tmp_path, "procedure")
+    try:
+        assert compile_program(parse_program(source), agent=adapter).run_main() == "0"
+    finally:
+        adapter.close()
+    assert ("harness_tool", "codex", "lookup_city", True) in hook.events
+
+
+def test_inside_a_turn_python_and_a_nested_harness_run_are_part_of_it() -> None:
+    """A judge's Python, or a harness run a tool starts, inside a turn: not units of their own,
+    and what a nested run does in Kedi joins the outer turn's notes."""
+    from contextvars import copy_context
+    from types import SimpleNamespace
+
+    recorder = Recorder()
+    _durability._install(recorder)
+    runtime = SimpleNamespace(current_trace_frames=lambda: ())
+    _durability._runtimes.append(runtime)  # type: ignore[arg-type]
+    try:
+        outer = _durability._TurnNotes()
+
+        def turn() -> Any:
+            ran = _durability._python(runtime, "inline", "1", {}, lambda: "python")  # type: ignore[arg-type]
+            nested = _durability._turn_notes_in(copy_context())
+            inner = _durability._harness_turn_sync("rpc", {}, nested, lambda: "nested")
+            return ran, nested is outer, inner
+
+        assert _durability._harness_turn_sync("codex", {}, outer, turn) == (
+            "python",
+            True,
+            "nested",
+        )
+        assert [e[0] for e in recorder.events] == ["turn"]  # one unit: the outer turn
     finally:
         _durability._runtimes.pop()
         _durability._uninstall()

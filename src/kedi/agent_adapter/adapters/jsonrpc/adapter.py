@@ -1317,11 +1317,6 @@ class JsonRpcAdapter(HookRegistrationMixin):
                 request_id, result={"ok": False, "error": f"Unknown Kedi tool: {name}"}
             )
             return
-        try:
-            _durability._harness_tool(self.shortname, tool)
-        except Exception as exc:  # noqa: BLE001 - a durable run refuses the call: the run stops
-            self._stop(request_id, run, exc)
-            return
         run.attempted.add(name)
         try:
             # Kedi counts the call before it runs, so a child's tool-call limit can stop it.
