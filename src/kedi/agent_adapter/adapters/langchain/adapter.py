@@ -1250,9 +1250,11 @@ class LangChainAdapter(HookRegistrationMixin):
         fallbacks: bool = True,
         submissions: SubmittedFields | None = None,
     ) -> list[Any]:
+        from kedi import _durability
         from kedi.agent_adapter.adapters.langchain.duplicate_output import (
             LangChainDuplicateOutputMiddleware,
         )
+        from kedi.agent_adapter.adapters.langchain.durability import KediDurabilityMiddleware
         from kedi.agent_adapter.adapters.langchain.fallback import LangChainModelFallbackMiddleware
         from kedi.agent_adapter.adapters.langchain.request_retry import (
             LangChainTextStreamMiddleware,
@@ -1306,6 +1308,7 @@ class LangChainAdapter(HookRegistrationMixin):
         caching = _langchain_cache_middleware(
             model, enabled=self._conversation_var.get() is not None
         )
+        hook = _durability._active()
         return [
             *correction,
             *(
@@ -1338,7 +1341,13 @@ class LangChainAdapter(HookRegistrationMixin):
                 approval_enabled=not codemode_enabled,
             ),
             LangChainToolMediaMiddleware(model, media_limit=self.active_media_limit),
+            # Innermost: a durability hook (#119) records the call itself, retries outside it.
+            *([KediDurabilityMiddleware(hook, self._tool_risk)] if hook is not None else []),
         ]
+
+    def _tool_risk(self, name: str) -> str | None:
+        """The declared risk of the scoped tool named ``name``."""
+        return next((spec.risk for spec in self.scoped_tool_specs if spec.name == name), None)
 
     @asynccontextmanager
     async def _projected_tools_for_run(

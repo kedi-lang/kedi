@@ -470,6 +470,10 @@ class PydanticAdapter(HookRegistrationMixin, Agent[AgentDepsT, OutputDataT]):
             "tuple[ToolSpec, ...]", self._tool_spec_scope_for_current_adapter().scoped_tools
         )
 
+    def _tool_risk(self, name: str) -> str | None:
+        """The declared risk of the scoped tool named ``name``."""
+        return next((spec.risk for spec in self.scoped_tool_specs if spec.name == name), None)
+
     @contextmanager
     def isolated_run(self) -> Generator[None, None, None]:
         """Run a nested agent with only the tools registered in the current scope."""

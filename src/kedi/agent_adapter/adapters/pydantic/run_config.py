@@ -361,6 +361,18 @@ def _run_kwargs(
             model=selected_model,
             settings=compaction,
         )
+    from kedi import _durability
+
+    hook = _durability._active()
+    if hook is not None:
+        # A durability hook (#119) sees each request and tool call; without one, nothing changes.
+        from .durability import KediDurabilityCapability
+
+        capabilities = _with_capability(
+            capabilities,
+            KediDurabilityCapability,
+            lambda: KediDurabilityCapability(hook, self._tool_risk),
+        )
     run_kwargs["capabilities"] = self._with_telemetry_capability(capabilities)
     return run_kwargs
 

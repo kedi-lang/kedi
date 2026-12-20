@@ -14,8 +14,9 @@ exchange.
 from __future__ import annotations
 
 import json
+from collections.abc import Awaitable
 from functools import partial
-from typing import TYPE_CHECKING, Any
+from typing import TYPE_CHECKING, Any, cast
 
 from kedi.agent_adapter.direct import (
     OUTPUT_NAME,
@@ -149,6 +150,29 @@ def _structured(chat: Any, output: DirectOutput) -> Any:
 
 
 async def _request(
+    chat: Any, runnable: Any, messages: list[Any], *, structured: bool, stream: Any
+) -> tuple[Any, Any]:
+    """One request. A durability hook (#119), when installed, receives the request and decides
+    whether it is sent."""
+    from kedi import _durability
+
+    def send() -> Awaitable[tuple[Any, Any]]:
+        return _request_now(chat, runnable, messages, structured=structured, stream=stream)
+
+    hook = _durability._active()
+    if hook is None:
+        return await send()
+    request = _durability._ModelRequest(
+        "langchain",
+        "direct",
+        _durability._frames(),
+        {"messages": messages, "structured": structured},
+        streamed=stream is not None,
+    )
+    return cast("tuple[Any, Any]", await hook.model_request(request, send))
+
+
+async def _request_now(
     chat: Any, runnable: Any, messages: list[Any], *, structured: bool, stream: Any
 ) -> tuple[Any, Any]:
     from .runtime import _check_model_completion

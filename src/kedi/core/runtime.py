@@ -406,7 +406,9 @@ class KediRuntime:
         return result[capture]
 
     def run_main(self) -> Any:
-        with self._lifecycle.admission():
+        from kedi._durability import _running
+
+        with self._lifecycle.admission(), _running(self):
             return self._run_main()
 
     def _run_main(self) -> Any:

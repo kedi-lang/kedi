@@ -14,7 +14,7 @@ exchange.
 
 from __future__ import annotations
 
-from collections.abc import Mapping
+from collections.abc import Awaitable, Mapping
 from functools import partial
 from typing import TYPE_CHECKING, Any, cast
 
@@ -251,7 +251,34 @@ async def _request(
     stream: StreamBuffer | FieldSink | None,
     instrument: InstrumentationSettings | bool | None,
 ) -> ModelResponse:
-    """One request; ``instrument`` comes from :func:`_instrumentation`."""
+    """One request; ``instrument`` comes from :func:`_instrumentation`. A durability hook
+    (#119), when installed, receives the request and decides whether it is sent."""
+    from kedi import _durability
+
+    def send() -> Awaitable[ModelResponse]:
+        return _request_now(model, messages, settings, parameters, stream, instrument)
+
+    hook = _durability._active()
+    if hook is None:
+        return await send()
+    request = _durability._ModelRequest(
+        "pydantic",
+        "direct",
+        _durability._frames(),
+        {"messages": messages, "settings": settings, "parameters": parameters},
+        streamed=stream is not None,
+    )
+    return cast("ModelResponse", await hook.model_request(request, send))
+
+
+async def _request_now(
+    model: Model,
+    messages: list[ModelMessage],
+    settings: Mapping[str, Any] | None,
+    parameters: ModelRequestParameters,
+    stream: StreamBuffer | FieldSink | None,
+    instrument: InstrumentationSettings | bool | None,
+) -> ModelResponse:
 
     from pydantic_ai.direct import model_request
 
