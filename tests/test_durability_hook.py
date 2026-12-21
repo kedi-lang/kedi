@@ -1379,6 +1379,162 @@ def test_an_a2a_send_is_a_turn_and_its_replay_does_not_ask_the_agent(
     assert (named["task_id"], named["context_id"]) == ("t", "c")
 
 
+def test_a_claude_query_is_a_turn_and_its_kedi_tools_go_to_the_hook(
+    hook: Recorder, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """One query to Claude is a turn, named by what is asked, of a session set up how, for which
+    output. A Kedi tool Claude calls inside it goes to the hook, and the turn's record answers a
+    replay without Claude."""
+    import sys
+    from types import SimpleNamespace
+
+    from kedi.agent_adapter.adapters.claude import ClaudeAdapter
+    from kedi.agent_adapter.tools.specs import ToolSpec
+    from tests.test_agent_adapters import _install_fake_claude_sdk
+
+    events = _install_fake_claude_sdk(monkeypatch)
+    sdk = sys.modules["claude_agent_sdk"]
+    asked: list[str] = []
+
+    async def query(*, prompt: str, options: Any) -> Any:
+        asked.append(prompt)
+        [lookup] = options.kwargs["mcp_servers"]["kedi"]["tools"]
+        found = await lookup({"query": "docs"})
+        yield sdk.ResultMessage(result=found["content"][0]["text"])
+
+    setattr(sdk, "query", query)
+    adapter = ClaudeAdapter(model="claude")
+    adapter.register_tool(
+        ToolSpec(
+            fn=lambda query: f"found {query}",
+            name="lookup",
+            json_schema={
+                "type": "object",
+                "properties": {"query": {"type": "string"}},
+                "required": ["query"],
+            },
+        )
+    )
+    _durability._runtimes.append(SimpleNamespace(current_trace_frames=lambda: ()))  # type: ignore[arg-type]
+    try:
+        assert adapter.invoke_sync(prompt="find the docs") == "found docs"
+        [(_, turn, record)] = [event for event in hook.events if event[0] == "turn"]
+        assert turn.adapter == "claude" and turn.unrecorded is None
+        assert turn.subject["prompt"] == "find the docs" and turn.subject["media"] == []
+        assert turn.subject["output"] is None and len(turn.subject["session"]) == 64
+        [(_, call)] = [event for event in hook.events if event[0] == "harness_tool"]
+        assert (call.adapter, call.tool, call.arguments) == ("claude", "lookup", {"query": "docs"})
+
+        class Replaying(Recorder):
+            async def harness_turn(self, turn: _durability._Turn, run: Any) -> Any:
+                return record
+
+        _durability._install(Replaying())
+        assert adapter.invoke_sync(prompt="find the docs") == "found docs"
+        assert asked == ["find the docs"] and len(events["options"]) == 2
+    finally:
+        _durability._runtimes.pop()
+
+
+def test_a_claude_query_made_inside_a_turn_does_not_take_the_turns_name(
+    hook: Recorder, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """A query made while a turn runs (a handler asking Claude) is part of that turn. The turn's
+    name is for the turn's own sessions: taking it, the inner query would find the turn's first
+    session there and be sent as a continue of it."""
+    from types import SimpleNamespace
+
+    from kedi.agent_adapter.adapters.claude import ClaudeAdapter
+    from tests.test_agent_adapters import _install_fake_claude_sdk
+
+    events = _install_fake_claude_sdk(monkeypatch)  # it has no sessions to look up: none is
+    adapter = ClaudeAdapter(model="claude")
+    notes = _durability._TurnNotes(active=True, adapter="claude", name="run:turn")
+    _durability._runtimes.append(SimpleNamespace(current_trace_frames=lambda: ()))  # type: ignore[arg-type]
+    token = _durability._turn_notes.set(notes)
+    try:
+        assert asyncio.run(adapter.invoke(prompt="inner")) == "plain claude text"
+    finally:
+        _durability._turn_notes.reset(token)
+        _durability._runtimes.pop()
+    assert events["prompts"][-1]["prompt"] == "inner" and not notes.kept
+    assert [event for event in hook.events if event[0] == "turn"] == []
+
+
+def test_each_attempt_at_a_claude_turn_runs_on_a_session_named_from_the_turn() -> None:
+    """A Claude Code process outlives a Kedi process that dies, and goes on writing the session
+    it has (seen live). So every attempt at a durable run's turn gets a session of its own,
+    named from the name the run gives the turn: found again with nothing recorded, and never
+    one that another process still writes. A continue takes the cut attempt's session up to
+    its last tool result that is not an error: after it comes what the surviving process wrote
+    (the cut call refused), which a continue would obey."""
+    from dataclasses import dataclass, replace
+    from types import SimpleNamespace
+    from uuid import NAMESPACE_URL, uuid5
+
+    from kedi.agent_adapter.adapters.claude.messages import _CONTINUE, _turn_attempt
+
+    @dataclass
+    class Options:
+        resume: str | None = None
+        session_id: str | None = None
+        fork_session: bool = False
+        resume_session_at: str | None = None
+
+    def session(attempt: int) -> str:
+        return str(uuid5(NAMESPACE_URL, f"kedi:run:turn:{attempt}"))
+
+    def entry(uuid: str, kind: str, content: Any) -> Any:
+        return SimpleNamespace(uuid=uuid, type=kind, message={"content": content})
+
+    def result(error: bool) -> list[dict[str, Any]]:
+        return [{"type": "tool_result", "tool_use_id": "t", "content": "x", "is_error": error}]
+
+    held: dict[str, list[Any]] = {}
+    sdk = SimpleNamespace(
+        get_session_info=lambda found: found if found in held else None,
+        get_session_messages=lambda found: held[found],
+    )
+    plain = Options()
+    # No durable run names the turn: it runs as it always did.
+    assert _turn_attempt(sdk, plain, "ask", None) == (plain, "ask")
+    assert _turn_attempt(sdk, plain, "ask", _durability._TurnNotes()) == (plain, "ask")
+    notes = _durability._TurnNotes(name="run:turn")
+    assert _turn_attempt(sdk, plain, "ask", notes) == (Options(session_id=session(0)), "ask")
+    # A conversation's session is forked for the turn, not written to.
+    later = replace(plain, resume="earlier turn")
+    first = Options(resume="earlier turn", session_id=session(0), fork_session=True)
+    assert _turn_attempt(sdk, later, "ask", notes) == (first, "ask") and not notes.kept
+
+    def continued(attempt: int, kept_until: str | None) -> Options:
+        return Options(session(attempt - 1), session(attempt), True, kept_until)
+
+    # The first attempt was cut in its second call; the surviving process went on by itself.
+    held[session(0)] = [
+        entry("u1", "user", "ask"),
+        entry("a1", "assistant", [{"type": "tool_use", "id": "t", "name": "x", "input": {}}]),
+        entry("u2", "user", result(error=False)),
+        entry("a2", "assistant", [{"type": "tool_use", "id": "t", "name": "x", "input": {}}]),
+        entry("u3", "user", result(error=True)),
+        entry("a3", "assistant", [{"type": "text", "text": "I stopped."}]),
+    ]
+    assert _turn_attempt(sdk, later, "ask", notes) == (continued(1, "u2"), _CONTINUE)
+    assert notes.kept
+    # The continue was cut before any call finished: what the first attempt kept still holds.
+    held[session(1)] = [*held[session(0)][:3], entry("u4", "user", _CONTINUE)]
+    assert _turn_attempt(sdk, later, "ask", notes) == (continued(2, "u2"), _CONTINUE)
+    # No call finished at all: the request itself, here with media beside its text.
+    held[session(2)] = [
+        entry("u1", "user", [{"type": "image"}, {"type": "text", "text": "ask"}]),
+        entry("a1", "assistant", [{"type": "tool_use", "id": "t", "name": "x", "input": {}}]),
+        entry("u2", "user", result(error=True)),
+    ]
+    assert _turn_attempt(sdk, later, "ask", notes) == (continued(3, "u1"), _CONTINUE)
+    # A session with nothing to keep is forked whole.
+    held[session(3)] = [entry("a1", "assistant", [{"type": "text", "text": "hello"}])]
+    assert _turn_attempt(sdk, later, "ask", notes) == (continued(4, None), _CONTINUE)
+
+
 def test_without_a_hook_a_bridge_turn_runs_directly() -> None:
     assert _durability._active() is None
     adapter = _bridge([])

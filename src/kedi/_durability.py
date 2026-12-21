@@ -40,7 +40,8 @@ A package installs one hook with :func:`_install`. While it is installed:
   in Kedi passes the hook too. The turn carries a way to call its tools by name (``_Turn.call``),
   so a hook can run a recorded call again: a Kedi procedure's units replaying, its writes to the
   program are made again. A turn that resumes an earlier attempt the harness kept says so
-  (``_TurnNotes.kept``). Kedi's other steps inside a turn (the bridge's own tools' approvals and
+  (``_TurnNotes.kept``), and finds it by the name the hook gives the turn (``_TurnNotes.name``:
+  a Claude session of its own for every attempt). Kedi's other steps inside a turn (the bridge's own tools' approvals and
   hooks, a judge's requests) are part of the turn, not units of their own;
 - a hook counts the tool attempts a call admits (``_counting_tool_attempts``), so a replayed
   call can charge the run's ``tool_attempt_limit`` the same (``_admit_tool_attempts``);
@@ -199,6 +200,10 @@ class _TurnNotes:
     kept: bool = False
     """The harness keeps what an earlier attempt of the turn did (Codex goes on with the attempt
     on its thread): it need not make the calls that attempt finished again."""
+    name: str | None = None
+    """A name for the turn, the same on every attempt of the run and no other turn's. The hook
+    gives it when it runs the turn, so a harness can name what it keeps for the turn outside
+    Kedi (a Claude session) and find that again after a crash, with nothing recorded first."""
 
 
 @dataclass(frozen=True)
@@ -309,9 +314,11 @@ class _Hook(Protocol):
 
     def approval(self, call: _Approval, decide: Callable[[], Any]) -> Any: ...
 
-    async def harness_turn(self, turn: _Turn, run: Callable[[bool], Awaitable[Any]]) -> Any: ...
+    async def harness_turn(
+        self, turn: _Turn, run: Callable[[bool, str | None], Awaitable[Any]]
+    ) -> Any: ...
 
-    def harness_turn_sync(self, turn: _Turn, run: Callable[[bool], Any]) -> Any: ...
+    def harness_turn_sync(self, turn: _Turn, run: Callable[[bool, str | None], Any]) -> Any: ...
 
     async def harness_tool(self, call: _TurnCall, run: Callable[[], Awaitable[Any]]) -> Any: ...
 
@@ -397,10 +404,11 @@ async def _harness_turn(
         return await send()
     ran: list[bool] = []
 
-    async def run(interrupted: bool = False) -> _TurnRecord:
+    async def run(interrupted: bool = False, name: str | None = None) -> _TurnRecord:
         ran.append(True)
         notes.events.clear()
         notes.adapter = adapter
+        notes.name = name
         notes.active = True
         token = _turn_notes.set(notes)
         try:
@@ -431,10 +439,11 @@ def _harness_turn_sync(
         return send()
     ran: list[bool] = []
 
-    def run(interrupted: bool = False) -> _TurnRecord:
+    def run(interrupted: bool = False, name: str | None = None) -> _TurnRecord:
         ran.append(True)
         notes.events.clear()
         notes.adapter = adapter
+        notes.name = name
         notes.active = True
         token = _turn_notes.set(notes)
         try:
