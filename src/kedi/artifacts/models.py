@@ -30,7 +30,8 @@ class ArtifactRef(BaseModel, Generic[T]):
     size_bytes: int = Field(ge=0)
     char_count: int | None = Field(default=None, ge=0)
     created_at: datetime
-    expires_at: datetime
+    expires_at: datetime | None
+    """When it expires; None when nothing ends it (a durable run that keeps artifacts)."""
     sensitive: bool = False
     usage_hint: str = (
         "Copy this exact ref_id into artifact tools; never use a source or tool name as an ID. "
@@ -70,7 +71,7 @@ class ArtifactSearchResult(BaseModel):
     source: str | None = None
     status: ArtifactStatus
     created_at: datetime
-    expires_at: datetime
+    expires_at: datetime | None
 
 
 class ArtifactReleaseResult(BaseModel):

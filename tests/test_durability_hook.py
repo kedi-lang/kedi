@@ -764,6 +764,78 @@ def test_a_hook_places_an_inventory_on_disk_and_restores_it(hook: Recorder, tmp_
     conversation.close()
 
 
+def test_a_placed_inventory_lives_as_the_run_sets(hook: Recorder, tmp_path: Any) -> None:
+    """A durable run's inventory (#119): by default only a ttl the program set ends an artifact;
+    the run's setting (keep, or seconds from creation) overrides it. Restored with a setting, an
+    artifact recorded active lives by its creation time; one recorded expired stays expired."""
+    from datetime import datetime, timedelta, timezone
+
+    from kedi.artifacts.errors import ArtifactExpiredError
+    from kedi.artifacts.manager import ArtifactManager
+    from kedi.artifacts.models import ArtifactStatus
+    from kedi.artifacts.policy import ArtifactPolicy
+
+    clock = {"now": 1000.0}
+    start = datetime(2026, 12, 22, 10, 0, tzinfo=timezone.utc)
+
+    def placed(session: str, lifetime: Any = "default", checkpoint: Any = None) -> Any:
+        place = _durability._ArtifactPlace(tmp_path, session, checkpoint, lifetime)
+        hook.places.append(place)
+        return ArtifactManager(
+            monotonic=lambda: clock["now"],
+            wall_clock=lambda: start + timedelta(seconds=clock["now"] - 1000.0),
+        )
+
+    unset = ArtifactPolicy.patch({"threshold": 1})
+    short = ArtifactPolicy.patch({"threshold": 1, "ttl": "1s"})
+    manager = placed("session_1")
+    kept = manager.artifactize("kept", policy=unset)
+    ending = manager.artifactize("ends", policy=short)
+    assert kept.ref.expires_at is None
+    assert ending.ref.expires_at == start + timedelta(seconds=1)
+    clock["now"] += 86_400  # the power comes back a day later
+    assert manager.get_value(kept.ref.ref_id) == "kept"
+    with pytest.raises(ArtifactExpiredError):
+        manager.get_value(ending.ref.ref_id)
+    checkpoint = manager.export_checkpoint()
+    manager.close()
+
+    forced = placed("session_2", "keep")
+    assert forced.artifactize("x", policy=short).ref.expires_at is None
+    timed = placed("session_3", 10.0)
+    made = timed.artifactize("y", policy=unset)
+    assert made.ref.expires_at == start + timedelta(seconds=86_410)
+    clock["now"] += 61  # past its ten seconds, and past the minute between expiry checks
+    with pytest.raises(ArtifactExpiredError):
+        timed.get_value(made.ref.ref_id)
+    forced.close()
+    timed.close()
+
+    def status(manager: Any, handle: Any) -> Any:
+        return manager._record(handle.ref.ref_id, allow_inactive=True).status
+
+    hour = placed("session_1", 3600.0, checkpoint)  # made a day ago: past an hour
+    assert status(hour, kept) is ArtifactStatus.EXPIRED
+    hour.close()
+    kept_again = placed("session_1", "keep", checkpoint)
+    assert kept_again.get_value(kept.ref.ref_id) == "kept"
+    assert status(kept_again, ending) is ArtifactStatus.EXPIRED  # recorded expired
+    assert kept_again.handle(kept.ref.ref_id).ref.expires_at is None  # its record unchanged
+    kept_again.close()
+    # Recorded active, then past its own ttl while the run was down: keep brings it back.
+    fresh = placed("session_4")
+    soon = fresh.artifactize("soon", policy=short)
+    early = fresh.export_checkpoint()
+    fresh.close()
+    clock["now"] += 86_400
+    revived = placed("session_4", "keep", early)
+    assert revived.get_value(soon.ref.ref_id) == "soon"
+    revived.close()
+    (tmp_path / "session_4" / f"{soon.ref.ref_id}.payload").write_bytes(b"changed")
+    with pytest.raises(ValueError, match="corrupt"):
+        placed("session_4", "keep", early)
+
+
 def test_without_a_hook_a_directives_value_runs_directly() -> None:
     assert _durability._active() is None
     assert run(DIRECTIVES, PydanticAdapter(scripted_pydantic()), agent=False) == "hi"

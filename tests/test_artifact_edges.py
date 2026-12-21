@@ -1009,7 +1009,7 @@ def test_manager_ref_collision_and_stream_state_invariants() -> None:
     manager = ArtifactManager(session_id="stream-state")
     stream = ArtifactStream.text([])
     encoder = ArtifactStreamEncoder(stream, preview_chars=10)
-    state = _StreamingWrite(manager, policy(), None, False, stream, encoder)
+    state = _StreamingWrite(manager, policy(), (60.0, None), None, False, stream, encoder)
     streamed = _streamed(size=0)
     try:
         manager._ref_stores["artifact_1"] = manager._memory_store
@@ -1020,7 +1020,7 @@ def test_manager_ref_collision_and_stream_state_invariants() -> None:
             state.finish(streamed)
         state.abort()
 
-        incomplete = _StreamingWrite(manager, policy(), None, False, stream, encoder)
+        incomplete = _StreamingWrite(manager, policy(), (60.0, None), None, False, stream, encoder)
         incomplete.writer = object()
         with pytest.raises(RuntimeError, match="incomplete state"):
             incomplete.finish(streamed)

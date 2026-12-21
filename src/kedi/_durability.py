@@ -209,6 +209,11 @@ class _ArtifactPlace:
     root: Path
     session_id: str
     checkpoint: dict[str, Any] | None
+    lifetime: Literal["default", "keep"] | float = "default"
+    """How long its artifacts live. ``default``: only a ``ttl`` or ``idle_ttl`` the program set
+    ends one; ``keep``: nothing does; seconds: that long after it was made, whatever the program
+    set. A setting restores an artifact the run recorded active by its creation time; one it
+    recorded expired stays so."""
 
 
 @dataclass(frozen=True)
