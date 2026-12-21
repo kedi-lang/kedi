@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import asyncio
 import json
 import os
 from contextlib import AbstractContextManager, contextmanager
@@ -458,12 +459,19 @@ class CodexAdapter(HookRegistrationMixin):
     ) -> CodexTurnResult:
         """One Codex turn; in a durable run, a unit (#119): its result is recorded, and on resume
         replayed, the thread it ran on included."""
+
+        async def resume() -> CodexTurnResult:
+            continued = await asyncio.to_thread(self._continued_request, request)
+            # The thread may hold the turn's result already; otherwise the turn is sent.
+            return continued if isinstance(continued, CodexTurnResult) else await send(**continued)
+
         return await _durability._harness_turn(
             self.shortname,
             self._turn_subject(run, request),
             notes,
             lambda: send(**request),
             unrecorded="code mode" if run.codemode_bridge is not None else None,
+            resume=resume,
         )
 
     def _turn_sync(
@@ -474,13 +482,46 @@ class CodexAdapter(HookRegistrationMixin):
         **request: Any,
     ) -> CodexTurnResult:
         """The synchronous counterpart of :meth:`_turn`."""
+
+        def resume() -> CodexTurnResult:
+            continued = self._continued_request(request)
+            return continued if isinstance(continued, CodexTurnResult) else send(**continued)
+
         return _durability._harness_turn_sync(
             self.shortname,
             self._turn_subject(run, request),
             notes,
             lambda: send(**request),
             unrecorded="code mode" if run.codemode_bridge is not None else None,
+            resume=resume,
         )
+
+    def _continued_request(self, request: Mapping[str, Any]) -> CodexTurnResult | dict[str, Any]:
+        """A durable run resumes a turn an earlier attempt started and never finished (#119).
+        On a conversation's thread, what that attempt left there decides how: nothing, so the
+        turn is sent as written; an unfinished turn, so Codex is asked to continue it, keeping the
+        steps it finished; a finished turn whose result was never recorded, so that is the
+        result. A turn on a new thread is sent as written: the attempt's thread is unknown."""
+        thread_id = request.get("thread_id")
+        conversation = self._conversation_var.get()
+        after = None if conversation is None else conversation.resume_state.get("codex_turn_id")
+        if thread_id is None or after is None:
+            return dict(request)
+        turns = self._client.thread_turns(thread_id)
+        ids = [turn.get("id") for turn in turns]
+        if after not in ids:
+            raise CodexAppServerProtocolError(
+                f"Codex thread {thread_id} no longer holds the last turn this run recorded "
+                f"({after}); the run cannot tell how its interrupted turn ended."
+            )
+        newer = turns[: ids.index(after)]
+        if not newer:
+            return dict(request)
+        latest = newer[0]
+        if latest.get("status") == "completed":
+            return _finished_turn(latest, thread_id)
+        turn_params = {**request["turn_params"], "input": [{"type": "text", "text": _CONTINUE}]}
+        return {**request, "turn_params": turn_params}
 
     def _turn_subject(self, run: _CodexRun, request: Mapping[str, Any]) -> dict[str, Any]:
         return {
@@ -758,6 +799,7 @@ class CodexAdapter(HookRegistrationMixin):
             {
                 "codex_thread_id": result.thread_id,
                 "codex_thread_fingerprint": run.thread_fingerprint,
+                "codex_turn_id": result.turn.get("id"),
             }
         )
         if (
@@ -1015,6 +1057,28 @@ def _codex_thread_fingerprint(
         default=str,
     ).encode("utf-8")
     return sha256(encoded).hexdigest()
+
+
+_CONTINUE = (
+    "Your previous attempt at this request was interrupted before it finished. Continue from "
+    "where you left off, without repeating steps that already finished, and give your final "
+    "answer."
+)
+
+
+def _finished_turn(turn: Mapping[str, Any], thread_id: str) -> CodexTurnResult:
+    """A turn Codex finished but the run never recorded, as the turn's result."""
+    messages = [
+        item
+        for item in turn.get("items") or ()
+        if isinstance(item, Mapping) and item.get("type") == "agentMessage"
+    ]
+    if not messages or not isinstance(messages[-1].get("text"), str):
+        raise CodexAppServerProtocolError(
+            f"Codex finished turn {turn.get('id')} of thread {thread_id}, but the run never "
+            "recorded it and the thread does not hold its answer."
+        )
+    return CodexTurnResult(text=messages[-1]["text"], turn=dict(turn), thread_id=thread_id)
 
 
 def _codex_thread_cleanup(

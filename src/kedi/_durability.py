@@ -252,9 +252,9 @@ class _Hook(Protocol):
 
     def approval(self, call: _Approval, decide: Callable[[], Any]) -> Any: ...
 
-    async def harness_turn(self, turn: _Turn, run: Callable[[], Awaitable[Any]]) -> Any: ...
+    async def harness_turn(self, turn: _Turn, run: Callable[[bool], Awaitable[Any]]) -> Any: ...
 
-    def harness_turn_sync(self, turn: _Turn, run: Callable[[], Any]) -> Any: ...
+    def harness_turn_sync(self, turn: _Turn, run: Callable[[bool], Any]) -> Any: ...
 
     def harness_tool(self, adapter: str, tool: str, procedure: bool) -> None: ...
 
@@ -320,21 +320,23 @@ async def _harness_turn(
     send: Callable[[], Awaitable[Any]],
     *,
     unrecorded: str | None = None,
+    resume: Callable[[], Awaitable[Any]] | None = None,
 ) -> Any:
-    """One harness turn, through the hook if there is one."""
+    """One harness turn, through the hook if there is one. ``resume`` runs the turn instead when
+    an earlier attempt of the program started it and never finished (the hook says so)."""
     hook = _hook
     if hook is None or notes is None or _in_turn():
         return await send()
     ran: list[bool] = []
 
-    async def run() -> _TurnRecord:
+    async def run(interrupted: bool = False) -> _TurnRecord:
         ran.append(True)
         notes.events.clear()
         notes.adapter = adapter
         notes.active = True
         token = _turn_notes.set(notes)
         try:
-            value = await send()
+            value = await (resume if interrupted and resume is not None else send)()
         finally:
             _turn_notes.reset(token)
             notes.active = False
@@ -351,6 +353,7 @@ def _harness_turn_sync(
     send: Callable[[], Any],
     *,
     unrecorded: str | None = None,
+    resume: Callable[[], Any] | None = None,
 ) -> Any:
     """The synchronous counterpart of :func:`_harness_turn`."""
     hook = _hook
@@ -358,14 +361,14 @@ def _harness_turn_sync(
         return send()
     ran: list[bool] = []
 
-    def run() -> _TurnRecord:
+    def run(interrupted: bool = False) -> _TurnRecord:
         ran.append(True)
         notes.events.clear()
         notes.adapter = adapter
         notes.active = True
         token = _turn_notes.set(notes)
         try:
-            value = send()
+            value = (resume if interrupted and resume is not None else send)()
         finally:
             _turn_notes.reset(token)
             notes.active = False

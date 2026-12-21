@@ -1129,7 +1129,8 @@ def test_a_synchronous_turn_records_and_replays_what_it_did_in_kedi() -> None:
         _durability._uninstall()
 
 
-def _fake_codex(tmp_path: Any, name: str) -> tuple[Any, Any]:
+def _fake_codex(tmp_path: Any, name: str, turns: Any = None) -> tuple[Any, Any]:
+    import json
     import sys
     from pathlib import Path
 
@@ -1137,9 +1138,12 @@ def _fake_codex(tmp_path: Any, name: str) -> tuple[Any, Any]:
 
     server = Path(__file__).parent / "files" / "fake_codex_app_server.py"
     log = tmp_path / f"{name}.jsonl"
+    env = {"KEDI_CODEX_FAKE_LOG": str(log)}
+    if turns is not None:
+        env["KEDI_CODEX_FAKE_TURNS"] = json.dumps(turns)
     adapter = CodexAdapter(
         command=(sys.executable, str(server)),
-        env={"KEDI_CODEX_FAKE_LOG": str(log)},
+        env=env,
         request_timeout=5,
         turn_timeout=5,
     )
@@ -1242,3 +1246,100 @@ def test_inside_a_turn_python_and_a_nested_harness_run_are_part_of_it() -> None:
     finally:
         _durability._runtimes.pop()
         _durability._uninstall()
+
+
+def _interrupted_second_turn(tmp_path: Any, turns: Any) -> tuple[Any, list[Any]]:
+    """The conversation's first turn replays; an earlier attempt started its second and never
+    finished it. ``turns`` is what Codex's thread holds, newest first."""
+    import json
+
+    recorder = Recorder()
+    _durability._install(recorder)
+    first, _ = _fake_codex(tmp_path, "first")
+    try:
+        compile_program(parse_program(CONVERSATION), agent=first).run_main()
+    finally:
+        _durability._uninstall()
+        first.close()
+    recorded = next(event[2] for event in recorder.events if event[0] == "turn")
+
+    class Resumed(Recorder):
+        def harness_turn_sync(self, turn: _durability._Turn, send: Any) -> Any:
+            return send(True) if turn.subject["thread"] else recorded
+
+    _durability._install(Resumed())
+    second, log = _fake_codex(tmp_path, "second", turns)
+    try:
+        return compile_program(parse_program(CONVERSATION), agent=second).run_main(), [
+            json.loads(line) for line in log.read_text().splitlines()
+        ]
+    finally:
+        _durability._uninstall()
+        second.close()
+
+
+RECORDED_FIRST = {"id": "turn-1", "status": "completed", "items": []}
+
+
+def test_an_interrupted_codex_turn_continues_on_its_thread(tmp_path: Any) -> None:
+    from kedi.agent_adapter.adapters.codex.adapter import _CONTINUE
+
+    cut = {"id": "turn-9", "status": "interrupted", "items": []}
+    _, messages = _interrupted_second_turn(tmp_path, [cut, RECORDED_FIRST])
+    [start] = [m for m in messages if m.get("method") == "turn/start"]
+    assert start["params"]["input"] == [{"type": "text", "text": _CONTINUE}]
+
+
+def test_an_interrupted_codex_turn_that_never_reached_its_thread_is_sent_as_written(
+    tmp_path: Any,
+) -> None:
+    _, messages = _interrupted_second_turn(tmp_path, [RECORDED_FIRST])
+    [start] = [m for m in messages if m.get("method") == "turn/start"]
+    assert start["params"]["input"] == [{"type": "text", "text": "second"}]
+
+
+def test_a_codex_turn_finished_but_never_recorded_is_taken_from_its_thread(tmp_path: Any) -> None:
+    done = {
+        "id": "turn-9",
+        "status": "completed",
+        "items": [{"type": "agentMessage", "text": "kept"}],
+    }
+    answer, messages = _interrupted_second_turn(tmp_path, [done, RECORDED_FIRST])
+    assert answer.endswith("| kept")
+    assert not [m for m in messages if m.get("method") == "turn/start"]
+
+
+@pytest.mark.parametrize(
+    ("turns", "message"),
+    [
+        ([], "no longer holds the last turn this run recorded"),
+        ("not a list", "returned no turns"),
+        (
+            [{"id": "turn-9", "status": "completed", "items": []}, RECORDED_FIRST],
+            "does not hold its answer",
+        ),
+    ],
+)
+def test_a_codex_thread_that_cannot_tell_how_the_turn_ended_stops_the_run(
+    tmp_path: Any, turns: Any, message: str
+) -> None:
+    with pytest.raises(Exception, match=message):
+        _interrupted_second_turn(tmp_path, turns)
+
+
+def test_an_interrupted_async_codex_turn_without_a_thread_is_sent_as_written(tmp_path: Any) -> None:
+    from types import SimpleNamespace
+
+    class Resumed(Recorder):
+        async def harness_turn(self, turn: _durability._Turn, send: Any) -> Any:
+            return await send(True)
+
+    _durability._install(Resumed())
+    _durability._runtimes.append(SimpleNamespace(current_trace_frames=lambda: ()))  # type: ignore[arg-type]
+    adapter, _ = _fake_codex(tmp_path, "async")
+    try:
+        assert asyncio.run(adapter.invoke(prompt="hello")) == '{"answer": "hello"}'
+    finally:
+        _durability._runtimes.pop()
+        _durability._uninstall()
+        adapter.close()

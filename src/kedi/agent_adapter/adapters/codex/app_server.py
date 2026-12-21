@@ -512,6 +512,17 @@ class CodexAppServerClient:
                     with suppress(CodexAppServerError, TimeoutError):
                         self.delete_thread(resolved_thread_id)
 
+    def thread_turns(self, thread_id: str, *, limit: int = 20) -> list[JsonObject]:
+        """The thread's latest turns, newest first, with their items."""
+        result = self.request(
+            "thread/turns/list",
+            {"threadId": thread_id, "limit": limit, "sortDirection": "desc", "itemsView": "full"},
+        )
+        data = result.get("data")
+        if not isinstance(data, list):
+            raise CodexAppServerProtocolError("thread/turns/list returned no turns.")
+        return [turn for turn in data if isinstance(turn, dict)]
+
     def delete_thread(self, thread_id: str) -> None:
         self.request("thread/delete", {"threadId": thread_id})
         with self._state_lock:
