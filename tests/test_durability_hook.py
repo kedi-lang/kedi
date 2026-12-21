@@ -649,6 +649,37 @@ def test_a_directives_value_passes_the_hook_and_a_handler_does_not(hook: Recorde
     assert all(r.kind != "directive" or "approve" not in r.code for r in _python_runs(hook))
 
 
+HISTORY_PROCESSOR = """@keep_recent(ctx: Any) -> list[Any]:
+  = `ctx.keep_recent_groups(1)`
+@always(state: Any) -> bool:
+  = `state.request_index > 0`
+> history:
+    enabled: true
+    processor: `keep_recent`
+    processor_condition: `always`
+[a] << Say hi
+[b] << Name a fruit after <a>
+= <`a + b`>
+"""
+
+
+@pytest.mark.parametrize("framework", ["pydantic", "langchain"])
+def test_python_in_a_history_processor_runs_live_and_does_not_pass_the_hook(
+    hook: Recorder, framework: str
+) -> None:
+    """A history processor runs before every request, recorded or not, and returns the live
+    messages: its Python, also in a Kedi procedure, is not a unit (#119)."""
+    adapter = (
+        PydanticAdapter(scripted_pydantic())
+        if framework == "pydantic"
+        else LangChainAdapter(ScriptedChat())
+    )
+    assert run(HISTORY_PROCESSOR, adapter, agent=True) == "hifig"
+    codes = [r.code for r in _python_runs(hook)]
+    assert "a + b" in codes
+    assert not any("keep_recent_groups" in code or "request_index" in code for code in codes)
+
+
 def test_without_a_hook_a_directives_value_runs_directly() -> None:
     assert _durability._active() is None
     assert run(DIRECTIVES, PydanticAdapter(scripted_pydantic()), agent=False) == "hi"

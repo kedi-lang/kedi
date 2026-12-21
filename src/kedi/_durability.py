@@ -15,8 +15,9 @@ A package installs one hook with :func:`_install`. While it is installed:
   a statement run for its effects, and a directive's value (``> model:``, ``> effort:``,
   ``> settings:`` and its kin, a profile's condition). The hook runs it, or answers with a
   recorded value and writes recorded bindings back. Not handed over, so run on every attempt:
-  definitions (the prelude, type expressions, defaults), handlers (approval, hooks, a history
-  processor) and connections (MCP servers, an agent's connection);
+  definitions (the prelude, type expressions, defaults), Python inside a history processor or
+  its condition, even one written as a Kedi procedure (``_running_live``), and connections (MCP
+  servers, an agent's connection);
 - ``KediRuntime.run_main`` reports its start and end, and requests, tool calls and Python carry
   the running program's trace frames, which name the Kedi statement that made them. A procedure
   imported from another module runs on that module's runtime: its frames follow the caller's.
@@ -274,6 +275,8 @@ _tool_attempts: ContextVar[list[int] | None] = ContextVar(
     "kedi_durability_tool_attempts", default=None
 )
 """The tool attempts admitted in the current tool call, while a hook counts them."""
+_live: ContextVar[bool] = ContextVar("kedi_durability_live", default=False)
+"""Inside a handler Kedi runs live on every attempt (a history processor or its condition)."""
 _runtimes: list[KediRuntime] = []
 _imported: ContextVar[tuple[KediRuntime, ...]] = ContextVar("kedi_durability_imported", default=())
 """The imported modules' runtimes the current call runs through, outermost first."""
@@ -539,11 +542,28 @@ def _python(
     """Run one Python execution of a running program through the hook, if there is one. ``at``:
     a frame of its own (a directive's value has none on the trace stack), for its name only."""
     hook = _hook
-    if hook is None or _in_turn() or (runtime not in _runtimes and runtime not in _imported.get()):
-        # Python inside a harness turn (a judge's, a handler's) is part of the turn.
+    if (
+        hook is None
+        or _in_turn()
+        or _live.get()
+        or (runtime not in _runtimes and runtime not in _imported.get())
+    ):
+        # Python inside a harness turn (a judge's, a handler's) is part of the turn; Python in a
+        # handler that runs live returns live objects (a history processor's messages).
         return execute()
     frames = _frames() + ((at,) if at is not None else ())
     return hook.python(_PythonRun(kind, frames, code, runtime, env), execute)
+
+
+@contextmanager
+def _running_live() -> Generator[None, None, None]:
+    """A handler Kedi calls on every attempt, recorded or not, such as a history processor: the
+    Python it runs is not handed to the hook, since what it returns must be the live objects."""
+    token = _live.set(True)
+    try:
+        yield
+    finally:
+        _live.reset(token)
 
 
 def _directive_value(
