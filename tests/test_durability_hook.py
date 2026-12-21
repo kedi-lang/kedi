@@ -33,6 +33,7 @@ def lookup(city: str) -> str:
 class Recorder:
     def __init__(self) -> None:
         self.events: list[tuple[Any, ...]] = []
+        self.places: list[_durability._ArtifactPlace] = []
 
     def run_started(self, runtime: Any) -> None:
         self.events.append(("started", runtime))
@@ -86,10 +87,16 @@ class Recorder:
         self.events.append(("turn", turn, record))
         return record
 
-    def harness_tool(self, adapter: str, tool: str, procedure: bool) -> None:
-        self.events.append(("harness_tool", adapter, tool, procedure))
-        if procedure:
-            raise RuntimeError(f"refused {tool}")
+    async def harness_tool(self, call: _durability._TurnCall, run: Any) -> Any:
+        self.events.append(("harness_tool", call))
+        return await run()
+
+    def harness_tool_sync(self, call: _durability._TurnCall, run: Any) -> Any:
+        self.events.append(("harness_tool", call))
+        return run()
+
+    def artifact_inventory(self, artifacts: Any) -> _durability._ArtifactPlace | None:
+        return self.places.pop(0) if self.places else None
 
     def of(self, kind: str) -> list[Any]:
         return [event[1] for event in self.events if event[0] == kind]
@@ -703,6 +710,60 @@ def test_a_hook_can_collect_the_artifacts_a_call_makes() -> None:
     assert notes.events == [("artifact", "artifact_3")]
 
 
+def test_a_hook_places_an_inventory_on_disk_and_restores_it(hook: Recorder, tmp_path: Any) -> None:
+    """An inventory opened without a session of its own is the hook's to place (#119): its files
+    under the hook's root, its session named by the hook. The hook does not collect what a placed
+    inventory makes; a placed inventory keeps its files when discarded, and a new one placed with
+    its checkpoint holds the same records and history. Placed with no checkpoint, the files of the
+    session are deleted: no record names them."""
+    from kedi.artifacts.manager import ArtifactManager
+    from kedi.artifacts.policy import ArtifactPolicy
+
+    policy = ArtifactPolicy(threshold_bytes=1)
+    hook.places.append(_durability._ArtifactPlace(tmp_path, "session_1", None))
+    manager = ArtifactManager()
+    assert manager.session_id == "session_1"
+    with _durability._collecting_artifacts() as made:
+        first = manager.artifactize("first value", policy=policy, provenance={"from": "a test"})
+    second = manager.artifactize("second value", policy=policy)
+    assert made == []
+    assert (tmp_path / "session_1" / f"{first.ref.ref_id}.payload").is_file()
+    manager.release(second.ref.ref_id)
+    checkpoint = manager.export_checkpoint()
+    history = manager.history.as_jsonable()
+    metadata = manager.metadata(first.ref.ref_id)
+    later = manager.export_checkpoint(history_since=len(history))
+    assert [event["sequence"] for event in later["history"]["events"]] == [len(history)]
+    manager.discard()
+    assert (tmp_path / "session_1" / f"{first.ref.ref_id}.payload").is_file()
+
+    hook.places.append(_durability._ArtifactPlace(tmp_path, "session_1", checkpoint))
+    restored = ArtifactManager()
+    assert restored.get_value(first.ref.ref_id) == "first value"
+    assert restored.handle(second.ref.ref_id).ref == second.ref  # released, still named
+    assert restored.metadata(first.ref.ref_id) == metadata
+    assert restored.history.as_jsonable() == history
+    in_order = lambda records: sorted(records, key=lambda record: record["ref_id"])  # noqa: E731
+    assert in_order(restored.export_checkpoint()["records"]) == in_order(checkpoint["records"])
+    third = restored.artifactize("third value", policy=policy)
+    assert third.ref.ref_id == "artifact_3"
+    restored.close()
+
+    hook.places.append(_durability._ArtifactPlace(tmp_path, "session_1", None))
+    fresh = ArtifactManager()
+    assert not (tmp_path / "session_1").exists()
+    assert fresh.artifactize("again", policy=policy).ref.ref_id == "artifact_1"
+    fresh.close()
+    # A conversation's own inventory is placed the same way, and takes its session.
+    hook.places.append(_durability._ArtifactPlace(tmp_path, "session_2", None))
+    from kedi.agent_adapter.conversation import ConversationState
+
+    conversation = ConversationState()
+    assert conversation.session_id == conversation.artifacts.session_id == "session_2"
+    assert conversation.history is conversation.artifacts.history
+    conversation.close()
+
+
 def test_without_a_hook_a_directives_value_runs_directly() -> None:
     assert _durability._active() is None
     assert run(DIRECTIVES, PydanticAdapter(scripted_pydantic()), agent=False) == "hi"
@@ -1046,7 +1107,8 @@ BRIDGED = """> history: enabled
 
 def test_a_bridge_turn_passes_the_hook_with_what_it_did_in_kedi(hook: Recorder) -> None:
     """A JSON-RPC run request is a turn: its answer, the tools it called, and what it did in Kedi
-    (admissions, usage) are handed to the hook. Steps inside it are not units of their own."""
+    (admissions, usage) are handed to the hook. A Kedi tool it calls is handed to the hook on its
+    own, and admits its attempts there; the bridge's own steps are part of the turn."""
     from kedi.agent_adapter.invocation import InvocationUsage
 
     calls: list[Any] = []
@@ -1063,11 +1125,19 @@ def test_a_bridge_turn_passes_the_hook_with_what_it_did_in_kedi(hook: Recorder) 
     result, called, attempted = record.value
     assert called == attempted == ["lookup"] and result
     admitted = sorted(value for kind, value in record.events if kind == "admit")
-    assert admitted == ["request", "request", "tool_attempt"]  # two model requests, one tool call
+    assert admitted == ["request", "request"]  # the tool call's attempt is its own
     assert all(isinstance(v, InvocationUsage) for k, v in record.events if k == "usage")
     # The second turn carries the first in its history, without the names Kedi gave messages.
     assert second.subject["history"] and all("id" not in m for m in second.subject["history"])
-    assert not [e for e in hook.events if e[0] == "harness_tool"]  # lookup is not a procedure
+    call, later = hook.of("harness_tool")  # one per turn; a Python tool too: tools are tools
+    assert later.notes is second.notes
+    assert (call.adapter, call.tool, dict(call.arguments), call.call_id) == (
+        "rpc",
+        "lookup",
+        {"city": "Ankara"},
+        "t1",
+    )
+    assert not call.procedure and call.notes is first.notes and not first.continues
 
 
 def test_a_replayed_bridge_turn_does_again_what_it_did_in_kedi() -> None:
@@ -1107,7 +1177,11 @@ def test_a_replayed_bridge_turn_does_again_what_it_did_in_kedi() -> None:
     assert len(calls) == asked and reports
 
 
-def test_a_kedi_procedure_a_bridge_calls_can_be_refused(hook: Recorder) -> None:
+def test_a_bridge_turn_calls_its_tools_by_name_for_a_replay(hook: Recorder) -> None:
+    """A Kedi procedure the bridge calls runs as a tool, handed to the hook; the turn calls its
+    tools by name as the bridge does, for a hook that replays a recorded call."""
+    import asyncio
+
     source = """@lookup_city(city: str) -> str:
   > tool:
       risk: read_only
@@ -1118,11 +1192,13 @@ def test_a_kedi_procedure_a_bridge_calls_can_be_refused(hook: Recorder) -> None:
 """
     adapter = _bridge([])
     try:
-        with pytest.raises(Exception, match="refused lookup_city"):
-            run(source, adapter, agent=True)
+        assert run(source, adapter, agent=True) == "done"
+        [turn] = hook.of("turn")
+        assert asyncio.run(turn.call("lookup_city", {"city": "Izmir"}, "t9")) == "Izmir: sunny"
     finally:
         adapter.close()
-    assert ("harness_tool", "rpc", "lookup_city", True) in hook.events
+    [call] = hook.of("harness_tool")
+    assert (call.tool, call.procedure, call.risk) == ("lookup_city", True, "read_only")
 
 
 def test_without_a_hook_a_bridge_turn_runs_directly() -> None:
@@ -1266,10 +1342,58 @@ CALLED = []
 """
     adapter, _ = _fake_codex(tmp_path, "procedure")
     try:
-        assert compile_program(parse_program(source), agent=adapter).run_main() == "0"
+        compile_program(parse_program(source), agent=adapter).run_main()
     finally:
         adapter.close()
-    assert ("harness_tool", "codex", "lookup_city", True) in hook.events
+    [call] = hook.of("harness_tool")
+    assert (call.adapter, call.tool, dict(call.arguments)) == (
+        "codex",
+        "lookup_city",
+        {"city": "Ankara"},
+    )
+    assert call.procedure and call.risk == "read_only" and call.call_id is None
+    [turn] = hook.of("turn")
+    assert turn.notes is call.notes and turn.continues  # Codex continues a cut turn
+    # The turn calls its tool by name, as a hook replaying a recorded call does: outside the
+    # turn's run, the call is not handed to the hook again.
+    assert turn.call("lookup_city", {"city": "Izmir"}, None) == "Izmir: sunny"
+    assert len(hook.of("harness_tool")) == 1
+
+
+def test_a_turns_tool_is_handed_to_the_hook_only_while_its_turn_runs(hook: Recorder) -> None:
+    """Sync and async tools alike: inside the turn the call is the hook's, and runs outside the
+    turn's notes; outside the turn it runs as it is."""
+    import asyncio
+
+    from kedi.agent_adapter.tools.specs import ToolSpec
+
+    seen: list[Any] = []
+
+    def sync_tool(x: str) -> str:
+        seen.append(_durability._turn_notes.get())
+        return f"sync {x}"
+
+    async def async_tool(x: str) -> str:
+        seen.append(_durability._turn_notes.get())
+        return f"async {x}"
+
+    sync = _durability._turn_tool(ToolSpec(name="s", fn=sync_tool), "c1")
+    awaited = _durability._turn_tool(ToolSpec(name="a", fn=async_tool))
+    assert sync.fn(x="1") == "sync 1" and asyncio.run(awaited.fn(x="2")) == "async 2"
+    notes = _durability._TurnNotes(active=True, adapter="rpc")
+    token = _durability._turn_notes.set(notes)
+    try:
+        assert sync.fn(x="3") == "sync 3" and asyncio.run(awaited.fn(x="4")) == "async 4"
+    finally:
+        _durability._turn_notes.reset(token)
+    assert seen == [None, None, None, None]
+    calls = hook.of("harness_tool")
+    assert [(c.tool, dict(c.arguments), c.call_id, c.notes) for c in calls] == [
+        ("s", {"x": "3"}, "c1", notes),
+        ("a", {"x": "4"}, None, notes),
+    ]
+    _durability._uninstall()
+    assert _durability._turn_tool(sync) is sync  # no hook: nothing to hand calls to
 
 
 def test_inside_a_turn_python_and_a_nested_harness_run_are_part_of_it() -> None:

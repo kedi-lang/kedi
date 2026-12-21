@@ -31,16 +31,24 @@ A package installs one hook with :func:`_install`. While it is installed:
 - a hook event whose chain has handlers (``> hooks:`` and Python-registered handlers, and the
   guards of ``> guards:``) is handed to the hook with ``hook_event``, which runs the chain or
   answers with the recorded result: a denial, an edit, or nothing;
-- a harness turn (one ``run`` request to a JSON-RPC bridge) is handed to the hook with
-  ``harness_turn``, which runs it or answers with its record. What the turn did in Kedi while it
-  ran, run budget admissions and usage reports, is part of the record and done again on replay
-  (``_TurnNotes``). Kedi's own steps inside a turn (approvals, hooks, a judge's requests, tool
-  calls) are part of it, not units of their own; a Kedi procedure a turn calls, on any harness,
-  is handed to the hook with ``harness_tool`` first;
+- a harness turn (one ``run`` request to a JSON-RPC bridge, a Codex turn) is handed to the
+  hook with ``harness_turn``, which runs it or answers with its record. What the turn did in Kedi
+  while it ran, run budget admissions and usage reports, is part of the record and done again on
+  replay (``_TurnNotes``). Each Kedi tool the turn calls is handed to the hook with
+  ``harness_tool``, one call at a time, and runs as Kedi's tools run outside a turn: what it does
+  in Kedi passes the hook too. The turn carries a way to call its tools by name (``_Turn.call``),
+  so a hook can run a recorded call again: a Kedi procedure's units replaying, its writes to the
+  program are made again. Kedi's other steps inside a turn (the bridge's own tools' approvals and
+  hooks, a judge's requests) are part of the turn, not units of their own;
 - a hook counts the tool attempts a call admits (``_counting_tool_attempts``), so a replayed
   call can charge the run's ``tool_attempt_limit`` the same (``_admit_tool_attempts``);
-- a hook can collect the ids of the artifacts a call makes (``_collecting_artifacts``): a
-  replayed call would not make them again.
+- an artifact inventory Kedi opens without a session of its own (a runtime's, a conversation's,
+  an evaluation row's) is handed to the hook with ``artifact_inventory``, which can place it
+  (``_ArtifactPlace``): its files under the run's directory, its session named by the run, and on
+  resume its state as the run recorded it last. A placed inventory keeps its files when it is
+  discarded;
+- a hook can collect the ids of the artifacts a call makes in an inventory it did not place
+  (``_collecting_artifacts``): a replayed call would not make them again.
 
 With no hook installed, every call site goes straight to ``send``.
 
@@ -70,6 +78,10 @@ from functools import lru_cache
 from typing import TYPE_CHECKING, Any, Literal, Protocol
 
 if TYPE_CHECKING:
+    from pathlib import Path
+
+    from kedi.agent_adapter.tools.specs import ToolSpec
+    from kedi.artifacts.manager import ArtifactManager
     from kedi.core.runtime import KediRuntime
     from kedi.errors import KediTraceFrame
 
@@ -142,14 +154,36 @@ class _Turn:
     """The request, without what differs between attempts (the run's id, the session's id)."""
     unrecorded: str | None = None
     """What the turn keeps outside its answer, which a record would lose (Codex's code mode)."""
+    notes: _TurnNotes | None = None
+    """The turn's notes, which its tool calls (``_TurnCall.notes``) name too."""
+    call: Callable[[str, dict[str, Any], str | None], Any] | None = None
+    """Calls the turn's Kedi tool by name, with its arguments and call id, as the harness would:
+    the value, or an awaitable for it in an async turn."""
+    continues: bool = False
+    """An unfinished turn continues where it stopped (Codex), not from its start (a bridge
+    sends it again): the harness does not repeat the calls it finished."""
+
+
+@dataclass(frozen=True)
+class _TurnCall:
+    """One Kedi tool a harness calls inside its turn."""
+
+    adapter: str
+    tool: str
+    arguments: Mapping[str, Any]
+    call_id: str | None
+    risk: str | None
+    procedure: bool
+    notes: _TurnNotes
+    """The notes of the turn the call belongs to (``_Turn.notes``)."""
 
 
 @dataclass(frozen=True)
 class _TurnRecord:
     """What a harness turn gave back, and what it did in Kedi, in order: ``("admit", dimension)``
     for a run budget admission, ``("usage", InvocationUsage)`` for a usage report, and
-    ``("artifact", ref_id)`` for an artifact its Kedi tools made, which a replay does not make
-    again: a hook does not record such a turn."""
+    ``("artifact", ref_id)`` for an artifact made in an inventory the hook did not place: a
+    replay does not make it again."""
 
     value: Any
     events: tuple[tuple[str, Any], ...]
@@ -163,6 +197,17 @@ class _TurnNotes:
     active: bool = False
     adapter: str = ""
     events: list[tuple[str, Any]] = field(default_factory=list)
+
+
+@dataclass(frozen=True)
+class _ArtifactPlace:
+    """Where a hook keeps an artifact inventory: its files under ``root``, as the session
+    ``session_id``, with the state ``checkpoint`` (``ArtifactManager.export_checkpoint``'s form)
+    to restore, or None for a new inventory, whose session holds no files."""
+
+    root: Path
+    session_id: str
+    checkpoint: dict[str, Any] | None
 
 
 @dataclass(frozen=True)
@@ -261,7 +306,11 @@ class _Hook(Protocol):
 
     def harness_turn_sync(self, turn: _Turn, run: Callable[[bool], Any]) -> Any: ...
 
-    def harness_tool(self, adapter: str, tool: str, procedure: bool) -> None: ...
+    async def harness_tool(self, call: _TurnCall, run: Callable[[], Awaitable[Any]]) -> Any: ...
+
+    def harness_tool_sync(self, call: _TurnCall, run: Callable[[], Any]) -> Any: ...
+
+    def artifact_inventory(self, artifacts: ArtifactManager) -> _ArtifactPlace | None: ...
 
     def hook_event(self, event: _HookEvent, run: Callable[[], Any]) -> Any: ...
 
@@ -332,6 +381,7 @@ async def _harness_turn(
     *,
     unrecorded: str | None = None,
     resume: Callable[[], Awaitable[Any]] | None = None,
+    call: Callable[[str, dict[str, Any], str | None], Any] | None = None,
 ) -> Any:
     """One harness turn, through the hook if there is one. ``resume`` runs the turn instead when
     an earlier attempt of the program started it and never finished (the hook says so)."""
@@ -353,7 +403,8 @@ async def _harness_turn(
             notes.active = False
         return _TurnRecord(value, tuple(notes.events))
 
-    record = await hook.harness_turn(_Turn(_frames(), adapter, subject, unrecorded), run)
+    turn = _Turn(_frames(), adapter, subject, unrecorded, notes, call, resume is not None)
+    record = await hook.harness_turn(turn, run)
     return record.value if ran else _replayed_turn(record)
 
 
@@ -365,6 +416,7 @@ def _harness_turn_sync(
     *,
     unrecorded: str | None = None,
     resume: Callable[[], Any] | None = None,
+    call: Callable[[str, dict[str, Any], str | None], Any] | None = None,
 ) -> Any:
     """The synchronous counterpart of :func:`_harness_turn`."""
     hook = _hook
@@ -385,7 +437,8 @@ def _harness_turn_sync(
             notes.active = False
         return _TurnRecord(value, tuple(notes.events))
 
-    record = hook.harness_turn_sync(_Turn(_frames(), adapter, subject, unrecorded), run)
+    turn = _Turn(_frames(), adapter, subject, unrecorded, notes, call, resume is not None)
+    record = hook.harness_turn_sync(turn, run)
     return record.value if ran else _replayed_turn(record)
 
 
@@ -402,13 +455,69 @@ def _replayed_turn(record: _TurnRecord) -> Any:
     return record.value
 
 
-def _procedure_called(tool: str) -> None:
-    """A Kedi procedure's body is entered as a tool. Inside a harness turn, which replays whole,
-    the hook may refuse it: the procedure's writes to the program would be lost."""
-    notes = _turn_notes.get()
-    hook = _hook
-    if hook is not None and notes is not None and notes.active:
-        hook.harness_tool(notes.adapter, tool, True)
+def _turn_tool(tool: ToolSpec, call_id: str | None = None) -> ToolSpec:
+    """``tool``, as a harness calls it inside its turn (``call_id``: the harness's id for the
+    call, when it gives one): with a hook, each call made while the turn runs is handed to it
+    (``harness_tool``), and runs outside the turn's notes, so what it does in Kedi passes the
+    hook as a tool's steps do outside a turn."""
+    if _hook is None:
+        return tool
+    from dataclasses import replace
+    from functools import wraps
+
+    from kedi.agent_adapter.tools.execution import _is_async_callable
+
+    fn = tool.fn
+
+    def turn_call(kwargs: dict[str, Any]) -> _TurnCall | None:
+        notes = _turn_notes.get()
+        if _hook is None or notes is None or not notes.active:
+            return None
+        return _TurnCall(
+            notes.adapter,
+            tool.name,
+            kwargs,
+            call_id,
+            tool.risk,
+            tool.proc is not None,
+            notes,
+        )
+
+    if _is_async_callable(fn):
+
+        @wraps(fn)
+        async def called_async(**kwargs: Any) -> Any:
+            call = turn_call(kwargs)
+            if call is None or _hook is None:
+                return await fn(**kwargs)
+
+            async def run() -> Any:
+                token = _turn_notes.set(None)
+                try:
+                    return await fn(**kwargs)
+                finally:
+                    _turn_notes.reset(token)
+
+            return await _hook.harness_tool(call, run)
+
+        return replace(tool, fn=called_async)
+
+    @wraps(fn)
+    def called(**kwargs: Any) -> Any:
+        call = turn_call(kwargs)
+        if call is None or _hook is None:
+            return fn(**kwargs)
+
+        def run() -> Any:
+            token = _turn_notes.set(None)
+            try:
+                return fn(**kwargs)
+            finally:
+                _turn_notes.reset(token)
+
+        return _hook.harness_tool_sync(call, run)
+
+    return replace(tool, fn=called)
 
 
 def _noted_invocation(usage: Any) -> None:
@@ -533,7 +642,8 @@ def _noted_admission(dimension: str) -> None:
 @contextmanager
 def _collecting_artifacts() -> Generator[list[str], None, None]:
     """Collect the ids of the artifacts Kedi makes inside (a tool result over the artifacts
-    threshold, for one): a hook can tell that a call made one its record would not restore."""
+    threshold, for one) in an inventory the hook did not place: a hook can tell that a call made
+    one its record would not restore."""
     made: list[str] = []
     token = _artifacts_made.set(made)
     try:
@@ -542,9 +652,16 @@ def _collecting_artifacts() -> Generator[list[str], None, None]:
         _artifacts_made.reset(token)
 
 
-def _noted_artifact(ref_id: str) -> None:
-    """The artifact manager made the artifact ``ref_id``. A harness turn's tools run in contexts
-    of their own, so the turn's notes name it too."""
+def _placed_artifacts(artifacts: ArtifactManager) -> _ArtifactPlace | None:
+    """Where the hook keeps ``artifacts``, an inventory opened without a session of its own."""
+    return _hook.artifact_inventory(artifacts) if _hook is not None else None
+
+
+def _noted_artifact(ref_id: str, *, placed: bool) -> None:
+    """The artifact manager made the artifact ``ref_id``, in an inventory the hook placed or not.
+    A harness turn's tools run in contexts of their own, so the turn's notes name it too."""
+    if placed:
+        return
     made = _artifacts_made.get()
     if made is not None:
         made.append(ref_id)

@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import asyncio
+import inspect
 import json
 import os
 from contextlib import AbstractContextManager, contextmanager
@@ -472,6 +473,7 @@ class CodexAdapter(HookRegistrationMixin):
             lambda: send(**request),
             unrecorded="code mode" if run.codemode_bridge is not None else None,
             resume=resume,
+            call=lambda name, arguments, _: request["tools"][name](**arguments),
         )
 
     def _turn_sync(
@@ -487,6 +489,12 @@ class CodexAdapter(HookRegistrationMixin):
             continued = self._continued_request(request)
             return continued if isinstance(continued, CodexTurnResult) else send(**continued)
 
+        def call(name: str, arguments: dict[str, Any], _: str | None) -> Any:
+            from kedi.agent_adapter.execution import run_sync
+
+            value = request["tools"][name](**arguments)
+            return run_sync(value) if inspect.isawaitable(value) else value
+
         return _durability._harness_turn_sync(
             self.shortname,
             self._turn_subject(run, request),
@@ -494,6 +502,7 @@ class CodexAdapter(HookRegistrationMixin):
             lambda: send(**request),
             unrecorded="code mode" if run.codemode_bridge is not None else None,
             resume=resume,
+            call=call,
         )
 
     def _continued_request(self, request: Mapping[str, Any]) -> CodexTurnResult | dict[str, Any]:
@@ -710,7 +719,8 @@ class CodexAdapter(HookRegistrationMixin):
                 with_hook_lifecycle(tool, adapter_shortname=self.shortname)
                 for tool in projected_tools
             )
-        tools = {tool.name: tool.fn for tool in projected_tools}
+        # In a durable run each call a turn makes is the hook's (#119).
+        tools = {tool.name: _durability._turn_tool(tool).fn for tool in projected_tools}
         dynamic_tools = [_dynamic_tool_spec(tool) for tool in projected_tools]
 
         thread_params: dict[str, Any] = {

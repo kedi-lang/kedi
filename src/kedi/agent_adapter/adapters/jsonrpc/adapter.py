@@ -857,7 +857,7 @@ class JsonRpcAdapter(HookRegistrationMixin):
                 {k: v for k, v in message.items() if k != "id"} for message in subject["history"]
             ]
         result, called, attempted = await _durability._harness_turn(
-            self.shortname, subject, run.notes, send
+            self.shortname, subject, run.notes, send, call=partial(self._invoke_tool, run)
         )
         run.called.update(called)
         run.attempted.update(attempted)
@@ -1324,13 +1324,8 @@ class JsonRpcAdapter(HookRegistrationMixin):
         except KediExecutionError as exc:
             self._stop(request_id, run, exc)
             return
-        # The program's tool hooks run around the call, before Kedi's approval and budgets.
-        hooked = with_hook_lifecycle(tool, adapter_shortname=self.shortname, tool_call_id=call_id)
         try:
-            # Sync tools run off the loop; Kedi's wrapper applies approval and budgets.
-            value = await asyncio.to_thread(_call, hooked, arguments)
-            if inspect.isawaitable(value):
-                value = await value
+            value = await self._invoke_tool(run, name, arguments, call_id)
             reply = {"ok": True, "result": to_jsonable_python(value, fallback=str)}
             run.called.add(name)
         except asyncio.CancelledError:
@@ -1346,6 +1341,19 @@ class JsonRpcAdapter(HookRegistrationMixin):
                 return
             reply = {"ok": False, "error": message}
         self._connection.respond(request_id, result=reply)
+
+    async def _invoke_tool(
+        self, run: _Run, name: str, arguments: JsonObject, call_id: str | None
+    ) -> Any:
+        """Call the run's Kedi tool ``name``: the program's tool hooks run around it, before
+        Kedi's approval and budgets. A durable run replays a turn's calls through it (#119)."""
+
+        hooked = with_hook_lifecycle(
+            run.tools[name], adapter_shortname=self.shortname, tool_call_id=call_id
+        )
+        # Sync tools run off the loop; Kedi's wrapper applies approval and budgets.
+        value = await asyncio.to_thread(_call, _durability._turn_tool(hooked, call_id), arguments)
+        return await value if inspect.isawaitable(value) else value
 
     async def _admit(self, request_id: int | str, run: _Run, dimension: str) -> None:
         """Admit a step the bridge is about to take, as in-process adapters do.
