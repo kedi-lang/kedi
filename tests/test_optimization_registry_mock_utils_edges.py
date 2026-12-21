@@ -24,7 +24,10 @@ from kedi.optimization.utils import (
     extract_input_fields,
     extract_output_fields,
     normalize_optimized_prompt_prefix,
+    plain_template_markers,
+    prefix_markers,
     render_instruction_lines,
+    span_to_instruction,
     template_line_to_string,
 )
 from tests.optimization_helpers import make_optimize_span
@@ -162,3 +165,77 @@ def test_optimization_utils_render_and_normalize_edges() -> None:
     )
     assert extract_output_fields(repeated) == [("x", None)]
     assert extract_input_fields(repeated) == ["x"]
+
+
+def test_the_seed_names_markers_and_a_saved_prefix_keeps_none_of_the_spans_markers() -> None:
+    """A saved prefix is sent as text before the span's lines, so a marker in it reaches the
+    model unrendered (#454). GEPA's seed names inputs and outputs plainly, and a prefix the
+    reflector still wrote with the span's markers is saved with plain names; other text with
+    ``<`` or ``[`` is left alone."""
+    from kedi.lang import parse_program
+
+    source = """@style_list(cities: list[str], sep: str) -> str:
+  > optimize: styler:
+    >> Write every city in <cities> in our house style, joined by "<sep>". The result is [styled: str], from [parts: list[str]].
+  = <styled>
+"""
+    span = parse_program(source).procedures[0].optimize_spans[0]
+    seed = (
+        'Write every city in the input `cities` in our house style, joined by "the input `sep`". '
+        "The result is the output `styled` (str), from the output `parts` (list[str])."
+    )
+    assert span_to_instruction(span) == seed
+    written = (
+        "Read <cities> as an ordered list and join with <sep>. Fill [styled: str] and "
+        "[parts:list[str]] then [parts: list[str]]. Keep <b> and [1]."
+    )
+    plain, found = plain_template_markers(span, written)
+    assert found == [
+        "<cities>",
+        "<sep>",
+        "[styled: str]",
+        "[parts:list[str]]",
+        "[parts: list[str]]",
+    ]
+    assert plain == (
+        "Read the input `cities` as an ordered list and join with the input `sep`. Fill the "
+        "output `styled` (str) and the output `parts` (list[str]) then the output `parts` "
+        "(list[str]). Keep <b> and [1]."
+    )
+    assert normalize_optimized_prompt_prefix(span, written) == plain
+    # A copy of the seed as the source writes it, with markers, is stripped like the seed, and
+    # its markers are not the prefix's.
+    old_seed = (
+        'Write every city in <cities> in our house style, joined by "<sep>". '
+        "The result is [styled: str], from [parts: list[str]]."
+    )
+    for copy in (old_seed, seed, f"{seed}\n{old_seed}"):
+        assert normalize_optimized_prompt_prefix(span, f"Be brief.\n{copy}") == "Be brief."
+        assert prefix_markers(span, f"Be brief.\n{copy}") == []
+    assert normalize_optimized_prompt_prefix(span, old_seed) == ""
+    assert prefix_markers(span, f"Use <cities>.\n{old_seed}") == ["<cities>"]
+
+
+def test_references_and_expressions_are_plain_in_the_seed_and_the_prefix() -> None:
+    line = TemplateLine(
+        segments=[
+            TextSegment(text="A "),
+            InputReference(name="photo"),
+            PythonExprSegment(code="x + 1"),
+            PythonExprNativeSegment(),
+            cast(Any, object()),
+            OutputSegment(name="raw"),
+        ]
+    )
+    span = make_optimize_span("refs", line.segments)
+    assert span_to_instruction(span) == "A `photo``x + 1`the output `raw`"
+    plain, found = plain_template_markers(
+        span, "Use <<photo>>, << photo >> and <`x + 1`>, not <`y`>, < x > or [raw]."
+    )
+    assert plain == "Use `photo`, `photo` and `x + 1`, not <`y`>, < x > or the output `raw`."
+    assert found == ["<<photo>>", "<< photo >>", "<`x + 1`>", "[raw]"]
+    inputs = make_optimize_span("inputs", [TextSegment(text="City "), InputSegment(name="city")])
+    assert plain_template_markers(inputs, "Use < city >.") == (
+        "Use the input `city`.",
+        ["< city >"],
+    )

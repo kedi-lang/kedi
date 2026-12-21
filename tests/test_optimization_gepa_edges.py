@@ -459,6 +459,66 @@ def test_gepa_missing_extraction_warns_without_normalize_patch(
     assert score == 0.0
 
 
+def test_gepa_saves_a_prefix_with_the_spans_markers_as_plain_names_and_says_so(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """The reflector wrote the span's markers into its prompt: they would reach the model
+    unrendered (#454), so they are saved as plain names, with a warning."""
+    import kedi.optimization.gepa as gepa_module
+    import kedi.optimization.gepa_session as gepa_session_module
+    from kedi.lang.ast import InputSegment, TextSegment
+
+    class FakeGEPA:
+        def __init__(self, **kwargs: Any) -> None:
+            self.kwargs = kwargs
+
+        def compile(self, **_: Any) -> object:
+            return SimpleNamespace()
+
+    fake_dspy = SimpleNamespace(
+        LM=lambda **kwargs: SimpleNamespace(
+            model=kwargs.get("model"), __call__=lambda prompt: ["ok"]
+        ),
+        GEPA=FakeGEPA,
+        settings=SimpleNamespace(lm=None),
+    )
+    monkeypatch.setattr(gepa_session_module, "dspy", fake_dspy)
+    monkeypatch.setattr(gepa_module, "build_reflection_lm", lambda *args: None)
+    source = tmp_path / "source.kedi"
+    source.write_text("= ok\n", encoding="utf-8")
+    optimizer = gepa_module.GEPAOptimizer(
+        OptimizerConfig(max_validation_examples=1), KediRuntime(), source
+    )
+    cast(Any, optimizer).dspy_config_service = SimpleNamespace(verify_configured=lambda: None)
+    cast(Any, optimizer).example_formatter = SimpleNamespace(
+        format_examples=lambda data, params, span=None, proc_name=None: [SimpleNamespace()]
+    )
+    cast(Any, optimizer).module_builder = SimpleNamespace(
+        build_module=lambda *args: SimpleNamespace()
+    )
+    cast(Any, optimizer).metric_wrapper = SimpleNamespace(
+        wrap_metric=lambda *args, **kwargs: _scoring_gepa_metric
+    )
+    cast(Any, optimizer).prompt_extractor = SimpleNamespace(
+        extract_prompts=lambda module, spans: {"styler": "Join <cities> into [styled: str]."}
+    )
+    cast(Any, optimizer).score_calculator = SimpleNamespace(calculate_score=lambda *args: 0.6)
+    span = make_optimize_span(
+        "styler",
+        [
+            TextSegment(text="Style "),
+            InputSegment(name="cities"),
+            TextSegment(text=" as "),
+            OutputSegment(name="styled", type_annotation="str"),
+        ],
+    )
+    with pytest.warns(UserWarning, match=r"wrote <cities>, \[styled: str\] as Kedi template"):
+        prompts, _ = optimizer.optimize_procedure(
+            "p", ["cities"], {}, [span], [("x", "y")], None, lambda *_: (1.0, None)
+        )
+    assert prompts == {"styler": "Join the input `cities` into the output `styled` (str)."}
+
+
 def test_gepa_optimizer_reflection_and_proc_helpers(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:

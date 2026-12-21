@@ -157,5 +157,6 @@ def test_optimizer_can_consume_example_types_data_and_metric(program):
         metric=MetricFactory(runtime).create_metric(suite.metrics[0], proc, "problems"),
     )
     assert set(prompts) == {"selection"}
-    assert "[selected: list[str]]" in prompts["selection"]
+    # The seed names the output plainly: a saved prompt is sent as text (#454).
+    assert "the output `selected` (list[str])" in prompts["selection"]
     assert score == 0.0
