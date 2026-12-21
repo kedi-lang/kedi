@@ -693,6 +693,14 @@ def test_a_hook_can_collect_the_artifacts_a_call_makes() -> None:
         handle = manager.artifactize("made inside", policy=policy)
         manager.artifactize("small", policy=ArtifactPolicy(threshold_bytes=1_000))
     assert made == [handle.ref.ref_id] == ["artifact_2"]
+    # A harness turn's Kedi tools run in contexts of their own: the turn's notes name it too.
+    notes = _durability._TurnNotes(active=True)
+    token = _durability._turn_notes.set(notes)
+    try:
+        manager.artifactize("made in a turn", policy=policy)
+    finally:
+        _durability._turn_notes.reset(token)
+    assert notes.events == [("artifact", "artifact_3")]
 
 
 def test_without_a_hook_a_directives_value_runs_directly() -> None:

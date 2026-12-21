@@ -147,7 +147,9 @@ class _Turn:
 @dataclass(frozen=True)
 class _TurnRecord:
     """What a harness turn gave back, and what it did in Kedi, in order: ``("admit", dimension)``
-    for a run budget admission, ``("usage", InvocationUsage)`` for a usage report."""
+    for a run budget admission, ``("usage", InvocationUsage)`` for a usage report, and
+    ``("artifact", ref_id)`` for an artifact its Kedi tools made, which a replay does not make
+    again: a hook does not record such a turn."""
 
     value: Any
     events: tuple[tuple[str, Any], ...]
@@ -541,10 +543,14 @@ def _collecting_artifacts() -> Generator[list[str], None, None]:
 
 
 def _noted_artifact(ref_id: str) -> None:
-    """The artifact manager made the artifact ``ref_id``."""
+    """The artifact manager made the artifact ``ref_id``. A harness turn's tools run in contexts
+    of their own, so the turn's notes name it too."""
     made = _artifacts_made.get()
     if made is not None:
         made.append(ref_id)
+    notes = _turn_notes.get()
+    if notes is not None and notes.active:
+        notes.events.append(("artifact", ref_id))
 
 
 def _admit_tool_attempts(count: int) -> None:
