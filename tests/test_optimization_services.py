@@ -606,6 +606,32 @@ def test_program_loader_normalizes_polluted_optimized_prompt():
         assert span.template_lines[0].optimized_prompt_prefix == "Use exact IDs only."
 
 
+def test_a_saved_prefix_holding_the_spans_markers_is_loaded_with_plain_names():
+    """A prefix saved before #454 may hold the span's markers; it is sent as text, so they are
+    loaded as plain names, and the request carries none."""
+    with tempfile.TemporaryDirectory() as tmpdir:
+        source_path = Path(tmpdir) / "test.kedi"
+        source_path.write_text(
+            """
+@style_list(cities: list[str], sep: str) -> str:
+  > optimize: styler:
+    >> Write every city in <cities>, joined by "<sep>". The result is [styled: str].
+  = <styled>
+""".strip()
+        )
+        saved = "Read <cities> as an ordered list and join with <sep>. Fill [styled: str]."
+        optimized_path = source_path.with_suffix(source_path.suffix + ".optimized.json")
+        optimized_path.write_text(json.dumps({"style_list": {"styler": saved}}), encoding="utf-8")
+
+        program = load_program_with_optimized_prompts(source_path)
+        span = next(p for p in program.procedures if p.name == "style_list").optimize_spans[0]
+
+        assert span.template_lines[0].optimized_prompt_prefix == (
+            "Read the input `cities` as an ordered list and join with the input `sep`. "
+            "Fill the output `styled` (str)."
+        )
+
+
 def test_program_loader_debug_output_shows_before_and_after_injection() -> None:
     from kedi.reporter import BufferReporter
 
@@ -867,7 +893,8 @@ def test_dspy_prompt_extractor():
     prompts = extractor.extract_prompts(module, [span])
 
     assert span.name in prompts
-    assert prompts[span.name] == "Optimized prompt: <x>"
+    # The span's markers are saved as plain names: a saved prefix is sent as text (#454).
+    assert prompts[span.name] == "Optimized prompt: the input `x`"
 
 
 def test_dspy_prompt_extractor_strips_repeated_seed_suffix():

@@ -21,7 +21,7 @@ from .services.dspy_module_builder import DSPyModuleBuilder
 from .services.dspy_prompt_extractor import DSPyPromptExtractor
 from .services.dspy_score_calculator import DSPyScoreCalculator
 from .services.gepa_metric_wrapper import GEPAMetricWrapper
-from .utils import normalize_optimized_prompt_prefix, span_to_instruction
+from .utils import normalize_optimized_prompt_prefix, prefix_markers, span_to_instruction
 
 _GEPA_STATE_NAME = "gepa_state.bin"
 
@@ -263,6 +263,15 @@ class GEPASession:
             warnings.warn(f"No optimized prompt found for span '{span.name}'", UserWarning)
             return GEPASpanResult(prompt=None, score=0.0)
         optimized_prompt = normalize_optimized_prompt_prefix(span, raw_prompt)
+        markers = prefix_markers(span, raw_prompt)
+        if markers:
+            listed = ", ".join(dict.fromkeys(markers))
+            self._reporter.emit(f"   ⚠️  Template markers saved as plain names: {listed}")
+            warnings.warn(
+                f"The optimized prompt for '{span.name}' wrote {listed} as Kedi template markers. "
+                "A saved prompt is sent as text, so they are saved as plain names.",
+                UserWarning,
+            )
 
         optimized_prompts[span.name] = optimized_prompt
         if span.template_lines:
