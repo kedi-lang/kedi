@@ -13,6 +13,7 @@ from collections.abc import (
 )
 from contextlib import AbstractContextManager, asynccontextmanager, contextmanager
 from contextvars import ContextVar
+from hashlib import sha256
 from threading import Lock
 from typing import TYPE_CHECKING, Any, cast
 from urllib.parse import urlparse, urlsplit
@@ -20,6 +21,7 @@ from uuid import uuid4
 
 from pydantic import TypeAdapter
 
+from kedi import _durability
 from kedi.a2a.protocol import (
     DEFAULT_A2A_MAX_RESPONSE_BYTES,
     DEFAULT_A2A_MAX_SCHEMA_BYTES,
@@ -417,16 +419,30 @@ class A2AAdapter(HookRegistrationMixin):
         conversation = self._conversation_var.get()
         resume = _resume_coordinates(conversation, connection.endpoint)
         task_id = resume.get("task_id") if resume.get("state") in _CONTINUABLE_TASK_STATES else None
+        # The first native run in the request takes its attachments; nested runs
+        # and task continuations get none.
+        attachments = take_prompt_media()
+        context_id = resume.get("context_id")
+        notes = _durability._turn_notes_in()
+        subject: dict[str, Any] = {}
+        if notes is not None:
+            parts = a2a_prompt_parts(
+                prompt, attachments, media_limit=media_limit_bytes(self.active_profile.settings)
+            )
+            subject = _turn_subject(connection.endpoint, parts, output_schema, task_id, context_id)
         try:
-            result = await self._send_official(
-                connection,
-                prompt,
-                output_schema=output_schema,
-                task_id=task_id,
-                context_id=resume.get("context_id"),
-                # The first native run in the request takes its attachments; nested runs
-                # and task continuations get none.
-                attachments=take_prompt_media(),
+            result = await _durability._harness_turn(
+                self.shortname,
+                subject,
+                notes,
+                lambda: self._send_official(
+                    connection,
+                    prompt,
+                    output_schema=output_schema,
+                    task_id=task_id,
+                    context_id=context_id,
+                    attachments=attachments,
+                ),
             )
         except A2AError as exc:
             _record_error_coordinates(conversation, connection.endpoint, exc)
@@ -807,6 +823,30 @@ def _supports_kedi_structured_output(card: Any) -> bool:
             "request-schema",
         }
     return False
+
+
+def _turn_subject(
+    endpoint: str,
+    parts: Sequence[Mapping[str, Any]],
+    output_schema: dict[str, Any] | None,
+    task_id: str | None,
+    context_id: str | None,
+) -> dict[str, Any]:
+    """What names one send as a durable run's turn (#119): what is asked, of which agent, on
+    which remote task and context. Media bytes are named by their digest; the message's id is
+    new on each attempt."""
+    return {
+        "endpoint": endpoint,
+        "parts": [
+            {**part, "raw": sha256(part["raw"]).hexdigest()}
+            if isinstance(part.get("raw"), bytes)
+            else dict(part)
+            for part in parts
+        ],
+        "output_schema": output_schema,
+        "task_id": task_id,
+        "context_id": context_id,
+    }
 
 
 def a2a_prompt_parts(

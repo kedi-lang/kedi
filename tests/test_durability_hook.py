@@ -1273,6 +1273,112 @@ def test_a_bridge_turn_calls_its_tools_by_name_for_a_replay(hook: Recorder) -> N
     assert (call.tool, call.procedure, call.risk) == ("lookup_city", True, "read_only")
 
 
+@pytest.mark.parametrize("sync", [True, False])
+def test_an_acp_prompt_is_a_turn_and_its_replay_does_not_ask_the_agent(
+    hook: Recorder, tmp_path: Any, sync: bool
+) -> None:
+    """One prompt to an ACP agent is a turn: the session is new for every prompt and the agent
+    has no Kedi tools, so the turn is named by what is asked, of which agent, and where. Its
+    record answers a replay."""
+    import json
+    import sys
+    from pathlib import Path
+    from types import SimpleNamespace
+
+    from kedi.agent_adapter.adapters import ACPAdapter
+
+    command = [sys.executable, str(Path(__file__).parent / "files" / "fake_acp_agent.py")]
+    log = tmp_path / "acp.jsonl"
+    adapter = ACPAdapter(command=command, model_settings={"env": {"KEDI_ACP_FAKE_LOG": str(log)}})
+
+    def ask() -> str:
+        if sync:
+            return adapter.invoke_sync(prompt="first", cwd=str(tmp_path))
+        return asyncio.run(adapter.invoke(prompt="first", cwd=str(tmp_path)))
+
+    def prompts() -> int:
+        sent = [json.loads(line) for line in log.read_text().splitlines()]
+        return sum(message["method"] == "session/prompt" for message in sent)
+
+    _durability._runtimes.append(SimpleNamespace(current_trace_frames=lambda: ()))  # type: ignore[arg-type]
+    try:
+        assert ask() == "echo:first"
+        [(_, turn, record)] = [event for event in hook.events if event[0] == "turn"]
+        assert turn.adapter == "acp" and turn.call is None
+        assert turn.subject == {"prompt": "first", "command": command, "cwd": str(tmp_path)}
+        assert record.value == "echo:first" and prompts() == 1
+
+        class Replaying(Recorder):
+            async def harness_turn(self, turn: _durability._Turn, run: Any) -> Any:
+                return record
+
+            def harness_turn_sync(self, turn: _durability._Turn, run: Any) -> Any:
+                return record
+
+        _durability._install(Replaying())
+        assert ask() == "echo:first"
+        assert prompts() == 1
+    finally:
+        _durability._runtimes.pop()
+        adapter.close()
+
+
+def test_an_a2a_send_is_a_turn_and_its_replay_does_not_ask_the_agent(
+    hook: Recorder, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """One message to an A2A agent is a turn, named by what is asked, of which agent, on which
+    remote task and context. Its record answers a replay, which reports the same usage."""
+    from hashlib import sha256
+    from types import SimpleNamespace
+    from unittest.mock import AsyncMock
+
+    from kedi.a2a.protocol import A2ARemoteResult
+    from kedi.agent_adapter.adapters.a2a import A2AAdapter, _turn_subject
+    from kedi.agent_adapter.invocation import observe_invocations
+    from kedi.agent_profile import A2AConnection
+
+    adapter = A2AAdapter(connection=A2AConnection(endpoint="http://localhost:8000"))
+    response = A2ARemoteResult(
+        text="answer", data=None, task_id="t", context_id="c", state="completed"
+    )
+    send = AsyncMock(return_value=response)
+    monkeypatch.setattr(adapter, "_send_official", send)
+    _durability._runtimes.append(SimpleNamespace(current_trace_frames=lambda: ()))  # type: ignore[arg-type]
+    reports: list[Any] = []
+    try:
+        with observe_invocations(reports.append):
+            assert adapter.invoke_sync(prompt="test") == "answer"
+        [(_, turn, record)] = [event for event in hook.events if event[0] == "turn"]
+        assert turn.adapter == "a2a"
+        assert turn.subject == {
+            "endpoint": "http://localhost:8000",
+            "parts": [{"text": "test"}],
+            "output_schema": None,
+            "task_id": None,
+            "context_id": None,
+        }
+        assert record.value == response and send.await_count == 1 and len(reports) == 1
+
+        class Replaying(Recorder):
+            async def harness_turn(self, turn: _durability._Turn, run: Any) -> Any:
+                return record
+
+        _durability._install(Replaying())
+        with observe_invocations(reports.append):
+            assert adapter.invoke_sync(prompt="test") == "answer"
+        assert send.await_count == 1 and len(reports) == 2
+    finally:
+        _durability._runtimes.pop()
+    # Media goes by its digest: the turn's name holds no bytes.
+    image = {"raw": b"\x89PNG", "media_type": "image/png"}
+    named = _turn_subject("e", [{"text": "see"}, image], None, "t", "c")
+    assert named["parts"] == [
+        {"text": "see"},
+        {"raw": sha256(b"\x89PNG").hexdigest(), "media_type": "image/png"},
+    ]
+    assert (named["task_id"], named["context_id"]) == ("t", "c")
+
+
 def test_without_a_hook_a_bridge_turn_runs_directly() -> None:
     assert _durability._active() is None
     adapter = _bridge([])

@@ -18,6 +18,8 @@ from threading import Event, Lock, RLock, Thread, current_thread
 from time import monotonic
 from typing import Any, Generator, cast
 
+from kedi import _durability
+
 from ...agent_profile import AgentProfile
 from ...agent_profile.errors import AgentProfileOverrideUnsupported, AgentToolOverrideUnsupported
 from ...agent_profile.settings import ACP_AGENT_SETTING_KEYS, acp_agent_settings, media_limit_bytes
@@ -144,6 +146,11 @@ class ACPClient:
         self._initialized = False
         self._prompt_capabilities: JsonObject = {}
         self._closed = False
+
+    @property
+    def command(self) -> tuple[str, ...]:
+        """The command that starts the agent."""
+        return self._command
 
     @property
     def closed(self) -> bool:
@@ -620,11 +627,12 @@ class ACPAdapter(HookRegistrationMixin):
             call_kwargs: dict[str, Any] = (
                 {"event_resolver": resolver} if resolver is not None else {}
             )
-            result = await client.run_prompt(
-                prompt=content,
-                cwd=cwd,
-                timeout=timeout,
-                **call_kwargs,
+            notes = _durability._turn_notes_in()
+            result = await _durability._harness_turn(
+                self.shortname,
+                _turn_subject(client, content, cwd) if notes is not None else {},
+                notes,
+                lambda: client.run_prompt(prompt=content, cwd=cwd, timeout=timeout, **call_kwargs),
             )
             if resolver is not None:
                 resolver.complete_run(final_text=result)
@@ -640,11 +648,14 @@ class ACPAdapter(HookRegistrationMixin):
             call_kwargs: dict[str, Any] = (
                 {"event_resolver": resolver} if resolver is not None else {}
             )
-            result = client.run_prompt_sync(
-                prompt=content,
-                cwd=cwd,
-                timeout=timeout,
-                **call_kwargs,
+            notes = _durability._turn_notes_in()
+            result = _durability._harness_turn_sync(
+                self.shortname,
+                _turn_subject(client, content, cwd) if notes is not None else {},
+                notes,
+                lambda: client.run_prompt_sync(
+                    prompt=content, cwd=cwd, timeout=timeout, **call_kwargs
+                ),
             )
             if resolver is not None:
                 resolver.complete_run(final_text=result)
@@ -736,6 +747,12 @@ class ACPAdapter(HookRegistrationMixin):
             names = ", ".join(sorted(unknown))
             raise TypeError(f"Unsupported ACP setting(s): {names}")
         return dict(settings)
+
+
+def _turn_subject(client: ACPClient, content: str | list[JsonObject], cwd: str) -> JsonObject:
+    """What names one prompt as a durable run's turn (#119): what is asked, of which agent, and
+    where. The session is new for every prompt, and the timeout only bounds the wait."""
+    return {"prompt": content, "command": list(client.command), "cwd": cwd}
 
 
 @contextmanager

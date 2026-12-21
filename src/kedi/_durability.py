@@ -31,9 +31,10 @@ A package installs one hook with :func:`_install`. While it is installed:
 - a hook event whose chain has handlers (``> hooks:`` and Python-registered handlers, and the
   guards of ``> guards:``) is handed to the hook with ``hook_event``, which runs the chain or
   answers with the recorded result: a denial, an edit, or nothing;
-- a harness turn (one ``run`` request to a JSON-RPC bridge, a Codex turn) is handed to the
-  hook with ``harness_turn``, which runs it or answers with its record. What the turn did in Kedi
-  while it ran, run budget admissions and usage reports, is part of the record and done again on
+- a harness turn (one ``run`` request to a JSON-RPC bridge, a Codex turn, a prompt to an ACP
+  agent, a message to an A2A agent) is handed to the hook with ``harness_turn``, which runs it
+  or answers with its record. What the turn did in Kedi while it ran, run budget admissions and
+  usage reports, is part of the record and done again on
   replay (``_TurnNotes``). Each Kedi tool the turn calls is handed to the hook with
   ``harness_tool``, one call at a time, and runs as Kedi's tools run outside a turn: what it does
   in Kedi passes the hook too. The turn carries a way to call its tools by name (``_Turn.call``),
