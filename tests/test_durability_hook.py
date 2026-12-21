@@ -680,6 +680,21 @@ def test_python_in_a_history_processor_runs_live_and_does_not_pass_the_hook(
     assert not any("keep_recent_groups" in code or "request_index" in code for code in codes)
 
 
+def test_a_hook_can_collect_the_artifacts_a_call_makes() -> None:
+    """A replayed call would not make its artifacts again, so a hook collects their ids (#119);
+    outside a collection nothing is kept."""
+    from kedi.artifacts.manager import ArtifactManager
+    from kedi.artifacts.policy import ArtifactPolicy
+
+    manager = ArtifactManager()
+    policy = ArtifactPolicy(threshold_bytes=1)
+    manager.artifactize("made outside", policy=policy)
+    with _durability._collecting_artifacts() as made:
+        handle = manager.artifactize("made inside", policy=policy)
+        manager.artifactize("small", policy=ArtifactPolicy(threshold_bytes=1_000))
+    assert made == [handle.ref.ref_id] == ["artifact_2"]
+
+
 def test_without_a_hook_a_directives_value_runs_directly() -> None:
     assert _durability._active() is None
     assert run(DIRECTIVES, PydanticAdapter(scripted_pydantic()), agent=False) == "hi"

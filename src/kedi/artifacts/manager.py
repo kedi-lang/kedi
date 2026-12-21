@@ -12,6 +12,7 @@ from pathlib import Path
 from threading import RLock
 from typing import Any, Generator, Iterator, Literal
 
+from kedi import _durability
 from kedi.artifacts import telemetry
 from kedi.artifacts.cleanup import cleanup_service
 from kedi.artifacts.errors import (
@@ -254,6 +255,7 @@ class ArtifactManager:
                     context_bytes_avoided=ref.size_bytes - len(ref.preview.encode("utf-8")),
                 )
                 cleanup_service.register(self)
+                _durability._noted_artifact(ref_id)
                 return ArtifactHandle(ref=ref, manager=self)
 
     def artifactize_stream(
@@ -1083,6 +1085,7 @@ class ArtifactManager:
         self._ref_policies[ref_id] = policy
         self._metered_active_refs[ref_id] = record.ref.size_bytes
         cleanup_service.register(self)
+        _durability._noted_artifact(ref_id)
         telemetry.record_created(
             size_bytes=record.ref.size_bytes,
             context_bytes_avoided=(record.ref.size_bytes - len(record.ref.preview.encode("utf-8"))),

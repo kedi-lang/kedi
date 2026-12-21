@@ -38,7 +38,9 @@ A package installs one hook with :func:`_install`. While it is installed:
   calls) are part of it, not units of their own; a Kedi procedure a turn calls, on any harness,
   is handed to the hook with ``harness_tool`` first;
 - a hook counts the tool attempts a call admits (``_counting_tool_attempts``), so a replayed
-  call can charge the run's ``tool_attempt_limit`` the same (``_admit_tool_attempts``).
+  call can charge the run's ``tool_attempt_limit`` the same (``_admit_tool_attempts``);
+- a hook can collect the ids of the artifacts a call makes (``_collecting_artifacts``): a
+  replayed call would not make them again.
 
 With no hook installed, every call site goes straight to ``send``.
 
@@ -275,6 +277,10 @@ _tool_attempts: ContextVar[list[int] | None] = ContextVar(
     "kedi_durability_tool_attempts", default=None
 )
 """The tool attempts admitted in the current tool call, while a hook counts them."""
+_artifacts_made: ContextVar[list[str] | None] = ContextVar(
+    "kedi_durability_artifacts_made", default=None
+)
+"""The ids of the artifacts made in the current call, while a hook collects them."""
 _live: ContextVar[bool] = ContextVar("kedi_durability_live", default=False)
 """Inside a handler Kedi runs live on every attempt (a history processor or its condition)."""
 _runtimes: list[KediRuntime] = []
@@ -520,6 +526,25 @@ def _noted_admission(dimension: str) -> None:
     notes = _turn_notes.get()
     if notes is not None and notes.active:
         notes.events.append(("admit", dimension))
+
+
+@contextmanager
+def _collecting_artifacts() -> Generator[list[str], None, None]:
+    """Collect the ids of the artifacts Kedi makes inside (a tool result over the artifacts
+    threshold, for one): a hook can tell that a call made one its record would not restore."""
+    made: list[str] = []
+    token = _artifacts_made.set(made)
+    try:
+        yield made
+    finally:
+        _artifacts_made.reset(token)
+
+
+def _noted_artifact(ref_id: str) -> None:
+    """The artifact manager made the artifact ``ref_id``."""
+    made = _artifacts_made.get()
+    if made is not None:
+        made.append(ref_id)
 
 
 def _admit_tool_attempts(count: int) -> None:
