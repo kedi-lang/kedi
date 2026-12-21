@@ -38,7 +38,8 @@ A package installs one hook with :func:`_install`. While it is installed:
   ``harness_tool``, one call at a time, and runs as Kedi's tools run outside a turn: what it does
   in Kedi passes the hook too. The turn carries a way to call its tools by name (``_Turn.call``),
   so a hook can run a recorded call again: a Kedi procedure's units replaying, its writes to the
-  program are made again. Kedi's other steps inside a turn (the bridge's own tools' approvals and
+  program are made again. A turn that resumes an earlier attempt the harness kept says so
+  (``_TurnNotes.kept``). Kedi's other steps inside a turn (the bridge's own tools' approvals and
   hooks, a judge's requests) are part of the turn, not units of their own;
 - a hook counts the tool attempts a call admits (``_counting_tool_attempts``), so a replayed
   call can charge the run's ``tool_attempt_limit`` the same (``_admit_tool_attempts``);
@@ -159,9 +160,6 @@ class _Turn:
     call: Callable[[str, dict[str, Any], str | None], Any] | None = None
     """Calls the turn's Kedi tool by name, with its arguments and call id, as the harness would:
     the value, or an awaitable for it in an async turn."""
-    continues: bool = False
-    """An unfinished turn continues where it stopped (Codex), not from its start (a bridge
-    sends it again): the harness does not repeat the calls it finished."""
 
 
 @dataclass(frozen=True)
@@ -197,6 +195,9 @@ class _TurnNotes:
     active: bool = False
     adapter: str = ""
     events: list[tuple[str, Any]] = field(default_factory=list)
+    kept: bool = False
+    """The harness keeps what an earlier attempt of the turn did (Codex goes on with the attempt
+    on its thread): it need not make the calls that attempt finished again."""
 
 
 @dataclass(frozen=True)
@@ -403,7 +404,7 @@ async def _harness_turn(
             notes.active = False
         return _TurnRecord(value, tuple(notes.events))
 
-    turn = _Turn(_frames(), adapter, subject, unrecorded, notes, call, resume is not None)
+    turn = _Turn(_frames(), adapter, subject, unrecorded, notes, call)
     record = await hook.harness_turn(turn, run)
     return record.value if ran else _replayed_turn(record)
 
@@ -437,7 +438,7 @@ def _harness_turn_sync(
             notes.active = False
         return _TurnRecord(value, tuple(notes.events))
 
-    turn = _Turn(_frames(), adapter, subject, unrecorded, notes, call, resume is not None)
+    turn = _Turn(_frames(), adapter, subject, unrecorded, notes, call)
     record = hook.harness_turn_sync(turn, run)
     return record.value if ran else _replayed_turn(record)
 

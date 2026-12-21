@@ -462,7 +462,7 @@ class CodexAdapter(HookRegistrationMixin):
         replayed, the thread it ran on included."""
 
         async def resume() -> CodexTurnResult:
-            continued = await asyncio.to_thread(self._continued_request, request)
+            continued, notes.kept = await asyncio.to_thread(self._continued_request, request)
             # The thread may hold the turn's result already; otherwise the turn is sent.
             return continued if isinstance(continued, CodexTurnResult) else await send(**continued)
 
@@ -486,7 +486,7 @@ class CodexAdapter(HookRegistrationMixin):
         """The synchronous counterpart of :meth:`_turn`."""
 
         def resume() -> CodexTurnResult:
-            continued = self._continued_request(request)
+            continued, notes.kept = self._continued_request(request)
             return continued if isinstance(continued, CodexTurnResult) else send(**continued)
 
         def call(name: str, arguments: dict[str, Any], _: str | None) -> Any:
@@ -505,17 +505,20 @@ class CodexAdapter(HookRegistrationMixin):
             call=call,
         )
 
-    def _continued_request(self, request: Mapping[str, Any]) -> CodexTurnResult | dict[str, Any]:
+    def _continued_request(
+        self, request: Mapping[str, Any]
+    ) -> tuple[CodexTurnResult | dict[str, Any], bool]:
         """A durable run resumes a turn an earlier attempt started and never finished (#119).
         On a conversation's thread, what that attempt left there decides how: nothing, so the
         turn is sent as written; an unfinished turn, so Codex is asked to continue it, keeping the
         steps it finished; a finished turn whose result was never recorded, so that is the
-        result. A turn on a new thread is sent as written: the attempt's thread is unknown."""
+        result. A turn on a new thread is sent as written: the attempt's thread is unknown. With
+        the request or result, whether the thread keeps what the attempt did."""
         thread_id = request.get("thread_id")
         conversation = self._conversation_var.get()
         after = None if conversation is None else conversation.resume_state.get("codex_turn_id")
         if thread_id is None or after is None:
-            return dict(request)
+            return dict(request), False
         turns = self._client.thread_turns(thread_id)
         ids = [turn.get("id") for turn in turns]
         if after not in ids:
@@ -525,12 +528,12 @@ class CodexAdapter(HookRegistrationMixin):
             )
         newer = turns[: ids.index(after)]
         if not newer:
-            return dict(request)
+            return dict(request), False
         latest = newer[0]
         if latest.get("status") == "completed":
-            return _finished_turn(latest, thread_id)
+            return _finished_turn(latest, thread_id), True
         turn_params = {**request["turn_params"], "input": [{"type": "text", "text": _CONTINUE}]}
-        return {**request, "turn_params": turn_params}
+        return {**request, "turn_params": turn_params}, True
 
     def _turn_subject(self, run: _CodexRun, request: Mapping[str, Any]) -> dict[str, Any]:
         return {

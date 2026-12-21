@@ -1137,7 +1137,7 @@ def test_a_bridge_turn_passes_the_hook_with_what_it_did_in_kedi(hook: Recorder) 
         {"city": "Ankara"},
         "t1",
     )
-    assert not call.procedure and call.notes is first.notes and not first.continues
+    assert not call.procedure and call.notes is first.notes and not first.notes.kept
 
 
 def test_a_replayed_bridge_turn_does_again_what_it_did_in_kedi() -> None:
@@ -1353,7 +1353,7 @@ CALLED = []
     )
     assert call.procedure and call.risk == "read_only" and call.call_id is None
     [turn] = hook.of("turn")
-    assert turn.notes is call.notes and turn.continues  # Codex continues a cut turn
+    assert turn.notes is call.notes and not turn.notes.kept  # a turn sent, not resumed
     # The turn calls its tool by name, as a hook replaying a recorded call does: outside the
     # turn's run, the call is not handed to the hook again.
     assert turn.call("lookup_city", {"city": "Izmir"}, None) == "Izmir: sunny"
@@ -1426,9 +1426,10 @@ def test_inside_a_turn_python_and_a_nested_harness_run_are_part_of_it() -> None:
         _durability._uninstall()
 
 
-def _interrupted_second_turn(tmp_path: Any, turns: Any) -> tuple[Any, list[Any]]:
+def _interrupted_second_turn(tmp_path: Any, turns: Any) -> tuple[Any, list[Any], bool]:
     """The conversation's first turn replays; an earlier attempt started its second and never
-    finished it. ``turns`` is what Codex's thread holds, newest first."""
+    finished it. ``turns`` is what Codex's thread holds, newest first. Returns the answer, what
+    the app server was sent, and whether the resumed turn said the thread keeps the attempt."""
     import json
 
     recorder = Recorder()
@@ -1441,16 +1442,22 @@ def _interrupted_second_turn(tmp_path: Any, turns: Any) -> tuple[Any, list[Any]]
         first.close()
     recorded = next(event[2] for event in recorder.events if event[0] == "turn")
 
+    kept: list[bool] = []
+
     class Resumed(Recorder):
         def harness_turn_sync(self, turn: _durability._Turn, send: Any) -> Any:
-            return send(True) if turn.subject["thread"] else recorded
+            if not turn.subject["thread"]:
+                return recorded
+            record = send(True)
+            kept.append(turn.notes.kept)
+            return record
 
     _durability._install(Resumed())
     second, log = _fake_codex(tmp_path, "second", turns)
     try:
-        return compile_program(parse_program(CONVERSATION), agent=second).run_main(), [
-            json.loads(line) for line in log.read_text().splitlines()
-        ]
+        answer = compile_program(parse_program(CONVERSATION), agent=second).run_main()
+        sent = [json.loads(line) for line in log.read_text().splitlines()]
+        return answer, sent, kept[0]
     finally:
         _durability._uninstall()
         second.close()
@@ -1463,17 +1470,19 @@ def test_an_interrupted_codex_turn_continues_on_its_thread(tmp_path: Any) -> Non
     from kedi.agent_adapter.adapters.codex.adapter import _CONTINUE
 
     cut = {"id": "turn-9", "status": "interrupted", "items": []}
-    _, messages = _interrupted_second_turn(tmp_path, [cut, RECORDED_FIRST])
+    _, messages, kept = _interrupted_second_turn(tmp_path, [cut, RECORDED_FIRST])
     [start] = [m for m in messages if m.get("method") == "turn/start"]
     assert start["params"]["input"] == [{"type": "text", "text": _CONTINUE}]
+    assert kept  # the calls the attempt finished are in the thread
 
 
 def test_an_interrupted_codex_turn_that_never_reached_its_thread_is_sent_as_written(
     tmp_path: Any,
 ) -> None:
-    _, messages = _interrupted_second_turn(tmp_path, [RECORDED_FIRST])
+    _, messages, kept = _interrupted_second_turn(tmp_path, [RECORDED_FIRST])
     [start] = [m for m in messages if m.get("method") == "turn/start"]
     assert start["params"]["input"] == [{"type": "text", "text": "second"}]
+    assert not kept
 
 
 def test_a_codex_turn_finished_but_never_recorded_is_taken_from_its_thread(tmp_path: Any) -> None:
@@ -1482,8 +1491,8 @@ def test_a_codex_turn_finished_but_never_recorded_is_taken_from_its_thread(tmp_p
         "status": "completed",
         "items": [{"type": "agentMessage", "text": "kept"}],
     }
-    answer, messages = _interrupted_second_turn(tmp_path, [done, RECORDED_FIRST])
-    assert answer.endswith("| kept")
+    answer, messages, kept = _interrupted_second_turn(tmp_path, [done, RECORDED_FIRST])
+    assert answer.endswith("| kept") and kept
     assert not [m for m in messages if m.get("method") == "turn/start"]
 
 
