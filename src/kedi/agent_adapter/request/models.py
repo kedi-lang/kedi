@@ -72,6 +72,12 @@ class InstructionPart:
     content: str
 
 
+# The instruction parts one call adds for its own kind. The other parts come from the profile.
+CALL_INSTRUCTIONS = frozenset(
+    {"template.instructions", "media_output.instructions", "runtime.claim"}
+)
+
+
 @dataclass(frozen=True, slots=True, kw_only=True)
 class ToolDefinition:
     """Immutable tool contract, including tools pending native activation."""
@@ -240,6 +246,27 @@ class AgentRunRequest:
     def instruction_text(self) -> str | None:
         rendered = "\n\n".join(part.content for part in self.instructions if part.content)
         return rendered or None
+
+    def with_call_instructions_in_prompt(self) -> AgentRunRequest:
+        """This request for a backend whose session keeps one system prompt.
+
+        A harness continues a native session, and a session has one system prompt: a turn
+        sent under another cannot continue it. The parts a call adds for its own kind (a
+        template's, a claim's, how to name media) move to the head of the prompt, and the
+        instructions are the profile's, the same for every turn of a conversation.
+        """
+
+        moved = [part for part in self.instructions if part.identity in CALL_INSTRUCTIONS]
+        if not moved:
+            return self
+        head = "\n\n".join(part.content for part in moved)
+        return replace(
+            self,
+            prompt=self.prompt.with_content(f"{head}\n\n{self.prompt.content}"),
+            instructions=tuple(
+                part for part in self.instructions if part.identity not in CALL_INSTRUCTIONS
+            ),
+        )
 
     def render(
         self,

@@ -1,0 +1,196 @@
+"""Every turn of a conversation continues one Claude session (#462).
+
+A Claude session has one system prompt. A typed turn carried Kedi's template instructions in
+its system prompt and a text turn did not, so each switch between them started a new session
+that had seen nothing, and the program went on with wrong values.
+"""
+
+from __future__ import annotations
+
+import sys
+from dataclasses import dataclass
+from types import ModuleType
+from typing import Any
+
+import pytest
+
+from kedi.agent_adapter import ClaudeAdapter
+from kedi.agent_adapter.request import (
+    AgentRunRequest,
+    ConversationCoordinates,
+    InstructionPart,
+    PromptDraft,
+    RunMetadata,
+)
+from kedi.agent_adapter.request.lowering import lower_request_sync
+from kedi.engine import SequentialEngine
+from kedi.lang import compile_program, parse_program
+
+MIXED_TURNS = """> history: enabled
+[ack] << The codeword is HERON. Reply with the single word: noted
+>> The colour is teal. The number of facts so far is [count: int].
+[word] << What is the codeword? Reply with the word only.
+>> The codeword from the first turn is [codeword: str].
+= <codeword>
+"""
+TEMPLATE = InstructionPart(identity="template.instructions", source="runtime", content="<T/>")
+PROFILE = InstructionPart(identity="profile.instructions", source="profile", content="Be brief.")
+
+
+@pytest.fixture
+def queries(monkeypatch: pytest.MonkeyPatch) -> list[dict[str, Any]]:
+    """A stand-in for the Claude Agent SDK: each query's options, prompt and session."""
+
+    seen: list[dict[str, Any]] = []
+
+    class Options:
+        def __init__(self, **kwargs: Any) -> None:
+            self.kwargs = kwargs
+
+    class HookMatcher:
+        def __init__(self, *, matcher: str | None = None, hooks: list[Any] | None = None) -> None:
+            self.matcher = matcher
+            self.hooks = hooks or []
+
+    @dataclass
+    class ResultMessage:
+        session_id: str
+        structured_output: Any = None
+        result: str = "noted"
+        is_error: bool = False
+
+    @dataclass
+    class Block:
+        text: str = ""
+
+    def value(schema: dict[str, Any]) -> Any:
+        if schema.get("type") == "object":
+            return {name: value(sub) for name, sub in schema.get("properties", {}).items()}
+        return 1 if schema.get("type") == "integer" else "noted"
+
+    async def query(*, prompt: str, options: Options) -> Any:
+        resumed = options.kwargs.get("resume")
+        session = resumed or f"session-{sum(item['resume'] is None for item in seen) + 1}"
+        seen.append(
+            {
+                "prompt": prompt,
+                "resume": resumed,
+                "session": session,
+                "system": options.kwargs.get("system_prompt"),
+            }
+        )
+        fmt = options.kwargs.get("output_format")
+        yield ResultMessage(
+            session_id=session,
+            structured_output=None if fmt is None else value(fmt["schema"]),
+        )
+
+    def tool(*, name: str, description: str, input_schema: dict[str, Any]) -> Any:
+        return lambda fn: fn
+
+    sdk = ModuleType("claude_agent_sdk")
+    for name, item in {
+        "ClaudeAgentOptions": Options,
+        "HookMatcher": HookMatcher,
+        "ResultMessage": ResultMessage,
+        "SystemMessage": Block,
+        "TextBlock": Block,
+        "ToolUseBlock": Block,
+        "AssistantMessage": Block,
+        "UserMessage": Block,
+        "query": query,
+        "tool": tool,
+        "create_sdk_mcp_server": lambda *, name, tools: {"name": name, "tools": tools},
+    }.items():
+        setattr(sdk, name, item)
+    monkeypatch.setitem(sys.modules, "claude_agent_sdk", sdk)
+    return seen
+
+
+def _run(source: str) -> Any:
+    runtime = compile_program(
+        parse_program(source), agent=ClaudeAdapter(model="claude"), engine=SequentialEngine()
+    )
+    return runtime.run_main()
+
+
+def test_text_and_typed_turns_of_a_conversation_share_one_session(
+    queries: list[dict[str, Any]],
+) -> None:
+    _run(MIXED_TURNS)
+
+    assert [item["resume"] for item in queries] == [None, "session-1", "session-1", "session-1"]
+    assert {item["session"] for item in queries} == {"session-1"}
+    # One system prompt for the session: the template's instructions come with its prompt.
+    assert len({str(item["system"]) for item in queries}) == 1
+    assert "<TemplateInstructions>" not in str(queries[0]["system"])
+    text, typed, _, _ = (item["prompt"] for item in queries)
+    assert not text.startswith("<TemplateInstructions>")
+    assert typed.startswith("<TemplateInstructions>")
+    assert "The template string:" in typed
+
+
+def test_a_typed_turn_outside_a_conversation_keeps_its_instructions_in_the_system_prompt(
+    queries: list[dict[str, Any]],
+) -> None:
+    _run("[count: int] << How many facts are there?\n= `count`\n")
+    _run(">> The number of facts is [count: int].\n= `count`\n")
+
+    plain, template = queries
+    assert plain["resume"] is None and template["resume"] is None
+    assert "<TemplateInstructions>" in str(template["system"])
+    assert not template["prompt"].startswith("<TemplateInstructions>")
+
+
+def _request(*parts: InstructionPart, conversation: bool = True) -> AgentRunRequest:
+    return AgentRunRequest(
+        prompt=PromptDraft(content="The colour is [colour].", kind="template"),
+        instructions=parts,
+        conversation=(
+            ConversationCoordinates(
+                session_id="s", lane_identity="l", cache_epoch=0, cache_key="k", history_count=0
+            )
+            if conversation
+            else None
+        ),
+        metadata=RunMetadata(
+            run_id="run", turn_sequence=0, prompt_kind="template", call_kind="invoke"
+        ),
+    )
+
+
+def test_a_calls_own_instructions_move_to_the_head_of_its_prompt() -> None:
+    moved = _request(TEMPLATE, PROFILE).with_call_instructions_in_prompt()
+
+    assert moved.prompt.content == "<T/>\n\nThe colour is [colour]."
+    assert moved.instructions == (PROFILE,)
+    # A request with nothing of its own is left as it is.
+    plain = _request(PROFILE)
+    assert plain.with_call_instructions_in_prompt() is plain
+
+
+def test_only_a_conversation_on_a_session_backend_lowers_its_calls_this_way() -> None:
+    class Backend:
+        session_system_prompt = False
+
+        def __init__(self) -> None:
+            self.calls: list[dict[str, Any]] = []
+
+        def invoke_sync(self, *, prompt: str, **kwargs: Any) -> str:
+            self.calls.append({"prompt": prompt, **kwargs})
+            return "ok"
+
+    class SessionBackend(Backend):
+        session_system_prompt = True
+
+    def lowered(backend: Backend, *, conversation: bool) -> dict[str, Any]:
+        lower_request_sync(backend, _request(TEMPLATE, PROFILE, conversation=conversation))
+        return backend.calls[-1]
+
+    in_prompt = lowered(SessionBackend(), conversation=True)
+    assert in_prompt == {"prompt": "<T/>\n\nThe colour is [colour].", "instructions": "Be brief."}
+    for call in (
+        lowered(SessionBackend(), conversation=False),
+        lowered(Backend(), conversation=True),
+    ):
+        assert call == {"prompt": "The colour is [colour].", "instructions": "<T/>\n\nBe brief."}

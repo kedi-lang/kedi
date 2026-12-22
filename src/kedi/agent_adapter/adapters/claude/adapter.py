@@ -107,6 +107,9 @@ class ClaudeAdapter(HookRegistrationMixin):
     kind: AgentAdapterKind = "agent-harness"
     shortname = "claude"
     supports_native_subagent_resume = True
+    # A Claude session has one system prompt, and a turn under another starts a new session:
+    # in a conversation, what a call adds to the instructions goes in its prompt.
+    session_system_prompt = True
     capabilities = AdapterCapabilities(
         supports_structured_output=True,
         supports_tool_registration=True,
