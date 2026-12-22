@@ -27,6 +27,7 @@ from kedi.agent_adapter.approvals.policy import (
 )
 from kedi.agent_adapter.codemode import CodeModeLimits
 from kedi.agent_adapter.codemode.submissions import (
+    SUBMIT_INSTRUCTIONS,
     SubmittedFields,
     request_submissions,
     turn_corrections,
@@ -112,6 +113,9 @@ class CodexAdapter(HookRegistrationMixin):
 
     kind: AgentAdapterKind = "agent-harness"
     shortname = "codex"
+    # A thread keeps its developer instructions, and a turn under others starts a new thread:
+    # in a conversation, what a call adds to the instructions goes in its prompt (#462).
+    session_system_prompt = True
     capabilities = AdapterCapabilities(
         supports_structured_output=True,
         supports_tool_registration=True,
@@ -595,13 +599,18 @@ class CodexAdapter(HookRegistrationMixin):
                 with_approval_policies(tool, policies, adapter_shortname=self.shortname)
                 for tool in self.scoped_tools
             )
+        # A thread keeps its developer instructions: in a conversation, how to submit comes
+        # with the request (#462).
+        submits_in_prompt = submissions is not None and self._conversation_var.get() is not None
+        if submits_in_prompt:
+            prompt = f"{SUBMIT_INSTRUCTIONS}\n\n{prompt}"
         system = append_codemode_instructions(
             profile.call_instructions(instructions),
             enabled=codemode_settings is not None,
             preloaded_tools=(
                 codemode_bridge.preloaded_tools if codemode_bridge is not None else ()
             ),
-            submit_outputs=submissions is not None,
+            submit_outputs=submissions is not None and not submits_in_prompt,
             snapshots=codemode_settings is not None and codemode_settings.snapshots,
         )
         dispatcher = current_hook_dispatcher()
