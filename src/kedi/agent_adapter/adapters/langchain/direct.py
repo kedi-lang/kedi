@@ -35,7 +35,7 @@ from kedi.agent_adapter.request.retry import request_retry_limit
 from kedi.run_budget import admit_run_operation, assert_no_hidden_model_retries
 
 from .messages import _langchain_invocation_usage
-from .structured import native_output_keeps, native_structured_output
+from .structured import native_output_keeps, native_structured_output, unknown_claude
 
 if TYPE_CHECKING:
     from .adapter import LangChainAdapter
@@ -146,7 +146,29 @@ def _structured(chat: Any, output: DirectOutput) -> Any:
             return chat.with_structured_output(schema, method="json_schema", include_raw=True)
         except (TypeError, ValueError, NotImplementedError):
             pass
+    if unknown_claude(chat):
+        return _offered_tool(chat, schema)
     return chat.with_structured_output(schema, include_raw=True)
+
+
+def _offered_tool(chat: Any, schema: dict[str, Any]) -> Any:
+    """The output tool, offered and not forced: what LangChain's own structured output builds
+    for the Claude models it knows refuse a forced tool. A reply without the call has no parsed
+    answer, and its text is read as the answer."""
+
+    from operator import itemgetter
+
+    from langchain_core.output_parsers.openai_tools import JsonOutputKeyToolsParser
+    from langchain_core.runnables import RunnableMap, RunnablePassthrough
+
+    parser = JsonOutputKeyToolsParser(key_name=OUTPUT_NAME, first_tool_only=True)
+    parsed = RunnablePassthrough.assign(
+        parsed=itemgetter("raw") | parser, parsing_error=lambda _: None
+    )
+    unparsed = RunnablePassthrough.assign(parsed=lambda _: None)
+    return RunnableMap(raw=chat.bind_tools([schema])) | parsed.with_fallbacks(
+        [unparsed], exception_key="parsing_error"
+    )
 
 
 async def _request(

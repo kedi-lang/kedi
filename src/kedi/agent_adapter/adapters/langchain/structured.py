@@ -3,14 +3,66 @@
 Anthropic's native structured output closes every object of the schema (langchain-anthropic
 sends it through the SDK's ``transform_schema``): a map such as ``dict[str, int]`` or an open
 ``dict`` becomes an empty object, and the model can only answer ``{}``.
+
+LangChain reads what a model can do from its profile, and a Claude model newer than the
+installed langchain-anthropic has none. It is then asked through a tool LangChain forces, which
+the Claude models since Sonnet 5.5 refuse, with 4096 output tokens (#461). Kedi sets such a
+model up as the nearest earlier version LangChain knows, and offers it the tool unforced.
 """
 
 from __future__ import annotations
 
+import re
 from typing import Any
 
 from kedi.agent_adapter.prefix_cache import langchain_provider_cache_policy
 from kedi.errors import KediExecutionError
+
+_CLAUDE_VERSION = re.compile(r"^(?P<family>claude-[a-z]+)-(?P<major>\d+)-(?P<minor>\d{1,2})$")
+
+
+def _known_profile(chat: Any, name: str) -> dict[str, Any]:
+    """The profile LangChain has for the model ``name`` of ``chat``'s class, or none."""
+
+    return dict(chat.model_copy(update={"model": name})._resolve_model_profile() or {})
+
+
+def unknown_claude(chat: Any) -> bool:
+    """Whether this is a Claude model the installed langchain-anthropic has no profile for."""
+
+    return langchain_provider_cache_policy(chat).provider == "anthropic" and not _known_profile(
+        chat, chat.model
+    )
+
+
+def as_earlier_claude(chat: Any, *, max_tokens_given: bool) -> Any:
+    """``chat``, or for a Claude model LangChain has no profile for, a copy set up as the
+    nearest earlier version it knows: that version's profile and output token limit.
+
+    `claude-sonnet-5-6` is set up as `claude-sonnet-5-5`. A model with no earlier version
+    LangChain knows, one with a profile of its own, and a given ``max_tokens`` are left alone.
+    """
+
+    if getattr(chat, "profile", None) or not unknown_claude(chat):
+        return chat
+    version = _CLAUDE_VERSION.match(chat.model)
+    if version is None:
+        return chat
+    family, major = version["family"], version["major"]
+    earlier = next(
+        (
+            profile
+            for minor in range(int(version["minor"]) - 1, -1, -1)
+            if (profile := _known_profile(chat, f"{family}-{major}-{minor}"))
+        ),
+        _known_profile(chat, f"{family}-{major}"),
+    )
+    if not earlier:
+        return chat
+    max_tokens = (
+        chat.max_tokens if max_tokens_given else earlier.get("max_output_tokens", chat.max_tokens)
+    )
+    return chat.model_copy(update={"profile": earlier, "max_tokens": max_tokens})
 
 
 def native_structured_output(chat: Any) -> bool:
