@@ -11,14 +11,21 @@ from __future__ import annotations
 import json
 import sys
 from dataclasses import dataclass
-from types import ModuleType
+from decimal import Decimal
+from types import ModuleType, SimpleNamespace
 from typing import Any, cast
 
 import pytest
 
 from kedi.agent_adapter import ClaudeAdapter, CodexAdapter
+from kedi.agent_adapter.adapters.claude.messages import (
+    _claude_query_cost,
+    _claude_session_cost_before,
+    _claude_session_state,
+)
 from kedi.agent_adapter.adapters.codex.app_server import CodexAppServerClient, CodexTurnResult
 from kedi.agent_adapter.codemode.submissions import SUBMIT_INSTRUCTIONS
+from kedi.agent_adapter.invocation import InvocationUsage, observe_invocations
 from kedi.agent_adapter.request import (
     AgentRunRequest,
     ConversationCoordinates,
@@ -63,6 +70,10 @@ def queries(monkeypatch: pytest.MonkeyPatch) -> list[dict[str, Any]]:
         structured_output: Any = None
         result: str = "noted"
         is_error: bool = False
+        num_turns: int = 1
+        usage: Any = None
+        # As Claude Code reports it: the session's cost so far, not this query's.
+        total_cost_usd: float | None = None
 
     @dataclass
     class Block:
@@ -88,6 +99,8 @@ def queries(monkeypatch: pytest.MonkeyPatch) -> list[dict[str, Any]]:
         yield ResultMessage(
             session_id=session,
             structured_output=None if fmt is None else value(fmt["schema"]),
+            usage={"input_tokens": 10, "output_tokens": 2},
+            total_cost_usd=0.25 * sum(item["session"] == session for item in seen),
         )
 
     def tool(*, name: str, description: str, input_schema: dict[str, Any]) -> Any:
@@ -133,6 +146,44 @@ def test_text_and_typed_turns_of_a_conversation_share_one_session(
     assert not text.startswith("<TemplateInstructions>")
     assert typed.startswith("<TemplateInstructions>")
     assert "The template string:" in typed
+
+
+def test_each_turn_costs_what_its_session_grew_by(queries: list[dict[str, Any]]) -> None:
+    # One session over four turns reports 0.25, 0.50, 0.75, 1.00: each turn cost 0.25, and
+    # the conversation 1.00, not the 2.50 the four figures add up to.
+    turns: list[InvocationUsage] = []
+    with observe_invocations(turns.append):
+        _run(MIXED_TURNS)
+
+    assert [item["session"] for item in queries] == ["session-1"] * 4
+    assert [item.cost_usd for item in turns] == [Decimal("0.25")] * 4
+
+
+def test_a_querys_cost_is_read_against_its_sessions_last_figure() -> None:
+    result = SimpleNamespace(session_id="session-1", total_cost_usd=0.25)
+    resumed = {"claude_session_id": "session-1", "claude_session_cost": 0.1}
+
+    def before(result_state: dict[str, Any], resume_state: dict[str, Any]) -> Decimal:
+        conversation = SimpleNamespace(result_state=result_state, resume_state=resume_state)
+        return _claude_session_cost_before(conversation, result)
+
+    assert before({}, resumed) == Decimal("0.1")
+    # A second query of the same turn is read against the first one's figure.
+    assert before({**resumed, "claude_session_cost": 0.2}, resumed) == Decimal("0.2")
+    # Another session, a session without a figure, and no conversation: nothing before.
+    assert before({}, {"claude_session_id": "session-0", "claude_session_cost": 9.0}) == 0
+    assert before({}, {"claude_session_id": "session-1", "claude_session_cost": None}) == 0
+    assert _claude_session_cost_before(None, result) == 0
+
+    assert _claude_query_cost(result, Decimal("0.1")) == Decimal("0.15")
+    # A figure below the last one is a count Claude Code started anew.
+    assert _claude_query_cost(result, Decimal("0.4")) == Decimal("0.25")
+    assert _claude_query_cost(SimpleNamespace(total_cost_usd=None), Decimal(0)) is None
+    assert _claude_session_state(result, "fp") == {
+        "claude_session_id": "session-1",
+        "claude_session_fingerprint": "fp",
+        "claude_session_cost": 0.25,
+    }
 
 
 def test_a_turn_that_submits_its_fields_continues_the_session_too(

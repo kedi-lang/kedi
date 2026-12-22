@@ -273,7 +273,37 @@ def _claude_non_retryable_system_error(sdk: Any, message: Any) -> str | None:
     return f"Claude request failed with non-retryable HTTP {status}{detail}"
 
 
-def _claude_invocation_usage(result: Any) -> InvocationUsage:
+def _claude_session_state(result: Any, fingerprint: str) -> dict[str, Any]:
+    """What a conversation keeps of the session a turn ran in, with its cost so far."""
+
+    return {
+        "claude_session_id": result.session_id,
+        "claude_session_fingerprint": fingerprint,
+        "claude_session_cost": getattr(result, "total_cost_usd", None),
+    }
+
+
+def _claude_session_cost_before(conversation: Any, result: Any) -> Decimal:
+    """What ``result``'s session had cost before the query that ended in ``result``.
+
+    Claude Code reports a session's cost so far, not the query's, and a conversation's turns
+    resume one session. The session's last figure is in this turn's state after an earlier
+    query of the turn, and otherwise in the state the turn resumed from.
+    """
+
+    if conversation is None:
+        return Decimal(0)
+    for state in (conversation.result_state, conversation.resume_state):
+        if state.get("claude_session_id") == result.session_id:
+            cost = state.get("claude_session_cost")
+            if isinstance(cost, (int, float)) and not isinstance(cost, bool):
+                return Decimal(str(cost))
+    return Decimal(0)
+
+
+def _claude_invocation_usage(
+    result: Any, *, session_cost_before: Decimal = Decimal(0)
+) -> InvocationUsage:
     usage = getattr(result, "usage", None)
     turns = getattr(result, "num_turns", 0)
     requests = turns if isinstance(turns, int) else 0
@@ -293,7 +323,6 @@ def _claude_invocation_usage(result: Any) -> InvocationUsage:
     total_tokens = _usage_int(values, "total_tokens", "totalTokens")
     if total_tokens == 0:
         total_tokens = input_tokens + output_tokens
-    cost = getattr(result, "total_cost_usd", None)
     return InvocationUsage(
         requests=requests,
         input_tokens=input_tokens,
@@ -301,12 +330,19 @@ def _claude_invocation_usage(result: Any) -> InvocationUsage:
         cache_write_tokens=cache_write_tokens,
         output_tokens=output_tokens,
         total_tokens=total_tokens,
-        cost_usd=(
-            Decimal(str(cost))
-            if isinstance(cost, (int, float)) and not isinstance(cost, bool)
-            else None
-        ),
+        cost_usd=_claude_query_cost(result, session_cost_before),
     )
+
+
+def _claude_query_cost(result: Any, session_cost_before: Decimal) -> Decimal | None:
+    """The cost of one query: what its session's reported cost grew by."""
+
+    cost = getattr(result, "total_cost_usd", None)
+    if not isinstance(cost, (int, float)) or isinstance(cost, bool):
+        return None
+    so_far = Decimal(str(cost))
+    # A figure below the session's last one is a count Claude Code started anew.
+    return so_far - session_cost_before if so_far >= session_cost_before else so_far
 
 
 def _usage_int(values: Mapping[str, Any], *names: str) -> int:
