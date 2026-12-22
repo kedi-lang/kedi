@@ -8,6 +8,10 @@ LangChain reads what a model can do from its profile, and a Claude model newer t
 installed langchain-anthropic has none. It is then asked through a tool LangChain forces, which
 the Claude models since Sonnet 5.5 refuse, with 4096 output tokens (#461). Kedi sets such a
 model up as the nearest earlier version LangChain knows, and offers it the tool unforced.
+
+A direct call asks an OpenAI model on the Responses API for a typed answer through a tool
+call: on the Codex backend, the format of its text output did not give the model a string's
+``format``.
 """
 
 from __future__ import annotations
@@ -72,6 +76,26 @@ def native_structured_output(chat: Any) -> bool:
 
     profile = getattr(chat, "profile", None) or {}
     return isinstance(profile, dict) and profile.get("structured_output") is True
+
+
+def asks_through_a_tool(chat: Any) -> bool:
+    """Whether a direct call asks this model for a typed answer through a tool call, although
+    the model has native structured output: an OpenAI model on the Responses API.
+
+    Observed on the Codex backend with gpt-6.3-astra: asked for a ``date`` through the text
+    format, the model wrote "3 November 2026" as the prompt had it, and the answer failed
+    validation. Under a strict text format the answer validated with a date that fits the
+    format and is wrong ("3333-11-03"). A tool's parameters reach the model with their formats,
+    and a tool call is how the Pydantic AI adapter asks too.
+
+    An agent call keeps LangChain's choice: an answer that does not validate goes back to the
+    model there.
+    """
+
+    return langchain_provider_cache_policy(chat).provider == "openai" and (
+        getattr(chat, "use_responses_api", None) is True
+        or getattr(chat, "output_version", None) == "responses/v1"
+    )
 
 
 def native_output_keeps(chat: Any, schema: dict[str, Any]) -> bool:
