@@ -13,7 +13,7 @@ from pydantic import BaseModel, TypeAdapter
 from kedi.agent_adapter.request.media import media_validation_context
 from kedi.core import KediRuntime
 from kedi.lang.ast import ProcedureDef, TypeRef
-from kedi.lang.compiler.type_system import KediType, coerce_model_value
+from kedi.lang.compiler.type_system import KediType, coerce_model_value, json_form
 from kedi.media import media_error_detail
 
 from .errors import ToolArgumentError
@@ -71,13 +71,22 @@ def _python_callable_argument_validator(
                 annotation = inspect.Parameter.empty
             if annotation is not inspect.Parameter.empty:
                 # A media argument names one of the request's media.
-                value = TypeAdapter(annotation).validate_python(
-                    value, context=media_validation_context()
-                )
+                value = _annotated_argument(annotation, value, media_validation_context())
             validated[name] = value
         return validated
 
     return validate
+
+
+def _annotated_argument(annotation: Any, value: Any, context: Any) -> Any:
+    """A Python function's argument: what a model wrote as JSON is validated as that JSON, so a
+    strict model of the function's own takes a date from its JSON form, as a `~Type` does."""
+
+    adapter = TypeAdapter(annotation)
+    text = json_form(value)
+    if text is None:
+        return adapter.validate_python(value, context=context)
+    return adapter.validate_json(text, context=context)
 
 
 def _coerce_tool_arguments(
@@ -104,10 +113,14 @@ def _coerce_tool_arguments(
         # A media argument names one of the request's media.
         context = media_validation_context()
         try:
+            # A model writes its arguments as JSON: each is validated as that JSON, so a date
+            # or a UUID takes its JSON form, also inside a `~Type`.
             if isinstance(resolved, type) and issubclass(resolved, BaseModel):
-                kwargs[param_name] = coerce_model_value(resolved, provided, context=context)
+                kwargs[param_name] = _model_argument(resolved, provided, context)
             else:
-                kwargs[param_name] = kedi_type.validate(rt, None, provided, context=context)
+                kwargs[param_name] = kedi_type.validate(
+                    rt, None, provided, context=context, wire=True
+                )
         except ValueError as exc:
             # The model reads this error: say which media names it can use.
             detail = media_error_detail(exc)
@@ -115,6 +128,18 @@ def _coerce_tool_arguments(
                 f"Parameter '{param_name}' does not match annotated type"
                 + (f": {detail}" if detail else "")
             ) from exc
+
+
+def _model_argument(model: type[BaseModel], provided: Any, context: Any) -> Any:
+    """A `~Type` argument: a JSON object, or the text of one, is validated as JSON. Anything
+    else (a model instance, a dict of Python objects) is coerced as a program's own value is."""
+
+    text = provided.strip() if isinstance(provided, str) else None
+    if isinstance(provided, dict):
+        text = json_form(provided)
+    if text is None or not (text.startswith("{") and text.endswith("}")):
+        return coerce_model_value(model, provided, context=context)
+    return model.model_validate_json(text, context=context)
 
 
 def _bind_arguments(
