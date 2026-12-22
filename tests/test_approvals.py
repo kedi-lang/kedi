@@ -414,6 +414,8 @@ def test_run_source_cli_denies_risky_tools_without_an_explicit_policy(
     source = """@write_file(path: str) -> str:
   = <path>
 
+> artifacts:
+  enabled: false
 > use: write_file
 >> Write [answer]
 = <answer>
@@ -434,6 +436,8 @@ def test_run_source_cli_explicit_allow_overrides_the_cli_default(
     source = """@write_file(path: str) -> str:
   = <path>
 
+> artifacts:
+  enabled: false
 > use: write_file
 > approval: allow
 >> Write [answer]
