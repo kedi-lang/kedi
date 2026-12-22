@@ -64,7 +64,7 @@ async def direct_request(
         adapter.active_profile.call_instructions(instructions), model=model
     )
     content = await adapter._user_content(prompt, model)
-    messages: list[Any] = adapter._messages_for_prompt(content, model=model)
+    messages: list[Any] = adapter._messages_for_prompt(content, model=model, system=system)
     current = messages[-1]
     history = messages[:-1]
     if isinstance(system, str):

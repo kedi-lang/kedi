@@ -70,6 +70,7 @@ async def direct_request(
 
     from .compat import effective_model, model_from_id
     from .messages import _capture_typesafe_decision_evidence
+    from .system_prompt import under_instructions
 
     profile = adapter.active_profile
     model = effective_model(
@@ -97,6 +98,8 @@ async def direct_request(
         )
         or None,
     )
+    # An agent turn's thinking is not replayed under this request's instructions (#463).
+    history = under_instructions(history, request.instructions) or history
     settings = _settings(adapter, model, lane)
     alternatives = profile.fallback_models
     models = [
