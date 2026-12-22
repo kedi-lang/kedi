@@ -43,7 +43,7 @@ from kedi.agent_adapter.execution import run_sync
 from kedi.agent_adapter.hooks import HookRegistrationMixin, hooked_agent_run
 from kedi.agent_adapter.invocation import InvocationUsage, report_invocation
 from kedi.agent_adapter.meta import AdapterCapabilities, AgentAdapterKind, HookCapabilities
-from kedi.agent_adapter.output_schema import build_output_model
+from kedi.agent_adapter.output_schema import build_output_model, validate_answer
 from kedi.agent_adapter.request import take_prompt_media
 from kedi.agent_adapter.request.media import (
     MediaAttachment,
@@ -252,7 +252,7 @@ class A2AAdapter(HookRegistrationMixin):
             output_type = self.type_builder(output_schema)
         adapter = TypeAdapter(output_type)
         result = await self._send(template, output_schema=adapter.json_schema(), kwargs=kwargs)
-        return adapter.validate_python(result.data)
+        return validate_answer(adapter, result.data)
 
     @hooked_agent_run("template")
     def produce_sync(

@@ -1,5 +1,7 @@
 from __future__ import annotations
 
+import json
+from hashlib import sha256
 from typing import (
     TYPE_CHECKING,
     Any,
@@ -17,6 +19,13 @@ from kedi.effort import pydantic_effort_value
 
 if TYPE_CHECKING:
     from kedi.realtime.streams import DeltaSink
+
+
+def instruction_digest(system: Any) -> str:
+    """The digest a conversation keeps of the system message of its last request."""
+
+    content = getattr(system, "content", system)
+    return sha256(json.dumps(content, sort_keys=True).encode()).hexdigest()
 
 
 def _langchain_uses_explicit_cache_blocks(model: Any | None) -> bool:

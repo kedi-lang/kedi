@@ -71,7 +71,7 @@ from ...hooks.tool_wrapper import (
 )
 from ...invocation import InvocationUsage, report_invocation
 from ...meta import AdapterCapabilities, AgentAdapterKind, HookCapabilities, HookToolOrigin
-from ...output_schema import OutputCorrection
+from ...output_schema import OutputCorrection, validate_answer
 from ...request import (
     JsonSchemaOutput,
     OutputContract,
@@ -1925,7 +1925,7 @@ def _check_answer(
     assert validator is not None
     try:
         # A media-typed value names an image or audio of the request (MEDIA_NAMES).
-        return validator.validate_python(result["data"], context=media_validation_context()), None
+        return validate_answer(validator, result["data"], context=media_validation_context()), None
     except ValidationError as exc:
         return None, output_correction(exc)
 

@@ -28,6 +28,9 @@ def lower_request_sync(
     """Route one semantic request through an adapter's existing native lowering surface."""
 
     kwargs = dict(options.native_kwargs) if options is not None else {}
+    if request.conversation is not None and getattr(adapter, "session_system_prompt", False):
+        # Every turn of the conversation continues one native session (#462).
+        request = request.with_call_instructions_in_prompt()
     if request.instruction_text is not None:
         kwargs["instructions"] = request.instruction_text
     with agent_run_request_scope(request):

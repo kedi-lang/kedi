@@ -24,6 +24,8 @@ from typing import TYPE_CHECKING, Any, Protocol, TypeVar, runtime_checkable
 
 from pydantic import BaseModel, TypeAdapter, ValidationError, create_model
 
+from kedi.agent_adapter.output_schema import validate_answer
+
 if TYPE_CHECKING:
     from kedi.agent_adapter.approvals.policy import ApprovalPolicy
     from kedi.agent_adapter.request import AgentRunRequest
@@ -314,7 +316,8 @@ def read_answer(output: DirectOutput, data: Any, *, answer: str) -> tuple[Any, l
         for name, alternatives in output.captures
     ]
     try:
-        value = TypeAdapter(output.output_type).validate_python(
+        value = validate_answer(
+            TypeAdapter(output.output_type),
             fields[WRAPPED_KEY] if output.wrapped else fields,
             context=media_validation_context(),
         )

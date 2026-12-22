@@ -18,7 +18,9 @@ from kedi.agent_adapter.adapters.claude.messages import (
     _claude_final_text,
     _claude_invocation_usage,
     _claude_non_retryable_system_error,
+    _claude_session_cost_before,
     _claude_session_fingerprint,
+    _claude_session_state,
     _is_result_message,
     _observe_claude_message,
     _output_json_schema,
@@ -35,6 +37,7 @@ from kedi.agent_adapter.adapters.claude.tools import (
 from kedi.agent_adapter.approvals.policy import ApprovalPolicy
 from kedi.agent_adapter.codemode import CodeModeLimits, materialize_mcp_tool_specs
 from kedi.agent_adapter.codemode.submissions import (
+    SUBMIT_INSTRUCTIONS,
     SubmittedFields,
     request_submissions,
     turn_corrections,
@@ -110,6 +113,9 @@ class ClaudeAdapter(HookRegistrationMixin):
     kind: AgentAdapterKind = "agent-harness"
     shortname = "claude"
     supports_native_subagent_resume = True
+    # A Claude session has one system prompt, and a turn under another starts a new session:
+    # in a conversation, what a call adds to the instructions goes in its prompt (#462).
+    session_system_prompt = True
     capabilities = AdapterCapabilities(
         supports_structured_output=True,
         supports_tool_registration=True,
@@ -284,6 +290,9 @@ class ClaudeAdapter(HookRegistrationMixin):
         sdk = _claude_sdk()
         run_kwargs = dict(kwargs)
         instructions = cast(str | None, run_kwargs.pop("instructions", None))
+        if submissions is not None and self._conversation_var.get() is not None:
+            # The session keeps one system prompt: how to submit comes with the request.
+            prompt = f"{SUBMIT_INSTRUCTIONS}\n\n{prompt}"
         # The first native run in the request takes its attachments; nested runs get none.
         attachments = take_prompt_media()
         sdk_prompt = claude_prompt(
@@ -332,15 +341,15 @@ class ClaudeAdapter(HookRegistrationMixin):
                     if _is_result_message(sdk, message):
                         result = cast("ResultMessage", message)
                         conversation = self._conversation_var.get()
+                        cost_before = _claude_session_cost_before(conversation, result)
                         if conversation is not None:
                             conversation.result_state.update(
-                                {
-                                    "claude_session_id": result.session_id,
-                                    "claude_session_fingerprint": session_fingerprint,
-                                }
+                                _claude_session_state(result, session_fingerprint)
                             )
                         if invocation_observer() is not None:
-                            report_invocation(_claude_invocation_usage(message))
+                            report_invocation(
+                                _claude_invocation_usage(message, session_cost_before=cost_before)
+                            )
 
                 from kedi.agent_adapter.subagents.control import current_live_input
 
@@ -401,10 +410,7 @@ class ClaudeAdapter(HookRegistrationMixin):
                 conversation = self._conversation_var.get()
                 if conversation is not None:
                     conversation.result_state.update(
-                        {
-                            "claude_session_id": finished.session_id,
-                            "claude_session_fingerprint": session_fingerprint,
-                        }
+                        _claude_session_state(finished, session_fingerprint)
                     )
                     if isinstance(conversation, AdapterConversationContext):
                         conversation.mark_completed()
@@ -534,7 +540,7 @@ class ClaudeAdapter(HookRegistrationMixin):
             self.active_profile.call_instructions(instructions),
             enabled=codemode_enabled,
             preloaded_tools=codemode_preloaded_tools,
-            submit_outputs=submissions is not None,
+            submit_outputs=submissions is not None and self._conversation_var.get() is None,
             snapshots=codemode_settings is not None and codemode_settings.snapshots,
         )
         _set_claude_system_prompt(

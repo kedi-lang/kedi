@@ -30,6 +30,7 @@ from kedi.agent_adapter.approvals.policy import (
 )
 from kedi.agent_adapter.codemode import CodeModeLimits
 from kedi.agent_adapter.codemode.submissions import (
+    SUBMIT_INSTRUCTIONS,
     SubmittedFields,
     request_submissions,
     turn_corrections,
@@ -51,7 +52,7 @@ from kedi.agent_adapter.hooks import (
 )
 from kedi.agent_adapter.invocation import InvocationUsage, invocation_observer, report_invocation
 from kedi.agent_adapter.meta import AdapterCapabilities, AgentAdapterKind, HookCapabilities
-from kedi.agent_adapter.output_schema import build_output_model
+from kedi.agent_adapter.output_schema import build_output_model, validate_answer
 from kedi.agent_adapter.request import take_prompt_media
 from kedi.agent_adapter.request.context import run_sandbox_snapshots
 from kedi.agent_adapter.subagents import SubagentConversationContext, SubagentExecutionRequest
@@ -115,6 +116,9 @@ class CodexAdapter(HookRegistrationMixin):
 
     kind: AgentAdapterKind = "agent-harness"
     shortname = "codex"
+    # A thread keeps its developer instructions, and a turn under others starts a new thread:
+    # in a conversation, what a call adds to the instructions goes in its prompt (#462).
+    session_system_prompt = True
     capabilities = AdapterCapabilities(
         supports_structured_output=True,
         supports_tool_registration=True,
@@ -704,13 +708,18 @@ class CodexAdapter(HookRegistrationMixin):
                 with_approval_policies(tool, policies, adapter_shortname=self.shortname)
                 for tool in self.scoped_tools
             )
+        # A thread keeps its developer instructions: in a conversation, how to submit comes
+        # with the request (#462).
+        submits_in_prompt = submissions is not None and self._conversation_var.get() is not None
+        if submits_in_prompt:
+            prompt = f"{SUBMIT_INSTRUCTIONS}\n\n{prompt}"
         system = append_codemode_instructions(
             profile.call_instructions(instructions),
             enabled=codemode_settings is not None,
             preloaded_tools=(
                 codemode_bridge.preloaded_tools if codemode_bridge is not None else ()
             ),
-            submit_outputs=submissions is not None,
+            submit_outputs=submissions is not None and not submits_in_prompt,
             snapshots=codemode_settings is not None and codemode_settings.snapshots,
         )
         dispatcher = current_hook_dispatcher()
@@ -893,7 +902,7 @@ def _parse_structured_result(result: CodexTurnResult, output_type: Any) -> Any:
     from kedi.agent_adapter.request.media import media_validation_context
 
     # A media field names one of the request's attachments.
-    return adapter.validate_python(value, context=media_validation_context())
+    return validate_answer(adapter, value, context=media_validation_context())
 
 
 def _json_object_result(result: CodexTurnResult) -> Mapping[str, Any]:

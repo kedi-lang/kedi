@@ -216,6 +216,7 @@ def _run_kwargs(
     from .fallback import RequestFallbackCapability
     from .model_ids import ModelIdRetries
     from .request_retry import RequestRetryCapability
+    from .system_prompt import AnthropicSystemPrompt
 
     if budget is not None:
         from .budget import ModelAdmissionCapability
@@ -247,6 +248,7 @@ def _run_kwargs(
         ),
     )
     capabilities = _with_capability(capabilities, ModelIdRetries, ModelIdRetries)
+    capabilities = _with_capability(capabilities, AnthropicSystemPrompt, AnthropicSystemPrompt)
     from .user_capabilities import deferred_run_capabilities
 
     deferred = deferred_run_capabilities(self, tool_specs)

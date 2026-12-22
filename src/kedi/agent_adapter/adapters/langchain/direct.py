@@ -34,7 +34,8 @@ from kedi.agent_adapter.invocation import InvocationUsage, report_invocation
 from kedi.agent_adapter.request.retry import request_retry_limit
 from kedi.run_budget import admit_run_operation, assert_no_hidden_model_retries
 
-from .structured import native_output_keeps, native_structured_output
+from .messages import _langchain_invocation_usage
+from .structured import native_output_keeps, native_structured_output, unknown_claude
 
 if TYPE_CHECKING:
     from .adapter import LangChainAdapter
@@ -63,7 +64,7 @@ async def direct_request(
         adapter.active_profile.call_instructions(instructions), model=model
     )
     content = await adapter._user_content(prompt, model)
-    messages: list[Any] = adapter._messages_for_prompt(content, model=model)
+    messages: list[Any] = adapter._messages_for_prompt(content, model=model, system=system)
     current = messages[-1]
     history = messages[:-1]
     if isinstance(system, str):
@@ -136,7 +137,7 @@ async def direct_request(
     conversation = adapter._conversation_var.get()
     if isinstance(conversation, AdapterConversationContext):
         # What the model wrote, its `@` calls included; their results never reached it.
-        _record(conversation, history, current, written_answer(value, calls), raw)
+        _record(conversation, history, current, written_answer(value, calls), raw, system)
     return bound
 
 
@@ -148,7 +149,29 @@ def _structured(chat: Any, output: DirectOutput) -> Any:
             return chat.with_structured_output(schema, method="json_schema", include_raw=True)
         except (TypeError, ValueError, NotImplementedError):
             pass
+    if unknown_claude(chat):
+        return _offered_tool(chat, schema)
     return chat.with_structured_output(schema, include_raw=True)
+
+
+def _offered_tool(chat: Any, schema: dict[str, Any]) -> Any:
+    """The output tool, offered and not forced: what LangChain's own structured output builds
+    for the Claude models it knows refuse a forced tool. A reply without the call has no parsed
+    answer, and its text is read as the answer."""
+
+    from operator import itemgetter
+
+    from langchain_core.output_parsers.openai_tools import JsonOutputKeyToolsParser
+    from langchain_core.runnables import RunnableMap, RunnablePassthrough
+
+    parser = JsonOutputKeyToolsParser(key_name=OUTPUT_NAME, first_tool_only=True)
+    parsed = RunnablePassthrough.assign(
+        parsed=itemgetter("raw") | parser, parsing_error=lambda _: None
+    )
+    unparsed = RunnablePassthrough.assign(parsed=lambda _: None)
+    return RunnableMap(raw=chat.bind_tools([schema])) | parsed.with_fallbacks(
+        [unparsed], exception_key="parsing_error"
+    )
 
 
 async def _request(
@@ -170,22 +193,13 @@ async def _request(
             runnable, messages, structured=structured, stream=stream, schema=schema, asked=asked
         )
     except BaseException:
-        report_invocation(
-            InvocationUsage(requests=1, input_tokens=None, output_tokens=None, total_tokens=None)
-        )
+        # The request was made; what it used is not known (not zero, cache counts included).
+        report_invocation(InvocationUsage.unmeasured())
         raise
     _check_model_completion([raw])
-    usage = getattr(raw, "usage_metadata", None) or {}
-    details = usage.get("input_token_details") or {}
-    report_invocation(
-        InvocationUsage(
-            requests=1,
-            input_tokens=usage.get("input_tokens"),
-            cache_read_tokens=details.get("cache_read"),
-            output_tokens=usage.get("output_tokens"),
-            total_tokens=usage.get("total_tokens"),
-        )
-    )
+    # The agent path's own reading of a response's usage: the two paths report the same counts
+    # for the same response, cache writes and their per-TTL keys included.
+    report_invocation(_langchain_invocation_usage({"messages": [raw]}))
     return raw, parsed
 
 
@@ -261,18 +275,23 @@ def _text(message: Any) -> str:
     )
 
 
-def _record(conversation: Any, history: list[Any], current: Any, value: Any, raw: Any) -> None:
-    """Keep the prompt and the answer's text in the conversation, as one plain exchange."""
+def _record(
+    conversation: Any, history: list[Any], current: Any, value: Any, raw: Any, system: Any
+) -> None:
+    """Keep the prompt and the answer's text in the conversation, as one plain exchange, with
+    the digest of the system message they went out under: the thinking ``history`` still
+    holds was made under it."""
 
     from langchain_core.messages import AIMessage, message_to_dict
 
     from kedi.agent_adapter.request.budget import capture_history_usage
 
-    from .adapter import _langchain_without_cache_control
+    from .messages import _langchain_without_cache_control, instruction_digest
 
     usage = getattr(raw, "usage_metadata", None) or {}
     answer = AIMessage(content=answer_text(value), usage_metadata=usage or None)
     messages = [*history, current, answer]
+    conversation.result_state["langchain_instruction_digest"] = instruction_digest(system)
     conversation.result_state["langchain_messages"] = [
         message_to_dict(_langchain_without_cache_control(message)) for message in messages
     ]

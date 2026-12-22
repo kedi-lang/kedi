@@ -1,9 +1,10 @@
 from __future__ import annotations
 
+import json
 from collections.abc import Mapping
 from typing import Any
 
-from pydantic import BaseModel, ConfigDict, Field
+from pydantic import BaseModel, ConfigDict, Field, TypeAdapter
 
 from ..dynamic_models import build_dynamic_model
 from ..resolved_types import ResolvedKediType, annotated_field_metadata
@@ -11,6 +12,17 @@ from ..resolved_types import ResolvedKediType, annotated_field_metadata
 
 class OutputCorrection(ValueError):
     """Structured output the model can correct; the message is the feedback it receives."""
+
+
+def validate_answer(validator: TypeAdapter[Any], value: Any, *, context: Any = None) -> Any:
+    """Validate a value decoded from a model's JSON answer, as the JSON it arrived as.
+
+    A `~Type` is a strict model. Strict validation takes a date, a UUID, a Decimal or a set from
+    its JSON form only when it validates JSON; given the decoded object it refuses the string
+    or the list. The answer is JSON, so every path that decoded it validates it as JSON.
+    """
+
+    return validator.validate_json(json.dumps(value), context=context)
 
 
 def make_repr(cls: type) -> str:

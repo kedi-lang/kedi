@@ -1251,7 +1251,7 @@ def test_langchain_uses_native_cache_blocks_without_accumulating_markers() -> No
 
     with adapter.conversation_scope(conversation):
         system_prompt = adapter._cache_aware_system_prompt("stable instructions", model=model)
-        messages = adapter._messages_for_prompt("new prompt", model=model)
+        messages = adapter._messages_for_prompt("new prompt", model=model, system=None)
 
     assert isinstance(system_prompt, SystemMessage)
     assert system_prompt.content == [
@@ -1372,7 +1372,7 @@ def test_langchain_history_ignores_incomplete_or_invalid_message_snapshots() -> 
     conversation = AdapterConversationContext()
 
     with adapter.conversation_scope(conversation):
-        messages = adapter._messages_for_prompt("fresh prompt")
+        messages = adapter._messages_for_prompt("fresh prompt", system=None)
         adapter._capture_conversation_messages("not a mapping")
         adapter._capture_conversation_messages({"messages": "not a sequence"})
         adapter._capture_conversation_messages({"messages": [object()]})
