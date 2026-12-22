@@ -70,6 +70,7 @@ async def direct_request(
 
     from .compat import effective_model, model_from_id
     from .messages import _capture_typesafe_decision_evidence
+    from .system_prompt import under_instructions
 
     profile = adapter.active_profile
     model = effective_model(
@@ -97,6 +98,8 @@ async def direct_request(
         )
         or None,
     )
+    # An agent turn's thinking is not replayed under this request's instructions (#463).
+    history = under_instructions(history, request.instructions) or history
     settings = _settings(adapter, model, lane)
     alternatives = profile.fallback_models
     models = [
@@ -195,6 +198,8 @@ def _settings(
     from kedi.agent_profile.settings import pydantic_model_settings
     from kedi.effort import pydantic_effort_value
 
+    from .system_prompt import with_system_note
+
     profile = adapter.active_profile
     configured = adapter.model_settings
     settings: dict[str, Any] = dict(configured) if isinstance(configured, Mapping) else {}
@@ -203,7 +208,8 @@ def _settings(
         settings["thinking"] = pydantic_effort_value(profile.effort)
         settings["openai_reasoning_effort"] = None
     settings = pydantic_cache_settings(settings, model=model, conversation=lane) or settings
-    return settings or None
+    # A direct request goes out under the system prompt an agent request of the conversation has.
+    return dict(with_system_note(model, settings) or {}) or None
 
 
 def _parameters(model: Model, output: DirectOutput) -> ModelRequestParameters:

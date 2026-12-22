@@ -24,6 +24,7 @@ from kedi.agent_adapter.adapters.langchain.messages import (
     _langchain_uses_explicit_cache_blocks,
     _langchain_with_cache_control,
     _langchain_without_cache_control,
+    instruction_digest,
 )
 from kedi.agent_adapter.adapters.langchain.middleware import (
     _langchain_approval_middleware,
@@ -483,7 +484,10 @@ class LangChainAdapter(HookRegistrationMixin):
                 ),
             )
             content = await self._user_content(template, model)
-            payload = {"messages": self._messages_for_prompt(content, model=model), **kwargs}
+            payload = {
+                "messages": self._messages_for_prompt(content, model=model, system=system_prompt),
+                **kwargs,
+            }
             async with model_responses_turn(model):
                 result = await self._invoke_agent(agent, payload, emit_final=False)
             _capture_langchain_typesafe_decision_evidence(
@@ -541,7 +545,10 @@ class LangChainAdapter(HookRegistrationMixin):
                 ),
             )
             content = await self._user_content(template, model)
-            payload = {"messages": self._messages_for_prompt(content, model=model), **kwargs}
+            payload = {
+                "messages": self._messages_for_prompt(content, model=model, system=system_prompt),
+                **kwargs,
+            }
             async with model_responses_turn(model):
                 result = _langchain_structured_response(
                     await self._invoke_agent(agent, payload, emit_final=False)
@@ -597,7 +604,12 @@ class LangChainAdapter(HookRegistrationMixin):
             middleware=self._middleware_for_run(model, [], fallbacks=False),
         )
         content = await self._user_content(prompt, model)
-        payload = {"messages": self._messages_for_prompt(content, model=model), **kwargs}
+        payload = {
+            "messages": self._messages_for_prompt(
+                content, model=model, system=None if reads_aloud(label) else instructions
+            ),
+            **kwargs,
+        }
         async with model_responses_turn(model):
             result = await self._invoke_agent(agent, payload, emit_final=False)
         return speech_response(result, label)
@@ -642,7 +654,10 @@ class LangChainAdapter(HookRegistrationMixin):
                 ),
             )
             content = await self._user_content(prompt, model)
-            payload = {"messages": self._messages_for_prompt(content, model=model), **kwargs}
+            payload = {
+                "messages": self._messages_for_prompt(content, model=model, system=system_prompt),
+                **kwargs,
+            }
             async with model_responses_turn(model):
                 return await self._invoke_agent(
                     agent, payload, emit_final=emit_final, submissions=submissions
@@ -1053,9 +1068,17 @@ class LangChainAdapter(HookRegistrationMixin):
         return await user_message(prompt, media, history=history, model=model)
 
     def _messages_for_prompt(
-        self, prompt: str | list[Any] | HumanMessage, *, model: Any | None = None
+        self,
+        prompt: str | list[Any] | HumanMessage,
+        *,
+        model: Any | None = None,
+        system: Any | None,
     ) -> list[Any]:
+        """The conversation's messages and this prompt, for a request under ``system``."""
         from langchain_core.messages import HumanMessage, messages_from_dict
+
+        from kedi.agent_adapter.compaction.codecs import drop_bound_reasoning
+        from kedi.agent_adapter.compaction.langchain_codec import LangChainHistoryCodec
 
         conversation = self._conversation_var.get()
         if conversation is None:
@@ -1069,6 +1092,16 @@ class LangChainAdapter(HookRegistrationMixin):
         serialized = conversation.resume_state.get("langchain_messages")
         if isinstance(serialized, list):
             history = list(messages_from_dict(serialized))
+        # Anthropic binds a thinking block to the system prompt it was made under, and Claude
+        # Sonnet 5.6 and Opus 5.6 refuse one replayed under another (#463): a typed turn after
+        # a text turn, a procedure with its own instructions. The conversation keeps the
+        # digest of the system message of its last request.
+        if conversation.resume_state.get("langchain_instruction_digest") != instruction_digest(
+            system
+        ):
+            history, _ = drop_bound_reasoning(
+                LangChainHistoryCodec().without_bound_reasoning, history, 0
+            )
         history = [_langchain_without_cache_control(message) for message in history]
         current = prompt if isinstance(prompt, HumanMessage) else HumanMessage(content=prompt)
         if _langchain_uses_explicit_cache_blocks(model):

@@ -3964,8 +3964,8 @@ def test_pydantic_adapter_registers_deferred_approval_capability_for_approval_to
 
     assert isinstance(run_kwargs["toolsets"][0], ApprovalRequiredToolset)
     names = [type(capability).__name__ for capability in run_kwargs["capabilities"]]
-    assert len(names) == 6
-    assert names[:2] == ["RequestRetryCapability", "ModelIdRetries"]
+    assert len(names) == 7
+    assert names[:3] == ["RequestRetryCapability", "ModelIdRetries", "AnthropicSystemPrompt"]
     assert any(
         isinstance(capability, HandleDeferredToolCalls) for capability in run_kwargs["capabilities"]
     )
