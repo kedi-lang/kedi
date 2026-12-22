@@ -24,9 +24,11 @@ from pydantic_ai.models.test import TestModel
 from pydantic_ai.providers.anthropic import AnthropicProvider
 
 from kedi.agent_adapter import LangChainAdapter, PydanticAdapter
+from kedi.agent_adapter.adapters.pydantic import direct as pydantic_direct
 from kedi.agent_adapter.adapters.pydantic.system_prompt import (
     AnthropicSystemPrompt,
     under_instructions,
+    with_system_note,
 )
 from kedi.agent_adapter.conversation import AdapterConversationContext
 from kedi.engine import SequentialEngine
@@ -63,6 +65,31 @@ def _value(schema: dict[str, Any]) -> Any:
     return 1 if schema.get("type") == "integer" else "noted"
 
 
+def _bound_to(body: dict[str, Any], upto: int | None = None) -> str:
+    """What a thinking block made after ``body``'s first ``upto`` messages is bound to: the
+    system prompt and those messages, without their cache marks."""
+
+    def blocks(message: dict[str, Any]) -> list[Any]:
+        content = message["content"]
+        if isinstance(content, str):
+            return [{"type": "text", "text": content}]
+        return [{k: v for k, v in block.items() if k != "cache_control"} for block in content]
+
+    system = body.get("system") or []
+    text = system if isinstance(system, str) else "".join(part["text"] for part in system)
+    prefix = [[message["role"], blocks(message)] for message in body["messages"][:upto]]
+    return sha256(json.dumps([text, prefix], sort_keys=True).encode()).hexdigest()
+
+
+def _replays_a_block_out_of_place(body: dict[str, Any]) -> bool:
+    return any(
+        block.get("type") == "thinking" and block["signature"] != _bound_to(body, index)
+        for index, message in enumerate(body["messages"])
+        if isinstance(message["content"], list)
+        for block in message["content"]
+    )
+
+
 def _events(body: dict[str, Any], number: int) -> bytes:
     """A streamed Anthropic message: a thinking block, then the answer the request asks for."""
 
@@ -95,7 +122,7 @@ def _events(body: dict[str, Any], number: int) -> bytes:
         {
             "type": "content_block_delta",
             "index": 0,
-            "delta": {"type": "signature_delta", "signature": "c2ln"},
+            "delta": {"type": "signature_delta", "signature": _bound_to(body)},
         },
         {"type": "content_block_stop", "index": 0},
         {"type": "content_block_start", "index": 1, "content_block": {"type": "text", "text": ""}},
@@ -115,13 +142,17 @@ def _events(body: dict[str, Any], number: int) -> bytes:
 
 def _anthropic_requests(source: str) -> list[tuple[str, int]]:
     """Run ``source`` in agent mode on a Claude model; each request's system prompt and the
-    number of thinking blocks it replays."""
+    number of thinking blocks it replays. The transport refuses, as the API does, a block
+    replayed under another system prompt or after other messages, and none may be refused."""
 
     bodies: list[dict[str, Any]] = []
 
     def handler(request: httpx2.Request) -> httpx2.Response:
         body = json.loads(request.content)
         bodies.append(body)
+        if _replays_a_block_out_of_place(body):
+            error = {"type": "invalid_request_error", "message": "Invalid `signature`"}
+            return httpx2.Response(400, json={"type": "error", "error": error})
         return httpx2.Response(
             200, content=_events(body, len(bodies)), headers={"content-type": "text/event-stream"}
         )
@@ -137,6 +168,7 @@ def _anthropic_requests(source: str) -> list[tuple[str, int]]:
         runtime.run_main()
     except Exception:
         pass  # the guarded turn's note never gets its token: the requests are what is read
+    assert not any(_replays_a_block_out_of_place(body) for body in bodies)
     return [
         (
             json.dumps(body.get("system")),
@@ -158,6 +190,19 @@ def test_a_typed_turn_does_not_replay_a_text_turns_thinking_under_its_own_system
     assert typed != text
     assert again == text
     assert (typed_replays, again_replays) == (0, 0)
+
+
+def test_the_dropped_thinking_stays_dropped_and_later_thinking_is_replayed() -> None:
+    # The second typed turn replays the first typed turn's thinking, which was made after the
+    # text turn's reply without its thinking: the conversation must hold that reply so.
+    source = MIXED_TURNS.replace(
+        "[word] << Which notebook word was given earlier? Reply with that word only.\n= <word>",
+        ">> Nine minus four equals [five: int].\n= <five>",
+    )
+    (_, _), (typed, first_replays), (again, second_replays) = _anthropic_requests(source)
+
+    assert again == typed
+    assert (first_replays, second_replays) == (0, 1)
 
 
 def test_turns_under_the_same_system_prompt_keep_their_thinking() -> None:
@@ -205,6 +250,10 @@ def test_thinking_made_under_other_instructions_is_dropped() -> None:
     assert under_instructions(_history(), "text turn") is None
     assert under_instructions([], "text turn") is None
 
+    # Other instructions, and no Anthropic thinking to drop: nothing to rewrite.
+    plain = [message for message in _history() if isinstance(message, ModelRequest)]
+    assert under_instructions(plain, "typed turn") is None
+
     kept = under_instructions(_history(), "typed turn")
 
     # Only Anthropic binds its thinking to the system prompt.
@@ -242,6 +291,18 @@ def test_each_request_is_prepared_under_its_own_instructions() -> None:
     given = {"framing_announcement": "never"}
     assert prepared(claude, given, "text turn")[0] == given
     assert prepared(TestModel(), None, "text turn")[0] is None
+
+
+def test_a_direct_anthropic_request_carries_the_system_note_too() -> None:
+    # An agent turn's thinking is replayed by a direct turn of the same conversation: both
+    # go out under one system prompt, note included.
+    claude = AnthropicModel("claude-sonnet-5-6", provider=AnthropicProvider(api_key="unused"))
+
+    assert with_system_note(claude, None) == {"framing_announcement": "always"}
+    assert pydantic_direct._settings(PydanticAdapter(model=claude), claude, None) == {
+        "framing_announcement": "always"
+    }
+    assert pydantic_direct._settings(PydanticAdapter(model=TestModel()), TestModel(), None) is None
 
 
 def test_langchain_drops_the_thinking_made_under_another_system_prompt() -> None:

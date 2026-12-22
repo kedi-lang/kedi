@@ -198,6 +198,8 @@ def _settings(
     from kedi.agent_profile.settings import pydantic_model_settings
     from kedi.effort import pydantic_effort_value
 
+    from .system_prompt import with_system_note
+
     profile = adapter.active_profile
     configured = adapter.model_settings
     settings: dict[str, Any] = dict(configured) if isinstance(configured, Mapping) else {}
@@ -206,7 +208,8 @@ def _settings(
         settings["thinking"] = pydantic_effort_value(profile.effort)
         settings["openai_reasoning_effort"] = None
     settings = pydantic_cache_settings(settings, model=model, conversation=lane) or settings
-    return settings or None
+    # A direct request goes out under the system prompt an agent request of the conversation has.
+    return dict(with_system_note(model, settings) or {}) or None
 
 
 def _parameters(model: Model, output: DirectOutput) -> ModelRequestParameters:
