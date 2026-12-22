@@ -636,6 +636,56 @@ def test_maybe_codegen_and_run_program_cli_paths(tmp_path: Path, monkeypatch: An
         raise AssertionError("run_main errors should propagate")
 
 
+def test_a_program_run_from_the_command_line_keeps_a_large_tool_result_as_an_artifact(
+    tmp_path: Path, monkeypatch: Any
+) -> None:
+    """Agent mode has artifacts on by default: a tool result over the default threshold (100 KB)
+    reaches the model as a reference, and the artifact tools stand beside the program's own. The
+    command line's default profile carried no artifact policy, so a program with no
+    ``> artifacts:`` block sent the result whole, and offered no artifact tool."""
+    import json
+
+    from pydantic_ai.messages import ModelResponse, TextPart, ToolCallPart
+    from pydantic_ai.models.function import FunctionModel
+
+    from kedi.agent_adapter.adapters.pydantic import PydanticAdapter
+    from kedi.agent_profile import AgentProfile
+
+    offered: list[list[str]] = []
+    returned: list[str] = []
+
+    def model(messages: Any, info: Any) -> ModelResponse:
+        results = [p for m in messages for p in m.parts if p.part_kind == "tool-return"]
+        if not results:
+            offered.append(sorted(tool.name for tool in info.function_tools))
+            return ModelResponse(parts=[ToolCallPart("report", {})])
+        returned.append(str(results[-1].content))
+        if info.output_tools:
+            tool = info.output_tools[0]
+            key = "response" if "response" in json.dumps(tool.parameters_json_schema) else "value"
+            return ModelResponse(parts=[ToolCallPart(tool.name, {key: "read"})])
+        return ModelResponse(parts=[TextPart("read")])
+
+    monkeypatch.setattr(
+        app, "_build_runtime_adapter", lambda adapter, name: PydanticAdapter(FunctionModel(model))
+    )
+    source = tmp_path / "long.kedi"
+    source.write_text(
+        "```\ndef report() -> str:\n    '''A long report.'''\n    return 'x' * 160_000\n```\n"
+        "> approval: allow\n> use: report\n[a] << Read the report\n= <a>\n",
+        encoding="utf-8",
+    )
+    assert app.run_program_cli(str(source), adapter="pydantic", model=None, mode="agent") == (
+        0,
+        "read",
+    )
+    assert "read_artifact" in offered[0] and "report" in offered[0]
+    assert len(returned[0]) < 10_000 and "ref_id" in returned[0]
+    # The command line's default is the runtime's own, with its approvals asked on the terminal.
+    default = app._cli_default_profile()
+    assert default.artifacts == AgentProfile.empty().artifacts and default.approval is not None
+
+
 def test_run_evals_cli_no_cache_removes_cache_after_run(tmp_path: Path, monkeypatch) -> None:
     # 1.2 (Tekir Q 1.2 decision): with use_cache=False the cache is removed
     # in app.py after the run, in a finally.
