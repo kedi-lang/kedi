@@ -1,20 +1,24 @@
-"""Every turn of a conversation continues one Claude session (#462).
+"""Every turn of a conversation continues one harness session (#462).
 
-A Claude session has one system prompt. A typed turn carried Kedi's template instructions in
-its system prompt and a text turn did not, so each switch between them started a new session
-that had seen nothing, and the program went on with wrong values.
+A Claude session has one system prompt, and a Codex thread one set of developer instructions.
+A typed turn carried Kedi's template instructions there and a text turn did not, so each switch
+between them started a new session that had seen nothing, and the program went on with wrong
+values. Code mode's submit instructions did the same.
 """
 
 from __future__ import annotations
 
+import json
 import sys
 from dataclasses import dataclass
 from types import ModuleType
-from typing import Any
+from typing import Any, cast
 
 import pytest
 
-from kedi.agent_adapter import ClaudeAdapter
+from kedi.agent_adapter import ClaudeAdapter, CodexAdapter
+from kedi.agent_adapter.adapters.codex.app_server import CodexAppServerClient, CodexTurnResult
+from kedi.agent_adapter.codemode.submissions import SUBMIT_INSTRUCTIONS
 from kedi.agent_adapter.request import (
     AgentRunRequest,
     ConversationCoordinates,
@@ -24,6 +28,7 @@ from kedi.agent_adapter.request import (
 )
 from kedi.agent_adapter.request.lowering import lower_request_sync
 from kedi.engine import SequentialEngine
+from kedi.errors import KediExecutionError
 from kedi.lang import compile_program, parse_program
 
 MIXED_TURNS = """> history: enabled
@@ -128,6 +133,89 @@ def test_text_and_typed_turns_of_a_conversation_share_one_session(
     assert not text.startswith("<TemplateInstructions>")
     assert typed.startswith("<TemplateInstructions>")
     assert "The template string:" in typed
+
+
+def test_a_turn_that_submits_its_fields_continues_the_session_too(
+    queries: list[dict[str, Any]],
+) -> None:
+    source = MIXED_TURNS.replace(
+        "> history: enabled", "> history: enabled\n> codemode:\n    submit_outputs: enabled"
+    )
+    # The stand-in submits nothing, so the first typed turn ends the program: its query is read.
+    with pytest.raises(Exception, match="missing outputs"):
+        _run(source)
+
+    text, submitting = queries
+    assert submitting["resume"] == "session-1"
+    assert str(submitting["system"]) == str(text["system"])
+    assert submitting["prompt"].startswith(SUBMIT_INSTRUCTIONS)
+    assert SUBMIT_INSTRUCTIONS not in str(submitting["system"])
+
+
+def _codex_turns(source: str) -> list[dict[str, Any]]:
+    """Run ``source`` on Codex; each turn's thread, developer instructions and prompt."""
+
+    turns: list[dict[str, Any]] = []
+
+    class Client:
+        def run_conversation_turn_sync(self, **kwargs: Any) -> CodexTurnResult:
+            schema = kwargs["turn_params"].get("outputSchema")
+            turns.append(
+                {
+                    "thread": kwargs["thread_id"],
+                    "instructions": kwargs["thread_params"].get("developerInstructions"),
+                    "prompt": kwargs["turn_params"]["input"][0]["text"],
+                }
+            )
+            answer = (
+                "noted" if schema is None else json.dumps(dict.fromkeys(schema["properties"], 1))
+            )
+            return CodexTurnResult(
+                text=answer, turn={}, thread_id=kwargs["thread_id"] or "thread-1"
+            )
+
+        async def run_conversation_turn(self, **kwargs: Any) -> CodexTurnResult:
+            # Code mode runs its turns on the event loop.
+            return self.run_conversation_turn_sync(**kwargs)
+
+        def delete_thread(self, thread_id: str) -> None:
+            pass
+
+        def close(self) -> None:
+            pass
+
+        async def aclose(self) -> None:
+            pass
+
+    adapter = CodexAdapter(client=cast(CodexAppServerClient, Client()))
+    try:
+        compile_program(parse_program(source), agent=adapter, engine=SequentialEngine()).run_main()
+    except KediExecutionError as error:
+        # The stand-in submits nothing, so a turn that must submit its fields ends the program.
+        assert "missing outputs" in str(error)
+    return turns
+
+
+def test_text_and_typed_turns_of_a_conversation_share_one_codex_thread() -> None:
+    turns = _codex_turns(MIXED_TURNS.replace("[codeword: str]", "[codeword: int]"))
+
+    assert [turn["thread"] for turn in turns] == [None, "thread-1", "thread-1", "thread-1"]
+    assert len({turn["instructions"] for turn in turns}) == 1
+    assert turns[1]["prompt"].startswith("<TemplateInstructions>")
+    assert not turns[0]["prompt"].startswith("<TemplateInstructions>")
+
+
+def test_a_codex_turn_that_submits_its_fields_continues_the_thread_too() -> None:
+    text, submitting = _codex_turns(
+        MIXED_TURNS.replace(
+            "> history: enabled", "> history: enabled\n> codemode:\n    submit_outputs: enabled"
+        )
+    )
+
+    assert submitting["thread"] == "thread-1"
+    assert submitting["instructions"] == text["instructions"]
+    assert submitting["prompt"].startswith(SUBMIT_INSTRUCTIONS)
+    assert SUBMIT_INSTRUCTIONS not in submitting["instructions"]
 
 
 def test_a_typed_turn_outside_a_conversation_keeps_its_instructions_in_the_system_prompt(

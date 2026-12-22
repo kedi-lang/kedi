@@ -32,6 +32,7 @@ from kedi.agent_adapter.adapters.claude.tools import (
 from kedi.agent_adapter.approvals.policy import ApprovalPolicy
 from kedi.agent_adapter.codemode import CodeModeLimits, materialize_mcp_tool_specs
 from kedi.agent_adapter.codemode.submissions import (
+    SUBMIT_INSTRUCTIONS,
     SubmittedFields,
     request_submissions,
     turn_corrections,
@@ -108,7 +109,7 @@ class ClaudeAdapter(HookRegistrationMixin):
     shortname = "claude"
     supports_native_subagent_resume = True
     # A Claude session has one system prompt, and a turn under another starts a new session:
-    # in a conversation, what a call adds to the instructions goes in its prompt.
+    # in a conversation, what a call adds to the instructions goes in its prompt (#462).
     session_system_prompt = True
     capabilities = AdapterCapabilities(
         supports_structured_output=True,
@@ -284,6 +285,9 @@ class ClaudeAdapter(HookRegistrationMixin):
         sdk = _claude_sdk()
         run_kwargs = dict(kwargs)
         instructions = cast(str | None, run_kwargs.pop("instructions", None))
+        if submissions is not None and self._conversation_var.get() is not None:
+            # The session keeps one system prompt: how to submit comes with the request.
+            prompt = f"{SUBMIT_INSTRUCTIONS}\n\n{prompt}"
         # The first native run in the request takes its attachments; nested runs get none.
         sdk_prompt = claude_prompt(
             prompt,
@@ -497,7 +501,7 @@ class ClaudeAdapter(HookRegistrationMixin):
             self.active_profile.call_instructions(instructions),
             enabled=codemode_enabled,
             preloaded_tools=codemode_preloaded_tools,
-            submit_outputs=submissions is not None,
+            submit_outputs=submissions is not None and self._conversation_var.get() is None,
             snapshots=codemode_settings is not None and codemode_settings.snapshots,
         )
         _set_claude_system_prompt(
