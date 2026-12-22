@@ -17,7 +17,9 @@ from kedi.agent_adapter.adapters.claude.messages import (
     _claude_final_text,
     _claude_invocation_usage,
     _claude_non_retryable_system_error,
+    _claude_session_cost_before,
     _claude_session_fingerprint,
+    _claude_session_state,
     _is_result_message,
     _observe_claude_message,
     _output_json_schema,
@@ -335,15 +337,15 @@ class ClaudeAdapter(HookRegistrationMixin):
                     if _is_result_message(sdk, message):
                         result = cast("ResultMessage", message)
                         conversation = self._conversation_var.get()
+                        cost_before = _claude_session_cost_before(conversation, result)
                         if conversation is not None:
                             conversation.result_state.update(
-                                {
-                                    "claude_session_id": result.session_id,
-                                    "claude_session_fingerprint": session_fingerprint,
-                                }
+                                _claude_session_state(result, session_fingerprint)
                             )
                         if invocation_observer() is not None:
-                            report_invocation(_claude_invocation_usage(message))
+                            report_invocation(
+                                _claude_invocation_usage(message, session_cost_before=cost_before)
+                            )
 
                 from kedi.agent_adapter.subagents.control import current_live_input
 
@@ -368,10 +370,7 @@ class ClaudeAdapter(HookRegistrationMixin):
                 conversation = self._conversation_var.get()
                 if conversation is not None:
                     conversation.result_state.update(
-                        {
-                            "claude_session_id": result.session_id,
-                            "claude_session_fingerprint": session_fingerprint,
-                        }
+                        _claude_session_state(result, session_fingerprint)
                     )
                     if isinstance(conversation, AdapterConversationContext):
                         conversation.mark_completed()
