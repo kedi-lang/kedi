@@ -79,8 +79,11 @@ def _runtime_globals(runtime_args: CliArgs | None) -> dict[str, Any]:
 
 
 def _cli_default_profile() -> AgentProfile:
-    """Provide interactive approval only for direct CLI program execution."""
-    return AgentProfile(approval=ApprovalPolicy.dynamic(CliApprovalHandler()))
+    """What a program run from the command line starts from: the runtime's own default profile
+    (artifacts on, as for a program run from Python), with approvals asked on the terminal."""
+    return AgentProfile.empty().merge(
+        AgentProfile(approval=ApprovalPolicy.dynamic(CliApprovalHandler()))
+    )
 
 
 def _remove_codegen_cache(source: str) -> None:
