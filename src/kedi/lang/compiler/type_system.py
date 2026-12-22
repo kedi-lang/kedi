@@ -273,9 +273,16 @@ class KediType:
         value: Any,
         *,
         context: Any = None,
+        wire: bool = False,
     ) -> Any:
         """Validate ``value``; ``context`` is Pydantic's validation context, such as the media
-        names a model's tool arguments may use."""
+        names a model's tool arguments may use.
+
+        ``wire`` says the value came decoded from JSON, as a model's tool arguments do. It is
+        then validated as that JSON: strict validation takes a date, a UUID or a set from its
+        JSON form only when it validates JSON. A value that has no JSON form is a Python
+        caller's, and is validated as the object it is.
+        """
 
         from ...promise import force
 
@@ -289,6 +296,9 @@ class KediType:
             raise KediTypeExecutionError(
                 f"Cannot build validator for type {self!s}: {exc}"
             ) from exc
+        text = json_form(value) if wire else None
+        if text is not None:
+            return adapter.validate_json(text, strict=True, context=context)
         return adapter.validate_python(value, strict=True, context=context)
 
     def __repr__(self) -> str:
@@ -389,6 +399,15 @@ def _typeexpr_to_str(e: Optional[TypeExpr]) -> str:
 # ---------------------------------------------------------------------
 # Helpers
 # ---------------------------------------------------------------------
+
+
+def json_form(value: Any) -> str | None:
+    """``value`` as JSON text, or ``None`` when it holds something JSON does not."""
+
+    try:
+        return json.dumps(value)
+    except (TypeError, ValueError):
+        return None
 
 
 def coerce_model_value(model: type[BaseModel], value: Any, *, context: Any = None) -> Any:
