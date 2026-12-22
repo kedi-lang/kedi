@@ -12,6 +12,7 @@ from kedi.agent_adapter.codemode.tool_specs import append_codemode_instructions
 from kedi.agent_adapter.events import AgentMessageResolver
 from kedi.agent_adapter.hooks import HOOK_EVENT_NAMES, current_hook_dispatcher, handler_identity
 from kedi.agent_adapter.invocation import InvocationUsage
+from kedi.agent_adapter.output_schema import validate_answer
 from kedi.agent_adapter.tools.specs import ToolSpec
 from kedi.agent_profile import CodeModeSettings
 
@@ -150,7 +151,7 @@ def _structured_output_value(value: Any, output_type: type[Any]) -> Any:
     if isinstance(output_type, type) and issubclass(output_type, BaseModel):
         if isinstance(value, output_type):
             return value
-        return output_type.model_validate(value, context=context)
+        return validate_answer(TypeAdapter(output_type), value, context=context)
     adapter = TypeAdapter(output_type)
     if (
         _wraps_output(adapter.json_schema())
@@ -158,7 +159,7 @@ def _structured_output_value(value: Any, output_type: type[Any]) -> Any:
         and _WRAPPED_OUTPUT_FIELD in value
     ):
         value = value[_WRAPPED_OUTPUT_FIELD]
-    return adapter.validate_python(value, context=context)
+    return validate_answer(adapter, value, context=context)
 
 
 def _claude_final_text(message: Any, *, may_be_empty: bool) -> str:

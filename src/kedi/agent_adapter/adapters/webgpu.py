@@ -40,6 +40,7 @@ from ..hooks import (
     is_tool_execution_interrupted,
 )
 from ..meta import AdapterCapabilities, AgentAdapterKind, HookCapabilities
+from ..output_schema import validate_answer
 from ..request import (
     SchemaOutput,
     TextOutput,
@@ -317,7 +318,7 @@ class WebGPUAdapter(HookRegistrationMixin):
                         answer = _text_response(response)
                     else:
                         try:
-                            answer = validator.validate_python(data)
+                            answer = validate_answer(validator, data)
                         except ValidationError as exc:
                             messages.append(_final_action(data))
                             messages.append({"role": "user", "content": output_correction(exc)})

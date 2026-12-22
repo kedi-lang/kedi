@@ -502,7 +502,7 @@ def test_webgpu_adapter_validates_non_dict_final_data() -> None:  # 3.9
             "role": "user",
             "content": (
                 "The structured output does not match the required schema:\n"
-                ": Input should be a valid list\n"
+                ": Input should be a valid array\n"
                 "Return a corrected response that matches the schema."
             ),
         },

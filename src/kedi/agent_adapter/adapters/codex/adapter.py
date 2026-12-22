@@ -48,7 +48,7 @@ from kedi.agent_adapter.hooks import (
 )
 from kedi.agent_adapter.invocation import InvocationUsage, invocation_observer, report_invocation
 from kedi.agent_adapter.meta import AdapterCapabilities, AgentAdapterKind, HookCapabilities
-from kedi.agent_adapter.output_schema import build_output_model
+from kedi.agent_adapter.output_schema import build_output_model, validate_answer
 from kedi.agent_adapter.request import take_prompt_media
 from kedi.agent_adapter.request.context import run_sandbox_snapshots
 from kedi.agent_adapter.subagents import SubagentConversationContext, SubagentExecutionRequest
@@ -782,7 +782,7 @@ def _parse_structured_result(result: CodexTurnResult, output_type: Any) -> Any:
     from kedi.agent_adapter.request.media import media_validation_context
 
     # A media field names one of the request's attachments.
-    return adapter.validate_python(value, context=media_validation_context())
+    return validate_answer(adapter, value, context=media_validation_context())
 
 
 def _json_object_result(result: CodexTurnResult) -> Mapping[str, Any]:
