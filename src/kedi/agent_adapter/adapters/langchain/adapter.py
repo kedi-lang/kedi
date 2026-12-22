@@ -29,7 +29,10 @@ from kedi.agent_adapter.adapters.langchain.middleware import (
     _langchain_approval_middleware,
     _langchain_cache_middleware,
 )
-from kedi.agent_adapter.adapters.langchain.structured import agent_response_format
+from kedi.agent_adapter.adapters.langchain.structured import (
+    agent_response_format,
+    as_earlier_claude,
+)
 from kedi.agent_adapter.adapters.langchain.tools import (
     _langchain_mcp_server_configs,
     _langchain_projection_tools,
@@ -135,7 +138,7 @@ def _chat_model_instance(model: Any) -> Any:
         return model
     from langchain.chat_models import init_chat_model
 
-    return without_sdk_retries(init_chat_model(model))
+    return as_earlier_claude(without_sdk_retries(init_chat_model(model)), max_tokens_given=False)
 
 
 def _takes_tools(model: Any) -> bool:
@@ -1012,7 +1015,9 @@ class LangChainAdapter(HookRegistrationMixin):
                 "LangChainAdapter requires langchain optional dependencies. "
                 "Install with: uv add 'kedi[langchain]'"
             ) from exc
-        chat = init_chat_model(model, **settings)
+        chat = as_earlier_claude(
+            init_chat_model(model, **settings), max_tokens_given="max_tokens" in settings
+        )
         # Kedi built this model, so its request retries own the model's retries
         # (docs/MODEL_REQUEST_RETRIES.md); a `max_retries` setting keeps the SDK's own.
         return chat if "max_retries" in settings else without_sdk_retries(chat)
