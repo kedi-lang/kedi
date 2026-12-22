@@ -34,6 +34,7 @@ from kedi.agent_adapter.invocation import InvocationUsage, report_invocation
 from kedi.agent_adapter.request.retry import request_retry_limit
 from kedi.run_budget import admit_run_operation, assert_no_hidden_model_retries
 
+from .messages import _langchain_invocation_usage
 from .structured import native_output_keeps, native_structured_output
 
 if TYPE_CHECKING:
@@ -167,9 +168,8 @@ async def _request(
                     stream.publish(text)
                 result = chunk if result is None else result + chunk
     except BaseException:
-        report_invocation(
-            InvocationUsage(requests=1, input_tokens=None, output_tokens=None, total_tokens=None)
-        )
+        # The request was made; what it used is not known (not zero, cache counts included).
+        report_invocation(InvocationUsage.unmeasured())
         raise
     raw, parsed = (
         (result.get("raw"), result.get("parsed"))
@@ -177,17 +177,9 @@ async def _request(
         else (result, None)
     )
     _check_model_completion([raw])
-    usage = getattr(raw, "usage_metadata", None) or {}
-    details = usage.get("input_token_details") or {}
-    report_invocation(
-        InvocationUsage(
-            requests=1,
-            input_tokens=usage.get("input_tokens"),
-            cache_read_tokens=details.get("cache_read"),
-            output_tokens=usage.get("output_tokens"),
-            total_tokens=usage.get("total_tokens"),
-        )
-    )
+    # The agent path's own reading of a response's usage: the two paths report the same counts
+    # for the same response, cache writes and their per-TTL keys included.
+    report_invocation(_langchain_invocation_usage({"messages": [raw]}))
     return raw, parsed
 
 
