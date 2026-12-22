@@ -184,12 +184,17 @@ class _KediTelemetryCapability(AbstractCapability[Any]):
 class _KediToolResultCapability(AbstractCapability[Any]):
     """Lower tool media and admit native and MCP results before Pydantic commits tool history."""
 
-    def __init__(self, adapter: PydanticAdapter[Any, Any]) -> None:
+    def __init__(
+        self, adapter: PydanticAdapter[Any, Any], deferred_tool_names: frozenset[str] = frozenset()
+    ) -> None:
         self.adapter = adapter
-        self._tool_names: set[str] = set()
+        # Pydantic AI offers a deferred capability's tools to the run's hooks only once it is
+        # loaded, so the names Kedi registered for one are known from the start.
+        self._deferred_tool_names = deferred_tool_names
+        self._tool_names: set[str] = set(deferred_tool_names)
 
     async def for_run(self, ctx: RunContext[Any]) -> _KediToolResultCapability:
-        return type(self)(self.adapter)
+        return type(self)(self.adapter, self._deferred_tool_names)
 
     async def prepare_tools(
         self, ctx: RunContext[Any], tool_defs: list[ToolDefinition]

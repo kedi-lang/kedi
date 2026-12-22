@@ -3,6 +3,7 @@ from __future__ import annotations
 import asyncio
 import re
 from concurrent.futures import ThreadPoolExecutor
+from dataclasses import replace
 from hashlib import sha256
 from threading import Lock
 
@@ -15,7 +16,6 @@ from pydantic_ai.messages import (
     TextPart,
     ToolCallPart,
     ToolReturnPart,
-    post_compaction_window,
 )
 from pydantic_ai.models.function import FunctionModel
 
@@ -355,13 +355,76 @@ def nested_profile():
 
 
 def loaded_ids(messages):
-    parts = [part for message in post_compaction_window(messages) for part in message.parts]
+    # Pydantic AI keeps what was loaded before a compaction, so the whole history counts.
+    parts = [part for message in messages for part in message.parts]
     completed = {part.tool_call_id for part in parts if isinstance(part, LoadCapabilityReturnPart)}
     return {
         part.capability_id
         for part in parts
         if isinstance(part, LoadCapabilityCallPart) and part.tool_call_id in completed
     }
+
+
+def without_load_of(messages, prefix):
+    calls = {
+        part.tool_call_id
+        for message in messages
+        for part in message.parts
+        if isinstance(part, LoadCapabilityCallPart) and part.capability_id.startswith(prefix)
+    }
+    kept = []
+    for message in messages:
+        parts = [part for part in message.parts if getattr(part, "tool_call_id", None) not in calls]
+        if parts:
+            kept.append(replace(message, parts=parts))
+    return kept
+
+
+def test_a_child_loaded_in_history_without_its_parent_stays_hidden():
+    def generate_image() -> str:
+        return "product.png"
+
+    images = Capability(
+        name="images", identity="fixture.images", tools=(generate_image,), defer=True
+    )
+    social = Capability(
+        name="social", identity="fixture.social", capabilities=(images,), defer=True
+    )
+    tool = ToolSpec(
+        name="generate_image",
+        fn=generate_image,
+        risk="read_only",
+        deferred_capability="fixture.images",
+    )
+    offered = []
+
+    def respond(messages, info):
+        offered.append("generate_image" in {tool.name for tool in info.function_tools})
+        loaded = loaded_ids(messages)
+        instructions = effective_instructions(info, messages)
+        for name in ("social", "images"):
+            if not any(identity.startswith(f"kedi_{name}_") for identity in loaded):
+                return ModelResponse(
+                    [
+                        ToolCallPart(
+                            "load_capability",
+                            {"id": native_id(instructions, name)},
+                            f"{name}-{len(offered)}",
+                        )
+                    ]
+                )
+        return ModelResponse([TextPart("done")])
+
+    adapter = PydanticAdapter(FunctionModel(respond))
+    with adapter.profile_override(social.as_profile()), adapter.tool_scope((tool,)):
+        first = adapter.run_sync("Prepare the image.")
+        assert offered == [False, False, True]
+        # An edited history can keep the child's load and lose its parent's. Pydantic AI then
+        # counts the child as loaded; Kedi offers its tools only once the parent is loaded.
+        history = without_load_of(first.all_messages(), "kedi_social_")
+        offered.clear()
+        assert adapter.run_sync("Continue.", message_history=history).output == "done"
+    assert offered == [False, True]
 
 
 def test_parallel_nested_runs_on_shared_adapter_start_with_independent_activation():
@@ -465,7 +528,8 @@ def test_nested_resume_reset_and_reuse_preserve_native_activation_and_guidance(c
         assert (
             adapter.run_sync("Continue.", message_history=cleared.all_messages()).output == "done"
         )
-    assert [phase for phase, _, _ in requests].count("reset") == (3 if compacted else 1)
+    # A compaction keeps what was loaded, so neither history needs a load in the reset run.
+    assert [phase for phase, _, _ in requests].count("reset") == 1
     assert [phase for phase, _, _ in requests].count("reuse") == 1
 
 
