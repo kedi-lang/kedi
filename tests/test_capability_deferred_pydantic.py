@@ -7,6 +7,7 @@ from dataclasses import replace
 
 import pytest
 from pydantic_ai.messages import (
+    CapabilityLoadDeltaPart,
     CompactionPart,
     LoadCapabilityReturnPart,
     ModelResponse,
@@ -347,7 +348,7 @@ def test_restored_deferred_guidance_still_waits_for_native_load():
 
 
 @pytest.mark.parametrize("restore", [False, True])
-def test_native_compaction_requires_reload_and_respects_instruction_reset(restore):
+def test_native_compaction_keeps_the_load_and_respects_instruction_reset(restore):
     capability = AppliedCapability(
         identity="fixture::reader",
         name="reader",
@@ -358,7 +359,7 @@ def test_native_compaction_requires_reload_and_respects_instruction_reset(restor
     applied = AgentProfile(capabilities=(capability,))
     reset = applied.merge(AgentProfile(system="Replacement instructions."))
     profile = reset.merge(applied) if restore else reset
-    phases = iter(["initial", "loaded", "compacted", "reloaded"])
+    phases = iter(["initial", "loaded", "compacted"])
     observed = []
 
     def respond(messages, info):
@@ -366,23 +367,16 @@ def test_native_compaction_requires_reload_and_respects_instruction_reset(restor
         observed.append(phase)
         names = {tool.name for tool in info.function_tools}
         instructions = info.instructions or ""
-        if phase in {"initial", "compacted"}:
+        if phase == "initial":
             assert "read_document" not in names
             assert "Use exact revisions." not in instructions
             identity = re.search(r"kedi_reader_[a-f0-9]{12}", instructions).group()
             return ModelResponse([ToolCallPart("load_capability", {"id": identity}, phase)])
+        # Pydantic AI records the load again after the compaction, so no second load is needed.
         assert "read_document" in names
-        if phase == "reloaded":
+        if phase == "compacted":
             assert "Replacement instructions." in instructions
             assert instructions.count("Use exact revisions.") == int(restore)
-            current_returns = [
-                part
-                for message in post_compaction_window(messages)
-                for part in message.parts
-                if isinstance(part, LoadCapabilityReturnPart)
-            ]
-            assert len(current_returns) == 1
-            assert "Use exact revisions." not in str(current_returns)
         return ModelResponse([TextPart(phase)])
 
     adapter = DeferredPydanticAdapter(FunctionModel(respond))
@@ -395,8 +389,18 @@ def test_native_compaction_requires_reload_and_respects_instruction_reset(restor
         result = adapter.run_sync("Read the document.")
     history = [*result.all_messages(), ModelResponse([CompactionPart(content="Document read.")])]
     with adapter.profile_override(profile), adapter.tool_scope((tool,)):
-        assert adapter.run_sync("Continue.", message_history=history).output == "reloaded"
-    assert observed == ["initial", "loaded", "compacted", "reloaded"]
+        continued = adapter.run_sync("Continue.", message_history=history)
+    assert continued.output == "compacted"
+    assert observed == ["initial", "loaded", "compacted"]
+    window = [
+        part
+        for message in post_compaction_window(continued.all_messages())
+        for part in message.parts
+    ]
+    assert not [part for part in window if isinstance(part, LoadCapabilityReturnPart)]
+    records = [part for part in window if isinstance(part, CapabilityLoadDeltaPart)]
+    assert [len(record.loaded) for record in records] == [1]
+    assert "Use exact revisions." not in str(records)
 
 
 def test_orphan_deferred_tool_is_rejected_before_inference():

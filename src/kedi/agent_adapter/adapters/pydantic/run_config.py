@@ -292,7 +292,10 @@ def _run_kwargs(
     capabilities = _with_capability(
         capabilities,
         _KediToolResultCapability,
-        lambda: _KediToolResultCapability(self),
+        lambda: _KediToolResultCapability(
+            self,
+            frozenset(tool.name for tool in tool_specs if tool.deferred_capability is not None),
+        ),
     )
     codemode = normalize_codemode_settings(
         self.active_profile.codemode or getattr(self, "codemode", None)

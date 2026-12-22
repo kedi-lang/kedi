@@ -39,7 +39,8 @@ def as_earlier_claude(chat: Any, *, max_tokens_given: bool) -> Any:
     """``chat``, or for a Claude model LangChain has no profile for, a copy set up as the
     nearest earlier version it knows: that version's profile and output token limit.
 
-    `claude-sonnet-5-6` is set up as `claude-sonnet-5-5`. A model with no earlier version
+    With langchain-anthropic 1.9.1, `claude-sonnet-5-6` is set up as `claude-sonnet-5-5`; 1.9.3
+    has a profile for it. A model with no earlier version
     LangChain knows, one with a profile of its own, and a given ``max_tokens`` are left alone.
     """
 
