@@ -134,7 +134,7 @@ async def direct_request(
     conversation = adapter._conversation_var.get()
     if isinstance(conversation, AdapterConversationContext):
         # What the model wrote, its `@` calls included; their results never reached it.
-        _record(conversation, history, current, written_answer(value, calls), raw)
+        _record(conversation, history, current, written_answer(value, calls), raw, system)
     return bound
 
 
@@ -210,18 +210,23 @@ def _text(message: Any) -> str:
     )
 
 
-def _record(conversation: Any, history: list[Any], current: Any, value: Any, raw: Any) -> None:
-    """Keep the prompt and the answer's text in the conversation, as one plain exchange."""
+def _record(
+    conversation: Any, history: list[Any], current: Any, value: Any, raw: Any, system: Any
+) -> None:
+    """Keep the prompt and the answer's text in the conversation, as one plain exchange, with
+    the digest of the system message they went out under: the thinking ``history`` still
+    holds was made under it."""
 
     from langchain_core.messages import AIMessage, message_to_dict
 
     from kedi.agent_adapter.request.budget import capture_history_usage
 
-    from .adapter import _langchain_without_cache_control
+    from .messages import _langchain_without_cache_control, instruction_digest
 
     usage = getattr(raw, "usage_metadata", None) or {}
     answer = AIMessage(content=answer_text(value), usage_metadata=usage or None)
     messages = [*history, current, answer]
+    conversation.result_state["langchain_instruction_digest"] = instruction_digest(system)
     conversation.result_state["langchain_messages"] = [
         message_to_dict(_langchain_without_cache_control(message)) for message in messages
     ]

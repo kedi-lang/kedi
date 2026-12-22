@@ -24,6 +24,8 @@ from pydantic_ai.models.test import TestModel
 from pydantic_ai.providers.anthropic import AnthropicProvider
 
 from kedi.agent_adapter import LangChainAdapter, PydanticAdapter
+from kedi.agent_adapter.adapters.langchain import direct as langchain_direct
+from kedi.agent_adapter.adapters.langchain.messages import instruction_digest
 from kedi.agent_adapter.adapters.pydantic import direct as pydantic_direct
 from kedi.agent_adapter.adapters.pydantic.system_prompt import (
     AnthropicSystemPrompt,
@@ -339,3 +341,23 @@ def test_langchain_drops_the_thinking_made_under_another_system_prompt() -> None
     assert adapter._messages_for_prompt("next", system="text turn") == [
         {"role": "user", "content": "next"}
     ]
+
+
+def test_a_langchain_direct_turn_keeps_the_digest_of_its_system_message() -> None:
+    # A direct turn replays the conversation's thinking and stores none of its own: the agent
+    # turn after it, under the same system message, must still find the digest and keep it.
+    conversation = AdapterConversationContext(resume_state={})
+
+    langchain_direct._record(
+        conversation,
+        [],
+        HumanMessage(content="next"),
+        "HERON",
+        AIMessage(content="HERON"),
+        SystemMessage(content="text turn"),
+    )
+
+    digest = sha256(json.dumps("text turn").encode()).hexdigest()
+    assert conversation.result_state["langchain_instruction_digest"] == digest
+    assert instruction_digest("text turn") == digest
+    assert instruction_digest(None) == sha256(b"null").hexdigest()

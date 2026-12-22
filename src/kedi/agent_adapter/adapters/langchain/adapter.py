@@ -5,7 +5,6 @@ import json
 from contextlib import AbstractContextManager, asynccontextmanager, contextmanager
 from contextvars import ContextVar
 from dataclasses import replace
-from hashlib import sha256
 from typing import TYPE_CHECKING, Any, AsyncGenerator, Callable, Generator, Mapping, Sequence, cast
 
 from jsonschema.validators import validator_for
@@ -25,6 +24,7 @@ from kedi.agent_adapter.adapters.langchain.messages import (
     _langchain_uses_explicit_cache_blocks,
     _langchain_with_cache_control,
     _langchain_without_cache_control,
+    instruction_digest,
 )
 from kedi.agent_adapter.adapters.langchain.middleware import (
     _langchain_approval_middleware,
@@ -1090,11 +1090,10 @@ class LangChainAdapter(HookRegistrationMixin):
         # Anthropic binds a thinking block to the system prompt it was made under, and Claude
         # Sonnet 5.6 and Opus 5.6 refuse one replayed under another (#463): a typed turn after
         # a text turn, a procedure with its own instructions. The conversation keeps the
-        # digest of the system message of its last agent request.
-        under = sha256(
-            json.dumps(getattr(system, "content", system), sort_keys=True).encode()
-        ).hexdigest()
-        if conversation.resume_state.get("langchain_instruction_digest") != under:
+        # digest of the system message of its last request.
+        if conversation.resume_state.get("langchain_instruction_digest") != instruction_digest(
+            system
+        ):
             history, _ = drop_bound_reasoning(
                 LangChainHistoryCodec().without_bound_reasoning, history, 0
             )
