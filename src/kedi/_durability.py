@@ -41,9 +41,13 @@ A package installs one hook with :func:`_install`. While it is installed:
   so a hook can run a recorded call again: a Kedi procedure's units replaying, its writes to the
   program are made again. A turn that resumes an earlier attempt the harness kept says so
   (``_TurnNotes.kept``), and finds it by the name the hook gives the turn (``_TurnNotes.name``:
-  a Claude session of its own for every attempt). Kedi's other steps inside a turn (the approvals
-  and hooks of the harness's own tools, a judge's requests) are part of the turn, not units of
-  their own; the approvals and hooks run through ``turn_step``, so a hook can see what they do;
+  a Claude session of its own for every attempt). A turn whose agent names its work (an A2A task)
+  hands the name to the hook as soon as it is known (``turn_work``), and an attempt that is given
+  it follows that work instead of sending the request again (``_TurnNotes.work``), or says that
+  the agent does not know it any more (``_LostWork``). Kedi's other steps inside a turn (the
+  approvals and hooks of the harness's own tools, a judge's requests) are part of the turn, not
+  units of their own; the approvals and hooks run through ``turn_step``, so a hook can see what
+  they do;
 - a tool call, a hook event, an approval and a turn's step name the program's Python they run (the
   tool's function, the handlers): a hook can tell which of the program's values that code reaches;
 - a hook can look at the program's values around a call (``_scopes``: the bindings the running
@@ -236,6 +240,16 @@ class _TurnNotes:
     """A name for the turn, the same on every attempt of the run and no other turn's. The hook
     gives it when it runs the turn, so a harness can name what it keeps for the turn outside
     Kedi (a Claude session) and find that again after a crash, with nothing recorded first."""
+    work: Any = None
+    """What goes on outside Kedi for the turn, as its agent names it (an A2A task's id): given by
+    the hook when an earlier attempt began it, so the turn follows it, or by the agent
+    (:func:`_turn_work`). None before it is known and once it has ended; a turn that fails with
+    ``work`` set lost sight of it."""
+
+
+class _LostWork(Exception):
+    """The agent does not know the work an earlier attempt of the turn began (``_TurnNotes.work``):
+    what became of it is unknown, and the hook decides whether the turn is sent again."""
 
 
 @dataclass(frozen=True)
@@ -347,8 +361,10 @@ class _Hook(Protocol):
     def approval(self, call: _Approval, decide: Callable[[], Any]) -> Any: ...
 
     async def harness_turn(
-        self, turn: _Turn, run: Callable[[bool, str | None], Awaitable[Any]]
+        self, turn: _Turn, run: Callable[[bool, str | None, Any], Awaitable[Any]]
     ) -> Any: ...
+
+    async def turn_work(self, notes: _TurnNotes) -> None: ...
 
     def harness_turn_sync(self, turn: _Turn, run: Callable[[bool, str | None], Any]) -> Any: ...
 
@@ -414,6 +430,13 @@ def _active() -> _Hook | None:
     return None if _in_turn() else _hook
 
 
+def _resumable() -> bool:
+    """Whether the program may be resumed later, from what a hook recorded. Its requests send the
+    whole conversation then, and do not go on from an answer the provider keeps (OpenAI's
+    ``previous_response_id``): it may be gone by the time an attempt comes back to it."""
+    return _hook is not None
+
+
 def _turn_notes_in(*contexts: Context) -> _TurnNotes | None:
     """Notes for one harness run, set in each of ``contexts``, where its callbacks run. A harness
     run inside a turn shares the turn's notes: what it does is part of that turn."""
@@ -443,11 +466,14 @@ async def _harness_turn(
         return await send()
     ran: list[bool] = []
 
-    async def run(interrupted: bool = False, name: str | None = None) -> _TurnRecord:
+    async def run(
+        interrupted: bool = False, name: str | None = None, work: Any = None
+    ) -> _TurnRecord:
         ran.append(True)
         notes.events.clear()
         notes.adapter = adapter
         notes.name = name
+        notes.work = work
         notes.active = True
         token = _turn_notes.set(notes)
         try:
@@ -575,6 +601,18 @@ def _turn_tool(tool: ToolSpec, call_id: str | None = None) -> ToolSpec:
         return _hook.harness_tool_sync(call, run)
 
     return replace(tool, fn=called)
+
+
+async def _turn_work(notes: _TurnNotes | None, work: Any) -> None:
+    """The agent named the turn's work, which the hook records before the turn goes on; or, with
+    None, that work has ended. ``notes`` are the turn's own: a request inside another turn (a
+    judge's) is part of that one, and its work is not followed."""
+    hook = _hook
+    if hook is None or notes is None or not notes.active or notes.work == work:
+        return
+    notes.work = work
+    if work is not None:
+        await hook.turn_work(notes)
 
 
 def _noted_invocation(usage: Any) -> None:

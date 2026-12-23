@@ -442,6 +442,7 @@ class A2AAdapter(HookRegistrationMixin):
                     task_id=task_id,
                     context_id=context_id,
                     attachments=attachments,
+                    notes=notes,
                 ),
             )
         except A2AError as exc:
@@ -469,7 +470,10 @@ class A2AAdapter(HookRegistrationMixin):
         task_id: str | None,
         context_id: str | None,
         attachments: Sequence[MediaAttachment] = (),
+        notes: _durability._TurnNotes | None = None,
     ) -> A2ARemoteResult:
+        """Send the message, or follow the task an earlier attempt of a durable run began with it
+        (``notes.work``)."""
         try:
             from a2a.client.errors import A2AClientError
             from a2a.types import (
@@ -479,6 +483,7 @@ class A2AAdapter(HookRegistrationMixin):
                 SendMessageConfiguration,
                 SendMessageRequest,
             )
+            from a2a.utils.errors import TaskNotFoundError
         except ImportError as exc:
             raise _missing_a2a_dependency() from exc
 
@@ -516,16 +521,19 @@ class A2AAdapter(HookRegistrationMixin):
                 metadata=(structured_output_request(output_schema) if extension_requested else {}),
             )
             accumulator = _ResponseAccumulator(max_bytes=self._max_response_bytes)
+            begun = accumulator.task_id = None if notes is None else notes.work
             deadline = asyncio.get_running_loop().time() + connection.task_timeout
             with agent_event_run(self.shortname) as resolver:
                 try:
-                    await _consume_stream(
-                        client.send_message(request, context=call_context),
-                        accumulator=accumulator,
-                        deadline=deadline,
-                        event_resolver=resolver,
-                        fallback_message_id=message.message_id,
-                    )
+                    if begun is None:
+                        await _consume_stream(
+                            client.send_message(request, context=call_context),
+                            accumulator=accumulator,
+                            deadline=deadline,
+                            event_resolver=resolver,
+                            fallback_message_id=message.message_id,
+                            notes=notes,
+                        )
                 except A2AClientError as exc:
                     if accumulator.task_id is None:
                         raise A2AAmbiguousSendError(
@@ -550,14 +558,22 @@ class A2AAdapter(HookRegistrationMixin):
                         raise A2ATransportError(
                             "Remote A2A response ended without a message or task handle"
                         )
-                    await _recover_observation(
-                        client,
-                        connection=connection,
-                        call_context=call_context,
-                        accumulator=accumulator,
-                        deadline=deadline,
-                        event_resolver=resolver,
-                    )
+                    try:
+                        await _recover_observation(
+                            client,
+                            connection=connection,
+                            call_context=call_context,
+                            accumulator=accumulator,
+                            deadline=deadline,
+                            event_resolver=resolver,
+                        )
+                    except A2ATransportError as exc:
+                        if begun is not None and isinstance(exc.__cause__, TaskNotFoundError):
+                            raise _durability._LostWork(
+                                f"the A2A agent does not know the task {begun} any more"
+                            ) from exc
+                        raise
+                await _durability._turn_work(notes, None)
                 result = accumulator.result(structured=extension_requested)
                 if resolver is not None and result.text is not None:
                     resolver.complete_run(final_text=result.text)
@@ -692,10 +708,13 @@ async def _consume_stream(
     deadline: float,
     event_resolver: Any,
     fallback_message_id: str,
+    notes: _durability._TurnNotes | None = None,
 ) -> None:
     async def consume() -> None:
         async for response in stream:
             accumulator.add(response)
+            if not accumulator.is_complete:
+                await _durability._turn_work(notes, accumulator.task_id)
             if event_resolver is not None and accumulator.latest_message_text:
                 event_resolver.complete_message(
                     f"a2a:{accumulator.task_id or fallback_message_id}",

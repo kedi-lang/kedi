@@ -88,6 +88,9 @@ class Recorder:
         self.events.append(("turn", turn, record))
         return record
 
+    async def turn_work(self, notes: _durability._TurnNotes) -> None:
+        self.events.append(("turn_work", notes.work))
+
     async def harness_tool(self, call: _durability._TurnCall, run: Any) -> Any:
         self.events.append(("harness_tool", call))
         return await run()
@@ -1342,6 +1345,36 @@ def test_an_acp_prompt_is_a_turn_and_its_replay_does_not_ask_the_agent(
         adapter.close()
 
 
+def test_a_durable_run_does_not_go_on_from_an_answer_the_provider_keeps(hook: Recorder) -> None:
+    """OpenAI's Responses API can go on from an earlier answer by its id. A later attempt can come
+    back to a conversation when that answer is gone, so a durable run sends the whole of it, unless
+    the program asks for the other."""
+    from kedi.agent_adapter.conversation import AdapterConversationContext
+    from kedi.agent_adapter.prefix_cache import (
+        langchain_prefix_cache_settings,
+        pydantic_prefix_cache_settings,
+    )
+    from tests.test_history import _openai_model
+
+    conversation = AdapterConversationContext(cache_key="key")
+
+    def settings(asked: dict[str, Any]) -> tuple[dict[str, Any], dict[str, Any]]:
+        by_id = {"use_previous_response_id": True} if asked else {}
+        return (
+            pydantic_prefix_cache_settings(asked, model=_openai_model(), conversation=conversation),
+            langchain_prefix_cache_settings(
+                by_id, model="openai:gpt-5.4", conversation=conversation
+            ),
+        )
+
+    asked = {"openai_previous_response_id": "auto"}
+    kept = {"openai_prompt_cache_key": "key"}, {"model_kwargs": {"prompt_cache_key": "key"}}
+    assert settings({}) == kept
+    assert settings(asked) == (kept[0] | asked, kept[1] | {"use_previous_response_id": True})
+    _durability._uninstall()
+    assert settings({}) == settings(asked)
+
+
 def test_an_a2a_send_is_a_turn_and_its_replay_does_not_ask_the_agent(
     hook: Recorder, monkeypatch: pytest.MonkeyPatch
 ) -> None:
@@ -1396,6 +1429,96 @@ def test_an_a2a_send_is_a_turn_and_its_replay_does_not_ask_the_agent(
         {"raw": sha256(b"\x89PNG").hexdigest(), "media_type": "image/png"},
     ]
     assert (named["task_id"], named["context_id"]) == ("t", "c")
+
+
+def test_an_a2a_turn_names_its_task_and_a_later_attempt_follows_it(
+    hook: Recorder, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """The hook hears the task's id as soon as the agent gives it. A turn that is given it back
+    follows the task and sends nothing, unless the agent has forgotten it: the hook decides then."""
+    from contextlib import asynccontextmanager
+    from types import SimpleNamespace
+
+    from a2a.client.errors import A2AClientError
+    from a2a.types import Artifact, Part, StreamResponse, Task, TaskState, TaskStatus
+    from a2a.utils.errors import TaskNotFoundError, UnsupportedOperationError
+
+    from kedi.a2a.protocol import A2ATransportError
+    from kedi.agent_adapter.adapters.a2a import A2AAdapter
+    from kedi.agent_profile import A2AConnection
+
+    def task(state: str, *answer: str) -> Task:
+        return Task(
+            id="t",
+            status=TaskStatus(state=TaskState.Value(f"TASK_STATE_{state}")),
+            artifacts=[Artifact(artifact_id="a", parts=[Part(text=text)]) for text in answer],
+        )
+
+    sent: list[Any] = []
+    status: list[Any] = []
+
+    async def send_message(request: Any, **_: Any) -> Any:
+        sent.append(request)
+        yield StreamResponse(task=task("WORKING"))
+        assert hook.events[-1] == ("turn_work", "t")
+        yield StreamResponse(task=task("COMPLETED", "sent"))
+
+    async def subscribe(*_: Any, **__: Any) -> Any:
+        raise UnsupportedOperationError("the task has ended")
+        yield  # pragma: no cover
+
+    async def get_task(*_: Any, **__: Any) -> Any:
+        if isinstance(status[0], Exception):
+            raise status[0]
+        return status[0]
+
+    @asynccontextmanager
+    async def scope(*_: Any, **__: Any) -> Any:
+        client = SimpleNamespace(send_message=send_message, subscribe=subscribe, get_task=get_task)
+        yield client, None
+
+    class Resuming(Recorder):
+        async def harness_turn(self, turn: _durability._Turn, run: Any) -> Any:
+            notes = turn.notes
+            try:
+                return await run(True, "name", "t")
+            except _durability._LostWork as error:
+                self.events.append(("lost", str(error)))
+                return await run(True, "name", None)
+            finally:
+                self.events.append(("left", notes.work if notes is not None else None))
+
+    connection = A2AConnection(endpoint="http://localhost:8000", poll_interval=0.001)
+    adapter = A2AAdapter(connection=connection)
+    monkeypatch.setattr(adapter, "_client_scope", scope)
+    _durability._runtimes.append(SimpleNamespace(current_trace_frames=lambda: ()))  # type: ignore[arg-type]
+    try:
+        assert adapter.invoke_sync(prompt="test") == "sent"
+        assert [event[0] for event in hook.events] == ["turn_work", "turn"]
+        [(_, turn, _record)] = [event for event in hook.events if event[0] == "turn"]
+        assert turn.notes.work is None and len(sent) == 1
+
+        _durability._install(resuming := Resuming())
+        status.append(task("COMPLETED", "followed"))
+        assert adapter.invoke_sync(prompt="test") == "followed"
+        assert resuming.events == [("left", None)] and len(sent) == 1
+
+        status[0] = A2AClientError("unreachable")
+        with pytest.raises(A2ATransportError, match="Remote A2A task exists"):
+            adapter.invoke_sync(prompt="test")
+        assert resuming.events[1:] == [("left", "t")] and len(sent) == 1
+
+        status[0] = TaskNotFoundError()
+        hook.events = resuming.events
+        assert adapter.invoke_sync(prompt="test") == "sent"
+        assert resuming.events[2:] == [
+            ("lost", "the A2A agent does not know the task t any more"),
+            ("turn_work", "t"),
+            ("left", None),
+        ]
+        assert len(sent) == 2
+    finally:
+        _durability._runtimes.pop()
 
 
 def test_a_claude_query_is_a_turn_and_its_kedi_tools_go_to_the_hook(
