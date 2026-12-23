@@ -2081,6 +2081,7 @@ def test_codex_is_told_what_the_earlier_calls_of_its_turn_returned(
             call('record({"city": "Oslo"})', "returned", "4 C"),
             call('photo({"city": "Oslo"})', "returned"),
             call('measure({"city": "x"})', "failed", "ValueError: no x"),
+            call('measure({"city": "y"})', "failed", "ValueError: no city of that name"),
             call('measure({"city": "Bergen"})', "cut"),
         )
     )
@@ -2088,10 +2089,11 @@ def test_codex_is_told_what_the_earlier_calls_of_its_turn_returned(
         adapter._CONTINUE,
         adapter._EARLIER,
         '1. record({"city": "Rome"}) finished. What it returned cannot be repeated here.',
-        '2. record({"city": "Oslo"}) finished. It returned:\n4 C',
+        '2. record({"city": "Oslo"}) finished. What it returned:\n4 C',
         '3. photo({"city": "Oslo"}) finished. What it returned cannot be repeated here.',
-        '4. measure({"city": "x"}) failed. It said:\nValueError: no x',
-        '5. measure({"city": "Bergen"}) was interrupted. Make it again if you still need it.',
+        '4. measure({"city": "x"}) failed. Its error:\nValueError: no x',
+        '5. measure({"city": "y"}) failed. Its error cannot be repeated here.',
+        '6. measure({"city": "Bergen"}) was interrupted. Make it again if you still need it.',
     ]
     assert adapter._continue_message(()) == adapter._CONTINUE
 

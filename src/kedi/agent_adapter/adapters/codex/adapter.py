@@ -1112,11 +1112,12 @@ def _continue_message(earlier: Sequence[_durability._EarlierCall]) -> str:
     for call in reversed(earlier):  # the last ones are those it most likely did not read
         if call.outcome == "cut":
             said.append(f"{call.call} was interrupted. Make it again if you still need it.")
-        elif call.said is None or len(call.said) > room:
-            said.append(f"{call.call} finished. What it returned cannot be repeated here.")
+            continue
+        how = "finished. What it returned" if call.outcome == "returned" else "failed. Its error"
+        if call.said is None or len(call.said) > room:
+            said.append(f"{call.call} {how} cannot be repeated here.")
         else:
             room -= len(call.said)
-            how = "finished. It returned" if call.outcome == "returned" else "failed. It said"
             said.append(f"{call.call} {how}:\n{call.said}")
     listed = [f"{number}. {line}" for number, line in enumerate(reversed(said), 1)]
     return "\n\n".join([_CONTINUE, *([_EARLIER, *listed] if listed else [])])
