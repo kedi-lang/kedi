@@ -2067,6 +2067,35 @@ def test_an_interrupted_codex_turn_continues_on_its_thread(tmp_path: Any) -> Non
     assert kept  # the calls the attempt finished are in the thread
 
 
+def test_codex_is_told_what_the_earlier_calls_of_its_turn_returned(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """Its model reads nothing of the calls it made from a script that was cut."""
+    from kedi.agent_adapter.adapters.codex import adapter
+
+    call = _durability._EarlierCall
+    monkeypatch.setattr(adapter, "_EARLIER_LENGTH", 20)
+    message = adapter._continue_message(
+        (
+            call('record({"city": "Rome"})', "returned", "21 C, and this is the oldest"),
+            call('record({"city": "Oslo"})', "returned", "4 C"),
+            call('photo({"city": "Oslo"})', "returned"),
+            call('measure({"city": "x"})', "failed", "ValueError: no x"),
+            call('measure({"city": "Bergen"})', "cut"),
+        )
+    )
+    assert message.split("\n\n") == [
+        adapter._CONTINUE,
+        adapter._EARLIER,
+        '1. record({"city": "Rome"}) finished. What it returned cannot be repeated here.',
+        '2. record({"city": "Oslo"}) finished. It returned:\n4 C',
+        '3. photo({"city": "Oslo"}) finished. What it returned cannot be repeated here.',
+        '4. measure({"city": "x"}) failed. It said:\nValueError: no x',
+        '5. measure({"city": "Bergen"}) was interrupted. Make it again if you still need it.',
+    ]
+    assert adapter._continue_message(()) == adapter._CONTINUE
+
+
 def test_an_interrupted_codex_turn_that_never_reached_its_thread_is_sent_as_written(
     tmp_path: Any,
 ) -> None:

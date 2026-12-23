@@ -468,7 +468,9 @@ class CodexAdapter(HookRegistrationMixin):
         request["stop_event"] = getattr(notes, "stopped", None)
 
         async def resume() -> CodexTurnResult:
-            continued, notes.kept = await asyncio.to_thread(self._continued_request, request)
+            continued, notes.kept = await asyncio.to_thread(
+                self._continued_request, request, notes.earlier
+            )
             # The thread may hold the turn's result already; otherwise the turn is sent.
             return continued if isinstance(continued, CodexTurnResult) else await send(**continued)
 
@@ -495,7 +497,7 @@ class CodexAdapter(HookRegistrationMixin):
         request["stop_event"] = getattr(notes, "stopped", None)
 
         def resume() -> CodexTurnResult:
-            continued, notes.kept = self._continued_request(request)
+            continued, notes.kept = self._continued_request(request, notes.earlier)
             return continued if isinstance(continued, CodexTurnResult) else send(**continued)
 
         def call(name: str, arguments: dict[str, Any], _: str | None) -> Any:
@@ -516,7 +518,7 @@ class CodexAdapter(HookRegistrationMixin):
         )
 
     def _continued_request(
-        self, request: Mapping[str, Any]
+        self, request: Mapping[str, Any], earlier: Sequence[_durability._EarlierCall]
     ) -> tuple[CodexTurnResult | dict[str, Any], bool]:
         """A durable run resumes a turn an earlier attempt started and never finished (#119).
         On a conversation's thread, what that attempt left there decides how: nothing, so the
@@ -542,7 +544,8 @@ class CodexAdapter(HookRegistrationMixin):
         latest = newer[0]
         if latest.get("status") == "completed":
             return _finished_turn(latest, thread_id), True
-        turn_params = {**request["turn_params"], "input": [{"type": "text", "text": _CONTINUE}]}
+        message = [{"type": "text", "text": _continue_message(earlier)}]
+        turn_params = {**request["turn_params"], "input": message}
         return {**request, "turn_params": turn_params}, True
 
     def _turn_subject(self, run: _CodexRun, request: Mapping[str, Any]) -> dict[str, Any]:
@@ -1092,6 +1095,31 @@ _CONTINUE = (
     "where you left off, without repeating steps that already finished, and give your final "
     "answer."
 )
+
+_EARLIER = (
+    "These tool calls of that attempt are on record, in order. You may not have seen what they "
+    "returned."
+)
+_EARLIER_LENGTH = 100_000
+"""How much of what they returned the message repeats, in characters."""
+
+
+def _continue_message(earlier: Sequence[_durability._EarlierCall]) -> str:
+    """What Codex is asked when it goes on with a turn. Of calls it made from one script, its
+    model reads nothing when the script is cut, also not of those that finished: it then gave up,
+    or made them again (seen live). So the message says what they returned."""
+    room, said = _EARLIER_LENGTH, []
+    for call in reversed(earlier):  # the last ones are those it most likely did not read
+        if call.outcome == "cut":
+            said.append(f"{call.call} was interrupted. Make it again if you still need it.")
+        elif call.said is None or len(call.said) > room:
+            said.append(f"{call.call} finished. What it returned cannot be repeated here.")
+        else:
+            room -= len(call.said)
+            how = "finished. It returned" if call.outcome == "returned" else "failed. It said"
+            said.append(f"{call.call} {how}:\n{call.said}")
+    listed = [f"{number}. {line}" for number, line in enumerate(reversed(said), 1)]
+    return "\n\n".join([_CONTINUE, *([_EARLIER, *listed] if listed else [])])
 
 
 def _finished_turn(turn: Mapping[str, Any], thread_id: str) -> CodexTurnResult:

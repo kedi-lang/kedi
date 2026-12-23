@@ -227,6 +227,17 @@ class _TurnRecord:
     events: tuple[tuple[str, Any], ...]
 
 
+@dataclass(frozen=True)
+class _EarlierCall:
+    """A call of a Kedi tool that an earlier attempt of a harness's turn made."""
+
+    call: str
+    """The tool and its arguments, in short."""
+    outcome: Literal["returned", "failed", "cut"]
+    said: str | None = None
+    """What the harness's model was to read of it: the result or the error, None without text."""
+
+
 @dataclass
 class _TurnNotes:
     """What a harness turn does in Kedi while it runs. One per harness run, shared by its
@@ -247,6 +258,9 @@ class _TurnNotes:
     the hook when an earlier attempt began it, so the turn follows it, or by the agent
     (:func:`_turn_work`). None before it is known and once it has ended; a turn that fails with
     ``work`` set lost sight of it."""
+    earlier: tuple[_EarlierCall, ...] = ()
+    """The turn's calls that earlier attempts recorded, in their order, given by the hook: a harness
+    that goes on with the turn may not have read what they returned."""
     stopped: Event = field(default_factory=Event)
     """Set by the hook when the run stops while the turn is open: the turn ends there. A harness
     that keeps its turns (Codex, Claude) gets no answer to the call the run stopped in: its model
