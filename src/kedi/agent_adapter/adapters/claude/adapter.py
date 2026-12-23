@@ -406,6 +406,7 @@ class ClaudeAdapter(HookRegistrationMixin):
                     send,
                     unrecorded=kept_outside,
                     call=lambda name, arguments, _: turn_tools[name](**arguments),
+                    keeps=True,
                 )
                 conversation = self._conversation_var.get()
                 if conversation is not None:

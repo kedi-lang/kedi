@@ -53,6 +53,7 @@ class KediDurabilityMiddleware(AgentMiddleware):
             call.get("id"),
             spec.risk if spec is not None else None,
             procedure=spec is not None and spec.proc is not None,
+            fn=spec.fn if spec is not None else None,
         )
 
     def wrap_model_call(self, request: Any, handler: Any) -> Any:

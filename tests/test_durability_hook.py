@@ -5,6 +5,7 @@ is not decided; these tests pin only what a durable-execution package needs from
 from __future__ import annotations
 
 import asyncio
+import inspect
 from typing import Any
 
 import pytest
@@ -98,12 +99,12 @@ class Recorder:
     def artifact_inventory(self, artifacts: Any) -> _durability._ArtifactPlace | None:
         return self.places.pop(0) if self.places else None
 
-    def turn_step(self, label: str, run: Any) -> Any:
-        self.events.append(("turn_step", label))
+    def turn_step(self, step: _durability._TurnStep, run: Any) -> Any:
+        self.events.append(("turn_step", step))
         return run()
 
-    async def turn_step_async(self, label: str, run: Any) -> Any:
-        self.events.append(("turn_step", label))
+    async def turn_step_async(self, step: _durability._TurnStep, run: Any) -> Any:
+        self.events.append(("turn_step", step))
         return await run()
 
     def assigned(self, owner: dict[str, Any], name: str) -> None: ...
@@ -199,6 +200,7 @@ def test_agent_mode_requests_and_tool_calls_pass_the_hook(hook: Recorder, framew
     )
     assert call.call_id and any("raw invoke w" in label for label in _labels(call.frames))
     assert call.procedure is False  # a Python function
+    assert inspect.unwrap(call.fn) is inspect.unwrap(lookup)
     started, finished = hook.events[0], hook.events[-1]
     assert started[0] == "started" and finished[0] == "finished" and finished[2] is None
 
@@ -259,7 +261,7 @@ def test_langchain_sync_middleware_calls_pass_the_hook(hook: Recorder) -> None:
 
     from kedi.agent_adapter.adapters.langchain.durability import KediDurabilityMiddleware
 
-    spec = SimpleNamespace(risk="mutating", proc=None)
+    spec = SimpleNamespace(risk="mutating", proc=None, fn=print)
     asked = {"settings": {"temperature": 0.2}, "effort": None}
     middleware = KediDurabilityMiddleware(hook, lambda name: spec, "a/model", asked)  # type: ignore[arg-type]
 
@@ -274,6 +276,7 @@ def test_langchain_sync_middleware_calls_pass_the_hook(hook: Recorder) -> None:
     assert request.payload["request"] is not None
     assert (request.model, request.payload["settings"]) == ("a/model", {"temperature": 0.2})
     assert (call.name, call.risk, call.call_id, call.procedure) == ("save", "mutating", "t1", False)
+    assert call.fn is print
 
 
 def test_without_a_hook_runs_get_no_durability_layer() -> None:
@@ -1146,6 +1149,7 @@ def test_a_hook_event_with_handlers_passes_the_hook(hook: Recorder, framework: s
     assert dict(tool.subject["arguments"]) == {"city": "Ankara"}
     assert "run_id" not in tool.subject and "sequence" not in tool.subject
     assert any("raw invoke w" in label for label in _labels(tool.frames))
+    assert len(tool.handlers) == 1 and callable(tool.handlers[0])
     # LangChain dispatches pre_tool_use before the recorded call, so the call holds the edit;
     # Pydantic AI dispatches it inside the call, where a replayed call does not reach it.
     [call] = hook.of("tool")
@@ -1223,6 +1227,8 @@ def test_a_bridge_turn_passes_the_hook_with_what_it_did_in_kedi(hook: Recorder) 
         "t1",
     )
     assert not call.procedure and call.notes is first.notes and not first.notes.kept
+    assert inspect.unwrap(call.fn) is inspect.unwrap(lookup)
+    assert not first.keeps  # a bridge gets the turn again, whole
 
 
 def test_a_replayed_bridge_turn_does_again_what_it_did_in_kedi() -> None:
@@ -1432,7 +1438,7 @@ def test_a_claude_query_is_a_turn_and_its_kedi_tools_go_to_the_hook(
     try:
         assert adapter.invoke_sync(prompt="find the docs") == "found docs"
         [(_, turn, record)] = [event for event in hook.events if event[0] == "turn"]
-        assert turn.adapter == "claude" and turn.unrecorded is None
+        assert turn.adapter == "claude" and turn.unrecorded is None and turn.keeps
         assert turn.subject["prompt"] == "find the docs" and turn.subject["media"] == []
         assert turn.subject["output"] is None and len(turn.subject["session"]) == 64
         [(_, call)] = [event for event in hook.events if event[0] == "harness_tool"]
@@ -1701,6 +1707,7 @@ CALLED = []
     assert call.procedure and call.risk == "read_only" and call.call_id is None
     [turn] = hook.of("turn")
     assert turn.notes is call.notes and not turn.notes.kept  # a turn sent, not resumed
+    assert turn.keeps  # and Codex can go on with it
     # The turn calls its tool by name, as a hook replaying a recorded call does: outside the
     # turn's run, the call is not handed to the hook again.
     assert turn.call("lookup_city", {"city": "Izmir"}, None) == "Izmir: sunny"
@@ -1855,25 +1862,32 @@ def test_a_step_for_a_tool_of_a_harness_is_handed_over_as_part_of_its_turn() -> 
         description=None,
         metadata=None,
     )
+
+    def handler(event: Any) -> None: ...
+
     event = SimpleNamespace(event="pre_tool_use")
     recorder = Recorder()
     _durability._install(recorder)
     _durability._runtimes.append(SimpleNamespace(current_trace_frames=lambda: ()))  # type: ignore[arg-type]
-    token = _durability._turn_notes.set(_durability._TurnNotes(active=True, adapter="rpc"))
+    notes = _durability._TurnNotes(active=True, adapter="rpc")
+    token = _durability._turn_notes.set(notes)
     try:
-        assert _durability._hook_event(event, lambda: "chain") == "chain"
-        assert asyncio.run(_durability._hook_event_async(event, answer)) == "async chain"
+        assert _durability._hook_event(event, (handler,), lambda: "chain") == "chain"
+        ran = _durability._hook_event_async(event, (handler,), answer)
+        assert asyncio.run(ran) == "async chain"
         assert resolve_tool_approval(policy, request).reason == "yes"
         assert asyncio.run(resolve_tool_approval_async(policy, request)).reason == "yes"
-        steps = [name for kind, name in recorder.events if kind == "turn_step"]
+        steps = recorder.of("turn_step")
         hooks, approval = "pre_tool_use hooks of the rpc turn", "approval of shell of the rpc turn"
-        assert steps == [hooks, hooks, approval, approval]
-        # Outside a turn they are units of their own. A handler told of a recorded answer is named.
+        assert [step.label for step in steps] == [hooks, hooks, approval, approval]
+        assert [step.code for step in steps] == [(handler,)] * 2 + [(policy.handler,)] * 2
+        assert all(step.notes is notes for step in steps)
+        # Outside a turn they are units of their own.
         _durability._turn_notes.set(None)
         assert resolve_tool_approval(policy, request).reason == "yes"
         other = ApprovalPolicy.dynamic(lambda _: ApprovalDecision.allow())
         assert resolve_tool_approval(other, request).decision == "allow"
-        assert [call.handler for call in recorder.of("approval")] == [policy.handler, None]
+        assert [call.handler for call in recorder.of("approval")] == [policy.handler, other.handler]
     finally:
         _durability._turn_notes.reset(token)
         _durability._runtimes.pop()

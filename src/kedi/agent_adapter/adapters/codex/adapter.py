@@ -478,6 +478,7 @@ class CodexAdapter(HookRegistrationMixin):
             unrecorded="code mode" if run.codemode_bridge is not None else None,
             resume=resume,
             call=lambda name, arguments, _: request["tools"][name](**arguments),
+            keeps=True,
         )
 
     def _turn_sync(
@@ -507,6 +508,7 @@ class CodexAdapter(HookRegistrationMixin):
             unrecorded="code mode" if run.codemode_bridge is not None else None,
             resume=resume,
             call=call,
+            keeps=True,
         )
 
     def _continued_request(

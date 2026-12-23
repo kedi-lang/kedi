@@ -130,7 +130,7 @@ class HookDispatcher:
         if not handlers:
             return _default_result(current)
         return await _durability._hook_event_async(
-            current, lambda: self._run_chain(current, handlers)
+            current, handlers, lambda: self._run_chain(current, handlers)
         )
 
     async def _run_chain(self, current: HookEvent, handlers: tuple[HookHandler, ...]) -> HookResult:
@@ -163,7 +163,9 @@ class HookDispatcher:
         handlers = self._chain(current.event)
         if not handlers:
             return _default_result(current)
-        return _durability._hook_event(current, lambda: self._run_chain_sync(current, handlers))
+        return _durability._hook_event(
+            current, handlers, lambda: self._run_chain_sync(current, handlers)
+        )
 
     def _run_chain_sync(self, current: HookEvent, handlers: tuple[HookHandler, ...]) -> HookResult:
         with HookChainTelemetry(current, len(handlers)) as telemetry:

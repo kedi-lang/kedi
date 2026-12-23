@@ -44,6 +44,8 @@ A package installs one hook with :func:`_install`. While it is installed:
   a Claude session of its own for every attempt). Kedi's other steps inside a turn (the approvals
   and hooks of the harness's own tools, a judge's requests) are part of the turn, not units of
   their own; the approvals and hooks run through ``turn_step``, so a hook can see what they do;
+- a tool call, a hook event, an approval and a turn's step name the program's Python they run (the
+  tool's function, the handlers): a hook can tell which of the program's values that code reaches;
 - a hook can look at the program's values around a call (``_scopes``: the bindings the running
   statement sees), and is told of every assignment to an existing binding (``assigned``);
 - a hook counts the tool attempts a call admits (``_counting_tool_attempts``), so a replayed
@@ -127,6 +129,8 @@ class _ToolCall:
     """Whether the call has the approval it needs, if it needs one. Pydantic AI finds out by
     starting the call: one that needs an approval raises ``ApprovalRequired`` before its body runs,
     and is started again, settled and with the approved arguments, once it is given."""
+    fn: Any = None
+    """The function that runs, when Kedi knows the tool."""
 
 
 @dataclass(frozen=True)
@@ -139,8 +143,9 @@ class _Approval:
     tool: str
     arguments: Mapping[str, Any]
     risk: str
-    handler: Any = None
-    """The handler, when it is told of a recorded answer (``restore``): it keeps its own state."""
+    handler: Any
+    """What decides. One with a ``restore`` method is told of a recorded answer, so it keeps its own
+    state."""
 
 
 @dataclass(frozen=True)
@@ -154,6 +159,7 @@ class _HookEvent:
     subject: Mapping[str, Any]
     """What the handlers read that does not change between attempts: the tool and its
     arguments, the prompt, the result, the error (not the run's id or the event's sequence)."""
+    handlers: tuple[Any, ...]
 
 
 @dataclass(frozen=True)
@@ -171,6 +177,21 @@ class _Turn:
     call: Callable[[str, dict[str, Any], str | None], Any] | None = None
     """Calls the turn's Kedi tool by name, with its arguments and call id, as the harness would:
     the value, or an awaitable for it in an async turn."""
+    keeps: bool = False
+    """The harness can go on with an earlier attempt of the turn (Codex, Claude): the steps of its
+    own that the attempt made (``_TurnStep``) are not made again then."""
+
+
+@dataclass(frozen=True)
+class _TurnStep:
+    """What Kedi runs inside a harness turn for a tool of the harness's own: the program's hooks, or
+    its approval handler."""
+
+    notes: _TurnNotes
+    """The notes of the turn the step belongs to (``_Turn.notes``)."""
+    label: str
+    code: tuple[Any, ...]
+    """The handlers that run."""
 
 
 @dataclass(frozen=True)
@@ -185,6 +206,8 @@ class _TurnCall:
     procedure: bool
     notes: _TurnNotes
     """The notes of the turn the call belongs to (``_Turn.notes``)."""
+    fn: Any
+    """The function that runs."""
 
 
 @dataclass(frozen=True)
@@ -345,9 +368,9 @@ class _Hook(Protocol):
         self, call: _Approval, decide: Callable[[], Awaitable[Any]]
     ) -> Any: ...
 
-    def turn_step(self, label: str, run: Callable[[], Any]) -> Any: ...
+    def turn_step(self, step: _TurnStep, run: Callable[[], Any]) -> Any: ...
 
-    async def turn_step_async(self, label: str, run: Callable[[], Awaitable[Any]]) -> Any: ...
+    async def turn_step_async(self, step: _TurnStep, run: Callable[[], Awaitable[Any]]) -> Any: ...
 
     def assigned(self, owner: dict[str, Any], name: str) -> None: ...
 
@@ -411,6 +434,7 @@ async def _harness_turn(
     unrecorded: str | None = None,
     resume: Callable[[], Awaitable[Any]] | None = None,
     call: Callable[[str, dict[str, Any], str | None], Any] | None = None,
+    keeps: bool = False,
 ) -> Any:
     """One harness turn, through the hook if there is one. ``resume`` runs the turn instead when
     an earlier attempt of the program started it and never finished (the hook says so)."""
@@ -433,7 +457,7 @@ async def _harness_turn(
             notes.active = False
         return _TurnRecord(value, tuple(notes.events))
 
-    turn = _Turn(_frames(), adapter, subject, unrecorded, notes, call)
+    turn = _Turn(_frames(), adapter, subject, unrecorded, notes, call, keeps)
     record = await hook.harness_turn(turn, run)
     return record.value if ran else _replayed_turn(record)
 
@@ -447,6 +471,7 @@ def _harness_turn_sync(
     unrecorded: str | None = None,
     resume: Callable[[], Any] | None = None,
     call: Callable[[str, dict[str, Any], str | None], Any] | None = None,
+    keeps: bool = False,
 ) -> Any:
     """The synchronous counterpart of :func:`_harness_turn`."""
     hook = _hook
@@ -468,7 +493,7 @@ def _harness_turn_sync(
             notes.active = False
         return _TurnRecord(value, tuple(notes.events))
 
-    turn = _Turn(_frames(), adapter, subject, unrecorded, notes, call)
+    turn = _Turn(_frames(), adapter, subject, unrecorded, notes, call, keeps)
     record = hook.harness_turn_sync(turn, run)
     return record.value if ran else _replayed_turn(record)
 
@@ -512,6 +537,7 @@ def _turn_tool(tool: ToolSpec, call_id: str | None = None) -> ToolSpec:
             tool.risk,
             tool.proc is not None,
             notes,
+            fn,
         )
 
     if _is_async_callable(fn):
@@ -558,11 +584,13 @@ def _noted_invocation(usage: Any) -> None:
         notes.events.append(("usage", usage))
 
 
-def _turn_step(step: str) -> str | None:
-    """What a hook's or an approval's step for a tool of a harness's own is called, inside the
-    harness's turn (None outside one)."""
+def _turn_step(step: str, *code: Any) -> _TurnStep | None:
+    """A hook's or an approval's step for a tool of a harness's own, inside the harness's turn
+    (None outside one)."""
     notes = _turn_notes.get()
-    return f"{step} of the {notes.adapter} turn" if notes is not None and notes.active else None
+    if notes is None or not notes.active:
+        return None
+    return _TurnStep(notes, f"{step} of the {notes.adapter} turn", code)
 
 
 def _approval_call(request: Any, handler: Any) -> _Approval | None:
@@ -577,7 +605,7 @@ def _approval_call(request: Any, handler: Any) -> _Approval | None:
         request.tool_name,
         dict(request.arguments),
         request.risk,
-        handler if callable(getattr(handler, "restore", None)) else None,
+        handler,
     )
 
 
@@ -593,29 +621,32 @@ _EVENT_FIELDS = (
 )
 
 
-def _hook_call(event: Any) -> _HookEvent | None:
+def _hook_call(event: Any, handlers: tuple[Any, ...]) -> _HookEvent | None:
     if _hook is None or not _runtimes:
         return None
     subject = {name: getattr(event, name) for name in _EVENT_FIELDS if hasattr(event, name)}
-    return _HookEvent(_frames(), event.event, getattr(event, "tool_call_id", None), subject)
+    call_id = getattr(event, "tool_call_id", None)
+    return _HookEvent(_frames(), event.event, call_id, subject, handlers)
 
 
-def _hook_event(event: Any, run: Callable[[], Any]) -> Any:
-    """A hook event's result: its chain run, or a recorded result."""
-    call = _hook_call(event)
+def _hook_event(event: Any, handlers: tuple[Any, ...], run: Callable[[], Any]) -> Any:
+    """A hook event's result: its chain (``handlers``) run, or a recorded result."""
+    call = _hook_call(event, handlers)
     hook = _hook
     if call is None or hook is None:
         return run()
-    step = _turn_step(f"{call.event} hooks")
+    step = _turn_step(f"{call.event} hooks", *handlers)
     return hook.hook_event(call, run) if step is None else hook.turn_step(step, run)
 
 
-async def _hook_event_async(event: Any, run: Callable[[], Awaitable[Any]]) -> Any:
-    call = _hook_call(event)
+async def _hook_event_async(
+    event: Any, handlers: tuple[Any, ...], run: Callable[[], Awaitable[Any]]
+) -> Any:
+    call = _hook_call(event, handlers)
     hook = _hook
     if call is None or hook is None:
         return await run()
-    step = _turn_step(f"{call.event} hooks")
+    step = _turn_step(f"{call.event} hooks", *handlers)
     if step is not None:
         return await hook.turn_step_async(step, run)
     return await hook.hook_event_async(call, run)
@@ -634,7 +665,7 @@ def _approval(request: Any, handler: Any, decide: Callable[[], Any]) -> Any:
     hook = _hook
     if call is None or hook is None:
         return decide()
-    step = _turn_step(f"approval of {call.tool}")
+    step = _turn_step(f"approval of {call.tool}", handler)
     if step is not None:
         return hook.turn_step(step, decide)
     asked: list[bool] = []
@@ -653,7 +684,7 @@ async def _approval_async(request: Any, handler: Any, decide: Callable[[], Await
     hook = _hook
     if call is None or hook is None:
         return await decide()
-    step = _turn_step(f"approval of {call.tool}")
+    step = _turn_step(f"approval of {call.tool}", handler)
     if step is not None:
         return await hook.turn_step_async(step, decide)
     asked: list[bool] = []

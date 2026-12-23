@@ -456,6 +456,7 @@ async def run_tool_calls(
                     call.arguments,
                     None,
                     call.tool.risk,
+                    fn=call.tool.fn,
                 ),
                 ready.run,
             )
