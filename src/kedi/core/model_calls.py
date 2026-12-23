@@ -9,6 +9,7 @@ from typing import (
     TYPE_CHECKING,
     Annotated,
     Any,
+    Callable,
     Dict,
     Generator,
     Iterable,
@@ -46,9 +47,10 @@ from kedi.decisions import (
 )
 from kedi.errors import KediExecutionError
 from kedi.media import type_holds_media
-from kedi.promise import KediPromise
+from kedi.promise import DependentFuture, KediPromise
 
 if TYPE_CHECKING:
+    from kedi.agent_adapter.conversation import ConversationState, ConversationTurnTicket
     from kedi.agent_adapter.request import AgentRunRequest, MediaAttachment, PromptDraft
     from kedi.agent_adapter.tools.specs import ToolSpec
     from kedi.core.runtime import KediRuntime
@@ -306,8 +308,8 @@ class _SubmittedCall:
 
     def __init__(self, fields: Dict[str, Any], *, parallel: bool) -> None:
         self.fields = fields
-        self.futures: Dict[str, Future[Any]] | None = (
-            {name: Future() for name in fields} if parallel else None
+        self.futures: Dict[str, DependentFuture[Any]] | None = (
+            {name: DependentFuture() for name in fields} if parallel else None
         )
         self.attempt: Any = None
 
@@ -355,7 +357,7 @@ class _SubmittedCall:
     def views(self, job: Future[Any]) -> Dict[str, KediPromise]:
         assert self.futures is not None
         job.add_done_callback(self._settle)
-        return {name: KediPromise(future, name) for name, future in self.futures.items()}
+        return _field_promises(self.futures, job)
 
     def _accept(self, name: str, value: Any) -> None:
         assert self.futures is not None
@@ -368,7 +370,15 @@ class _SubmittedCall:
         _settle_fields(self.futures, job)
 
 
-def _settle_fields(futures: Dict[str, Future[Any]], job: Future[Any]) -> None:
+def _field_promises(
+    futures: Dict[str, DependentFuture[Any]], job: Future[Any]
+) -> Dict[str, KediPromise]:
+    for future in futures.values():
+        future.source = job
+    return {name: KediPromise(future, name) for name, future in futures.items()}
+
+
+def _settle_fields(futures: Dict[str, DependentFuture[Any]], job: Future[Any]) -> None:
     """Resolve each field's promise that has not resolved yet with the call's value, or fail it
     with the call's error."""
 
@@ -396,7 +406,7 @@ class _EarlyFields:
         self.fields = {
             key: (key, _FieldValue(rt, kind, key in explicit)) for key, kind in fields.items()
         }
-        self.futures: Dict[str, Future[Any]] = {key: Future() for key in fields}
+        self.futures: Dict[str, DependentFuture[Any]] = {key: DependentFuture() for key in fields}
 
     def resolve(self, name: str, value: Any) -> None:
         # The adapter reports a field from its event loop. Resolving the promise runs its
@@ -411,7 +421,7 @@ class _EarlyFields:
 
     def views(self, job: Future[Any]) -> Dict[str, KediPromise]:
         job.add_done_callback(lambda done: _settle_fields(self.futures, done))
-        return {name: KediPromise(future, name) for name, future in self.futures.items()}
+        return _field_promises(self.futures, job)
 
 
 def _early_fields(
@@ -800,18 +810,7 @@ def _invoke_text_parts(
         finally:
             self._current_env.reset(token)
 
-    try:
-        future = self._engine.schedule(deps, _job)
-    except BaseException:
-        self._cancel_conversation_turn(conversation_state, conversation_ticket)
-        raise
-    future.add_done_callback(
-        lambda completed: self._retire_conversation_turn_after_failed_future(
-            conversation_state,
-            conversation_ticket,
-            completed,
-        )
-    )
+    future = _schedule_request(self, deps, _job, conversation_state, conversation_ticket)
     self._register_outstanding(future)
     if capture_key is None:
         return {}
@@ -824,6 +823,27 @@ def _invoke_text_parts(
     )
     _declare_capture(env, capture_key, view, binding_contract)
     return {capture_key: view}
+
+
+def _schedule_request(
+    self: KediRuntime,
+    deps: Sequence[Any],
+    job: Callable[[], Any],
+    state: ConversationState | None,
+    ticket: ConversationTurnTicket | None,
+) -> Future[Any]:
+    """Schedule a request. It starts after the turns before it in its conversation, and its own is
+    over when the job ends, also one that ends without having begun it."""
+    if ticket is None:
+        return self._engine.schedule(deps, job)
+    try:
+        future = self._engine.schedule([*deps, ticket.reached], job)
+    except BaseException:
+        self._cancel_conversation_turn(state, ticket)
+        raise
+    ticket.over.needs = (future,)
+    future.add_done_callback(lambda _: self._cancel_conversation_turn(state, ticket))
+    return future
 
 
 def _declare_capture(env: ValueEnv, key: str, value: Any, contract: Any | None) -> None:
@@ -1001,7 +1021,7 @@ def _kedi_run(
     capture_procedures = {out.key: out.tools for out in outputs if out.tools}
     explicit_typed_fields = {out.key for out in outputs if out.pytype is not None}
     binding_contracts = {out.key: out.binding_contract for out in outputs}
-    record_future: Future[DecisionRecord | None] = Future()
+    record_future: DependentFuture[DecisionRecord | None] = DependentFuture()
     call_id = new_call_id()
     frames = self.current_trace_frames()
     span = frames[-1].span if frames else None
@@ -1321,23 +1341,14 @@ def _kedi_run(
             self._current_env.reset(token)
 
     try:
-        future = self._engine.schedule(deps, _job)
+        future = _schedule_request(self, deps, _job, conversation_state, conversation_ticket)
     except BaseException:
         finish_without_evidence()
-        self._cancel_conversation_turn(conversation_state, conversation_ticket)
         raise
-
-    def _finish_parallel_produce(completed: Future[Any]) -> None:
-        # The engine can cancel or fail the Future before `_job` starts. In that case none of
-        # `_job`'s exception handlers run, so settle the evidence reference here as well.
-        finish_without_evidence()
-        self._retire_conversation_turn_after_failed_future(
-            conversation_state,
-            conversation_ticket,
-            completed,
-        )
-
-    future.add_done_callback(_finish_parallel_produce)
+    # The engine can cancel or fail the Future before `_job` starts. In that case none of
+    # `_job`'s exception handlers run, so settle the evidence reference here as well.
+    record_future.source = future
+    future.add_done_callback(lambda _: finish_without_evidence())
     self._register_outstanding(future)
     # With submit_outputs, each submitted field resolves when code submits it, so its
     # dependents start before the call ends; an `@` capture resolves with the call.

@@ -20,11 +20,14 @@ from __future__ import annotations
 import threading
 from concurrent.futures import CancelledError, Future
 from contextlib import nullcontext
-from typing import Any, Callable, NoReturn, Sequence
+from typing import Any, Callable, NoReturn, Sequence, TypeVar
 
 from .debugging import waiting_for_capture
 
+_T = TypeVar("_T")
+
 __all__ = [
+    "DependentFuture",
     "KediPromise",
     "KediPromiseLeak",
     "force",
@@ -32,7 +35,7 @@ __all__ = [
 ]
 
 # Slot names that must never be treated as value-use by ``__getattr__``.
-_INTERNAL_ATTRS = frozenset({"_future", "_key", "_lock", "_resolved", "_value"})
+_INTERNAL_ATTRS = frozenset({"_future", "_key", "_resolved", "_value"})
 
 
 class KediPromiseLeak(RuntimeError):
@@ -42,6 +45,17 @@ class KediPromiseLeak(RuntimeError):
     value did neither, or the interpreter's name-resolution routing (e.g. ``KediEnv``) failed
     to resolve a promise before handing it to user code. Surfaced loudly, never swallowed.
     """
+
+
+class DependentFuture(Future[_T]):
+    """A ``Future`` that is settled by what comes after others. ``needs`` holds those that are to
+    be done before that, as far as they are known, and ``source`` the job that settles it maybe
+    before it is done itself (a field that comes early, a chunk of a stream)."""
+
+    def __init__(self, needs: Sequence[Future] = (), source: Future | None = None) -> None:
+        super().__init__()
+        self.needs = tuple(needs)
+        self.source = source
 
 
 class KediPromise:
@@ -54,12 +68,11 @@ class KediPromise:
     slot). Everything else raises :class:`KediPromiseLeak`.
     """
 
-    __slots__ = ("_future", "_key", "_lock", "_resolved", "_value")
+    __slots__ = ("_future", "_key", "_resolved", "_value")
 
     def __init__(self, future: Future, key: str | None) -> None:
         self._future = future
         self._key = key
-        self._lock = threading.Lock()
         self._resolved = False
         self._value: Any = None
 
@@ -67,17 +80,17 @@ class KediPromise:
 
     def resolve(self) -> Any:
         """Block on the underlying Future, select this key, memoize, and return the value."""
-        if self._resolved:
-            return self._value
-        with self._lock:
-            if self._resolved:  # pragma: no cover - double-checked locking (race-only)
-                return self._value
-            with waiting_for_capture(self._key) if not self._future.done() else nullcontext():
+        if not self._resolved:
+            from .engine import waiting
+
+            with (
+                waiting(self._future, answer=self._key),
+                waiting_for_capture(self._key) if not self._future.done() else nullcontext(),
+            ):
                 result = self._future.result()  # blocks; re-raises a failed Future's exception
-            value = result[self._key] if self._key is not None else result
-            self._value = value
+            self._value = result[self._key] if self._key is not None else result
             self._resolved = True
-            return value
+        return self._value
 
     def map(self, fn: Callable[[Any], Any]) -> "KediPromise":
         """Return a derived promise that applies ``fn`` to the resolved value.
@@ -86,7 +99,7 @@ class KediPromise:
         pipelining are preserved. A failure in the source or in ``fn`` propagates to the derived
         promise.
         """
-        derived: Future = Future()
+        derived = DependentFuture((self._future,))
         key = self._key
 
         def _cb(f: Future) -> None:

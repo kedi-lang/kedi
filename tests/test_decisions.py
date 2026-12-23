@@ -3,6 +3,7 @@ from __future__ import annotations
 import dataclasses
 import gc
 import json
+import threading
 import time
 import weakref
 from collections.abc import Sequence
@@ -291,6 +292,29 @@ def test_parallel_calls_keep_call_local_evidence_when_completion_order_reverses(
     assert slow.call_id != fast.call_id
     assert slow.probability == 0.2
     assert fast.probability == 0.8
+
+
+def test_a_worker_that_reads_a_decision_lets_its_request_run() -> None:
+    engine = ThreadEngine(max_workers=1)
+    runtime = compile_program(
+        parse_program(
+            "```\nfrom kedi import decision_info\n```\n"
+            ">> Decide [first: bool]\n"
+            ">> Decide after <first> [second: bool]\n"
+            "[seen: list[float]] = `[]`\n"
+            "> loop [i]: `range(1)`:\n"
+            "  [z] = <i>\n"
+            "> map:\n"
+            '  `seen.append(decision_info("second").probability)`\n'
+            "= `seen`\n"
+        ),
+        adapter=DecisionAdapter(),
+        engine=engine,
+    )
+    result: Future[Any] = Future()
+    threading.Thread(target=lambda: result.set_result(runtime.run_main()), daemon=True).start()
+    assert result.result(timeout=10) == [0.92]
+    engine.shutdown()
 
 
 def test_cancelled_parallel_job_settles_decision_reference() -> None:

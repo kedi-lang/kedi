@@ -231,6 +231,7 @@ class TextTurns:
     ) -> None:
         from kedi.agent_adapter.conversation import ConversationState
         from kedi.core.scopes import ProcessingScope
+        from kedi.engine import leave_job
 
         self._rt = rt
         self._profile = profile
@@ -245,6 +246,7 @@ class TextTurns:
         self._inputs: queue.Queue[Any] = queue.Queue()
         self._turn: Any = None  # The running turn's cancellation.
         self._context = contextvars.copy_context()
+        self._context.run(leave_job)
         self._worker: threading.Thread | None = None
         if parallel:
             self._worker = threading.Thread(

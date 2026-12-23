@@ -516,7 +516,10 @@ def decision_info_for_env(env: dict[str, Any], name: str) -> DecisionInfo | None
     reference = metadata.decision if metadata is not None else None
     if not isinstance(reference, DecisionReference):
         return None
-    record = reference.record_future.result()
+    from kedi.engine import waiting
+
+    with waiting(reference.record_future):
+        record = reference.record_future.result()
     if record is None:
         return None
     output = record.output(reference.field_path)

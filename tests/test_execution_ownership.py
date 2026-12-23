@@ -258,7 +258,7 @@ def test_retry_does_not_admit_request_after_deadline() -> None:
             engine.schedule([], job).result(timeout=3)
         assert calls == [0]
         assert now == 1
-        assert engine.limiter._inflight == 0
+        assert engine.schedule([], lambda: "next").result(timeout=3) == "next"
     finally:
         engine.shutdown()
 

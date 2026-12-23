@@ -2,7 +2,9 @@ from __future__ import annotations
 
 import asyncio
 import json
+from collections import deque
 from collections.abc import AsyncGenerator, Generator, Iterable
+from concurrent.futures import Future
 from contextlib import AbstractContextManager, asynccontextmanager, contextmanager
 from contextvars import ContextVar
 from dataclasses import asdict, dataclass, field
@@ -11,6 +13,7 @@ from threading import Condition, RLock
 from typing import TYPE_CHECKING, Any, Callable, Literal, Protocol, runtime_checkable
 
 from kedi.artifacts import ArtifactManager
+from kedi.promise import DependentFuture
 
 if TYPE_CHECKING:
     from .request import AdapterRunOutcome
@@ -95,6 +98,10 @@ def drop_sandbox_snapshots(exported: dict[str, Any]) -> bool:
 @dataclass(frozen=True, slots=True, kw_only=True)
 class ConversationTurnTicket:
     sequence: int
+    reached: Future[None] = field(compare=False, repr=False)
+    """Settled when the turns before this one are over, or none begins any more."""
+    over: DependentFuture[None] = field(default_factory=DependentFuture, compare=False, repr=False)
+    """The same for the turns up to this one: the next ticket's ``reached``."""
 
 
 class _ConversationTurnCancelled(RuntimeError):
@@ -170,6 +177,9 @@ class ConversationState:
         self._next_turn = 0
         self._active_ticket: int | None = None
         self._cancelled_tickets: set[int] = set()
+        self._open_tickets: deque[ConversationTurnTicket] = deque()
+        self._last_over: Future[None] = Future()
+        self._last_over.set_result(None)
 
     @property
     def cache_epoch(self) -> int:
@@ -277,7 +287,7 @@ class ConversationState:
         A request made by a tool or hook of a running turn would wait for that turn, and the turn
         for it: it is refused where it is made."""
 
-        with self._turn_condition:
+        with self._turns_move_on():
             self._ensure_open()
             if (self, self._active_ticket) in _open_turns.get():
                 raise RuntimeError(
@@ -285,21 +295,22 @@ class ConversationState:
                     "running turn made this request, which would wait for the turn to end. Set "
                     "`> history: disabled` in its procedure"
                 )
-            ticket = ConversationTurnTicket(sequence=self._next_ticket)
+            ticket = ConversationTurnTicket(sequence=self._next_ticket, reached=self._last_over)
             self._next_ticket += 1
+            self._open_tickets.append(ticket)
+            self._last_over = ticket.over
             return ticket
 
     def cancel_turn(self, ticket: ConversationTurnTicket) -> None:
         """Retire a reserved turn that will never enter adapter execution."""
 
-        with self._turn_condition:
+        with self._turns_move_on():
             if ticket.sequence < self._next_turn:
                 return
             if ticket.sequence == self._active_ticket:
                 return
             self._cancelled_tickets.add(ticket.sequence)
             self._advance_cancelled_tickets()
-            self._turn_condition.notify_all()
 
     def advance_cache_epoch(self) -> int:
         """Start a fresh provider-continuation epoch without changing the session."""
@@ -502,7 +513,7 @@ class ConversationState:
         return conversation
 
     def close(self) -> None:
-        with self._turn_condition:
+        with self._turns_move_on():
             if self._closed:
                 return
             if self._active_ticket is not None:
@@ -514,7 +525,6 @@ class ConversationState:
             self._adapter_cleanups.clear()
             self._turns.clear()
             self.sandbox_snapshots.clear()
-            self._turn_condition.notify_all()
         _run_cleanups(cleanups)
         if self._owns_artifacts:
             self.artifacts.close()
@@ -536,6 +546,8 @@ class ConversationState:
         adapter_shortname: str,
         lane: str,
     ) -> AdapterConversationContext:
+        from kedi.engine import waiting
+
         with self._turn_condition:
             self._ensure_open()
             while ticket.sequence != self._next_turn:
@@ -547,7 +559,8 @@ class ConversationState:
                     raise _ConversationTurnCancelled(
                         "conversation turn ticket has already been retired"
                     )
-                self._turn_condition.wait()
+                with waiting(ticket.reached):
+                    self._turn_condition.wait()
                 self._ensure_open()
             self._active_ticket = ticket.sequence
             stored_lane = self._adapter_lane_identities.get(adapter_shortname)
@@ -574,7 +587,7 @@ class ConversationState:
         retain_failed_turn: bool = False,
     ) -> tuple[Callable[[], None], ...]:
         retired_cleanups: list[Callable[[], None]] = []
-        with self._turn_condition:
+        with self._turns_move_on():
             previous_cleanup = self._adapter_cleanups.get(adapter_shortname)
             should_commit = succeeded and (
                 not context._requires_explicit_completion or context._completed
@@ -620,8 +633,21 @@ class ConversationState:
             if succeeded or not retain_failed_turn:
                 self._next_turn += 1
             self._advance_cancelled_tickets()
-            self._turn_condition.notify_all()
         return tuple(retired_cleanups)
+
+    @contextmanager
+    def _turns_move_on(self) -> Generator[None, None, None]:
+        """Around a change of whose turn it is: those whose turn has come are told of it."""
+        over: list[ConversationTurnTicket] = []
+        with self._turn_condition:
+            yield
+            self._turn_condition.notify_all()
+            while self._open_tickets and (
+                self._closed or self._open_tickets[0].sequence < self._next_turn
+            ):
+                over.append(self._open_tickets.popleft())
+        for ticket in over:
+            ticket.over.set_result(None)
 
     def _advance_cancelled_tickets(self) -> None:
         while self._active_ticket is None and self._next_turn in self._cancelled_tickets:

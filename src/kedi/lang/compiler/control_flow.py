@@ -11,6 +11,7 @@ from kedi import _durability
 from kedi.realtime.streams import named_session, named_stream
 
 from ...core import KediRuntime
+from ...engine import waiting
 from ...errors import KediTraceFrame, LoopIterationLimitError
 from ...groups import form_fingerprint, group_member, group_scope
 from ..ast import (
@@ -246,12 +247,13 @@ def active_scope(rt: KediRuntime, frame: ScopeFrame) -> Generator[None, None, No
 def await_map_futures(futures: list[Any]) -> None:
     """Drain every map continuation and then surface the first failure."""
     first_error: BaseException | None = None
-    for future in futures:
-        try:
-            future.result()
-        except BaseException as exc:  # noqa: BLE001 - preserve scheduler failure semantics
-            if first_error is None:
-                first_error = exc
+    with waiting(*futures):
+        for future in futures:
+            try:
+                future.result()
+            except BaseException as exc:  # noqa: BLE001 - preserve scheduler failure semantics
+                if first_error is None:
+                    first_error = exc
     if first_error is not None:
         raise first_error
 

@@ -4,14 +4,16 @@ from __future__ import annotations
 
 import asyncio
 import threading
+from concurrent.futures import Future
+from functools import partial
 from typing import Any
 
 import pytest
-from pydantic_ai.messages import ModelMessage, ModelResponse, ToolCallPart
+from pydantic_ai.messages import ModelMessage, ModelResponse, TextPart, ToolCallPart
 from pydantic_ai.models.function import AgentInfo, DeltaToolCall, FunctionModel
 
 from kedi.agent_adapter.adapters import PydanticAdapter
-from kedi.engine import SequentialEngine
+from kedi.engine import SequentialEngine, ThreadEngine
 from kedi.errors import KediExecutionError
 from kedi.lang import compile_program, parse_program
 
@@ -107,6 +109,30 @@ def test_without_the_setting_nothing_streams_and_the_requests_are_the_same(setti
     assert _run(PROGRAM, plain) == _run(settings + PROGRAM, story) == ("parsers", 2, "ok")
     assert story.calls == plain.calls == {"stream": 0, "respond": 2, "producer": 0}
     assert story.requests == plain.requests
+
+
+def test_a_worker_that_reads_an_early_field_lets_its_call_run() -> None:
+    class Topic(Story):
+        def respond(self, messages: list[ModelMessage], info: AgentInfo) -> ModelResponse:
+            assert not info.output_tools
+            return ModelResponse(parts=[TextPart("first")])
+
+    source = (
+        "[x] << First\n"
+        ">> After <x> the topic is [a: str] and the count is [b: int].\n"
+        "[seen: list[str]] = `[]`\n"
+        "> loop [i]: `range(1)`:\n"
+        "  [z] = <i>\n"
+        "> map:\n"
+        "  `seen.append(a)`\n"
+        "= `seen`\n"
+    )
+    result: Future[Any] = Future()
+    engine = ThreadEngine(1)
+    run = partial(_run, _settings("enabled") + source, Topic(wait=False), engine=engine)
+    threading.Thread(target=lambda: result.set_result(run()), daemon=True).start()
+    assert result.result(timeout=10) == ["parsers"]
+    engine.shutdown()
 
 
 def test_a_conversation_keeps_its_ordinary_requests() -> None:
