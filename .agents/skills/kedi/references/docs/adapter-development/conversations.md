@@ -15,9 +15,14 @@ from contextlib import AbstractContextManager
 from kedi.agent_adapter import AdapterConversationContext
 
 def conversation_scope(
-    self, conversation: AdapterConversationContext
+    self, conversation: AdapterConversationContext | None
 ) -> AbstractContextManager[None]: ...
 ```
+
+`None` means that the call has no conversation. Kedi passes it for a call without
+history that a tool, hook or guard makes while another call runs: that call's
+conversation must not reach it. A context variable, as in the example below, does
+this by itself.
 
 Advertise `supports_stateful_history=True`. Without both, `> history: enabled`
 fails before the call: `Adapter '<shortname>' does not support stateful
@@ -99,7 +104,7 @@ class StatefulAdapter(ChatAdapter):
 
     @contextmanager
     def conversation_scope(
-        self, conversation: AdapterConversationContext
+        self, conversation: AdapterConversationContext | None
     ) -> Generator[None, None, None]:
         token = self._conversation.set(conversation)
         try:

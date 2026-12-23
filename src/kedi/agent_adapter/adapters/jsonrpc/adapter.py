@@ -489,7 +489,7 @@ class JsonRpcAdapter(HookRegistrationMixin):
 
     @contextmanager
     def conversation_scope(
-        self, conversation: AdapterConversationContext
+        self, conversation: AdapterConversationContext | None
     ) -> Generator[None, None, None]:
         """Kedi owns the conversation; the bridge's ``state`` travels with each turn."""
 

@@ -484,7 +484,7 @@ class ClaudeAdapter(HookRegistrationMixin):
     @contextmanager
     def conversation_scope(
         self,
-        conversation: AdapterConversationContext,
+        conversation: AdapterConversationContext | None,
     ) -> Generator[None, None, None]:
         token = self._conversation_var.set(conversation)
         try:

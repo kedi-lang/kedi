@@ -163,7 +163,7 @@ class A2AAdapter(HookRegistrationMixin):
 
     @contextmanager
     def conversation_scope(
-        self, conversation: AdapterConversationContext
+        self, conversation: AdapterConversationContext | None
     ) -> Generator[None, None, None]:
         token = self._conversation_var.set(conversation)
         try:

@@ -130,6 +130,7 @@ def _execute_conversation_call(
 
     try:
         with (
+            session_conversation(None),  # a session's turn: its tools' requests are not turns of it
             conversation_media_scope(state.media_namer if state is not None else None),
             conversation_sandbox_scope(state.sandbox_snapshots if state is not None else None),
             hook_context as prepared,
@@ -239,8 +240,9 @@ _SESSION_CONVERSATION: ContextVar[ConversationState | None] = ContextVar(
 
 
 @contextmanager
-def session_conversation(state: ConversationState) -> Generator[None, None, None]:
-    """Run the calls made in this scope in ``state``, a session's own conversation."""
+def session_conversation(state: ConversationState | None) -> Generator[None, None, None]:
+    """Run the calls made in this scope in ``state``, a session's own conversation, or (None) in
+    the conversation their profile asks for."""
 
     token = _SESSION_CONVERSATION.set(state)
     try:

@@ -7,7 +7,7 @@ from contextlib import AbstractContextManager, asynccontextmanager, contextmanag
 from contextvars import ContextVar
 from dataclasses import asdict, dataclass, field
 from hashlib import sha256
-from threading import Condition, RLock, local
+from threading import Condition, RLock
 from typing import TYPE_CHECKING, Any, Callable, Literal, Protocol, runtime_checkable
 
 from kedi.artifacts import ArtifactManager
@@ -101,6 +101,18 @@ class _ConversationTurnCancelled(RuntimeError):
     """Internal signal for a reserved turn retired before adapter execution."""
 
 
+_open_turns: ContextVar[tuple[tuple[ConversationState, int], ...]] = ContextVar(
+    "kedi_open_conversation_turns", default=()
+)
+"""The turns this code runs in, each with its ticket: a turn's tools and hooks run in its context,
+whatever thread or task they run on."""
+
+
+def in_turn() -> bool:
+    """Whether this code runs inside a turn of some conversation, as its tools and hooks do."""
+    return bool(_open_turns.get())
+
+
 @dataclass(frozen=True, slots=True, kw_only=True)
 class AdapterStateSnapshot:
     """Immutable lane coordinates plus a shallow copy of adapter-owned state."""
@@ -115,9 +127,10 @@ class AdapterStateSnapshot:
 class SupportsConversationState(Protocol):
     def conversation_scope(
         self,
-        conversation: AdapterConversationContext,
+        conversation: AdapterConversationContext | None,
     ) -> AbstractContextManager[None]:
-        """Bind continuation state and mark it completed only after a terminal result."""
+        """Bind continuation state and mark it completed only after a terminal result. None: the
+        call has no conversation, whichever turn's tool makes it."""
         ...
 
 
@@ -157,11 +170,6 @@ class ConversationState:
         self._next_turn = 0
         self._active_ticket: int | None = None
         self._cancelled_tickets: set[int] = set()
-        self._sync_turn_local = local()
-        self._async_turn_owner: ContextVar[asyncio.Task[Any] | None] = ContextVar(
-            f"kedi_conversation_turn_owner_{id(self)}",
-            default=None,
-        )
 
     @property
     def cache_epoch(self) -> int:
@@ -177,11 +185,6 @@ class ConversationState:
         lane_identity: str | None = None,
         retain_failed_turn: bool = False,
     ) -> Generator[AdapterConversationContext, None, None]:
-        current_task = _current_async_task()
-        if getattr(self._sync_turn_local, "active", False) or (
-            current_task is not None and self._async_turn_owner.get() is current_task
-        ):
-            raise RuntimeError("nested turns on the same conversation are not supported")
         active_ticket = ticket or self.reserve_turn()
         lane = lane_identity or adapter_shortname
         try:
@@ -189,13 +192,13 @@ class ConversationState:
         except BaseException:
             self.cancel_turn(active_ticket)
             raise
-        self._sync_turn_local.active = True
+        open_turns = _open_turns.set((*_open_turns.get(), (self, active_ticket.sequence)))
         succeeded = False
         try:
             yield context
             succeeded = True
         finally:
-            self._sync_turn_local.active = False
+            _open_turns.reset(open_turns)
             _run_cleanups(
                 self._finish_turn(
                     context,
@@ -216,13 +219,6 @@ class ConversationState:
     ) -> AsyncGenerator[AdapterConversationContext, None]:
         """Task-safe async form that never blocks the event-loop thread while queued."""
 
-        current_task = asyncio.current_task()
-        if current_task is None:  # pragma: no cover - async context managers always have a task
-            raise RuntimeError("async conversation turns require a running task")
-        if self._async_turn_owner.get() is current_task or getattr(
-            self._sync_turn_local, "active", False
-        ):
-            raise RuntimeError("nested turns on the same conversation are not supported")
         active_ticket = ticket or self.reserve_turn()
         lane = lane_identity or adapter_shortname
         begin_task = asyncio.create_task(
@@ -258,7 +254,7 @@ class ConversationState:
                     )
                 )
             raise cancellation
-        owner_token = self._async_turn_owner.set(current_task)
+        open_turns = _open_turns.set((*_open_turns.get(), (self, active_ticket.sequence)))
         succeeded = False
         try:
             yield context
@@ -273,13 +269,22 @@ class ConversationState:
                 )
                 _run_cleanups(cleanups)
             finally:
-                self._async_turn_owner.reset(owner_token)
+                _open_turns.reset(open_turns)
 
     def reserve_turn(self) -> ConversationTurnTicket:
-        """Reserve source order before a possibly deferred model job is scheduled."""
+        """Reserve source order before a possibly deferred model job is scheduled.
+
+        A request made by a tool or hook of a running turn would wait for that turn, and the turn
+        for it: it is refused where it is made."""
 
         with self._turn_condition:
             self._ensure_open()
+            if (self, self._active_ticket) in _open_turns.get():
+                raise RuntimeError(
+                    "nested turns on the same conversation are not supported: a tool or hook of a "
+                    "running turn made this request, which would wait for the turn to end. Set "
+                    "`> history: disabled` in its procedure"
+                )
             ticket = ConversationTurnTicket(sequence=self._next_ticket)
             self._next_ticket += 1
             return ticket
@@ -632,13 +637,6 @@ def _conversation_cache_key(session_id: str, lane_identity: str, cache_epoch: in
     material = f"{session_id}\0{lane_identity}\0{cache_epoch}".encode()
     digest = sha256(material).hexdigest()[:24]
     return f"kedi_cache_{digest}_e{cache_epoch}"
-
-
-def _current_async_task() -> asyncio.Task[Any] | None:
-    try:
-        return asyncio.current_task()
-    except RuntimeError:
-        return None
 
 
 def _portable_content(value: Any) -> str:

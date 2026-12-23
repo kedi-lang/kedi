@@ -188,7 +188,7 @@ def execute_request(
                 history_source_scope(request.metadata.run_id, source_span),
                 required_tool_call_scope(tools),
                 artifact_scope,
-                conversation_scope or nullcontext(),
+                conversation_scope or _no_conversation(adapter),
                 model_call_span(
                     adapter,
                     call_kind=call_kind,
@@ -235,6 +235,23 @@ def execute_request(
         return result
 
 
+def _no_conversation(adapter: Any) -> AbstractContextManager[Any]:
+    """The scope of a call that keeps no history. A tool, hook or guard of another run can make the
+    call, which then neither reads nor changes that run's conversation."""
+    from kedi.agent_adapter.conversation import SupportsConversationState, in_turn
+    from kedi.agent_adapter.meta import adapter_supports
+    from kedi.agent_adapter.subagents.control import current_live_input
+
+    inside_a_run = in_turn() or current_live_input() is not None
+    if (
+        inside_a_run
+        and isinstance(adapter, SupportsConversationState)
+        and adapter_supports(adapter, "stateful_history")
+    ):
+        return adapter.conversation_scope(None)
+    return nullcontext()
+
+
 def _call_with_live_input(
     adapter: Any,
     request: AgentRunRequest,
@@ -245,19 +262,15 @@ def _call_with_live_input(
     live_conversation: AdapterConversationContext | SubagentConversationContext | None,
 ) -> Any:
     from kedi.agent_adapter.conversation import AdapterConversationContext
-    from kedi.agent_adapter.subagents.control import LiveInput, current_live_input, live_input_scope
+    from kedi.agent_adapter.subagents.control import LiveInput, live_input_scope
 
-    control = current_live_input()
-    owns_control = (
-        control is None
-        and bool(profile.subagents)
-        and adapter.capabilities.supports("live_subagent_input")
-    )
-    if owns_control:
+    # A tool of another run can make this request, whose input is not that run's.
+    control: LiveInput | None = None
+    if profile.subagents and adapter.capabilities.supports("live_subagent_input"):
         control = LiveInput(request.metadata.run_id)
-        control.configure(input=adapter.capabilities.supports("live_subagent_input"))
+        control.configure(input=True)
     ephemeral: AdapterConversationContext | None = None
-    if owns_control and conversation_scope is None:
+    if control is not None and conversation_scope is None:
         ephemeral = AdapterConversationContext(
             session_id=request.metadata.run_id,
             cache_key=request.metadata.run_id,
@@ -270,7 +283,7 @@ def _call_with_live_input(
             active_request = request
             while True:
                 result = call(active_request)
-                if not owns_control or control is None or control.try_finish(0, lambda: None):
+                if control is None or control.try_finish(0, lambda: None):
                     break
                 continuation = live_conversation or ephemeral
                 assert continuation is not None
@@ -287,7 +300,7 @@ def _call_with_live_input(
                     ),
                 )
     finally:
-        if owns_control and control is not None:
+        if control is not None:
             control.close()
         if ephemeral is not None and ephemeral.cleanup is not None:
             ephemeral.cleanup()
