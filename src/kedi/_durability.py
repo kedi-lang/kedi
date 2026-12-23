@@ -54,6 +54,9 @@ A package installs one hook with :func:`_install`. While it is installed:
   statement sees), and is told of every assignment to an existing binding (``assigned``). It is
   asked for a context (``binding``) around a statement that runs one line of Python and then gives
   its value to a binding: what runs beside it finds the value there only once that is over;
+- a hook is told of every request the program makes (``requested``), with the future that ends with
+  it. The code that made it waits for it only where it uses the answer, and Kedi for the rest only
+  when the program ends: a tool, a handler or a line can be over before the requests made in it;
 - a hook counts the tool attempts a call admits (``_counting_tool_attempts``), so a replayed
   call can charge the run's ``tool_attempt_limit`` the same (``_admit_tool_attempts``);
 - an artifact inventory Kedi opens without a session of its own (a runtime's, a conversation's,
@@ -86,6 +89,7 @@ from __future__ import annotations
 import ast
 import asyncio
 from collections.abc import Awaitable, Callable, Generator, Mapping
+from concurrent.futures import Future
 from contextlib import AbstractContextManager, contextmanager, nullcontext
 from contextvars import Context, ContextVar
 from dataclasses import dataclass, field
@@ -413,6 +417,8 @@ class _Hook(Protocol):
     def assigned(self, owner: dict[str, Any], name: str) -> None: ...
 
     def binding(self, frames: tuple[KediTraceFrame, ...]) -> AbstractContextManager[None]: ...
+
+    def requested(self, future: Future[Any]) -> None: ...
 
 
 _hook: _Hook | None = None
@@ -869,6 +875,12 @@ def _binding(line: Any) -> AbstractContextManager[None]:
     """Around a statement that gives the value of ``line``, one Python execution, to a binding,
     inside the statement's frame. (A text is no line's value: ``None``.)"""
     return nullcontext() if _hook is None or line is None else _hook.binding(_frames())
+
+
+def _requested(future: Future[Any]) -> None:
+    """The running code made a request, which ``future`` ends with, and goes on."""
+    if _hook is not None:
+        _hook.requested(future)
 
 
 def _scopes() -> list[tuple[KediRuntime, dict[str, Any]]]:

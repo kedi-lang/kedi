@@ -979,9 +979,11 @@ class KediRuntime:
         return _tool_binding._artifact_contract_needed(self, profile, adapter, has_tools=has_tools)
 
     def _register_outstanding(self, future: Any) -> None:
+        from kedi._durability import _requested
         from kedi.agent_adapter.subagents.groups import register_process_future
 
         register_process_future(future)
+        _requested(future)
         owner = self._outstanding_owner()
         with self._outstanding_lock:
             self._outstanding.setdefault(owner, []).append(future)

@@ -7,6 +7,7 @@ from __future__ import annotations
 import asyncio
 import inspect
 from contextlib import contextmanager, nullcontext
+from threading import Event
 from typing import Any
 
 import pytest
@@ -115,6 +116,9 @@ class Recorder:
 
     def binding(self, frames: Any) -> Any:
         return nullcontext()
+
+    def requested(self, future: Any) -> None:
+        self.events.append(("requested", future))
 
     def of(self, kind: str) -> list[Any]:
         return [event[1] for event in self.events if event[0] == kind]
@@ -1996,6 +2000,36 @@ def test_a_statement_that_binds_a_value_is_told_around_the_value_and_the_binding
         ("assignment", 3, 2),
         ("assignment_block", 3, 5),
     ]
+
+
+def test_a_request_is_told_where_it_is_made_with_the_future_it_ends_with() -> None:
+    """The line is over before the request it left behind, and the program is not."""
+    line_is_over = Event()
+
+    def model(messages: Any, info: Any) -> ModelResponse:
+        assert line_is_over.wait(30)
+        return ModelResponse(parts=[TextPart("hi")])
+
+    class Looking(Recorder):
+        def python(self, run: _durability._PythonRun, execute: Any) -> Any:
+            assert not self.of("requested")
+            value = execute()
+            [left] = self.of("requested")
+            assert not left.done()
+            line_is_over.set()
+            return value
+
+    looking = Looking()
+    _durability._install(looking)
+    try:
+        source = (
+            "@greet(word: str) -> str:\n  [said] << Say hi to <word>\n  = greeted <word>\n"
+            "[r: str] = `greet('you')`\n[b] << Name a fruit\n= <r> / <b>\n"
+        )
+        assert run(source, PydanticAdapter(FunctionModel(model)), agent=False) == "greeted you / hi"
+    finally:
+        _durability._uninstall()
+    assert [future.done() for future in looking.of("requested")] == [True, True]
 
 
 def test_a_step_for_a_tool_of_a_harness_is_handed_over_as_part_of_its_turn() -> None:
