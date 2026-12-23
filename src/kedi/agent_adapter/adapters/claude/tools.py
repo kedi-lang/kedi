@@ -3,8 +3,9 @@ from __future__ import annotations
 import inspect
 import sys
 from importlib.util import find_spec
-from typing import Any, Coroutine, Mapping, Sequence, cast
+from typing import Any, Mapping, Sequence
 
+from kedi import _durability
 from kedi.agent_adapter.approvals.policy import ToolRisk
 from kedi.agent_adapter.subagents.runs import safe_subagent_error_message
 from kedi.agent_adapter.tools.execution import arguments_target_secret_file, tool_result_text
@@ -39,12 +40,18 @@ def _claude_sdk_tool(sdk: Any, tool: ToolSpec) -> Any:
     json_schema = tool_parameters_schema(tool)
     description = tool.description or tool.name
 
+    async def _run(arguments: dict[str, Any]) -> Any:
+        try:
+            result = tool.fn(**arguments)
+            return await result if inspect.isawaitable(result) else result
+        except Exception:
+            await _durability._unless_stopped()
+            raise
+
     async def _call(args: dict[str, Any]) -> dict[str, Any]:
         arguments = _validated_tool_arguments(tool, args)
         try:
-            result = tool.fn(**arguments)
-            if inspect.isawaitable(result):
-                result = await cast(Coroutine[Any, Any, Any], result)
+            result = await _run(arguments)
         except KediExecutionError as exc:
             if tool.metadata is None or tool.metadata.get("kind") != "subagent":
                 raise

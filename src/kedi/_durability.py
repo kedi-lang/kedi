@@ -82,11 +82,13 @@ Request paths (the ``admit_run_operation("request")`` sites) and where each stan
 from __future__ import annotations
 
 import ast
+import asyncio
 from collections.abc import Awaitable, Callable, Generator, Mapping
 from contextlib import contextmanager
 from contextvars import Context, ContextVar
 from dataclasses import dataclass, field
 from functools import lru_cache
+from threading import Event
 from typing import TYPE_CHECKING, Any, Literal, Protocol
 
 if TYPE_CHECKING:
@@ -245,6 +247,10 @@ class _TurnNotes:
     the hook when an earlier attempt began it, so the turn follows it, or by the agent
     (:func:`_turn_work`). None before it is known and once it has ended; a turn that fails with
     ``work`` set lost sight of it."""
+    stopped: Event = field(default_factory=Event)
+    """Set by the hook when the run stops while the turn is open: the turn ends there. A harness
+    that keeps its turns (Codex, Claude) gets no answer to the call the run stopped in: its model
+    would go on from the error, and the next attempt from what it made of that."""
 
 
 class _LostWork(Exception):
@@ -601,6 +607,20 @@ def _turn_tool(tool: ToolSpec, call_id: str | None = None) -> ToolSpec:
         return _hook.harness_tool_sync(call, run)
 
     return replace(tool, fn=called)
+
+
+_TURN_END_WAIT = 10.0
+"""Seconds a stopped turn's callback waits for the turn's end."""
+
+
+async def _unless_stopped() -> None:
+    """Before a harness's callback answers it: when the run stopped inside the turn, this waits for
+    the turn's end, which cancels the callback (``_TurnNotes.stopped``). It gives up in the end: a
+    query inside a turn (a judge's, in an approval) shares the turn's notes, and nothing may cancel
+    its callbacks."""
+    notes = _turn_notes.get()
+    if notes is not None and notes.stopped.is_set():
+        await asyncio.sleep(_TURN_END_WAIT)
 
 
 async def _turn_work(notes: _TurnNotes | None, work: Any) -> None:

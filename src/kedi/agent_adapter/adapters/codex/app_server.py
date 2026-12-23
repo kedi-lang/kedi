@@ -152,6 +152,7 @@ class CodexAppServerClient:
         self._thread_approvals: dict[str, _ApprovalBinding] = {}
         self._thread_event_resolvers: dict[str, AgentMessageResolver] = {}
         self._thread_finish: dict[str, Callable[[], bool]] = {}
+        self._thread_stops: dict[str, Event] = {}
         self._retained_threads: set[str] = set()
         self._stderr_tail: deque[str] = deque(maxlen=40)
         self._next_request_id = 1
@@ -178,6 +179,7 @@ class CodexAppServerClient:
         approval_handler: ServerApprovalHandler | None = None,
         approval_context: Context | None = None,
         event_resolver: AgentMessageResolver | None = None,
+        stop_event: Event | None = None,
         follow_up: Callable[[], str | None] | None = None,
         final_message_optional: bool = False,
         finish_when: Callable[[], bool] | None = None,
@@ -198,7 +200,8 @@ class CodexAppServerClient:
                 follow_up=follow_up,
                 final_message_optional=final_message_optional,
                 finish_when=finish_when,
-            )
+            ),
+            stop_event,
         )
 
     async def run_conversation_turn(
@@ -213,6 +216,7 @@ class CodexAppServerClient:
         approval_handler: ServerApprovalHandler | None = None,
         approval_context: Context | None = None,
         event_resolver: AgentMessageResolver | None = None,
+        stop_event: Event | None = None,
         follow_up: Callable[[], str | None] | None = None,
         final_message_optional: bool = False,
         finish_when: Callable[[], bool] | None = None,
@@ -234,7 +238,8 @@ class CodexAppServerClient:
                 follow_up=follow_up,
                 final_message_optional=final_message_optional,
                 finish_when=finish_when,
-            )
+            ),
+            stop_event,
         )
 
     def run_stateless_turn_sync(
@@ -379,6 +384,8 @@ class CodexAppServerClient:
                 self._thread_event_resolvers[resolved_thread_id] = event_resolver
             if finish_when is not None:
                 self._thread_finish[resolved_thread_id] = finish_when
+            if stop_event is not None:
+                self._thread_stops[resolved_thread_id] = stop_event
         turn_ids: list[str] = []
         completed = False
         try:
@@ -502,6 +509,7 @@ class CodexAppServerClient:
                 self._thread_approvals.pop(resolved_thread_id, None)
                 self._thread_event_resolvers.pop(resolved_thread_id, None)
                 self._thread_finish.pop(resolved_thread_id, None)
+                self._thread_stops.pop(resolved_thread_id, None)
                 for turn_id in turn_ids:
                     self._turns.pop(turn_id, None)
                     self._finished_turn_ids.append(turn_id)
@@ -875,6 +883,8 @@ class CodexAppServerClient:
         except BaseException as exc:
             if isinstance(exc, (KeyboardInterrupt, SystemExit)):
                 raise
+            if self._ending(thread_id):
+                return
             self._tool_response(request_id, False, f"{type(exc).__name__}: {exc}")
         with self._state_lock:
             finish = self._thread_finish.get(thread_id)
@@ -913,6 +923,8 @@ class CodexAppServerClient:
         except BaseException as exc:
             if isinstance(exc, (KeyboardInterrupt, SystemExit)):
                 raise
+            if self._ending(thread_id):
+                return
             self._send(
                 {
                     "id": request_id,
@@ -924,6 +936,13 @@ class CodexAppServerClient:
             )
             return
         self._send({"id": request_id, "result": response})
+
+    def _ending(self, thread_id: Any) -> bool:
+        """Whether the thread's turn is being ended. What fails in it then gets no answer: Codex
+        ends the call with the turn, and its model does not go on from the error."""
+        with self._state_lock:
+            stop = self._thread_stops.get(thread_id)
+        return stop is not None and stop.is_set()
 
     def _tool_response(self, request_id: int | str, success: bool, text: str) -> None:
         self._send(

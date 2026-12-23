@@ -465,6 +465,8 @@ class CodexAdapter(HookRegistrationMixin):
         """One Codex turn; in a durable run, a unit (#119): its result is recorded, and on resume
         replayed, the thread it ran on included."""
 
+        request["stop_event"] = getattr(notes, "stopped", None)
+
         async def resume() -> CodexTurnResult:
             continued, notes.kept = await asyncio.to_thread(self._continued_request, request)
             # The thread may hold the turn's result already; otherwise the turn is sent.
@@ -489,6 +491,8 @@ class CodexAdapter(HookRegistrationMixin):
         **request: Any,
     ) -> CodexTurnResult:
         """The synchronous counterpart of :meth:`_turn`."""
+
+        request["stop_event"] = getattr(notes, "stopped", None)
 
         def resume() -> CodexTurnResult:
             continued, notes.kept = self._continued_request(request)

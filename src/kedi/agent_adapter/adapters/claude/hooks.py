@@ -6,6 +6,7 @@ from contextvars import ContextVar
 from time import monotonic
 from typing import Any, Mapping, Sequence
 
+from kedi import _durability
 from kedi.agent_adapter.adapters.claude.tools import (
     _claude_native_tool_spec,
     _claude_tool_call_input,
@@ -88,9 +89,14 @@ def _fatal_hook_guard(
         if errors:
             return _claude_stop_hook(errors[0])
         try:
-            return await callback(data, call_id, context)
+            answer = await callback(data, call_id, context)
         except _FATAL_HOOK_ERRORS as exc:
-            return _claude_stop_hook(exc)
+            answer = _claude_stop_hook(exc)
+        except Exception:
+            await _durability._unless_stopped()
+            raise
+        await _durability._unless_stopped()
+        return answer
 
     return guarded
 

@@ -2121,3 +2121,127 @@ def test_an_interrupted_async_codex_turn_without_a_thread_is_sent_as_written(tmp
         _durability._runtimes.pop()
         _durability._uninstall()
         adapter.close()
+
+
+class Stopping(Recorder):
+    """The run stops in a harness turn: in a Kedi tool of it, or in an approval for one of its
+    own."""
+
+    def _stop(self, notes: Any) -> Any:
+        notes.stopped.set()
+        raise RuntimeError("the run stopped")
+
+    def harness_tool_sync(self, call: _durability._TurnCall, run: Any) -> Any:
+        return self._stop(call.notes)
+
+    async def turn_step_async(self, step: _durability._TurnStep, run: Any) -> Any:
+        return self._stop(step.notes)
+
+
+STOPPED_IN = {
+    "a tool": """@lookup_city(city: str) -> str:
+  = <city>: sunny
+> use: lookup_city
+[w] << tool:lookup_city:{"city": "Ankara"}
+= <w>
+""",
+    "an approval": """```
+from kedi.agent_adapter.approvals.policy import ApprovalDecision
+
+def approve(request):
+    return ApprovalDecision.allow()
+```
+> approval: `approve`
+[w] << approval:command-write
+= <w>
+""",
+}
+
+
+def _ended_unanswered(log: Any) -> bool:
+    """Whether the app server's turn was interrupted, and its request to Kedi got no answer."""
+    import json
+
+    sent = [json.loads(line) for line in log.read_text().splitlines()]
+    turns = [m["method"] for m in sent if m.get("method", "").startswith("turn/")]
+    return turns == ["turn/start", "turn/interrupt"] and all("method" in m for m in sent)
+
+
+@pytest.mark.parametrize("where", STOPPED_IN)
+def test_a_codex_turn_ends_where_the_run_stops(tmp_path: Any, where: str) -> None:
+    """Codex reads no answer to the call: its model would go on from the error, and its thread
+    would hold what it made of that."""
+    _durability._install(Stopping())
+    adapter, log = _fake_codex(tmp_path, "stopped")
+    try:
+        assert compile_program(parse_program(STOPPED_IN[where]), agent=adapter).run_main() == ""
+    finally:
+        _durability._uninstall()
+        adapter.close()
+    assert _ended_unanswered(log)
+
+
+def test_an_async_codex_turn_ends_where_the_run_stops(tmp_path: Any) -> None:
+    from types import SimpleNamespace
+
+    from kedi.agent_adapter.tools.specs import ToolSpec
+
+    _durability._install(Stopping())
+    _durability._runtimes.append(SimpleNamespace(current_trace_frames=lambda: ()))  # type: ignore[arg-type]
+    adapter, log = _fake_codex(tmp_path, "async")
+    adapter.register_tool(ToolSpec(fn=lambda city: city, name="lookup_city"))
+    try:
+        assert asyncio.run(adapter.invoke(prompt='tool:lookup_city:{"city": "Ankara"}')) == ""
+    finally:
+        _durability._runtimes.pop()
+        _durability._uninstall()
+        adapter.close()
+    assert _ended_unanswered(log)
+
+
+def test_claude_gets_no_answer_once_the_run_stopped_in_its_turn(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """A tool or a hook that would answer waits for the turn's end instead, which cancels it."""
+    from types import SimpleNamespace
+
+    from kedi.agent_adapter.adapters.claude.hooks import _fatal_hook_guard
+    from kedi.agent_adapter.adapters.claude.tools import _claude_sdk_tool
+    from kedi.agent_adapter.tools.specs import ToolSpec
+
+    def fails() -> None:
+        raise RuntimeError("the run stopped")
+
+    async def denies(*_: Any) -> dict[str, Any]:
+        return {"denied": True}
+
+    async def raises(*_: Any) -> dict[str, Any]:
+        raise RuntimeError("the run stopped")
+
+    sdk = SimpleNamespace(tool=lambda **_: lambda fn: fn)
+    tool = _claude_sdk_tool(sdk, ToolSpec(fn=fails, name="fails"))
+    callbacks = [
+        lambda: tool({}),
+        lambda: _fatal_hook_guard(denies)({}, None, None),
+        lambda: _fatal_hook_guard(raises)({}, None, None),
+    ]
+
+    async def answered(call: Any) -> bool:
+        running = asyncio.ensure_future(call())
+        done, _ = await asyncio.wait({running}, timeout=0.05)
+        if not done:
+            running.cancel()
+        await asyncio.gather(running, return_exceptions=True)
+        return bool(done)
+
+    notes = _durability._TurnNotes(active=True, adapter="claude")
+    token = _durability._turn_notes.set(notes)
+    try:
+        assert [asyncio.run(answered(call)) for call in callbacks] == [True] * 3
+        notes.stopped.set()
+        assert [asyncio.run(answered(call)) for call in callbacks] == [False] * 3
+        # Nothing ended the turn (a query inside another turn has no end of its own).
+        monkeypatch.setattr(_durability, "_TURN_END_WAIT", 0)
+        assert [asyncio.run(answered(call)) for call in callbacks] == [True] * 3
+    finally:
+        _durability._turn_notes.reset(token)
