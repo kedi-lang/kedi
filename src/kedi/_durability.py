@@ -120,6 +120,10 @@ class _ToolCall:
     procedure: bool = False
     """The tool is a Kedi procedure. What it does runs as calls of its own (requests, tool calls,
     Python), so running it again with those answered from a record repeats nothing."""
+    settled: bool = True
+    """Whether the call has the approval it needs, if it needs one. Pydantic AI finds out by
+    starting the call: one that needs an approval raises ``ApprovalRequired`` before its body runs,
+    and is started again, settled and with the approved arguments, once it is given."""
 
 
 @dataclass(frozen=True)

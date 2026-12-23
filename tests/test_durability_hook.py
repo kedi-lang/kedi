@@ -1023,6 +1023,9 @@ def test_an_approval_a_handler_decides_passes_the_hook(hook: Recorder, framework
         "mutating",
         "s1",
     )
+    # Pydantic AI starts the call to learn that it needs an approval, and again once it has it.
+    settled = [made.settled for kind, made, *_ in hook.events if kind in ("tool", "tool_sync")]
+    assert settled == ([False, True] if framework == "pydantic" else [True])
     assert any("raw invoke w" in label for label in _labels(call.frames))
 
 

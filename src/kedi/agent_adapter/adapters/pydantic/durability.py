@@ -91,5 +91,6 @@ class KediDurabilityCapability(AbstractCapability[Any]):
             call.tool_call_id,
             spec.risk if spec is not None else None,
             procedure=spec is not None and spec.proc is not None,
+            settled=ctx.tool_call_approved,
         )
         return await self.hook.tool_call(tool_call, lambda: handler(args))
