@@ -123,7 +123,7 @@ selected_model = "openai/gpt-6-luna"
 > model: `selected_model`
 > settings:
     temperature: `0.1`
-    stop_sequences: `["END"]`
+    extra_headers: `{"X-Team": "release"}`
 ````
 
 Plain settings already parse booleans and numbers; use Python only for lists,

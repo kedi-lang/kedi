@@ -23,7 +23,8 @@ cache epoch. Configure it with the expanded history form:
 verified provider path. `compaction_threshold` is an optional positive
 input-token count; omission uses the integration's default. Current native paths are:
 
-- Pydantic AI `OpenAIResponsesModel` with `OpenAICompaction`;
+- Pydantic AI `OpenAIResponsesModel` (an `openai/<model>` ID) with
+  `OpenAICompaction`;
 - Pydantic AI `AnthropicModel` with `AnthropicCompaction`;
 - LangChain OpenAI chat models with `context_management`;
 - LangChain Anthropic chat models with context management and the required

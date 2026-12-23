@@ -9,6 +9,8 @@ from dataclasses import dataclass
 from pathlib import Path
 from typing import TYPE_CHECKING, Any, ClassVar, Literal, Protocol, TypeAlias, cast
 
+from kedi.model_normalization import normalize_for_pydantic_ai
+
 from .meta import TemplatePromptMode
 
 if TYPE_CHECKING:
@@ -33,6 +35,7 @@ CODEX_DEFAULT_INSTRUCTIONS = (
 
 ModelAdapter = Literal["pydantic", "langchain"]
 CodexModelAdapter = ModelAdapter
+OpenAIApi = Literal["chat", "responses"]
 
 
 @dataclass(frozen=True)
@@ -304,6 +307,47 @@ async def _close_idle_connections(client: Any) -> None:
                 await connection.aclose()
 
 
+def is_openai_endpoint(base_url: object) -> bool:
+    """Whether an OpenAI client with this address calls OpenAI, not another server with its API.
+
+    A client with no address calls OpenAI.
+    """
+
+    url = str(base_url or "").lower()
+    return not url or "api.openai.com" in url
+
+
+def openai_api(model_name: str, base_url: object) -> OpenAIApi:
+    """The API an ``openai/<model_name>`` ID uses when its client calls ``base_url``.
+
+    OpenAI's newer models take tools while they reason only on the Responses API, and a typed
+    answer is a tool call too. Chat Completions stays for another server with OpenAI's API, which
+    may serve nothing else, and for a model whose audio or web search works there: Kedi's speech
+    and audio input reach OpenAI's audio models on Chat Completions.
+    """
+
+    from pydantic_ai.models import infer_model_profile
+
+    if not is_openai_endpoint(base_url):
+        return "chat"
+    profile = cast("Mapping[str, Any]", infer_model_profile(f"openai:{model_name}"))
+    chat_audio = profile.get("supports_audio_file_input") and not profile.get(
+        "openai_responses_supports_audio_input"
+    )
+    return "chat" if chat_audio or profile.get("openai_chat_supports_web_search") else "responses"
+
+
+def pydantic_model_id(model_id: str) -> str:
+    """The Pydantic AI ID of a model ID, which names OpenAI's API: ``openai-responses:gpt-6-luna``."""
+
+    normalized = normalize_for_pydantic_ai(model_id)
+    provider, _, name = normalized.partition(":")
+    if provider != "openai" or not name:
+        return normalized
+    # The client Pydantic AI builds for an ID takes its address from this variable alone.
+    return f"openai-{openai_api(name, os.environ.get('OPENAI_BASE_URL'))}:{name}"
+
+
 def codex_responses_model(
     model_id: str,
     adapter: ModelAdapter,
@@ -437,10 +481,14 @@ __all__ = [
     "ModelAdapter",
     "ModelProvider",
     "PublishedModel",
+    "OpenAIApi",
     "is_decision_model_id",
+    "is_openai_endpoint",
     "model_factory",
     "model_provider",
+    "openai_api",
     "package_model_class",
+    "pydantic_model_id",
     "typesafe_langchain_model",
     "typesafe_pydantic_model",
 ]

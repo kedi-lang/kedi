@@ -56,6 +56,7 @@ def test_unscoped_middleware_preserves_requests_and_rotates_only_existing_keys(s
         messages=messages,
         model_settings=settings,
         model=SimpleNamespace(model_kwargs={"prompt_cache_key": model_key}),
+        response_format=None,
     )
     request.override = lambda **changes: SimpleNamespace(**{**vars(request), **changes})
     seen = []
@@ -137,7 +138,10 @@ def test_incomplete_model_result_reports_cause_and_accounts_usage(metadata, reas
 
     middleware = LangChainRunMiddleware(archive=None, tool_retries=0)
     request = SimpleNamespace(
-        messages=[HumanMessage("question")], model_settings={}, model=object()
+        messages=[HumanMessage("question")],
+        model_settings={},
+        model=object(),
+        response_format=None,
     )
 
     async def handler(_):

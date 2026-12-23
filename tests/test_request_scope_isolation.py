@@ -37,6 +37,16 @@ async def test_wire_requests_restore_scoped_config_and_isolate_history(backend, 
         response_id = f"resp_fixture_{len(responses)}"
         responses[response_id] = code
         requests_by_response[response_id] = body
+        # A typed answer is asked for through an output tool: the one whose only field is `code`.
+        output_tool = next(
+            (
+                tool["name"]
+                for tool in body.get("tools", [])
+                if set(tool.get("parameters", {}).get("properties", {})) == {"code"}
+            ),
+            None,
+        )
+        answer = json.dumps({"code": code})
         return httpx.Response(
             200,
             json={
@@ -51,13 +61,16 @@ async def test_wire_requests_restore_scoped_config_and_isolate_history(backend, 
                         "type": "message",
                         "role": "assistant",
                         "status": "completed",
-                        "content": [
-                            {
-                                "type": "output_text",
-                                "text": json.dumps({"code": code}),
-                                "annotations": [],
-                            }
-                        ],
+                        "content": [{"type": "output_text", "text": answer, "annotations": []}],
+                    }
+                    if output_tool is None
+                    else {
+                        "id": "fc_fixture",
+                        "type": "function_call",
+                        "call_id": f"call_fixture_{len(responses)}",
+                        "name": output_tool,
+                        "arguments": answer,
+                        "status": "completed",
                     }
                 ],
                 "usage": {"input_tokens": 10, "output_tokens": 5, "total_tokens": 15},

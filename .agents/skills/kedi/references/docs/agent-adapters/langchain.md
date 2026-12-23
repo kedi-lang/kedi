@@ -18,6 +18,8 @@ Other providers may require their own LangChain integration package.
 ```
 
 String models are passed through `langchain.chat_models.init_chat_model`.
+`openai/<model>` uses OpenAI's Responses API; see
+[OpenAI's Two APIs](../agentic-engineering/models-and-reasoning.md#openais-two-apis).
 An existing chat model object may be supplied directly to `LangChainAdapter`.
 A missing model fails when the adapter first runs.
 
@@ -96,6 +98,7 @@ The full list of supported `> settings:` keys comes from Kedi's
 | `seed` | Seed for deterministic sampling where the provider supports it. |
 | `stop` | Stop strings for the chat model. |
 | `stop_sequences` | Sequences that stop generation. |
+| `store` | Whether OpenAI stores what its Responses API answers; by default it does. |
 | `stream_usage` | Include token usage in streamed responses. |
 | `streaming` | Enable streaming responses. |
 | `tags` | Tags attached to model calls. |
