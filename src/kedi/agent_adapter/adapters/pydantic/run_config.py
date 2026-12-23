@@ -179,13 +179,7 @@ def _run_kwargs(
         )
         if cache_settings:
             run_kwargs["model_settings"] = cache_settings
-    from kedi.tool_context import inside_kedi_tool_call
-
-    toolsets = self._toolsets_for_run(
-        include_scoped_tools=(
-            self._isolated_run_depth_for_current_adapter().get() > 0 or not inside_kedi_tool_call()
-        )
-    )
+    toolsets = self._toolsets_for_run()
     caller_toolsets = _toolset_sequence(run_kwargs.get("toolsets"))
     budget = current_run_budget()
     assert_run_budget_supported(
@@ -217,6 +211,7 @@ def _run_kwargs(
     from .model_ids import ModelIdRetries
     from .request_retry import RequestRetryCapability
     from .system_prompt import AnthropicSystemPrompt
+    from .typed_output import MapAnswers
 
     if budget is not None:
         from .budget import ModelAdmissionCapability
@@ -249,6 +244,7 @@ def _run_kwargs(
     )
     capabilities = _with_capability(capabilities, ModelIdRetries, ModelIdRetries)
     capabilities = _with_capability(capabilities, AnthropicSystemPrompt, AnthropicSystemPrompt)
+    capabilities = _with_capability(capabilities, MapAnswers, MapAnswers)
     from .user_capabilities import deferred_run_capabilities
 
     deferred = deferred_run_capabilities(self, tool_specs)
@@ -443,14 +439,14 @@ def _cached_model_settings(
 def _agent_for_produce(self: PydanticAdapter[Any, Any]) -> Agent[Any, Any]:
     from kedi.tool_context import inside_kedi_tool_call
 
-    if not inside_kedi_tool_call() and self._isolated_run_depth_for_current_adapter().get() == 0:
+    if not inside_kedi_tool_call() and self._isolated_run_depth.get() == 0:
         return self
-    # Keep nested Kedi tool calls isolated from the outer agent's scoped
-    # Kedi tools. Native constructor and inherited toolsets are supplied
-    # below through the normal per-run toolset surface with approval.
+    # A call made inside a tool runs on an agent without the adapter's constructor tools and
+    # toolsets: it gets them through its per-run toolsets, with approval.
     init_kwargs = {
         name: value
         for name, value in self._agent_init_kwargs.items()
         if name not in {"tools", "toolsets"}
     }
-    return Agent(self._agent_model_arg, **init_kwargs)
+    # The adapter's own model, not another one from its ID: that would keep the SDK's retries.
+    return Agent(self.model, **init_kwargs)

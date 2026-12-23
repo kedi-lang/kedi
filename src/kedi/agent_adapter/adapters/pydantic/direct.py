@@ -217,35 +217,21 @@ def _parameters(model: Model, output: DirectOutput) -> ModelRequestParameters:
     from pydantic_ai.output import OutputObjectDefinition
     from pydantic_ai.tools import ToolDefinition
 
+    from .typed_output import keep_maps
+
     if output.text:
         return ModelRequestParameters()
     schema = cast("dict[str, Any]", dict(output.json_schema or {}))
-    profile = model.profile
-    supports = (
-        profile.get
-        if isinstance(profile, Mapping)
-        else lambda key, default: getattr(profile, key, default)
-    )
-    # The mode Pydantic AI itself picks for the model's typed output, as agent mode does.
-    mode = supports("default_structured_output_mode", None) or "tool"
-    if mode == "native" and supports("supports_json_schema_output", False):
-        return ModelRequestParameters(
-            output_mode="native",
+    # Both forms: the model picks its mode when it prepares the request, as in agent mode.
+    return keep_maps(
+        model,
+        ModelRequestParameters(
+            output_mode="auto",
             output_object=OutputObjectDefinition(json_schema=schema, name=OUTPUT_NAME),
-            allow_text_output=True,
-        )
-    if mode != "prompted" and supports("supports_tools", True):
-        return ModelRequestParameters(
-            output_mode="tool",
             output_tools=[
                 ToolDefinition(name=OUTPUT_NAME, parameters_json_schema=schema, kind="output")
             ],
-            allow_text_output=False,
-        )
-    return ModelRequestParameters(
-        output_mode="prompted",
-        output_object=OutputObjectDefinition(json_schema=schema, name=OUTPUT_NAME),
-        allow_text_output=True,
+        ),
     )
 
 

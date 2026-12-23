@@ -49,10 +49,20 @@ calls to that executor (LangChain's sync `_generate`, for one); if Kedi's waitin
 workers held its threads, the calls they wait for could never start. Nested
 workers still get their own thread, because their caller may hold the last
 slot. Each host loop gets its own Kedi pool, like the default executor it
-replaces, so independent loops never queue behind each other. In a forked child
-Kedi's worker pools and the shared template-pool cache start empty; a program
-compiled before the fork keeps its parent's engine, so compile it again in the
-child.
+replaces, so independent loops never queue behind each other.
+
+That holds for the synchronous tools of every adapter. Pydantic AI, LangChain and
+the Claude Agent SDK get each as a coroutine function that runs its body with
+`run_in_worker`. Left synchronous, the Agent SDK ran it on the loop itself, and
+the frameworks in a pool of their own (LangChain in the loop's default executor,
+a few threads more than processors; Pydantic AI in 40 threads). A tool may ask
+the model itself: on the loop, its request never got to run, and in such a pool
+the tools of as many requests as it has threads waited for one for ever. Kedi's
+pool has 40 threads too, and a tool of a tool's request has its own.
+
+In a forked child Kedi's worker pools and the shared template-pool cache start
+empty; a program compiled before the fork keeps its parent's engine, so compile
+it again in the child.
 
 The shared loop (`_SharedLoop`) is process-wide and reference-counted. It
 starts on first hold and closes, like `asyncio.run`, when the last holder
@@ -143,6 +153,9 @@ releases it.
   the process,** not just its own operation. Offload blocking work with
   `asyncio.to_thread`. Kedi runs sync tools, hooks and approval handlers off
   the loop.
+- **A cancelled synchronous tool holds its run until it returns.** A thread
+  cannot be interrupted, and a tool that goes on after its run has ended would
+  change things nobody waits for. A long tool should poll what it waits for.
 - **Synchronous Kedi code called from a coroutine runs on a separate loop.**
   This avoids deadlock, but sharing a provider client between that work and
   other concurrent work is not covered.
@@ -164,7 +177,10 @@ releases it.
   - async hosts,
   - decision-client cleanup,
   - inline sync calls in async tools,
+  - a sync tool of the Claude Agent SDK that asks the model itself,
   - interrupts, fork, and the last release on the loop itself.
+- `tests/test_nested_requests.py` covers many tools of one answer that ask the
+  model themselves, on Pydantic AI and LangChain.
 - `tests/test_realtime_sessions.py` covers a realtime session and the program's
   other calls sharing the invocation's loop, which closes with it.
 - Timing-dependent tests must run repeatedly. Run the file at least 20 times;

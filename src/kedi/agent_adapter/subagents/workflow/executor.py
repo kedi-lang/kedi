@@ -36,7 +36,7 @@ class WorkflowExecutor:
         try:
             while not isinstance(state, MontyComplete):
                 if isinstance(state, NameLookupSnapshot):
-                    state = state.resume()
+                    state = self._look_up(state)
                 elif isinstance(state, FunctionSnapshot):
                     state = self._dispatch(state)
                 else:
@@ -53,6 +53,18 @@ class WorkflowExecutor:
             if tasks:
                 await asyncio.gather(*tasks, return_exceptions=True)
         return state
+
+    def _look_up(self, snapshot: NameLookupSnapshot) -> WorkflowState:
+        """A child used as a value: a helper is given it, or a list or a dict holds it."""
+        name = snapshot.variable_name
+        if name not in self.valid_names:
+            return snapshot.resume()
+
+        def child() -> None:
+            """Only its name counts: a call of it pauses the script, as a direct call does."""
+
+        child.__name__ = name
+        return snapshot.resume(value=child)
 
     def _dispatch(self, snapshot: FunctionSnapshot) -> WorkflowState:
         if snapshot.is_os_function:

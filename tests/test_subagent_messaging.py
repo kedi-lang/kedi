@@ -302,30 +302,51 @@ async def test_langchain_interrupt_preserves_checkpoint() -> None:
 
 
 @pytest.mark.asyncio
-async def test_native_task_redirect_keeps_identity_budget_and_repeated_wait() -> None:
+@pytest.mark.parametrize("adapter_name", ["pydantic", "langchain"])
+async def test_native_task_redirect_keeps_identity_budget_and_repeated_wait(
+    adapter_name: str, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    from langchain_anthropic import ChatAnthropic
+    from langchain_core.messages import AIMessage
+    from langchain_core.outputs import ChatGeneration, ChatResult
     from pydantic_ai.messages import ModelResponse, TextPart
     from pydantic_ai.models.function import FunctionModel
 
+    from kedi.agent_adapter.adapters.langchain import LangChainAdapter
     from kedi.lang import compile_program
     from tests.test_native_subagent_tasks import PROFILES
 
     started = asyncio.Event()
     requests: list[str] = []
 
-    async def model(messages, info):
-        del info
+    async def respond(messages) -> str:
         requests.append(str(messages))
         if len(requests) == 1:
             started.set()
             await asyncio.Event().wait()
-        return ModelResponse(parts=[TextPart("revised result")])
+        return "revised result"
 
-    runtime = compile_program(
-        parse_program(PROFILES + "= ready\n"), adapter=PydanticAdapter(FunctionModel(model))
-    )
+    async def model(messages, info):
+        del info
+        return ModelResponse(parts=[TextPart(await respond(messages))])
+
+    async def generate(self, messages, stop=None, run_manager=None, **kwargs):
+        text = await respond(messages)
+        return ChatResult(generations=[ChatGeneration(message=AIMessage(text))])
+
+    if adapter_name == "pydantic":
+        adapter = PydanticAdapter(FunctionModel(model))
+    else:
+        # Claude's prompt is a list of blocks here, one of them with the cache mark.
+        monkeypatch.setattr(ChatAnthropic, "_agenerate", generate)
+        adapter = LangChainAdapter(
+            ChatAnthropic(model="claude-sonnet-5-6", api_key="test", max_retries=0)
+        )
+    profiles = PROFILES.replace("> agent: pydantic", f"> agent: {adapter_name}")
+    runtime = compile_program(parse_program(profiles + "= ready\n"), adapter=adapter)
     async with runtime.subagents(parent="manager") as scope:
         job = await scope.start("worker", task="Original task")
-        await started.wait()
+        await asyncio.wait_for(started.wait(), 3)
         receipt = await job.send("Review only authentication", interrupt=True)
         assert receipt.status == "interrupt_requested"
         result = await asyncio.wait_for(job.wait(), 3)

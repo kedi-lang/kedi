@@ -20,6 +20,7 @@ from pydantic_ai import UsageLimits
 from pydantic_ai.exceptions import UnexpectedModelBehavior
 from pydantic_ai.usage import RunUsage
 
+from kedi.agent_adapter.adapters.langchain.messages import _langchain_message_text
 from kedi.agent_adapter.adapters.langchain.request_retry import retain_retry_continuation_reset
 from kedi.agent_adapter.adapters.langchain.structured import agent_output_strategy
 from kedi.agent_adapter.codemode.submissions import MissingOutputCorrections
@@ -242,11 +243,13 @@ class LangChainRunMiddleware(AgentMiddleware):
             state.native_usage.requests += 1
         control = current_live_input()
         if control is not None:
+            # A prompt with a cache mark or media is a list of blocks: their text carries the
+            # delivered input.
             control.confirm_contents(
                 tuple(
-                    message.content
+                    _langchain_message_text(message)
                     for message in request.messages
-                    if isinstance(message, HumanMessage) and isinstance(message.content, str)
+                    if isinstance(message, HumanMessage)
                 )
             )
         try:

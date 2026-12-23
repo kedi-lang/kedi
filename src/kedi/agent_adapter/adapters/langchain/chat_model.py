@@ -14,7 +14,7 @@ from kedi.agent_adapter.models import (
 )
 from kedi.agent_adapter.prefix_cache import openai_base_url
 
-from .structured import as_earlier_claude
+from .structured import as_earlier_claude, with_native_output
 
 _OPENAI_APIS: Mapping[str, OpenAIApi] = {"openai-chat": "chat", "openai-responses": "responses"}
 
@@ -42,7 +42,7 @@ def chat_model_from_id(model_id: str, settings: Mapping[str, Any]) -> Any:
     api = _OPENAI_APIS.get(provider)
     given = {key: value for key, value in settings.items() if key != "store"}
     chat = as_earlier_claude(
-        init_chat_model(model_id if api is None else f"openai:{name}", **given),
+        with_native_output(init_chat_model(model_id if api is None else f"openai:{name}", **given)),
         max_tokens_given="max_tokens" in settings,
     )
     if "store" in settings and stores_answers(chat):

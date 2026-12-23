@@ -4,12 +4,14 @@ It runs in the context of that turn, and took over what belonged to it: its conv
 stateless request read the turn's history, and could overwrite it; a guard's judge rated its subject
 after reading the whole conversation), its session (the request waited for the turn, and the turn
 for its tool), and the inbox of a run with subagents (the request waited for the tool that made it,
-until a timeout failed the run)."""
+until a timeout failed the run). It also lost the tools of its own procedure, waited for a thread
+that such tools held, and was counted again for the turn around it."""
 
 from __future__ import annotations
 
 import threading
 from collections.abc import Callable
+from contextvars import copy_context
 from typing import Any
 
 import pytest
@@ -20,6 +22,10 @@ from pydantic_ai.messages import ModelMessage, ModelResponse, TextPart, ToolCall
 from pydantic_ai.models.function import AgentInfo, FunctionModel
 
 from kedi.agent_adapter import LangChainAdapter, PydanticAdapter
+from kedi.agent_adapter.request.budget import (
+    ModelRequestBudgetLimits,
+    use_model_request_budget_limits,
+)
 from kedi.errors import KediExecutionError
 from kedi.lang import compile_program, parse_program
 
@@ -99,7 +105,7 @@ def run(source: str, adapter: Any) -> Any:
         except Exception as error:  # noqa: BLE001 - handed to the test
             ended.append(error)
 
-    thread = threading.Thread(target=main, daemon=True)
+    thread = threading.Thread(target=copy_context().run, args=(main,), daemon=True)
     thread.start()
     thread.join(DEADLINE)
     assert ended, "the program hangs"
@@ -200,3 +206,104 @@ def test_a_tool_of_a_subagent_can_ask_a_model_outside_the_subagents_conversation
     helper = model.seen.index(["First", "re First", "Use the tool"])
     assert "send_parent_message" in model.offered[helper]
     assert "send_parent_message" not in model.offered[asked]  # it is not the parent's child
+
+
+AUDITS = """\
+@look(site: str) -> str:
+  > tool:
+      risk: read_only
+  = `site + " is fine"`
+@audit(site: str) -> str:
+  > tool:
+      risk: read_only
+  > use: look
+  [answer] << Look
+  = <answer>
+> use: audit
+[all] << Audit
+= <all>
+"""
+
+
+class Auditor:
+    """Calls ``audit`` for ``sites`` sites in one answer, and ``look`` once in each audit."""
+
+    def __init__(self, sites: int) -> None:
+        self.sites = sites
+        self.offered: list[list[str]] = []
+
+    def answer(self, tools: list[str], returned: bool) -> list[tuple[str, str]]:
+        self.offered.append([tool for tool in tools if tool in ("audit", "look")])
+        if returned:
+            return []
+        return (
+            [("audit", f"s{i}") for i in range(self.sites)] if "audit" in tools else [("look", "x")]
+        )
+
+    def pydantic(self) -> PydanticAdapter:
+        def respond(messages: list[ModelMessage], info: AgentInfo) -> ModelResponse:
+            returned = messages[-1].parts[-1].part_kind == "tool-return"
+            calls = self.answer([tool.name for tool in info.function_tools], returned)
+            return ModelResponse(
+                parts=[ToolCallPart(name, {"site": site}) for name, site in calls]
+                or [TextPart("done")]
+            )
+
+        return PydanticAdapter(FunctionModel(respond))
+
+    def langchain(self) -> LangChainAdapter:
+        auditor = self
+
+        class Scripted(BaseChatModel):
+            tools: list[str] = []
+
+            @property
+            def _llm_type(self) -> str:
+                return "scripted"
+
+            def bind_tools(self, tools: Any, **kwargs: Any) -> Any:
+                return self.model_copy(update={"tools": [tool.name for tool in tools]})
+
+            def _generate(
+                self,
+                messages: list[BaseMessage],
+                stop: Any = None,
+                run_manager: Any = None,
+                **_: Any,
+            ) -> ChatResult:
+                calls = auditor.answer(self.tools, messages[-1].type == "tool")
+                message = AIMessage(
+                    "" if calls else "done",
+                    tool_calls=[
+                        {"name": name, "args": {"site": site}, "id": f"{name}-{site}"}
+                        for name, site in calls
+                    ],
+                )
+                return ChatResult(generations=[ChatGeneration(message=message)])
+
+        return LangChainAdapter(Scripted())
+
+
+@pytest.mark.parametrize("backend", ["pydantic", "langchain"])
+def test_a_tools_request_is_offered_the_tools_of_its_own_procedure(backend: str) -> None:
+    auditor = Auditor(1)
+
+    assert run(AUDITS, getattr(auditor, backend)()) == "done"
+    assert auditor.offered == [["audit"], ["look"], ["look"], ["audit"]]
+
+
+@pytest.mark.parametrize("backend", ["pydantic", "langchain"])
+def test_many_tools_of_one_answer_can_ask_a_model_with_tools_at_once(backend: str) -> None:
+    """They held every thread of the framework's pool (40 on Pydantic AI, the processors and four
+    on LangChain), and the tools of their requests waited for one: the program hung."""
+    with use_model_request_budget_limits(ModelRequestBudgetLimits(request_limit=1_000)):
+        assert run(AUDITS, getattr(Auditor(45), backend)()) == "done"
+
+
+@pytest.mark.parametrize("backend", ["pydantic", "langchain"])
+def test_a_tools_request_counts_once_for_the_limit_of_the_run(backend: str) -> None:
+    requests = 2 + 5 * 2
+    for limit, ends in ((requests, True), (requests - 1, False)):
+        with use_model_request_budget_limits(ModelRequestBudgetLimits(request_limit=limit)):
+            result = run(AUDITS, getattr(Auditor(5), backend)())
+        assert (result == "done") is ends, result

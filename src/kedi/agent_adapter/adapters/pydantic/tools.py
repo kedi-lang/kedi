@@ -48,6 +48,7 @@ from kedi.agent_adapter.tools.execution import (
     resolve_tool_arguments_async,
     with_required_before_output,
 )
+from kedi.agent_adapter.tools.invoke import run_tool_body
 from kedi.agent_adapter.tools.records import track_tool_call
 from kedi.agent_adapter.tools.retry import tool_body
 from kedi.agent_adapter.tools.scope import (
@@ -86,40 +87,21 @@ def _mcp_toolset_from_config(name: str, server_config: dict[str, object]) -> Any
 
 
 def _validated_tool_function(tool: ToolSpec) -> Any:
-    """Preserve Kedi argument validation when Pydantic AI invokes a native tool."""
+    """Preserve Kedi argument validation when Pydantic AI invokes a native tool.
 
-    if _is_async_callable(tool.fn):
-
-        @wraps(tool.fn)
-        async def validated_async_tool(*args: Any, **kwargs: Any) -> Any:
-            if args:
-                raise TypeError(f"Kedi tool {tool.name!r} only accepts keyword arguments")
-            execution_started = False
-            try:
-                arguments = _validated_tool_arguments(tool, kwargs)
-                execution_started = True
-                result = tool.fn(**arguments)
-                if inspect.isawaitable(result):
-                    result = await result
-                return result
-            except Exception as exc:
-                retry = _model_retry_for_tool_error(tool, exc, execution_started=execution_started)
-                if retry is None:
-                    raise
-                raise retry from exc
-
-        return _preserve_tool_introspection(validated_async_tool, tool.fn)
+    Pydantic AI would run a synchronous one in a pool of its own: tools that ask the model
+    themselves fill it, and the tools of their requests then wait for a thread for ever.
+    """
 
     @wraps(tool.fn)
-    def validated_tool(*args: Any, **kwargs: Any) -> Any:
+    async def validated_tool(*args: Any, **kwargs: Any) -> Any:
         if args:
             raise TypeError(f"Kedi tool {tool.name!r} only accepts keyword arguments")
         execution_started = False
         try:
             arguments = _validated_tool_arguments(tool, kwargs)
             execution_started = True
-            result = tool.fn(**arguments)
-            return result
+            return await run_tool_body(tool.fn, arguments)
         except Exception as exc:
             retry = _model_retry_for_tool_error(tool, exc, execution_started=execution_started)
             if retry is None:
@@ -342,12 +324,6 @@ def _validated_tool_arguments(tool: ToolSpec, arguments: Mapping[str, Any]) -> d
     return tool.argument_validator(arguments)
 
 
-def _is_async_callable(fn: Any) -> bool:
-    return inspect.iscoroutinefunction(fn) or inspect.iscoroutinefunction(
-        getattr(fn, "__call__", None)
-    )
-
-
 def _external_tool_spec(
     name: str,
     tool_def: ToolDefinition | None = None,
@@ -462,18 +438,12 @@ def _build_toolset_list(
     ]
 
 
-def _toolsets_for_run(
-    self: PydanticAdapter[Any, Any], *, include_scoped_tools: bool = True
-) -> list[Any] | None:
+def _toolsets_for_run(self: PydanticAdapter[Any, Any]) -> list[Any] | None:
     toolsets: list[Any] = []
-    scoped_tools = (
-        tuple(
-            tool
-            for tool in self.scoped_tools
-            if not isinstance(tool, _KediPydanticTool) or tool.kedi_spec.deferred_capability is None
-        )
-        if include_scoped_tools
-        else ()
+    scoped_tools = tuple(
+        tool
+        for tool in self.scoped_tools
+        if not isinstance(tool, _KediPydanticTool) or tool.kedi_spec.deferred_capability is None
     )
     if scoped_tools:
         toolsets.append(
@@ -495,17 +465,12 @@ def _toolsets_for_run(
 def _tool_specs_for_run(
     self: PydanticAdapter[Any, Any], run_kwargs: Mapping[str, Any]
 ) -> tuple[ToolSpec, ...]:
-    from kedi.tool_context import inside_kedi_tool_call
-
-    include_scoped_tools = (
-        self._isolated_run_depth_for_current_adapter().get() > 0 or not inside_kedi_tool_call()
-    )
     toolsets = [
         *application_toolsets(self),
         *_toolset_sequence(run_kwargs.get("toolsets")),
     ]
     return (
-        *(self.scoped_tool_specs if include_scoped_tools else ()),
+        *self.scoped_tool_specs,
         *_kedi_tool_specs_from_toolsets(toolsets),
     )
 

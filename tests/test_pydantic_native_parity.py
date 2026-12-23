@@ -929,7 +929,8 @@ def test_public_pydantic_tool_conversion_preserves_stream_wrapper_annotations() 
         "required": ["process_id"],
         "type": "object",
     }
-    assert cast(Any, tool.function)(process_id="process_1").logical_type == "str"
+    stream = asyncio.run(cast(Any, tool.function)(process_id="process_1"))
+    assert stream.logical_type == "str"
 
 
 def test_pydantic_tool_introspection_preserves_annotation_fallbacks() -> None:
@@ -991,7 +992,7 @@ def test_bundled_filesystem_path_errors_are_model_retries() -> None:
     )
 
     with pytest.raises(ModelRetry, match="inspect unknown paths with get_file_info"):
-        cast(Any, tool.function)(file_path="missing.kedi")
+        asyncio.run(cast(Any, tool.function)(file_path="missing.kedi"))
 
 
 def test_filesystem_permission_errors_are_reported_without_bypassing_the_boundary() -> None:
@@ -1007,7 +1008,7 @@ def test_filesystem_permission_errors_are_reported_without_bypassing_the_boundar
     )
 
     with pytest.raises(ModelRetry, match="Use repository-relative paths only"):
-        cast(Any, tool.function)(file_path="secret.env")
+        asyncio.run(cast(Any, tool.function)(file_path="secret.env"))
 
 
 def test_bundled_filesystem_operation_errors_are_model_retries() -> None:
@@ -1023,7 +1024,7 @@ def test_bundled_filesystem_operation_errors_are_model_retries() -> None:
     )
 
     with pytest.raises(ModelRetry, match="old_text is ambiguous"):
-        cast(Any, tool.function)(file_path="module.py")
+        asyncio.run(cast(Any, tool.function)(file_path="module.py"))
 
 
 def test_terminal_boundary_errors_are_model_retries() -> None:
@@ -1039,7 +1040,7 @@ def test_terminal_boundary_errors_are_model_retries() -> None:
     )
 
     with pytest.raises(ModelRetry, match="assigned task root"):
-        cast(Any, tool.function)(cwd="/tmp")
+        asyncio.run(cast(Any, tool.function)(cwd="/tmp"))
 
 
 def test_pydantic_adapter_default_usage_limits_preserve_explicit_overrides() -> None:
