@@ -9,6 +9,7 @@ from typing import (
     TYPE_CHECKING,
     Annotated,
     Any,
+    Callable,
     Dict,
     Generator,
     Iterable,
@@ -49,7 +50,7 @@ from kedi.media import type_holds_media
 from kedi.promise import DependentFuture, KediPromise
 
 if TYPE_CHECKING:
-    from kedi.agent_adapter.conversation import ConversationTurnTicket
+    from kedi.agent_adapter.conversation import ConversationState, ConversationTurnTicket
     from kedi.agent_adapter.request import AgentRunRequest, MediaAttachment, PromptDraft
     from kedi.agent_adapter.tools.specs import ToolSpec
     from kedi.core.runtime import KediRuntime
@@ -373,7 +374,7 @@ def _field_promises(
     futures: Dict[str, DependentFuture[Any]], job: Future[Any]
 ) -> Dict[str, KediPromise]:
     for future in futures.values():
-        future.needs = (job,)
+        future.source = job
     return {name: KediPromise(future, name) for name, future in futures.items()}
 
 
@@ -809,15 +810,7 @@ def _invoke_text_parts(
         finally:
             self._current_env.reset(token)
 
-    try:
-        future = self._engine.schedule(_with_turn(deps, conversation_ticket), _job)
-    except BaseException:
-        self._cancel_conversation_turn(conversation_state, conversation_ticket)
-        raise
-    # The turns after it wait for this one, also when the job ends without having begun it.
-    future.add_done_callback(
-        lambda _: self._cancel_conversation_turn(conversation_state, conversation_ticket)
-    )
+    future = _schedule_request(self, deps, _job, conversation_state, conversation_ticket)
     self._register_outstanding(future)
     if capture_key is None:
         return {}
@@ -832,9 +825,25 @@ def _invoke_text_parts(
     return {capture_key: view}
 
 
-def _with_turn(deps: Sequence[Any], ticket: ConversationTurnTicket | None) -> Sequence[Any]:
-    """What a request waits for before it starts: also the turns before it in its conversation."""
-    return deps if ticket is None else [*deps, ticket.reached]
+def _schedule_request(
+    self: KediRuntime,
+    deps: Sequence[Any],
+    job: Callable[[], Any],
+    state: ConversationState | None,
+    ticket: ConversationTurnTicket | None,
+) -> Future[Any]:
+    """Schedule a request. It starts after the turns before it in its conversation, and its own is
+    over when the job ends, also one that ends without having begun it."""
+    if ticket is None:
+        return self._engine.schedule(deps, job)
+    try:
+        future = self._engine.schedule([*deps, ticket.reached], job)
+    except BaseException:
+        self._cancel_conversation_turn(state, ticket)
+        raise
+    ticket.over.needs = (future,)
+    future.add_done_callback(lambda _: self._cancel_conversation_turn(state, ticket))
+    return future
 
 
 def _declare_capture(env: ValueEnv, key: str, value: Any, contract: Any | None) -> None:
@@ -1332,20 +1341,14 @@ def _kedi_run(
             self._current_env.reset(token)
 
     try:
-        future = self._engine.schedule(_with_turn(deps, conversation_ticket), _job)
+        future = _schedule_request(self, deps, _job, conversation_state, conversation_ticket)
     except BaseException:
         finish_without_evidence()
-        self._cancel_conversation_turn(conversation_state, conversation_ticket)
         raise
-
-    def _finish_parallel_produce(_: Future[Any]) -> None:
-        # The engine can cancel or fail the Future before `_job` starts. In that case none of
-        # `_job`'s exception handlers run, so settle the evidence reference here as well.
-        finish_without_evidence()
-        self._cancel_conversation_turn(conversation_state, conversation_ticket)
-
-    record_future.needs = (future,)
-    future.add_done_callback(_finish_parallel_produce)
+    # The engine can cancel or fail the Future before `_job` starts. In that case none of
+    # `_job`'s exception handlers run, so settle the evidence reference here as well.
+    record_future.source = future
+    future.add_done_callback(lambda _: finish_without_evidence())
     self._register_outstanding(future)
     # With submit_outputs, each submitted field resolves when code submits it, so its
     # dependents start before the call ends; an `@` capture resolves with the call.

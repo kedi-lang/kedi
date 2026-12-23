@@ -99,8 +99,10 @@ def drop_sandbox_snapshots(exported: dict[str, Any]) -> bool:
 @dataclass(frozen=True, slots=True, kw_only=True)
 class ConversationTurnTicket:
     sequence: int
-    reached: Future[None] = field(default_factory=DependentFuture, compare=False, repr=False)
+    reached: Future[None] = field(compare=False, repr=False)
     """Settled when the turns before this one are over, or none begins any more."""
+    over: DependentFuture[None] = field(default_factory=DependentFuture, compare=False, repr=False)
+    """The same for the turns up to this one: the next ticket's ``reached``."""
 
 
 class _ConversationTurnCancelled(RuntimeError):
@@ -182,7 +184,9 @@ class ConversationState:
         self._next_turn = 0
         self._active_ticket: int | None = None
         self._cancelled_tickets: set[int] = set()
-        self._queued_tickets: deque[ConversationTurnTicket] = deque()
+        self._open_tickets: deque[ConversationTurnTicket] = deque()
+        self._last_over: Future[None] = Future()
+        self._last_over.set_result(None)
 
     @property
     def cache_epoch(self) -> int:
@@ -298,9 +302,10 @@ class ConversationState:
                     "running turn made this request, which would wait for the turn to end. Set "
                     "`> history: disabled` in its procedure"
                 )
-            ticket = ConversationTurnTicket(sequence=self._next_ticket)
+            ticket = ConversationTurnTicket(sequence=self._next_ticket, reached=self._last_over)
             self._next_ticket += 1
-            self._queued_tickets.append(ticket)
+            self._open_tickets.append(ticket)
+            self._last_over = ticket.over
             return ticket
 
     def cancel_turn(self, ticket: ConversationTurnTicket) -> None:
@@ -640,16 +645,16 @@ class ConversationState:
     @contextmanager
     def _turns_move_on(self) -> Generator[None, None, None]:
         """Around a change of whose turn it is: those whose turn has come are told of it."""
-        reached: list[ConversationTurnTicket] = []
+        over: list[ConversationTurnTicket] = []
         with self._turn_condition:
             yield
             self._turn_condition.notify_all()
-            while self._queued_tickets and (
-                self._closed or self._queued_tickets[0].sequence <= self._next_turn
+            while self._open_tickets and (
+                self._closed or self._open_tickets[0].sequence < self._next_turn
             ):
-                reached.append(self._queued_tickets.popleft())
-        for ticket in reached:
-            ticket.reached.set_result(None)
+                over.append(self._open_tickets.popleft())
+        for ticket in over:
+            ticket.over.set_result(None)
 
     def _advance_cancelled_tickets(self) -> None:
         while self._active_ticket is None and self._next_turn in self._cancelled_tickets:

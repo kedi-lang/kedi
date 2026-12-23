@@ -26,9 +26,10 @@ from pydantic_ai.messages import ModelMessage, ModelResponse, TextPart, ToolCall
 from pydantic_ai.models.function import AgentInfo, FunctionModel
 
 from kedi.agent_adapter import LangChainAdapter, PydanticAdapter
-from kedi.engine import JobManagerEngine, ThreadEngine, waiting
+from kedi.engine import EndlessWaitError, JobManagerEngine, ThreadEngine, leave_job, waiting
+from kedi.errors import KediExecutionError
 from kedi.lang import compile_program, parse_program
-from kedi.promise import KediPromise
+from kedi.promise import DependentFuture, KediPromise
 from kedi.realtime.streams import KediStream, StreamBuffer
 
 DEADLINE = 20
@@ -213,6 +214,121 @@ def test_a_program_whose_jobs_all_wait_goes_on(
     program = compile_program(parse_program(source), agent=getattr(model, backend)(), engine=engine)
     assert within_deadline(program.run_main) == answer
     assert model.most <= WORKERS
+
+
+ENDLESS = {
+    "an_answer_after_its_own_request": (
+        "> approval: allow\n"
+        "@lookup(x: str) -> str:\n"
+        "  = <late> <x>\n"
+        "> use: lookup\n"
+        "[a] << Call lookup(1)\n"
+        "[late] << after <a>\n"
+        "= <late>\n"
+    ),
+    "a_later_turn_of_its_own_conversation": (
+        "> approval: allow\n"
+        "> history: enabled\n"
+        "@lookup(x: str) -> str:\n"
+        "  = <late> <x>\n"
+        "> use: lookup\n"
+        "[a] << Call lookup(1)\n"
+        "[late] << late\n"
+        "= <late>\n"
+    ),
+    "a_map_in_a_tool": (
+        "> approval: allow\n"
+        "@lookup(x: str) -> str:\n"
+        "  > loop [i]: `range(3)`:\n"
+        "    [z] = <i>\n"
+        "  > map:\n"
+        "    `late + z`\n"
+        "  = <x>\n"
+        "> use: lookup\n"
+        "[a] << Call lookup(1)\n"
+        "[late] << after <a>\n"
+        "= <late>\n"
+    ),
+    "two_tools_that_wait_for_each_other": (
+        "> approval: allow\n"
+        "@one(x: str) -> str:\n"
+        "  = <late> <x>\n"
+        "@two(x: str) -> str:\n"
+        "  = <a> <x>\n"
+        "> use: one\n"
+        "> use: two\n"
+        "[a] << Call one(1)\n"
+        "[late] << Call two(2)\n"
+        "= <late>\n"
+    ),
+}
+
+
+@pytest.mark.parametrize("backend", ["pydantic", "langchain"])
+@pytest.mark.parametrize("name", ENDLESS)
+def test_a_wait_that_could_never_end_is_an_error(
+    name: str, backend: str, engine: ThreadEngine
+) -> None:
+    program = compile_program(
+        parse_program(ENDLESS[name]), agent=getattr(Model(), backend)(), engine=engine
+    )
+    with pytest.raises(KediExecutionError, match="Neither could ever go on"):
+        within_deadline(program.run_main)
+
+
+def test_the_error_names_the_answer() -> None:
+    program = compile_program(
+        parse_program(ENDLESS["an_answer_after_its_own_request"]), agent=Model().pydantic()
+    )
+    with pytest.raises(KediExecutionError, match="waits for the answer <late>, which needs"):
+        within_deadline(program.run_main)
+
+
+def test_what_goes_on_by_itself_can_wait_for_what_comes_after_the_job() -> None:
+    engine = ThreadEngine(1)
+    queued, told = threading.Event(), Future[str]()
+
+    def subagent() -> None:
+        leave_job()
+        told.set_result(engine.wait(after))
+
+    def request() -> str:
+        assert queued.wait(DEADLINE)
+        threading.Thread(target=contextvars.copy_context().run, args=(subagent,)).start()
+        while not job.waits:
+            time.sleep(0.001)
+        return "job"
+
+    job: Any = engine.schedule([], request)
+    # It waits for the job, and the answer after it for both: that is no circle.
+    beside = engine.schedule([], lambda: engine.wait(job))
+    after = engine.schedule([job, beside], lambda: "after")
+    queued.set()
+    assert told.result(DEADLINE) == "after"
+    engine.shutdown()
+
+
+def test_a_field_that_its_request_gives_early_is_no_circle() -> None:
+    engine = ThreadEngine(1)
+    queued, field = threading.Event(), DependentFuture[str]()
+
+    def request() -> str:
+        assert queued.wait(DEADLINE)
+        # One tool waits for what needs the field, and the one beside it submits that.
+        tool = tools.submit(contextvars.copy_context().run, engine.wait, after)
+        while not job.waits:
+            time.sleep(0.001)
+        field.set_result("early")
+        return tool.result(DEADLINE)
+
+    tools = ThreadPoolExecutor(1)
+    job: Any = engine.schedule([], request)
+    field.source = job
+    after = engine.schedule([field], lambda: field.result())
+    queued.set()
+    assert job.result(DEADLINE) == "early"
+    tools.shutdown()
+    engine.shutdown()
 
 
 def test_an_answer_that_all_iterations_wait_for_keeps_the_others_closed() -> None:
@@ -401,4 +517,64 @@ def test_jobs_that_wait_for_any_earlier_ones_all_end(seed: int) -> None:
         inner = rand.random() < 0.3
         jobs.append(engine.schedule(some, partial(job, waited, inner)))
     assert within_deadline(lambda: min(each.result() for each in jobs)) == 1
+    engine.shutdown()
+
+
+@pytest.mark.parametrize("seed", range(8))
+def test_jobs_that_wait_for_each_other_end_with_an_error(seed: int) -> None:
+    """Waits in any shape, also in a circle: nothing hangs, and only what is in one is refused."""
+    rand = random.Random(seed)
+    engine = ThreadEngine(rand.choice([1, 2, 3]))
+    queued, tools = threading.Event(), ThreadPoolExecutor(100)
+    jobs: list[Future[int]] = []
+    needs: list[list[int]] = []  # what must be done before it starts
+    waits: list[list[int]] = []  # what its code waits for, one after another or at once
+    refused: set[int] = set()
+
+    def wait_for(index: int, other: int) -> None:
+        try:
+            engine.wait(jobs[other])
+        except EndlessWaitError:
+            if not jobs[other].done():
+                refused.add(index)
+                raise
+
+    def job(index: int, at_once: bool) -> int:
+        assert queued.wait(DEADLINE)
+        if at_once:
+            calls = [
+                tools.submit(contextvars.copy_context().run, wait_for, index, other)
+                for other in waits[index]
+            ]
+            for call in calls:
+                call.result()
+        else:
+            for other in waits[index]:
+                wait_for(index, other)
+        return 1
+
+    for index in range(60):
+        needs.append([rand.randrange(index)] if index and rand.random() < 0.5 else [])
+        waits.append([rand.randrange(60) for _ in range(rand.choice([0, 0, 1, 2]))])
+        jobs.append(
+            engine.schedule(
+                [jobs[need] for need in needs[index]],
+                partial(job, index, rand.random() < 0.5),
+            )
+        )
+    queued.set()
+    within_deadline(lambda: [each.exception() for each in jobs])
+
+    def after(index: int) -> set[int]:
+        found: set[int] = set()
+        ahead = [index]
+        while ahead:
+            here = ahead.pop()
+            new = {*needs[here], *waits[here]} - found
+            found |= new
+            ahead += new
+        return found
+
+    assert refused and all(index in after(index) for index in refused)
+    tools.shutdown()
     engine.shutdown()

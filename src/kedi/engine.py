@@ -45,6 +45,8 @@ __all__ = [
     "AIMDLimiter",
     "CircuitBreaker",
     "CircuitOpenError",
+    "EndlessWaitError",
+    "leave_job",
     "waiting",
 ]
 
@@ -97,8 +99,13 @@ class _Job(DependentFuture):
         self.engine = engine
         self.wanted = False
         """Whether a job that runs waits for it, or for what needs it."""
-        self.waits = 0
-        """In how many places its own code waits: the tools of a request can at the same time."""
+        self.waits: list[tuple[Future, ...]] = []
+        """What its own code waits for, in each place that does: the tools of a request can at the
+        same time."""
+
+
+class EndlessWaitError(RuntimeError):
+    """The program's code waits for an answer that comes only after the code itself."""
 
 
 _running_job: contextvars.ContextVar[_Job | None] = contextvars.ContextVar(
@@ -106,14 +113,27 @@ _running_job: contextvars.ContextVar[_Job | None] = contextvars.ContextVar(
 )
 """The job this code runs in, also in a tool of its request, on whatever thread that runs."""
 
+_left_job: contextvars.ContextVar[_Job | None] = contextvars.ContextVar(
+    "kedi_left_job", default=None
+)
+"""The job this code was started in and does not belong to: see :func:`leave_job`."""
+
+
+def leave_job() -> None:
+    """What runs in this context from now on goes on by itself, a subagent or a live session: the
+    job it was started in can end before it."""
+    _left_job.set(_running_job.get())
+
 
 @contextmanager
-def waiting(*futures: Future) -> Generator[None, None, None]:
+def waiting(*futures: Future, answer: str | None = None) -> Generator[None, None, None]:
     """Around a wait for all of ``futures``, which other work of the program settles.
 
     A job in which the program's code waits so holds a worker and does nothing with it. It lets
     another one work meanwhile, first of all what the futures need. (In a tool, a wait for
-    something that is no job, such as a subagent's end, is part of the request's own work.)"""
+    something that is no job, such as a subagent's end, is part of the request's own work.) If one
+    of them needs the job itself, the wait would never end, and raises instead. ``answer``: its
+    name in the program, if it is one."""
     job = _running_job.get()
     if job is None or not any(
         isinstance(future, DependentFuture) or job.engine._on_worker()
@@ -122,23 +142,53 @@ def waiting(*futures: Future) -> Generator[None, None, None]:
     ):
         yield
         return
-    needed = [*futures]
-    while needed:
-        item = needed.pop()
-        if isinstance(item, DependentFuture) and not item.done():
-            if isinstance(item, _Job):
-                if item.wanted:
-                    continue
-                item.engine._goes_first(item)
-            needed += item.needs
-    goes_on = job.engine._lets_others_work(job)
-    # Told by whoever settles the last one, before it looks for more to do: the waiting thread
-    # wakes up later than that.
-    when_all(futures, goes_on)
+    belongs = job is not _left_job.get()
+    # Of two waits that need each other, at least the second one finds the first one here.
+    goes_on = job.engine._waits(job, futures if belongs else ())
     try:
+        if _put_first(futures, job) and belongs:
+            raise EndlessWaitError(
+                f"This code waits for {f'the answer <{answer}>' if answer else 'an answer'}, which "
+                "needs the request, or the item of a map, that the code runs in. Neither could "
+                "ever go on. Use the answer after it."
+            )
+        # Told by whoever settles the last one, before it looks for more to do: the waiting thread
+        # wakes up later than that.
+        when_all(futures, goes_on)
         yield
     finally:
         goes_on()
+
+
+def _put_first(futures: Sequence[Future], waiter: _Job) -> bool:
+    """All that is to be done before the futures goes first. Returns whether ``waiter`` is among
+    that."""
+    found = False
+    engines = {waiter.engine}
+    seen: set[Future] = set()
+    ahead = [*futures]
+    while ahead:
+        item = ahead.pop()
+        if item.done() or item in seen:
+            continue
+        seen.add(item)
+        found = found or item is waiter
+        if not isinstance(item, DependentFuture):
+            continue
+        ahead += item.needs
+        if isinstance(item, _Job):
+            ahead += [future for waits in [*item.waits] for future in waits]
+            job = item
+        elif isinstance(item.source, _Job):  # it is to begin for that, not to be done
+            ahead += item.source.needs
+            job = item.source
+        else:
+            continue
+        job.engine._goes_first(job)
+        engines.add(job.engine)
+    for engine in engines:
+        engine._start_jobs()
+    return found
 
 
 _ROUTING_CHECKED = False
@@ -225,22 +275,18 @@ class ThreadEngine(Engine):
             job.wanted = True
             if job in self._ready:
                 self._wanted[job] = self._ready.pop(job)
-        self._start_jobs()
 
-    def _lets_others_work(self, job: _Job) -> Callable[[], None]:
-        """The job waits from now on, until the returned function is called."""
-        waits = True
+    def _waits(self, job: _Job, futures: tuple[Future, ...]) -> Callable[[], None]:
+        """The job waits for ``futures`` from now on, until the returned function is called."""
+        place = [futures]
 
         def goes_on() -> None:
-            nonlocal waits
             with self._lock:
-                if waits:
-                    waits = False
-                    job.waits -= 1
+                if place:
+                    job.waits.remove(place.pop())
 
         with self._lock:
-            job.waits += 1
-        self._start_jobs()
+            job.waits.append(futures)
         return goes_on
 
     def _at_most(self) -> int:

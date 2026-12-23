@@ -46,6 +46,7 @@ from kedi.agent_adapter.subagents.runs import (
     SubagentStarted,
 )
 from kedi.agent_adapter.subagents.safety import SubagentSafetyCeiling
+from kedi.engine import leave_job
 from kedi.errors import KediExecutionError, KediTraceFrame
 from kedi.telemetry import TelemetrySpan
 
@@ -379,6 +380,7 @@ class SubagentCoordinator:
         )
         try:
             task_context = copy_context()
+            task_context.run(leave_job)
             task_handle = _create_subagent_task(
                 coroutine,
                 name=f"kedi-subagent-{subagent}-{run_id}",
