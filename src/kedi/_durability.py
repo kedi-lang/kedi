@@ -51,7 +51,9 @@ A package installs one hook with :func:`_install`. While it is installed:
 - a tool call, a hook event, an approval and a turn's step name the program's Python they run (the
   tool's function, the handlers): a hook can tell which of the program's values that code reaches;
 - a hook can look at the program's values around a call (``_scopes``: the bindings the running
-  statement sees), and is told of every assignment to an existing binding (``assigned``);
+  statement sees), and is told of every assignment to an existing binding (``assigned``). It is
+  asked for a context (``binding``) around a statement that evaluates a value and then gives it to
+  a binding: what runs beside the statement finds the value there only once that is over;
 - a hook counts the tool attempts a call admits (``_counting_tool_attempts``), so a replayed
   call can charge the run's ``tool_attempt_limit`` the same (``_admit_tool_attempts``);
 - an artifact inventory Kedi opens without a session of its own (a runtime's, a conversation's,
@@ -84,7 +86,7 @@ from __future__ import annotations
 import ast
 import asyncio
 from collections.abc import Awaitable, Callable, Generator, Mapping
-from contextlib import contextmanager
+from contextlib import AbstractContextManager, contextmanager, nullcontext
 from contextvars import Context, ContextVar
 from dataclasses import dataclass, field
 from functools import lru_cache
@@ -409,6 +411,8 @@ class _Hook(Protocol):
     async def turn_step_async(self, step: _TurnStep, run: Callable[[], Awaitable[Any]]) -> Any: ...
 
     def assigned(self, owner: dict[str, Any], name: str) -> None: ...
+
+    def binding(self, frames: tuple[KediTraceFrame, ...]) -> AbstractContextManager[None]: ...
 
 
 _hook: _Hook | None = None
@@ -859,6 +863,11 @@ def _noted_assignment(owner: dict[str, Any], name: str) -> None:
     """A binding of ``owner`` that exists was assigned a value (``[x] := ...``, or Python's)."""
     if _hook is not None:
         _hook.assigned(owner, name)
+
+
+def _binding() -> AbstractContextManager[None]:
+    """Around a statement that evaluates a value and gives it to a binding, inside its frame."""
+    return nullcontext() if _hook is None else _hook.binding(_frames())
 
 
 def _scopes() -> list[tuple[KediRuntime, dict[str, Any]]]:

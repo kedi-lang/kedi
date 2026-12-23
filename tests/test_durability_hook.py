@@ -6,6 +6,7 @@ from __future__ import annotations
 
 import asyncio
 import inspect
+from contextlib import contextmanager, nullcontext
 from typing import Any
 
 import pytest
@@ -111,6 +112,9 @@ class Recorder:
         return await run()
 
     def assigned(self, owner: dict[str, Any], name: str) -> None: ...
+
+    def binding(self, frames: Any) -> Any:
+        return nullcontext()
 
     def of(self, kind: str) -> list[Any]:
         return [event[1] for event in self.events if event[0] == kind]
@@ -1952,6 +1956,44 @@ def test_the_scopes_of_the_running_statement_and_assignments_reach_the_hook(
     assert [name for name, _ in assigned] == ["inner", "n"]
     # The scopes are the program's own, though the request ran in a job with a copy of them.
     assert assigned[0][1] is scopes[1][1] and assigned[1][1] is scopes[-1][1]
+
+
+def test_a_statement_that_binds_a_value_is_told_around_the_value_and_the_binding() -> None:
+    """What runs beside the statement finds the value in the binding only once that is over."""
+
+    class Looking(Recorder):
+        def __init__(self) -> None:
+            super().__init__()
+            self.bound: list[tuple[str, Any, Any]] = []
+
+        @contextmanager
+        def binding(self, frames: Any) -> Any:
+            first = len(self.events)
+            yield
+            [run] = [event[1] for event in self.events[first:]]
+            assert run.frames[:-1] == frames
+            _, scope = _durability._scopes()[-1]
+            self.bound.append((frames[-1].kind, dict.get(scope, "a"), dict.get(scope, "b")))
+
+    looking = Looking()
+    _durability._install(looking)
+    try:
+        runtime = compile_program(
+            parse_program(
+                "[a: int] = `1`\n[b: int] = ```\nreturn a + 1\n```\n"
+                "[a] := `b + 1`\n[b] := ```\nreturn 5\n```\n= <a> <b>\n"
+            ),
+            adapter=PydanticAdapter(scripted_pydantic()),
+        )
+        assert runtime.run_main() == "3 5"
+    finally:
+        _durability._uninstall()
+    assert looking.bound == [
+        ("variable_init", 1, None),
+        ("variable_init_block", 1, 2),
+        ("assignment", 3, 2),
+        ("assignment_block", 3, 5),
+    ]
 
 
 def test_a_step_for_a_tool_of_a_harness_is_handed_over_as_part_of_its_turn() -> None:

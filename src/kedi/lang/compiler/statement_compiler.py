@@ -12,6 +12,7 @@ from pydantic import ValidationError
 from kedi.lang.parser.text_initialization import text_initialization_message
 from kedi.realtime.streams import is_stream_type, shown_stream
 
+from ... import _durability
 from ...agent_profile import AgentProfile, block_agent_profile_scope
 from ...agent_profile.directives import (
     eval_adapter_directive,
@@ -427,13 +428,10 @@ class StatementCompiler:
 
     def execute_variable_init(self, stmt: VariableInitStmt, closure_env: dict[str, Any]) -> None:
         """Initialize a variable in the active lexical frame."""
-        with self.rt.trace_frame(
-            KediTraceFrame(
-                kind="variable_init",
-                label=f"variable initialization {stmt.name}",
-                span=stmt.loc,
-            )
-        ):
+        frame = KediTraceFrame(
+            kind="variable_init", label=f"variable initialization {stmt.name}", span=stmt.loc
+        )
+        with self.rt.trace_frame(frame), _durability._binding():
             kedi_type = KediType.from_node(stmt.type_expr, stmt.type_annotation)
             value = self._evaluate_initialization_value(stmt.expr, kedi_type, closure_env)
             self._declare_value(
@@ -448,13 +446,10 @@ class StatementCompiler:
         self, stmt: VariableInitBlockStmt, closure_env: dict[str, Any]
     ) -> None:
         """Initialize a variable from a fenced Python value."""
-        with self.rt.trace_frame(
-            KediTraceFrame(
-                kind="variable_init_block",
-                label=f"variable initialization {stmt.name}",
-                span=stmt.loc,
-            )
-        ):
+        frame = KediTraceFrame(
+            kind="variable_init_block", label=f"variable initialization {stmt.name}", span=stmt.loc
+        )
+        with self.rt.trace_frame(frame), _durability._binding():
             result = execute_python_block(stmt.code, self.rt, closure_env, span=stmt.loc)
             kedi_type = KediType.from_node(stmt.type_expr, stmt.type_annotation)
 
@@ -481,9 +476,8 @@ class StatementCompiler:
 
     def execute_assignment(self, stmt: AssignmentStmt, closure_env: dict[str, Any]) -> None:
         """Update the nearest existing binding while preserving its type contract."""
-        with self.rt.trace_frame(
-            KediTraceFrame(kind="assignment", label=f"assignment {stmt.name}", span=stmt.loc)
-        ):
+        frame = KediTraceFrame(kind="assignment", label=f"assignment {stmt.name}", span=stmt.loc)
+        with self.rt.trace_frame(frame), _durability._binding():
             kedi_type = self._assignment_type(stmt.name, closure_env)
             native, rendered = evaluate_binding_rhs(self.rt, stmt.expr, closure_env)
             value = native if native is not NO_NATIVE_VALUE else rendered
@@ -502,13 +496,10 @@ class StatementCompiler:
         self, stmt: AssignmentBlockStmt, closure_env: dict[str, Any]
     ) -> None:
         """Evaluate a fenced native value and update its nearest binding owner."""
-        with self.rt.trace_frame(
-            KediTraceFrame(
-                kind="assignment_block",
-                label=f"assignment {stmt.name}",
-                span=stmt.loc,
-            )
-        ):
+        frame = KediTraceFrame(
+            kind="assignment_block", label=f"assignment {stmt.name}", span=stmt.loc
+        )
+        with self.rt.trace_frame(frame), _durability._binding():
             value = execute_python_block(stmt.code, self.rt, closure_env, span=stmt.loc)
             kedi_type = self._assignment_type(stmt.name, closure_env)
             if kedi_type is not None and not kedi_type.is_none():
