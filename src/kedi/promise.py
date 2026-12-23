@@ -48,12 +48,14 @@ class KediPromiseLeak(RuntimeError):
 
 
 class DependentFuture(Future[_T]):
-    """A ``Future`` that is settled by what comes after others: ``needs`` holds those it still
-    waits for, as far as they are known."""
+    """A ``Future`` that is settled by what comes after others. ``needs`` holds those that are to
+    be done before that, as far as they are known, and ``source`` the job that settles it maybe
+    before it is done itself (a field that comes early, a chunk of a stream)."""
 
-    def __init__(self, needs: Sequence[Future] = ()) -> None:
+    def __init__(self, needs: Sequence[Future] = (), source: Future | None = None) -> None:
         super().__init__()
         self.needs = tuple(needs)
+        self.source = source
 
 
 class KediPromise:
@@ -82,7 +84,7 @@ class KediPromise:
             from .engine import waiting
 
             with (
-                waiting(self._future),
+                waiting(self._future, answer=self._key),
                 waiting_for_capture(self._key) if not self._future.done() else nullcontext(),
             ):
                 result = self._future.result()  # blocks; re-raises a failed Future's exception
