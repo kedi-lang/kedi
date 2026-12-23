@@ -102,6 +102,7 @@ from kedi.agent_adapter.models import (
     is_decision_model_id,
     model_factory,
     model_template_prompt_mode,
+    pydantic_model_id,
     without_sdk_retries,
 )
 from kedi.agent_adapter.output_schema import build_output_model
@@ -139,7 +140,6 @@ from kedi.agent_profile.settings import (
     speech_voice,
     tool_reason_enabled,
 )
-from kedi.model_normalization import normalize_for_pydantic_ai
 from kedi.resolved_types import ResolvedKediType
 from kedi.run_budget import current_run_budget
 
@@ -260,7 +260,7 @@ class PydanticAdapter(HookRegistrationMixin, Agent[AgentDepsT, OutputDataT]):
         if isinstance(model, str) and not is_decision_model_id(model):
             # An embedding's resolver (a notebook's) may build a custom model for this id, and
             # that model's own `kedi_prompt_mode` decides.
-            model = resolve_pydantic_model(normalize_for_pydantic_ai(model))
+            model = resolve_pydantic_model(pydantic_model_id(model))
         return model_template_prompt_mode(model)
 
     @classmethod
@@ -1445,7 +1445,7 @@ class PydanticAdapter(HookRegistrationMixin, Agent[AgentDepsT, OutputDataT]):
     def _resolve_model(self, model: str, package_model: PackageModel | None = None) -> str | Model:
         factory = model_factory(model, "pydantic", package_model)
         if factory is None:
-            return resolve_pydantic_model(normalize_for_pydantic_ai(model))
+            return resolve_pydantic_model(pydantic_model_id(model))
         key = (package_model, model)
         resolved = self._model_overrides.get(key)
         if resolved is None:

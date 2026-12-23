@@ -383,7 +383,7 @@ def test_pydantic_adapter_builds_types_and_produces_with_schema_or_type(
     monkeypatch.setattr(adapter, "run", fake_run)
     monkeypatch.setattr(adapter, "_tool_specs_for_run", lambda _kwargs: ())
 
-    assert initialized_models[0] == "openai-chat:gpt-4o-mini"
+    assert initialized_models[0] == "openai-responses:gpt-4o-mini"
     assert isinstance(initialized_models[1], TestModel)
     assert initialized_kwargs[2]["model_settings"] == {
         "temperature": 0.1,
@@ -517,7 +517,7 @@ def test_pydantic_adapter_isolates_nested_template_runs_inside_kedi_tools(
     # The fresh agent resolves media names in what the model writes, as the adapter does.
     assert callable(created_agents[0]["kwargs"].pop("validation_context"))
     assert created_agents == [
-        {"model": "openai-chat:gpt-4o-mini", "kwargs": {"retries": {"tools": 3}}}
+        {"model": "openai-responses:gpt-4o-mini", "kwargs": {"retries": {"tools": 3}}}
     ]
 
 
@@ -3762,7 +3762,7 @@ def test_pydantic_adapter_invoke_uses_fresh_agent_inside_kedi_tool_call(
         async def run(self, prompt: str, **kwargs: Any) -> Any:
             assert prompt == "raw"
             assert kwargs["instructions"] == "Profile system."
-            assert kwargs["model"] == "openai-chat:gpt-4o"
+            assert kwargs["model"] == "openai-responses:gpt-4o"
             return SimpleNamespace(output="fresh raw")
 
     monkeypatch.setattr("kedi.agent_adapter.adapters.pydantic.run_config.Agent", FreshAgent)
@@ -3776,7 +3776,7 @@ def test_pydantic_adapter_invoke_uses_fresh_agent_inside_kedi_tool_call(
     # The fresh agent resolves media names in what the model writes, as the adapter does.
     assert callable(created_agents[0]["kwargs"].pop("validation_context"))
     assert created_agents == [
-        {"model": "openai-chat:gpt-4o-mini", "kwargs": {"retries": {"tools": 3}}}
+        {"model": "openai-responses:gpt-4o-mini", "kwargs": {"retries": {"tools": 3}}}
     ]
 
 

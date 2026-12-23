@@ -100,12 +100,19 @@ def test_langchain_reports_malformed_subagent_arguments_to_the_model(tool, argum
 def test_task_fan_out_beyond_the_concurrency_limit_waits_for_slots():
     active = 0
     peak = 0
+    calls = 0
 
     async def respond(messages, info):
-        nonlocal active, peak
+        nonlocal active, peak, calls
         active += 1
         peak = max(peak, active)
-        await asyncio.sleep(0.05)
+        calls += 1
+        if calls <= 3:
+            # The first three hold their slots until all three run and a fourth start is waiting
+            # for one, so neither depends on how fast the starts follow each other.
+            async with asyncio.timeout(10):
+                while peak < 3 or not runtime._subagent_coordinator._slot_waiters:
+                    await asyncio.sleep(0.001)
         active -= 1
         return ModelResponse(parts=[TextPart("ok")])
 

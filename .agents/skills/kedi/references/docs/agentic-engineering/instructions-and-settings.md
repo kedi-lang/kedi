@@ -247,6 +247,7 @@ directive-value registry (`src/kedi/directive_values.py`) where one exists.
 | `service_tier` | Provider service tier: `auto`, `default`, `flex`, `priority` | Pydantic AI, Codex |
 | `stop` | No DSL value rule; validated by the selected adapter | LangChain |
 | `stop_sequences` | Backtick Python list or mapping | Pydantic AI, LangChain |
+| `store` | Boolean: `true`/`false` | Pydantic AI, LangChain |
 | `stream_usage` | Boolean: `true`/`false` | LangChain |
 | `streaming` | Boolean: `true`/`false` | LangChain |
 | `summary` | Text value | Codex |

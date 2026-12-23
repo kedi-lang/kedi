@@ -287,6 +287,7 @@ FIELD_RULES: dict[str, dict[str, ValueRule]] = {
             for name in (
                 "parallel_tool_calls",
                 "response_cache",
+                "store",
                 "streaming",
                 "stream_usage",
             )
@@ -425,6 +426,7 @@ PYDANTIC_MODEL_SETTING_KEYS: Final[frozenset[str]] = frozenset(
         "extra_headers",
         "thinking",
         "service_tier",
+        "store",
         "extra_body",
         "response_cache",
         "response_cache_ttl",
@@ -461,6 +463,7 @@ LANGCHAIN_MODEL_SETTING_KEYS: Final[frozenset[str]] = frozenset(
         "seed",
         "stop",
         "stop_sequences",
+        "store",
         "stream_usage",
         "streaming",
         "tags",

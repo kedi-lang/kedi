@@ -98,6 +98,8 @@ def test_direct_mode_asks_a_map_through_a_tool_call(
 
 # A version no langchain-anthropic release has a profile for.
 UNKNOWN_CLAUDE = "claude-sonnet-5-99"
+# The newest Sonnet langchain-anthropic 1.9.3 has a profile for.
+NEWEST_KNOWN_SONNET = "claude-sonnet-5-6"
 
 
 def _chat(model: str, **settings: Any) -> ChatAnthropic:
@@ -107,7 +109,7 @@ def _chat(model: str, **settings: Any) -> ChatAnthropic:
 def test_a_claude_model_langchain_has_no_profile_for_is_set_up_as_its_earlier_version() -> None:
     # #461: without a profile LangChain forces the output tool, which Claude 5.6 refuses, and
     # caps the output at 4096 tokens.
-    known = _chat("claude-sonnet-5-5")
+    known = _chat(NEWEST_KNOWN_SONNET)
     raw = _chat(UNKNOWN_CLAUDE)
     assert not raw.profile
     assert raw.max_tokens == 4096
@@ -128,7 +130,7 @@ def test_a_claude_model_langchain_has_no_profile_for_is_set_up_as_its_earlier_ve
 
 
 def test_only_an_unknown_claude_version_with_a_known_earlier_one_is_changed() -> None:
-    known = _chat("claude-sonnet-5-5")
+    known = _chat(NEWEST_KNOWN_SONNET)
     assert not unknown_claude(known)
     assert as_earlier_claude(known, max_tokens_given=False) is known
 

@@ -13,6 +13,7 @@ from pydantic_ai import UsageLimits
 from pydantic_ai.output import OutputDataT
 from typing_extensions import Self
 
+from kedi.agent_adapter.adapters.langchain.chat_model import chat_model_from_id, stores_answers
 from kedi.agent_adapter.adapters.langchain.messages import (
     _apply_langchain_effort_settings,
     _capture_langchain_typesafe_decision_evidence,
@@ -32,7 +33,6 @@ from kedi.agent_adapter.adapters.langchain.middleware import (
 )
 from kedi.agent_adapter.adapters.langchain.structured import (
     agent_response_format,
-    as_earlier_claude,
 )
 from kedi.agent_adapter.adapters.langchain.tools import (
     _langchain_mcp_server_configs,
@@ -80,7 +80,6 @@ from kedi.agent_adapter.models import (
     model_factory,
     model_template_prompt_mode,
     release_model_connections,
-    without_sdk_retries,
 )
 from kedi.agent_adapter.output_schema import OutputCorrection, build_output_model
 from kedi.agent_adapter.prefix_cache import langchain_cache_settings
@@ -120,7 +119,7 @@ from kedi.agent_profile.settings import (
 )
 from kedi.artifacts.policy import warn_unmatched_tool_exclusions
 from kedi.media import Audio, Image, MediaError
-from kedi.model_normalization import normalize_for_langchain
+from kedi.model_normalization import normalize_for_langchain, provider_of
 from kedi.resolved_types import ResolvedKediType
 from kedi.run_budget import assert_run_budget_supported, current_run_budget
 
@@ -135,11 +134,7 @@ if TYPE_CHECKING:
 def _chat_model_instance(model: Any) -> Any:
     """The chat model a run uses; a model id string is built as ``create_agent`` builds it."""
 
-    if not isinstance(model, str):
-        return model
-    from langchain.chat_models import init_chat_model
-
-    return as_earlier_claude(without_sdk_retries(init_chat_model(model)), max_tokens_given=False)
+    return chat_model_from_id(model, {}) if isinstance(model, str) else model
 
 
 def _takes_tools(model: Any) -> bool:
@@ -959,6 +954,8 @@ class LangChainAdapter(HookRegistrationMixin):
                     settings[key] = {**settings.get(key, {}), **value}
                 else:
                     settings[key] = value
+        if not isinstance(model, str) and not stores_answers(model):
+            settings.pop("store", None)
         _apply_langchain_effort_settings(settings, model, self.active_profile.effort)
         compaction = self.active_profile.compaction
         if self.active_profile.history is True and compaction is not None:
@@ -968,12 +965,11 @@ class LangChainAdapter(HookRegistrationMixin):
                 settings=compaction,
             )
         conversation = self._conversation_var.get()
-        settings = langchain_cache_settings(
-            settings,
-            model=model,
-            conversation=conversation,
-        )
-        return settings
+        if conversation is not None and isinstance(model, str) and provider_of(model) == "openai":
+            # The client knows which server it calls, and a server other than OpenAI's may have
+            # neither the Responses API nor a cache key.
+            model = chat_model_from_id(model, settings)
+        return langchain_cache_settings(settings, model=model, conversation=conversation)
 
     def _hook_model(self) -> tuple[str, dict[str, Any]]:
         """For a durability hook (#119): the model the next request is written for (its Kedi ID
@@ -1034,19 +1030,7 @@ class LangChainAdapter(HookRegistrationMixin):
                 else:
                     updates[target] = value
             return copy_model(update=updates)
-        try:
-            from langchain.chat_models import init_chat_model
-        except ImportError as exc:
-            raise ModuleNotFoundError(
-                "LangChainAdapter requires langchain optional dependencies. "
-                "Install with: uv add 'kedi[langchain]'"
-            ) from exc
-        chat = as_earlier_claude(
-            init_chat_model(model, **settings), max_tokens_given="max_tokens" in settings
-        )
-        # Kedi built this model, so its request retries own the model's retries
-        # (docs/MODEL_REQUEST_RETRIES.md); a `max_retries` setting keeps the SDK's own.
-        return chat if "max_retries" in settings else without_sdk_retries(chat)
+        return chat_model_from_id(model, settings)
 
     async def _user_content(self, prompt: str, model: Any) -> str | HumanMessage:
         """Attach the request's media, unless the replayed history already holds it."""

@@ -4,6 +4,8 @@ import sys
 from collections.abc import Mapping, Sequence
 from typing import Any
 
+from kedi.model_normalization import provider_of
+
 from ...agent_profile.compaction import CompactionSettings, CompactionSettingsError
 
 _ANTHROPIC_COMPACTION_BETA = "compact-2026-01-12"
@@ -192,8 +194,7 @@ def _apply_langchain_anthropic_compaction(
 
 def _langchain_provider(model: str | object) -> str:
     if isinstance(model, str):
-        provider, separator, _ = model.partition(":")
-        return provider if separator else "unknown"
+        return provider_of(model) or "unknown"
     module = type(model).__module__
     name = type(model).__name__
     if any(

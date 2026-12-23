@@ -324,7 +324,7 @@ Notebook.
 
 | Adapter | Models that draw |
 | --- | --- |
-| Pydantic AI | image models such as `google/gemini-2.5-flash-image`, and OpenAI Responses models, which get the image generation tool |
+| Pydantic AI | image models such as `google/gemini-2.5-flash-image`, and OpenAI Responses models such as `openai/gpt-6-luna`, which get the image generation tool |
 | LangChain | chat models whose profile sets `image_outputs`, such as Gemini image models |
 
 - Any other model names an image of its request instead: see

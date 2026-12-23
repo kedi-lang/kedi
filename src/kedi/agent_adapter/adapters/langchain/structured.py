@@ -8,6 +8,9 @@ LangChain reads what a model can do from its profile, and a Claude model newer t
 installed langchain-anthropic has none. It is then asked through a tool LangChain forces, which
 the Claude models since Sonnet 5.5 refuse, with 4096 output tokens (#461). Kedi sets such a
 model up as the nearest earlier version LangChain knows, and offers it the tool unforced.
+
+An OpenAI model on the Responses API is asked for a typed answer through a tool call: on the
+Codex backend, the format of its text output did not give the model a string's ``format``.
 """
 
 from __future__ import annotations
@@ -39,7 +42,8 @@ def as_earlier_claude(chat: Any, *, max_tokens_given: bool) -> Any:
     """``chat``, or for a Claude model LangChain has no profile for, a copy set up as the
     nearest earlier version it knows: that version's profile and output token limit.
 
-    `claude-sonnet-5-6` is set up as `claude-sonnet-5-5`. A model with no earlier version
+    With langchain-anthropic 1.9.1, `claude-sonnet-5-6` is set up as `claude-sonnet-5-5`; 1.9.3
+    has a profile for it. A model with no earlier version
     LangChain knows, one with a profile of its own, and a given ``max_tokens`` are left alone.
     """
 
@@ -71,6 +75,39 @@ def native_structured_output(chat: Any) -> bool:
 
     profile = getattr(chat, "profile", None) or {}
     return isinstance(profile, dict) and profile.get("structured_output") is True
+
+
+def asks_through_a_tool(chat: Any) -> bool:
+    """Whether Kedi asks this model for a typed answer through a tool call, although the model
+    has native structured output: an OpenAI model on the Responses API.
+
+    Observed on the Codex backend with gpt-6.3-astra: asked for a ``date`` through the text
+    format, the model wrote "3 November 2026" as the prompt had it. A direct call then fails
+    validation, and an agent call sends a second request to correct it. Under a strict text
+    format the answer validated with a date that fits the format and is wrong ("3333-11-03").
+    A tool's parameters reach the model with their formats, and a tool call is how the Pydantic
+    AI adapter asks too.
+    """
+
+    return langchain_provider_cache_policy(chat).provider == "openai" and (
+        getattr(chat, "use_responses_api", None) is True
+        or getattr(chat, "output_version", None) == "responses/v1"
+    )
+
+
+def agent_output_strategy(chat: Any, response_format: Any) -> Any:
+    """How one agent request asks ``chat`` for the run's typed answer.
+
+    LangChain picks the model's native structured output when its profile has one. A model that
+    is asked through a tool call gets LangChain's tool strategy instead, as a model without
+    native output does. The choice is per request: a fallback model keeps its own.
+    """
+
+    from langchain.agents.structured_output import AutoStrategy, ToolStrategy
+
+    if isinstance(response_format, AutoStrategy) and asks_through_a_tool(chat):
+        return ToolStrategy(schema=response_format.schema)
+    return response_format
 
 
 def native_output_keeps(chat: Any, schema: dict[str, Any]) -> bool:

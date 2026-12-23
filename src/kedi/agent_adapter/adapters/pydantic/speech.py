@@ -20,6 +20,7 @@ from typing import TYPE_CHECKING, Any, cast
 
 from kedi.agent_adapter.invocation import InvocationUsage, report_invocation
 from kedi.media import Audio, MediaError
+from kedi.model_normalization import provider_of
 from kedi.run_budget import admit_run_operation
 
 if TYPE_CHECKING:
@@ -179,7 +180,11 @@ def realtime_model(model: Model | str) -> RealtimeModel:
 
     if isinstance(model, str):
         prefix, separator, name = model.partition(":")
-        return infer_realtime_model(f"{_REALTIME_PROVIDERS.get(prefix, prefix)}{separator}{name}")
+        # An OpenAI ID names the API of its requests; a realtime model has neither.
+        provider = provider_of(model) or prefix
+        return infer_realtime_model(
+            f"{_REALTIME_PROVIDERS.get(provider, provider)}{separator}{name}"
+        )
     kind = _REALTIME_PROVIDERS.get(model.system)
     if kind is None:
         raise MediaError(

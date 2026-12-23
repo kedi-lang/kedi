@@ -21,6 +21,7 @@ from pydantic_ai.exceptions import UnexpectedModelBehavior
 from pydantic_ai.usage import RunUsage
 
 from kedi.agent_adapter.adapters.langchain.request_retry import retain_retry_continuation_reset
+from kedi.agent_adapter.adapters.langchain.structured import agent_output_strategy
 from kedi.agent_adapter.codemode.submissions import MissingOutputCorrections
 from kedi.agent_adapter.compaction.archive import HistoryArchiveSettings, cache_epoch_key
 from kedi.agent_adapter.compaction.langchain_archive import LangChainArtifactHistoryProcessor
@@ -230,8 +231,11 @@ class LangChainRunMiddleware(AgentMiddleware):
                         cache_key,
                     )
                     changed = True
-        if changed:
-            request = request.override(model=model, model_settings=settings)
+        response_format = agent_output_strategy(model, request.response_format)
+        if changed or response_format is not request.response_format:
+            request = request.override(
+                model=model, model_settings=settings, response_format=response_format
+            )
         assert_no_hidden_model_retries(model)
         admit_run_operation("request")
         if state is not None:
@@ -365,6 +369,11 @@ class LangChainOutputCorrectionMiddleware(AgentMiddleware):
                     if attempt >= self.retries:
                         raise response.error
                     failed, feedback = list(response.result), str(response.error)
+                elif structured is None and (error := _unparsable_call(response.result)):
+                    if attempt >= self.retries:
+                        raise error
+                    failed = [*response.result, *_replies_to_unparsable_calls(error.ai_message)]
+                    feedback = _structured_output_feedback(error)
                 elif structured is None and _answered_without_output(response.result):
                     # A final text reply instead of the structured output (for example a tool
                     # call written as text) gets a correction, like Pydantic AI's output retry.
@@ -396,11 +405,11 @@ class LangChainOutputCorrectionMiddleware(AgentMiddleware):
                                 replace(response, structured_response=accepted), corrections
                             )
                         failed, feedback = list(response.result), rejection
-            business = _with_business_calls_only(failed, request.tools, feedback)
-            if business is not None:
+            if _calls_business_tools(failed, request.tools):
                 # Business tool calls in the rejected response run first, as on Pydantic AI; the
                 # correction follows in the next model request instead of replacing them.
-                return ModelResponse(result=[*corrections, business], structured_response=None)
+                held = _holding_correction(failed, feedback)
+                return ModelResponse(result=[*corrections, *held], structured_response=None)
             attempt += 1
             correction = HumanMessage(content=feedback)
             corrections += [*failed, correction]
@@ -446,21 +455,33 @@ class LangChainSubmittedOutputMiddleware(AgentMiddleware):
 _DEFERRED_CORRECTION_KEY = "kedi_deferred_output_correction"
 
 
-def _with_business_calls_only(failed: list[Any], tools: Sequence[Any], feedback: str) -> Any:
-    """The rejected response without its output, when it also called business tools."""
-    last = next((m for m in reversed(failed) if isinstance(m, AIMessage)), None)
-    names = {_tool_name(tool) for tool in tools}
-    calls = [call for call in last.tool_calls if call["name"] in names] if last is not None else []
-    if not calls:
-        return None
+def _last_answer(messages: Sequence[Any]) -> AIMessage | None:
+    return next((m for m in reversed(messages) if isinstance(m, AIMessage)), None)
+
+
+def _calls_business_tools(failed: Sequence[Any], tools: Sequence[Any]) -> bool:
+    last, names = _last_answer(failed), {_tool_name(tool) for tool in tools}
+    return last is not None and any(call["name"] in names for call in last.tool_calls)
+
+
+def _holding_correction(failed: Sequence[Any], feedback: str) -> list[Any]:
+    """The rejected response, holding its feedback for the request after its business tools.
+
+    An output call stays, with its reply: a provider refuses a request that leaves a call
+    without one, and a stored response keeps the call whatever the history says. The reply is
+    an error, since LangChain ends the run after the tools when an output call succeeded.
+    """
+    last = _last_answer(failed)
     assert last is not None
-    return last.model_copy(
-        update={
-            "tool_calls": calls,
-            "invalid_tool_calls": [],
-            "response_metadata": {**last.response_metadata, _DEFERRED_CORRECTION_KEY: feedback},
-        }
-    )
+    metadata = {**last.response_metadata, _DEFERRED_CORRECTION_KEY: feedback}
+    return [
+        last.model_copy(update={"response_metadata": metadata}),
+        *(
+            message.model_copy(update={"status": "error"})
+            for message in failed
+            if message is not last
+        ),
+    ]
 
 
 def _deferred_correction(messages: Sequence[Any]) -> str | None:
@@ -491,8 +512,29 @@ _MISSING_OUTPUT_FEEDBACK = (
 
 def _answered_without_output(messages: Sequence[Any]) -> bool:
     """True when the model's last message is a final answer with no tool calls at all."""
-    last = next((m for m in reversed(messages) if isinstance(m, AIMessage)), None)
+    last = _last_answer(messages)
     return last is not None and not last.tool_calls
+
+
+def _unparsable_call(messages: Sequence[Any]) -> StructuredOutputValidationError | None:
+    """The error of a response with a tool call whose arguments are not JSON: the one LangChain
+    raises for native output that is not."""
+    last = _last_answer(messages)
+    if last is None or not last.invalid_tool_calls:
+        return None
+    call = last.invalid_tool_calls[0]
+    return StructuredOutputValidationError(call["name"] or "", ValueError(call["error"]), last)
+
+
+def _replies_to_unparsable_calls(message: AIMessage) -> list[ToolMessage]:
+    """Providers refuse a request that leaves a call without a reply."""
+    return [
+        ToolMessage(
+            content=call["error"] or "", tool_call_id=call["id"], name=call["name"], status="error"
+        )
+        for call in message.invalid_tool_calls
+        if call["id"]
+    ]
 
 
 def _with_corrections(response: Any, corrections: list[Any]) -> Any:

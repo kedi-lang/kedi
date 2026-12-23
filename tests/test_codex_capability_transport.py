@@ -159,7 +159,9 @@ async def test_websocket_deferred_tools_use_scoped_compatible_profile(binding, e
             for part in message.parts
         )
         first, second = (model.requests[i][2] for i in (0, 1))
-        assert first.visibility_of("read_inventory") == "withheld"
+        # Pydantic AI offers a deferred capability's tools only once it is loaded.
+        assert "read_inventory" not in first.tool_defs
+        assert "read_inventory" in second.tool_defs
         assert second.visibility_of("read_inventory") == "visible"
         assert model.profile == original
         assert not adapter.active_profile.capabilities

@@ -161,14 +161,16 @@ def test_deferred_mcp_exclusions_wait_for_real_catalog(
     diagnostics = [
         str(item.message) for item in recorded if "Artifact exclude_tools" in str(item.message)
     ]
-    assert entered and entered == exited
-    if dynamic and not load:
+    # Pydantic AI enters a deferred capability's toolsets only once it is loaded, so an
+    # unloaded server's catalog is not there to check a name against.
+    assert entered == exited and bool(entered) is load
+    if load:
+        assert diagnostics == []
+    else:
         assert diagnostics == [
             "Artifact exclude_tools 'lookup' could not be verified against resolved tools; "
             "some deferred capabilities were not activated."
         ]
-    else:
-        assert diagnostics == []
 
 
 def test_disabled_artifacts_do_not_warn_about_retained_exclusions():

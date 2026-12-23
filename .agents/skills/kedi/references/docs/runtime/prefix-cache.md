@@ -19,9 +19,9 @@ A typed output's fields belong to the prefix too. On Anthropic models the
 output schema goes at the head of the request, as an output tool or as
 `output_config.format`, so a conversation turn that asks for other fields than
 the turn before reads nothing from the cache, however long the shared history
-is. On Pydantic AI that turn also writes a new cache entry, at 1.25 times the
-input price. Turns that ask for the same fields, and text turns, read the
-history from the cache:
+is. That turn also writes a new cache entry, at 1.25 times the input price.
+Turns that ask for the same fields, and text turns, read the history from the
+cache:
 
 ```kedi
 > history: enabled
