@@ -611,18 +611,6 @@ class KediRuntime:
     ) -> None:
         return _conversation._cancel_conversation_turn(state, ticket)
 
-    @classmethod
-    def _retire_conversation_turn_after_failed_future(
-        cls,
-        state: ConversationState | None,
-        ticket: ConversationTurnTicket | None,
-        completed: Any,
-    ) -> None:
-        """Release a reservation when an engine fails before or outside the job body."""
-        return _conversation._retire_conversation_turn_after_failed_future(
-            cls, state, ticket, completed
-        )
-
     @staticmethod
     def _assert_profile_override_supported(profile: Any, adapter: Any) -> None:
         """Raise if the adapter can't honor a requested model/effort/mcp/settings override.
@@ -1048,6 +1036,8 @@ class KediRuntime:
         import logging
         from concurrent.futures import CancelledError
 
+        from kedi.engine import waiting
+
         owner = self._outstanding_owner()
         first_exc: BaseException | None = None
         extra: list[BaseException] = []
@@ -1080,19 +1070,20 @@ class KediRuntime:
                     break
                 for fut in pending:
                     fut.add_done_callback(on_done)
-                for fut in pending:
-                    try:
-                        self._engine.wait(fut)
-                    except BaseException as failure:  # noqa: BLE001 - raised after every future is awaited
-                        if isinstance(failure, CancelledError):
-                            with self._outstanding_lock:
-                                if owner in self._failed_owners:
-                                    # Cancelled here after a failure, or failed on a job cancelled here.
-                                    continue
-                        if first_exc is None:
-                            first_exc = failure
-                        else:
-                            extra.append(failure)
+                with waiting(*pending):
+                    for fut in pending:
+                        try:
+                            fut.result()
+                        except BaseException as failure:  # noqa: BLE001 - raised after every future is awaited
+                            if isinstance(failure, CancelledError):
+                                with self._outstanding_lock:
+                                    if owner in self._failed_owners:
+                                        # Cancelled here after a failure, or failed on a job cancelled here.
+                                        continue
+                            if first_exc is None:
+                                first_exc = failure
+                            else:
+                                extra.append(failure)
         finally:
             with self._outstanding_lock:
                 # The unscoped owner key is reused by the next run on this thread.

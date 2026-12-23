@@ -751,14 +751,18 @@ class StreamBuffer:
             self._ended = True
             self._condition.notify_all()
 
-    def read(self) -> Iterator[Any]:
-        """Every chunk from the first, waiting for each one until the stream ends."""
+    def read(self, *calls: Future) -> Iterator[Any]:
+        """Every chunk from the first, waiting for each one until the stream ends. ``calls``: what
+        writes it."""
+
+        from kedi.engine import waiting
 
         index = 0
         while True:
             with self._condition:
                 while index >= len(self._chunks) and not self._ended:
-                    self._condition.wait()
+                    with waiting(*calls):
+                        self._condition.wait()
                 chunk = self._chunks[index] if index < len(self._chunks) else _END
             if chunk is _END:
                 return
@@ -786,7 +790,7 @@ class KediStream(KediPromise):
     def chunks(self) -> Iterator[Any]:
         """Every chunk from the first, as it arrives; then the call's error, if it failed."""
 
-        yield from self._buffer.read()
+        yield from self._buffer.read(self._future)
         self._future.result()
 
     def __repr__(self) -> str:

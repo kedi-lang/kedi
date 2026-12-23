@@ -9,6 +9,7 @@ from __future__ import annotations
 import asyncio
 import threading
 from concurrent.futures import Future
+from functools import partial
 
 import pytest
 
@@ -104,29 +105,6 @@ def test_aimd_rejects_invalid_configured_bounds(
 ) -> None:
     with pytest.raises(ValueError, match=message):
         AIMDLimiter(**kwargs)
-
-
-def test_aimd_acquire_release_caps_inflight() -> None:
-    lim = AIMDLimiter(max_concurrency=2, initial=2)
-    lim.acquire()
-    lim.acquire()
-    released = []
-
-    import threading
-
-    def third() -> None:
-        lim.acquire()
-        released.append(True)
-        lim.release()
-
-    t = threading.Thread(target=third)
-    t.start()
-    t.join(timeout=0.2)
-    assert released == []  # blocked: in-flight at ceiling
-    lim.release()  # frees a slot
-    t.join(timeout=1.0)
-    assert released == [True]
-    lim.release()
 
 
 # --- CircuitBreaker -------------------------------------------------------------------------
@@ -241,25 +219,35 @@ def test_first_retry_uses_the_base_delay(monkeypatch: pytest.MonkeyPatch) -> Non
         engine.shutdown()
 
 
+def test_the_limiter_says_how_many_jobs_are_at_work() -> None:
+    engine = JobManagerEngine(max_workers=4, initial_concurrency=2)
+    release, both = threading.Event(), threading.Barrier(3)
+    started: list[int] = []
+
+    def job(index: int) -> None:
+        started.append(index)
+        if index < 2:
+            both.wait(2)
+            assert release.wait(2)
+
+    try:
+        jobs = [engine.schedule([], partial(job, index)) for index in range(4)]
+        both.wait(2)
+        assert started == [0, 1]  # two threads are free, and the limit is two
+        release.set()
+        for each in jobs:
+            each.result(timeout=2)
+        assert engine.limiter.limit == 4  # one more for each success
+    finally:
+        release.set()
+        engine.shutdown()
+
+
 @pytest.mark.parametrize("fails", [False, True])
-def test_stolen_work_reuses_the_workers_permit(
-    monkeypatch: pytest.MonkeyPatch, fails: bool
-) -> None:
+def test_a_job_that_waits_does_not_count_against_the_limit(fails: bool) -> None:
     engine = JobManagerEngine(max_workers=1, initial_concurrency=1)
-    started = threading.Event()
-    queued = threading.Event()
+    started, queued = threading.Event(), threading.Event()
     children: list[Future[str]] = []
-    acquire = engine.limiter.acquire
-    acquisitions = 0
-
-    def checked_acquire() -> None:
-        nonlocal acquisitions
-        # Fail deterministically instead of leaving a deadlocked worker on regression.
-        assert engine.limiter._inflight == 0, "nested AIMD permit"
-        acquisitions += 1
-        acquire()
-
-    monkeypatch.setattr(engine.limiter, "acquire", checked_acquire)
 
     def parent() -> str:
         started.set()
@@ -281,10 +269,7 @@ def test_stolen_work_reuses_the_workers_permit(
                 result.result(timeout=2)
         else:
             assert result.result(timeout=2) == "child result"
-        assert acquisitions == 1
-        assert engine.limiter._inflight == 0
         assert engine.schedule([], lambda: "next").result(timeout=2) == "next"
-        assert acquisitions == 2
     finally:
         queued.set()
         engine.shutdown()

@@ -297,16 +297,3 @@ def _cancel_conversation_turn(
 ) -> None:
     if state is not None and ticket is not None:
         state.cancel_turn(ticket)
-
-
-def _retire_conversation_turn_after_failed_future(
-    cls: type[KediRuntime],
-    state: ConversationState | None,
-    ticket: ConversationTurnTicket | None,
-    completed: Any,
-) -> None:
-    """Release a reservation when an engine fails before or outside the job body."""
-
-    failed = completed.cancelled() or completed.exception() is not None
-    if failed:
-        cls._cancel_conversation_turn(state, ticket)

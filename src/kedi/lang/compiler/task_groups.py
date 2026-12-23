@@ -6,7 +6,7 @@ from collections import deque
 from concurrent.futures import CancelledError, Future
 from functools import partial
 from threading import Lock
-from typing import Any
+from typing import Any, Sequence
 
 from kedi.agent_adapter.subagents.groups import (
     ProcessingRegion,
@@ -20,6 +20,7 @@ from kedi.core.runtime import KediRuntime
 from kedi.core.scopes import ProcessingScope
 from kedi.errors import KediExecutionError, KediTraceFrame
 from kedi.lang.ast import ProcedureDef, TaskGroupArm, TaskGroupStmt
+from kedi.promise import DependentFuture
 from kedi.run_budget import RunBudget, run_budget_scope
 
 from .control_flow import active_scope
@@ -33,7 +34,7 @@ class _Completions:
     def __init__(self) -> None:
         self._lock = Lock()
         self._queued: deque[tuple[int, bool, Future[Any]]] = deque()
-        self._waiter: Future[tuple[int, bool, Future[Any]]] | None = None
+        self._waiter: DependentFuture[tuple[int, bool, Future[Any]]] | None = None
         self._failure: BaseException | None = None
 
     def failure_or(self, fallback: BaseException) -> BaseException:
@@ -55,8 +56,9 @@ class _Completions:
         if waiter is not None:
             waiter.set_result(event)
 
-    def next(self) -> Future[tuple[int, bool, Future[Any]]]:
-        waiter: Future[tuple[int, bool, Future[Any]]] = Future()
+    def next(self, pending: Sequence[Future[Any]]) -> Future[tuple[int, bool, Future[Any]]]:
+        """The next completion, which one of ``pending`` may bring."""
+        waiter: DependentFuture[tuple[int, bool, Future[Any]]] = DependentFuture(pending)
         with self._lock:
             if self._queued:
                 waiter.set_result(self._queued.popleft())
@@ -90,6 +92,7 @@ def execute_task_group(
     events = _Completions()
     pending = 0
     waiters: list[Future[SubagentResult]] = []
+    processes: list[Future[Any]] = []
 
     def completed(index: int, processing: bool, future: Future[Any]) -> None:
         # Publish the primary failure before cancellation generates sibling events.
@@ -105,6 +108,7 @@ def execute_task_group(
                 partial(_execute_process, rt, arm, env, profile, waiter), (waiter,)
             )
             register_process_future(process)
+            processes.append(process)
             process.add_done_callback(partial(completed, index, True))
             pending += 1
 
@@ -127,7 +131,7 @@ def execute_task_group(
                 for index, waiter in enumerate(waiters):
                     schedule_process(index, waiter)
             while pending:
-                index, processing, future = rt._engine.wait(events.next())
+                index, processing, future = rt._engine.wait(events.next(processes))
                 pending -= 1
                 try:
                     future.result()
@@ -145,7 +149,7 @@ def execute_task_group(
         region.cancel()
         # Also join registered work if registration or scheduling itself failed.
         while pending:
-            _, _, future = rt._engine.wait(events.next())
+            _, _, future = rt._engine.wait(events.next(processes))
             pending -= 1
             try:
                 future.result()
