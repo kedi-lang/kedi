@@ -41,8 +41,11 @@ A package installs one hook with :func:`_install`. While it is installed:
   so a hook can run a recorded call again: a Kedi procedure's units replaying, its writes to the
   program are made again. A turn that resumes an earlier attempt the harness kept says so
   (``_TurnNotes.kept``), and finds it by the name the hook gives the turn (``_TurnNotes.name``:
-  a Claude session of its own for every attempt). Kedi's other steps inside a turn (the bridge's own tools' approvals and
-  hooks, a judge's requests) are part of the turn, not units of their own;
+  a Claude session of its own for every attempt). Kedi's other steps inside a turn (the approvals
+  and hooks of the harness's own tools, a judge's requests) are part of the turn, not units of
+  their own; the approvals and hooks run through ``turn_step``, so a hook can see what they do;
+- a hook can look at the program's values around a call (``_scopes``: the bindings the running
+  statement sees), and is told of every assignment to an existing binding (``assigned``);
 - a hook counts the tool attempts a call admits (``_counting_tool_attempts``), so a replayed
   call can charge the run's ``tool_attempt_limit`` the same (``_admit_tool_attempts``);
 - an artifact inventory Kedi opens without a session of its own (a runtime's, a conversation's,
@@ -136,6 +139,8 @@ class _Approval:
     tool: str
     arguments: Mapping[str, Any]
     risk: str
+    handler: Any = None
+    """The handler, when it is told of a recorded answer (``restore``): it keeps its own state."""
 
 
 @dataclass(frozen=True)
@@ -339,6 +344,12 @@ class _Hook(Protocol):
     async def approval_async(
         self, call: _Approval, decide: Callable[[], Awaitable[Any]]
     ) -> Any: ...
+
+    def turn_step(self, label: str, run: Callable[[], Any]) -> Any: ...
+
+    async def turn_step_async(self, label: str, run: Callable[[], Awaitable[Any]]) -> Any: ...
+
+    def assigned(self, owner: dict[str, Any], name: str) -> None: ...
 
 
 _hook: _Hook | None = None
@@ -547,8 +558,15 @@ def _noted_invocation(usage: Any) -> None:
         notes.events.append(("usage", usage))
 
 
-def _approval_call(request: Any) -> _Approval | None:
-    if _hook is None or not _runtimes or _in_turn():
+def _turn_step(step: str) -> str | None:
+    """What a hook's or an approval's step for a tool of a harness's own is called, inside the
+    harness's turn (None outside one)."""
+    notes = _turn_notes.get()
+    return f"{step} of the {notes.adapter} turn" if notes is not None and notes.active else None
+
+
+def _approval_call(request: Any, handler: Any) -> _Approval | None:
+    if _hook is None or not _runtimes:
         return None
     from kedi.agent_adapter.tools.records import current_tool_call_tracker
 
@@ -559,6 +577,7 @@ def _approval_call(request: Any) -> _Approval | None:
         request.tool_name,
         dict(request.arguments),
         request.risk,
+        handler if callable(getattr(handler, "restore", None)) else None,
     )
 
 
@@ -575,7 +594,7 @@ _EVENT_FIELDS = (
 
 
 def _hook_call(event: Any) -> _HookEvent | None:
-    if _hook is None or not _runtimes or _in_turn():
+    if _hook is None or not _runtimes:
         return None
     subject = {name: getattr(event, name) for name in _EVENT_FIELDS if hasattr(event, name)}
     return _HookEvent(_frames(), event.event, getattr(event, "tool_call_id", None), subject)
@@ -587,7 +606,8 @@ def _hook_event(event: Any, run: Callable[[], Any]) -> Any:
     hook = _hook
     if call is None or hook is None:
         return run()
-    return hook.hook_event(call, run)
+    step = _turn_step(f"{call.event} hooks")
+    return hook.hook_event(call, run) if step is None else hook.turn_step(step, run)
 
 
 async def _hook_event_async(event: Any, run: Callable[[], Awaitable[Any]]) -> Any:
@@ -595,6 +615,9 @@ async def _hook_event_async(event: Any, run: Callable[[], Awaitable[Any]]) -> An
     hook = _hook
     if call is None or hook is None:
         return await run()
+    step = _turn_step(f"{call.event} hooks")
+    if step is not None:
+        return await hook.turn_step_async(step, run)
     return await hook.hook_event_async(call, run)
 
 
@@ -607,10 +630,13 @@ def _restored(handler: Any, request: Any, decision: Any) -> Any:
 
 def _approval(request: Any, handler: Any, decide: Callable[[], Any]) -> Any:
     """A dynamic handler's approval decision, through the hook if there is one."""
-    call = _approval_call(request)
+    call = _approval_call(request, handler)
     hook = _hook
     if call is None or hook is None:
         return decide()
+    step = _turn_step(f"approval of {call.tool}")
+    if step is not None:
+        return hook.turn_step(step, decide)
     asked: list[bool] = []
 
     def ask() -> Any:
@@ -623,10 +649,13 @@ def _approval(request: Any, handler: Any, decide: Callable[[], Any]) -> Any:
 
 async def _approval_async(request: Any, handler: Any, decide: Callable[[], Awaitable[Any]]) -> Any:
     """The async counterpart of :func:`_approval`."""
-    call = _approval_call(request)
+    call = _approval_call(request, handler)
     hook = _hook
     if call is None or hook is None:
         return await decide()
+    step = _turn_step(f"approval of {call.tool}")
+    if step is not None:
+        return await hook.turn_step_async(step, decide)
     asked: list[bool] = []
 
     async def ask() -> Any:
@@ -721,6 +750,27 @@ def _python(
         return execute()
     frames = _frames() + ((at,) if at is not None else ())
     return hook.python(_PythonRun(kind, frames, code, runtime, env), execute)
+
+
+def _noted_assignment(owner: dict[str, Any], name: str) -> None:
+    """A binding of ``owner`` that exists was assigned a value (``[x] := ...``, or Python's)."""
+    if _hook is not None:
+        _hook.assigned(owner, name)
+
+
+def _scopes() -> list[tuple[KediRuntime, dict[str, Any]]]:
+    """The scopes the running statement sees, innermost first, then the top-level scopes of the
+    programs it runs in (an imported module's, the main program's), each with its runtime: what
+    Python a call runs (a handler, a tool) can reach of the program is bound in them."""
+    running = (*reversed(_imported.get()), *_runtimes[-1:])
+    found: dict[int, tuple[KediRuntime, dict[str, Any]]] = {}
+    starts: list[tuple[KediRuntime, Any]] = [(r, r._current_env.get()) for r in running[:1]]
+    for runtime, scope in (*starts, *((r, r._globals_env) for r in running)):
+        scope = getattr(scope, "scope", scope)  # a deferred job reads a copy of its scope
+        while isinstance(scope, dict) and id(scope) not in found:
+            found[id(scope)] = runtime, scope
+            scope = getattr(scope, "parent", None)
+    return list(found.values())
 
 
 @contextmanager

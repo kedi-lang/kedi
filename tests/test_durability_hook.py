@@ -98,6 +98,16 @@ class Recorder:
     def artifact_inventory(self, artifacts: Any) -> _durability._ArtifactPlace | None:
         return self.places.pop(0) if self.places else None
 
+    def turn_step(self, label: str, run: Any) -> Any:
+        self.events.append(("turn_step", label))
+        return run()
+
+    async def turn_step_async(self, label: str, run: Any) -> Any:
+        self.events.append(("turn_step", label))
+        return await run()
+
+    def assigned(self, owner: dict[str, Any], name: str) -> None: ...
+
     def of(self, kind: str) -> list[Any]:
         return [event[1] for event in self.events if event[0] == kind]
 
@@ -1759,6 +1769,113 @@ def test_inside_a_turn_python_and_a_nested_harness_run_are_part_of_it() -> None:
         )
         assert [e[0] for e in recorder.events] == ["turn"]  # one unit: the outer turn
     finally:
+        _durability._runtimes.pop()
+        _durability._uninstall()
+
+
+def test_the_scopes_of_the_running_statement_and_assignments_reach_the_hook(
+    tmp_path: Any,
+) -> None:
+    """A hook can compare what a call's Python can reach of the program: the scopes the statement
+    sees, the caller's of an imported procedure too. Assigning an existing binding is told, by
+    Kedi (`:=`) or Python; a new binding is not."""
+    (tmp_path / "helpers.kedi").write_text(
+        "@ask(word: str) -> str:\n  [inner: list[str]] = `[word]`\n"
+        "  > loop [i]: `[1]`:\n    [said] << Say hi to <word>\n    [inner] := `[said]`\n"
+        "  = <`inner[0]`>\n> export:\n  ask\n"
+    )
+
+    class Looking(Recorder):
+        def __init__(self) -> None:
+            super().__init__()
+            self.scopes: list[list[tuple[Any, dict[str, Any]]]] = []
+
+        async def model_request(self, request: Any, send: Any) -> Any:
+            self.scopes.append(_durability._scopes())
+            return await send()
+
+        def assigned(self, owner: dict[str, Any], name: str) -> None:
+            self.events.append(("assigned", name, owner))
+
+    looking = Looking()
+    assert _durability._scopes() == []
+    _durability._install(looking)
+    try:
+        runtime = compile_program(
+            parse_program(
+                "> import: helpers\n[outer: list[int]] = `[1]`\n[n: int] = `1`\n"
+                "[r] = <ask(a)>\n```\nn = n + 1\n```\n= <r> <n>\n",
+                source_path=str(tmp_path / "main.kedi"),
+            ),
+            adapter=PydanticAdapter(scripted_pydantic()),
+        )
+        assert runtime.run_main() == "hi 2"
+    finally:
+        _durability._uninstall()
+    [scopes] = looking.scopes
+    names = [[name for name in dict.keys(scope) if name != "args"] for _, scope in scopes]
+    # The loop's iteration, the procedure, the module's top level; then the main program's.
+    assert names[:2] == [["i", "said"], ["word", "inner"]] and "outer" in names[-1]
+    module, program = scopes[0][0], scopes[-1][0]
+    assert module is not runtime and program is runtime
+    assigned = [event[1:] for event in looking.events if event[0] == "assigned"]
+    assert [name for name, _ in assigned] == ["inner", "n"]
+    # The scopes are the program's own, though the request ran in a job with a copy of them.
+    assert assigned[0][1] is scopes[1][1] and assigned[1][1] is scopes[-1][1]
+
+
+def test_a_step_for_a_tool_of_a_harness_is_handed_over_as_part_of_its_turn() -> None:
+    """The program's hooks and approval handler run inside the turn for a tool of the harness's
+    own: they are the turn's, and the hook runs them."""
+    from types import SimpleNamespace
+
+    from kedi.agent_adapter.approvals.policy import (
+        ApprovalDecision,
+        ApprovalPolicy,
+        ApprovalRequest,
+        resolve_tool_approval,
+        resolve_tool_approval_async,
+    )
+
+    class Told:
+        def __call__(self, request: Any) -> ApprovalDecision:
+            return ApprovalDecision.allow(reason="yes")
+
+        def restore(self, request: Any, decision: Any) -> None: ...
+
+    async def answer() -> str:
+        return "async chain"
+
+    policy = ApprovalPolicy.dynamic(Told())
+    request = ApprovalRequest.create(
+        tool_name="shell",
+        arguments={},
+        risk="mutating",
+        adapter_shortname="jsonrpc",
+        description=None,
+        metadata=None,
+    )
+    event = SimpleNamespace(event="pre_tool_use")
+    recorder = Recorder()
+    _durability._install(recorder)
+    _durability._runtimes.append(SimpleNamespace(current_trace_frames=lambda: ()))  # type: ignore[arg-type]
+    token = _durability._turn_notes.set(_durability._TurnNotes(active=True, adapter="rpc"))
+    try:
+        assert _durability._hook_event(event, lambda: "chain") == "chain"
+        assert asyncio.run(_durability._hook_event_async(event, answer)) == "async chain"
+        assert resolve_tool_approval(policy, request).reason == "yes"
+        assert asyncio.run(resolve_tool_approval_async(policy, request)).reason == "yes"
+        steps = [name for kind, name in recorder.events if kind == "turn_step"]
+        hooks, approval = "pre_tool_use hooks of the rpc turn", "approval of shell of the rpc turn"
+        assert steps == [hooks, hooks, approval, approval]
+        # Outside a turn they are units of their own. A handler told of a recorded answer is named.
+        _durability._turn_notes.set(None)
+        assert resolve_tool_approval(policy, request).reason == "yes"
+        other = ApprovalPolicy.dynamic(lambda _: ApprovalDecision.allow())
+        assert resolve_tool_approval(other, request).decision == "allow"
+        assert [call.handler for call in recorder.of("approval")] == [policy.handler, None]
+    finally:
+        _durability._turn_notes.reset(token)
         _durability._runtimes.pop()
         _durability._uninstall()
 
