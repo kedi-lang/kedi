@@ -31,9 +31,12 @@ def is_realtime_model(name: str) -> bool:
 
     from pydantic_ai.realtime import KnownRealtimeModelName
 
+    from kedi.model_normalization import normalize_for_pydantic_ai, provider_of
+
     from .speech import _REALTIME_PROVIDERS
 
-    provider, _, model = name.replace("/", ":", 1).partition(":")
+    _, _, model = normalize_for_pydantic_ai(name).partition(":")
+    provider = provider_of(name) or name
     # The known names are Pydantic AI's provider prefixes: google-gla/... and google-vertex/...
     # are Google models, as realtime_model() resolves them.
     provider = _REALTIME_PROVIDERS.get(provider, provider)

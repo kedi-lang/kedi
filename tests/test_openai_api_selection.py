@@ -17,9 +17,12 @@ from openai import AsyncOpenAI
 from pydantic_ai.models import infer_model
 from pydantic_ai.models.openai import OpenAIChatModel, OpenAIResponsesModel
 from pydantic_ai.providers.openai import OpenAIProvider
+from pydantic_ai.realtime.openai import OpenAIRealtimeModel
 
 from kedi.agent_adapter.adapters import LangChainAdapter, PydanticAdapter
 from kedi.agent_adapter.adapters.pydantic.compat import effective_model, model_from_id
+from kedi.agent_adapter.adapters.pydantic.realtime import is_realtime_model
+from kedi.agent_adapter.adapters.pydantic.speech import realtime_model
 from kedi.agent_adapter.models import is_openai_endpoint, openai_api, pydantic_model_id
 from kedi.agent_profile import AgentProfile
 from kedi.lang import compile_program, parse_program
@@ -126,6 +129,18 @@ def test_a_fallback_and_a_profile_model_follow_the_same_rule() -> None:
     with langchain.profile_override(AgentProfile(model="openai/gpt-6-luna")):
         assert langchain._chat_model_for_run().use_responses_api is True
     assert langchain._chat_model_for_run().use_responses_api is False
+
+
+@pytest.mark.parametrize("prefix", ["openai/", "openai-chat/", "openai-responses:"])
+def test_an_openai_realtime_model_is_openais_whatever_api_the_id_names(prefix: str) -> None:
+    # A `> session` builds the realtime model from the profile's ID, a speech call from the model.
+    model_id = f"{prefix}gpt-realtime"
+    assert is_realtime_model(model_id)
+    adapter = PydanticAdapter("openai/gpt-4o")
+    for model in (adapter._resolve_model(model_id), effective_model(PydanticAdapter(model_id))):
+        realtime = realtime_model(model)
+        assert isinstance(realtime, OpenAIRealtimeModel)
+        assert realtime.model_name == "gpt-realtime"
 
 
 def _reply(body: dict[str, Any], index: int) -> dict[str, Any]:
