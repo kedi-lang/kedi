@@ -511,7 +511,7 @@ class PydanticAdapter(HookRegistrationMixin, Agent[AgentDepsT, OutputDataT]):
     @contextmanager
     def conversation_scope(
         self,
-        conversation: AdapterConversationContext,
+        conversation: AdapterConversationContext | None,
     ) -> Generator[None, None, None]:
         token = self._subagent_conversation_var.set(conversation)
         try:

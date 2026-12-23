@@ -656,6 +656,9 @@ def run(request_id: int, params: dict[str, Any]) -> None:
         session = params["session"]
         turns = ((session or {}).get("state") or {}).get("turns", [])
         text = f"{user} after {turns}" + ("" if session else " (no session)")
+        if user.startswith("Call "):  # "Call note.": the turn calls that tool first
+            called = {"runId": params["runId"], "name": user[5:-1], "arguments": {}}
+            text += f"; it said: {call_kedi('tool/call', called)['result']['result']}"
         reply: dict[str, Any] = {"text": text}
         if session is not None:
             reply["state"] = {"turns": [*turns, user], "id": session["id"], "turn": session["turn"]}

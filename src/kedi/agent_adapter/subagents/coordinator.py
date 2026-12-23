@@ -76,7 +76,7 @@ class SubagentCoordinatorDependencies:
     evaluate_profile: Callable[[Any], Any]
     resolve_adapter: Callable[[Any], Any]
     assert_profile_override_supported: Callable[[Any, Any], None]
-    resolve_tools: Callable[[Any, Any], tuple[Any, ...]]
+    resolve_tools: Callable[[Any, Any, bool], tuple[Any, ...]]
     instruction_parts_for_profile: Callable[[Any, Any], tuple[Any, ...]]
     trace_frame: Callable[[KediTraceFrame], AbstractContextManager[None]]
     active_stack: ContextVar[tuple[tuple[str, str], ...]]
