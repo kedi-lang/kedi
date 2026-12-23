@@ -33,7 +33,6 @@ if TYPE_CHECKING:
     from .tools import _approval_required_toolset as _approval_required_toolset
     from .tools import _external_tool_risk as _external_tool_risk
     from .tools import _external_tool_spec as _external_tool_spec
-    from .tools import _is_async_callable as _is_async_callable
     from .tools import _kedi_tool_specs_from_toolsets as _kedi_tool_specs_from_toolsets
     from .tools import _KediPydanticTool as _KediPydanticTool
     from .tools import _mcp_toolset_from_config as _mcp_toolset_from_config
@@ -71,7 +70,6 @@ _EXPORTS = {
     "_approval_required_toolset": ("tools", "_approval_required_toolset"),
     "_external_tool_risk": ("tools", "_external_tool_risk"),
     "_external_tool_spec": ("tools", "_external_tool_spec"),
-    "_is_async_callable": ("tools", "_is_async_callable"),
     "_kedi_tool_specs_from_toolsets": ("tools", "_kedi_tool_specs_from_toolsets"),
     "_KediPydanticTool": ("tools", "_KediPydanticTool"),
     "_mcp_toolset_from_config": ("tools", "_mcp_toolset_from_config"),

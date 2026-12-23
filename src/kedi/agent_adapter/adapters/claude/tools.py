@@ -1,13 +1,13 @@
 from __future__ import annotations
 
-import inspect
 import sys
 from importlib.util import find_spec
-from typing import Any, Coroutine, Mapping, Sequence, cast
+from typing import Any, Mapping, Sequence
 
 from kedi.agent_adapter.approvals.policy import ToolRisk
 from kedi.agent_adapter.subagents.runs import safe_subagent_error_message
 from kedi.agent_adapter.tools.execution import arguments_target_secret_file, tool_result_text
+from kedi.agent_adapter.tools.invoke import run_tool_body
 from kedi.agent_adapter.tools.specs import ToolSpec, tool_parameters_schema
 from kedi.agent_profile import AgentProfile
 from kedi.errors import KediExecutionError
@@ -29,7 +29,10 @@ def _claude_sdk() -> Any:
 def _claude_sdk_mcp_server(sdk: Any, tools: Sequence[ToolSpec]) -> Any:
     sdk_tools = [_claude_sdk_tool(sdk, tool) for tool in tools]
     create_server = getattr(sdk, "create_sdk_mcp_server")
-    return create_server(name="kedi", tools=sdk_tools)
+    # Claude Code gives a model the names of an MCP server's tools only, and the model has to look
+    # one up before it can call it. It sees the tools of its request from the start here, as with
+    # every other adapter.
+    return {**create_server(name="kedi", tools=sdk_tools), "alwaysLoad": True}
 
 
 def _claude_sdk_tool(sdk: Any, tool: ToolSpec) -> Any:
@@ -42,9 +45,7 @@ def _claude_sdk_tool(sdk: Any, tool: ToolSpec) -> Any:
     async def _call(args: dict[str, Any]) -> dict[str, Any]:
         arguments = _validated_tool_arguments(tool, args)
         try:
-            result = tool.fn(**arguments)
-            if inspect.isawaitable(result):
-                result = await cast(Coroutine[Any, Any, Any], result)
+            result = await run_tool_body(tool.fn, arguments)
         except KediExecutionError as exc:
             if tool.metadata is None or tool.metadata.get("kind") != "subagent":
                 raise
@@ -159,7 +160,7 @@ def _claude_external_mcp_servers(profile: AgentProfile) -> dict[str, dict[str, A
     return configs
 
 
-# ToolSearch only loads the definitions of deferred tools, Kedi's own among them.
+# ToolSearch only loads the definitions of deferred tools.
 _CLAUDE_READ_ONLY_TOOLS = frozenset({"Read", "Glob", "Grep", "WebFetch", "WebSearch", "ToolSearch"})
 
 

@@ -502,7 +502,11 @@ def test_pydantic_adapter_isolates_nested_template_runs_inside_kedi_tools(
 
         async def run(self, template: str, *, output_type: type[Any], **kwargs: Any) -> Any:
             assert "less known city" in template
-            assert set(kwargs) == {"capabilities", "instructions", "usage"}
+            assert set(kwargs) == {"capabilities", "instructions", "toolsets", "usage"}
+            # What every request is offered, without the outer agent's own tool.
+            assert [set(toolset.wrapped.tools) for toolset in kwargs["toolsets"]] == [
+                {"read_artifact", "release_artifact", "run_artifact_code", "search_artifacts"}
+            ]
             assert any(
                 type(capability).__name__ == "_KediToolResultCapability"
                 for capability in kwargs["capabilities"]
@@ -516,9 +520,7 @@ def test_pydantic_adapter_isolates_nested_template_runs_inside_kedi_tools(
     assert [type(item).__name__ for item in capabilities] == ["PydanticHistoryProcessingCapability"]
     # The fresh agent resolves media names in what the model writes, as the adapter does.
     assert callable(created_agents[0]["kwargs"].pop("validation_context"))
-    assert created_agents == [
-        {"model": "openai-responses:gpt-4o-mini", "kwargs": {"retries": {"tools": 3}}}
-    ]
+    assert created_agents == [{"model": adapter.model, "kwargs": {"retries": {"tools": 3}}}]
 
 
 def _install_fake_langchain_modules(monkeypatch: pytest.MonkeyPatch) -> dict[str, Any]:
@@ -2016,32 +2018,37 @@ def test_pydantic_native_approval_helper_edges(monkeypatch: pytest.MonkeyPatch) 
     sync_wrapper = pydantic_tools_module._validated_tool_function(
         ToolSpec(fn=sync_tool, name="sync_tool")
     )
+    assert asyncio.run(sync_wrapper(query="docs")) == "docs"
     with pytest.raises(TypeError, match="only accepts keyword"):
-        sync_wrapper("docs")
-
-    monkeypatch.setattr(pydantic_tools_module, "_is_async_callable", lambda _fn: True)
-    async_wrapper = pydantic_tools_module._validated_tool_function(
-        ToolSpec(fn=sync_tool, name="async_tool")
-    )
-    assert asyncio.run(async_wrapper(query="docs")) == "docs"
-    with pytest.raises(TypeError, match="only accepts keyword"):
-        asyncio.run(async_wrapper("docs"))
+        asyncio.run(sync_wrapper("docs"))
 
     async def async_tool(*, query: str) -> str:
         return f"async:{query}"
 
-    monkeypatch.setattr(
-        pydantic_tools_module,
-        "_is_async_callable",
-        pydantic_tools_module._is_async_callable,
+    async_wrapper = pydantic_tools_module._validated_tool_function(
+        ToolSpec(fn=async_tool, name="async_tool")
     )
-    actual_async_wrapper = pydantic_tools_module._validated_tool_function(
-        ToolSpec(fn=async_tool, name="actual_async_tool")
-    )
-    assert asyncio.run(actual_async_wrapper(query="docs")) == "async:docs"
+    assert asyncio.run(async_wrapper(query="docs")) == "async:docs"
     assert pydantic_tools_module._validated_tool_arguments(
         ToolSpec(fn=sync_tool, name="plain"), {"query": "docs"}
     ) == {"query": "docs"}
+
+
+def test_a_tools_parameter_can_be_called_fn(monkeypatch: pytest.MonkeyPatch) -> None:
+    # The worker that runs a synchronous tool takes the function itself by position.
+    _install_fake_claude_sdk(monkeypatch)
+
+    def apply(*, fn: str) -> str:
+        return fn
+
+    spec = ToolSpec(fn=apply, name="apply")
+    pydantic_tool = pydantic_tools_module._validated_tool_function(spec)
+    langchain_tool = langchain_tools_module._langchain_tool_from_spec(spec)
+    claude_tool = claude_tools_module._claude_sdk_tool(sys.modules["claude_agent_sdk"], spec)
+
+    assert asyncio.run(pydantic_tool(fn="sum")) == "sum"
+    assert asyncio.run(langchain_tool.ainvoke({"fn": "sum"})) == "sum"
+    assert asyncio.run(claude_tool({"fn": "sum"})) == {"content": [{"type": "text", "text": "sum"}]}
 
 
 def test_pydantic_artifact_code_errors_are_model_retries() -> None:
@@ -2060,7 +2067,7 @@ def test_pydantic_artifact_code_errors_are_model_retries() -> None:
         )
     )
     with pytest.raises(ModelRetry, match="documented helper signatures"):
-        wrapped(code="bad()")
+        asyncio.run(wrapped(code="bad()"))
 
     def fail_unrelated(*, code: str) -> None:
         raise ValueError(f"unrelated failure: {code}")
@@ -2073,7 +2080,7 @@ def test_pydantic_artifact_code_errors_are_model_retries() -> None:
         )
     )
     with pytest.raises(ValueError, match="unrelated failure"):
-        unrelated(code="bad()")
+        asyncio.run(unrelated(code="bad()"))
 
 
 def test_langchain_mcp_configs_cover_transports_and_errors() -> None:
@@ -2503,7 +2510,8 @@ def test_claude_adapter_produces_with_schema_profile_tools_and_mcp(
         "type": "http",
         "url": "http://localhost/mcp",
     }
-    assert options["mcp_servers"]["kedi"] == events["servers"][0]
+    # The model sees Kedi's own tools without looking them up; a server's tools stay Claude Code's.
+    assert options["mcp_servers"]["kedi"] == {**events["servers"][0], "alwaysLoad": True}
     assert options["allowed_tools"] == ["existing-tool", "mcp__kedi__lookup"]
     assert len(options["hooks"]["PreToolUse"]) == 1
 
@@ -2586,7 +2594,7 @@ def test_claude_adapter_lets_its_own_output_and_tool_search_through_without_a_po
         hook({"tool_name": "StructuredOutput", "tool_input": {"answer": "ok"}}, "call", {})
     )
     assert answer["hookSpecificOutput"]["permissionDecision"] == "allow"
-    # ToolSearch loads deferred tool definitions, Kedi's own included; it only reads.
+    # ToolSearch loads the definitions of deferred tools; it only reads.
     search = asyncio.run(
         hook({"tool_name": "ToolSearch", "tool_input": {"query": "select:lookup"}}, "call", {})
     )
@@ -3775,9 +3783,7 @@ def test_pydantic_adapter_invoke_uses_fresh_agent_inside_kedi_tool_call(
     assert [type(item).__name__ for item in capabilities] == ["PydanticHistoryProcessingCapability"]
     # The fresh agent resolves media names in what the model writes, as the adapter does.
     assert callable(created_agents[0]["kwargs"].pop("validation_context"))
-    assert created_agents == [
-        {"model": "openai-responses:gpt-4o-mini", "kwargs": {"retries": {"tools": 3}}}
-    ]
+    assert created_agents == [{"model": adapter.model, "kwargs": {"retries": {"tools": 3}}}]
 
 
 def test_pydantic_adapter_profile_override_rejects_broken_model_profile() -> None:
@@ -3872,7 +3878,7 @@ def test_pydantic_adapter_registers_kedi_and_python_tools() -> None:
     assert [tool.name for tool in tools] == ["search", "lookup"]
     assert tools[0].metadata is not None
     assert tools[1].function.__wrapped__ is lookup
-    assert tools[1].function(query="kedi") == "kedi"
+    assert asyncio.run(tools[1].function(query="kedi")) == "kedi"
 
 
 def test_pydantic_adapter_deferred_approval_revalidates_edited_kedi_tool_arguments() -> None:
@@ -3898,7 +3904,7 @@ def test_pydantic_adapter_deferred_approval_revalidates_edited_kedi_tool_argumen
     approval = results.approvals["increment-call"]
     assert isinstance(approval, ToolApproved)
     assert approval.override_args == {"count": 2}
-    assert adapter.scoped_tools[0].function(**approval.override_args) == 3
+    assert asyncio.run(adapter.scoped_tools[0].function(**approval.override_args)) == 3
     assert calls == [2]
 
 
@@ -3964,8 +3970,13 @@ def test_pydantic_adapter_registers_deferred_approval_capability_for_approval_to
 
     assert isinstance(run_kwargs["toolsets"][0], ApprovalRequiredToolset)
     names = [type(capability).__name__ for capability in run_kwargs["capabilities"]]
-    assert len(names) == 7
-    assert names[:3] == ["RequestRetryCapability", "ModelIdRetries", "AnthropicSystemPrompt"]
+    assert len(names) == 8
+    assert names[:4] == [
+        "RequestRetryCapability",
+        "ModelIdRetries",
+        "AnthropicSystemPrompt",
+        "MapAnswers",
+    ]
     assert any(
         isinstance(capability, HandleDeferredToolCalls) for capability in run_kwargs["capabilities"]
     )

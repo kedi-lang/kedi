@@ -6,8 +6,12 @@ sends it through the SDK's ``transform_schema``): a map such as ``dict[str, int]
 
 LangChain reads what a model can do from its profile, and a Claude model newer than the
 installed langchain-anthropic has none. It is then asked through a tool LangChain forces, which
-the Claude models since Sonnet 5.5 refuse, with 4096 output tokens (#461). Kedi sets such a
+Claude Sonnet, Opus and Fable since 5.5 refuse, with 4096 output tokens (#461). Kedi sets such a
 model up as the nearest earlier version LangChain knows, and offers it the tool unforced.
+
+The profile of Claude Haiku 5.5 says it has no native structured output, and it has. LangChain
+then makes it call a tool in every turn of an agent; a model with nothing left to call repeats
+its last call instead of answering.
 
 An OpenAI model on the Responses API is asked for a typed answer through a tool call: on the
 Codex backend, the format of its text output did not give the model a string's ``format``.
@@ -16,11 +20,13 @@ Codex backend, the format of its text output did not give the model a string's `
 from __future__ import annotations
 
 import re
-from typing import Any
+from typing import Any, cast
 
+from kedi.agent_adapter.output_schema import map_field
 from kedi.agent_adapter.prefix_cache import langchain_provider_cache_policy
 from kedi.errors import KediExecutionError
 
+_CLAUDE_HAIKU = "claude-haiku-5-5"
 _CLAUDE_VERSION = re.compile(r"^(?P<family>claude-[a-z]+)-(?P<major>\d+)-(?P<minor>\d{1,2})$")
 
 
@@ -69,6 +75,15 @@ def as_earlier_claude(chat: Any, *, max_tokens_given: bool) -> Any:
     return chat.model_copy(update={"profile": earlier, "max_tokens": max_tokens})
 
 
+def with_native_output(chat: Any) -> Any:
+    """``chat``, or for Claude Haiku 5.5 a copy whose profile has the native structured output
+    langchain-anthropic (1.9.3) leaves out."""
+
+    if getattr(chat, "model", None) != _CLAUDE_HAIKU:
+        return chat
+    return chat.model_copy(update={"profile": {**(chat.profile or {}), "structured_output": True}})
+
+
 def native_structured_output(chat: Any) -> bool:
     """Whether LangChain asks this model for its native structured output (its profile says it
     has one); otherwise it asks through a tool call."""
@@ -99,14 +114,18 @@ def agent_output_strategy(chat: Any, response_format: Any) -> Any:
     """How one agent request asks ``chat`` for the run's typed answer.
 
     LangChain picks the model's native structured output when its profile has one. A model that
-    is asked through a tool call gets LangChain's tool strategy instead, as a model without
-    native output does. The choice is per request: a fallback model keeps its own.
+    is asked through a tool call, or whose native output would lose a map, gets LangChain's tool
+    strategy instead, as a model without native output does. The choice is per request: a
+    fallback model keeps its own.
     """
 
     from langchain.agents.structured_output import AutoStrategy, ToolStrategy
 
-    if isinstance(response_format, AutoStrategy) and asks_through_a_tool(chat):
-        return ToolStrategy(schema=response_format.schema)
+    if not isinstance(response_format, AutoStrategy):
+        return response_format
+    schema = cast(dict[str, Any], response_format.schema)  # what Kedi gives LangChain
+    if asks_through_a_tool(chat) or not native_output_keeps(chat, schema):
+        return ToolStrategy(schema=schema)
     return response_format
 
 
@@ -114,55 +133,27 @@ def native_output_keeps(chat: Any, schema: dict[str, Any]) -> bool:
     """Whether the model's native structured output can carry ``schema`` as it is."""
 
     return (
-        langchain_provider_cache_policy(chat).provider != "anthropic" or _map_field(schema) is None
+        langchain_provider_cache_policy(chat).provider != "anthropic" or map_field(schema) is None
     )
 
 
 def agent_response_format(chat: Any, schema: dict[str, Any]) -> dict[str, Any]:
     """The agent's ``response_format``, refused before the request when it would lose a map.
 
-    A direct call asks such a schema through a tool call instead. An agent cannot: LangChain's
-    tool strategy forces the tool, and the Claude models with native structured output refuse a
-    forced tool choice. A model without native structured output already gets the tool call.
+    A direct call asks such a schema through a tool call instead. An agent can only on Claude
+    Haiku: LangChain's tool strategy forces the tool, and the other Claude models with native
+    structured output refuse a forced tool choice. A model without native structured output
+    already gets the tool call.
     """
 
-    if not native_structured_output(chat) or native_output_keeps(chat, schema):
+    if (
+        not native_structured_output(chat)
+        or native_output_keeps(chat, schema)
+        or getattr(chat, "model", None) == _CLAUDE_HAIKU
+    ):
         return schema
     raise KediExecutionError(
-        f"The output field {_map_field(schema)!r} is a map (a dict), and Claude's structured output "
+        f"The output field {map_field(schema)!r} is a map (a dict), and Claude's structured output "
         "on LangChain cannot carry one in agent mode: it would arrive empty. Use the Pydantic AI "
         "adapter, direct mode (`> adapter: langchain`), or a list of key and value pairs."
     )
-
-
-def _map_field(schema: dict[str, Any]) -> str | None:
-    """The dotted name of the first field holding a map, or ``None``."""
-
-    definitions = schema.get("$defs", {})
-
-    def visit(node: Any, path: str, seen: frozenset[str]) -> str | None:
-        if not isinstance(node, dict):
-            return None
-        reference = node.get("$ref")
-        if isinstance(reference, str) and reference.startswith("#/$defs/"):
-            name = reference.removeprefix("#/$defs/")
-            return None if name in seen else visit(definitions.get(name), path, seen | {name})
-        if node.get("type") == "object":
-            extra = node.get("additionalProperties")
-            if extra is True or isinstance(extra, dict):
-                return path or "the output"
-            if "properties" not in node and extra is not False:
-                return path or "the output"
-        for key, child in (node.get("properties") or {}).items():
-            found = visit(child, f"{path}.{key}" if path else key, seen)
-            if found is not None:
-                return found
-        for key in ("items", "anyOf", "oneOf", "allOf", "prefixItems"):
-            children = node.get(key)
-            for child in children if isinstance(children, list) else [children]:
-                found = visit(child, path, seen)
-                if found is not None:
-                    return found
-        return None
-
-    return visit(schema, "", frozenset())

@@ -110,3 +110,36 @@ def build_output_model(output_schema: dict[str, ResolvedKediType]) -> type[BaseM
     return build_dynamic_model(
         "_OutputModel", _PortableOutputModel, output_model_fields(output_schema)
     )
+
+
+def map_field(schema: dict[str, Any]) -> str | None:
+    """The dotted name of the first field holding a map, or ``None``."""
+
+    definitions = schema.get("$defs", {})
+
+    def visit(node: Any, path: str, seen: frozenset[str]) -> str | None:
+        if not isinstance(node, dict):
+            return None
+        reference = node.get("$ref")
+        if isinstance(reference, str) and reference.startswith("#/$defs/"):
+            name = reference.removeprefix("#/$defs/")
+            return None if name in seen else visit(definitions.get(name), path, seen | {name})
+        if node.get("type") == "object":
+            extra = node.get("additionalProperties")
+            if extra is True or isinstance(extra, dict):
+                return path or "the output"
+            if "properties" not in node and extra is not False:
+                return path or "the output"
+        for key, child in (node.get("properties") or {}).items():
+            found = visit(child, f"{path}.{key}" if path else key, seen)
+            if found is not None:
+                return found
+        for key in ("items", "anyOf", "oneOf", "allOf", "prefixItems"):
+            children = node.get(key)
+            for child in children if isinstance(children, list) else [children]:
+                found = visit(child, path, seen)
+                if found is not None:
+                    return found
+        return None
+
+    return visit(schema, "", frozenset())

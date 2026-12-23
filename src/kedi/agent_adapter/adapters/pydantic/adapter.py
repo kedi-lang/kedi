@@ -473,7 +473,7 @@ class PydanticAdapter(HookRegistrationMixin, Agent[AgentDepsT, OutputDataT]):
     @contextmanager
     def isolated_run(self) -> Generator[None, None, None]:
         """Run a nested agent with only the tools registered in the current scope."""
-        depth = self._isolated_run_depth_for_current_adapter()
+        depth = self._isolated_run_depth
         token = depth.set(depth.get() + 1)
         try:
             yield
@@ -1168,8 +1168,8 @@ class PydanticAdapter(HookRegistrationMixin, Agent[AgentDepsT, OutputDataT]):
 
         return has_application_tools(self)
 
-    def _toolsets_for_run(self, *, include_scoped_tools: bool = True) -> list[Any] | None:
-        return _tools._toolsets_for_run(self, include_scoped_tools=include_scoped_tools)
+    def _toolsets_for_run(self) -> list[Any] | None:
+        return _tools._toolsets_for_run(self)
 
     def _tool_specs_for_run(self, run_kwargs: Mapping[str, Any]) -> tuple[ToolSpec, ...]:
         return _tools._tool_specs_for_run(self, run_kwargs)
@@ -1265,17 +1265,6 @@ class PydanticAdapter(HookRegistrationMixin, Agent[AgentDepsT, OutputDataT]):
             scope = ToolScope()
             self._tool_spec_scope = scope
             return scope
-
-    def _isolated_run_depth_for_current_adapter(self) -> ContextVar[int]:
-        try:
-            return self._isolated_run_depth
-        except AttributeError:
-            depth = ContextVar(
-                f"kedi_pydantic_isolated_run_depth_{id(self)}",
-                default=0,
-            )
-            self._isolated_run_depth = depth
-            return depth
 
     def _approval_ceiling_for_current_adapter(
         self,

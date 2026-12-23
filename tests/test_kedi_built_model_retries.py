@@ -4,9 +4,12 @@ from __future__ import annotations
 
 import asyncio
 from types import SimpleNamespace
+from typing import Any
 
 import pytest
 from openai import AsyncOpenAI
+from pydantic_ai.messages import ModelMessage, ModelResponse, TextPart, ToolCallPart
+from pydantic_ai.models import ModelRequestParameters
 from pydantic_ai.models.openai import OpenAIChatModel
 from pydantic_ai.providers.openai import OpenAIProvider
 
@@ -14,6 +17,7 @@ from kedi.agent_adapter import LangChainAdapter, PydanticAdapter
 from kedi.agent_adapter.adapters.pydantic.compat import effective_model
 from kedi.agent_adapter.adapters.pydantic.model_ids import ModelIdRetries
 from kedi.agent_profile import AgentProfile
+from kedi.lang import compile_program, parse_program
 from kedi.run_budget import RunBudget, assert_no_hidden_model_retries, run_budget_scope
 
 
@@ -49,6 +53,46 @@ def test_each_attempt_at_a_model_selected_by_id_has_no_sdk_retries() -> None:
     profile_named = PydanticAdapter("openai/gpt-5-mini")
     with profile_named.profile_override(AgentProfile(model="openai:gpt-5")):
         assert _sdk_retries(effective_model(profile_named, "openai:gpt-5")) == 0
+
+
+DELEGATES = """\
+> budget:
+    request_limit: 5
+> profile: helper:
+    > instructions: Answer with a number.
+> profile: boss:
+    > subagent: helper
+> use: boss
+>> Ask the helper for its number. It is [n: int].
+= `n`
+"""
+
+
+def test_a_delegated_child_runs_on_the_adapters_own_model(monkeypatch: pytest.MonkeyPatch) -> None:
+    # The child got a second model from the same ID, with the SDK's retries: under a request
+    # budget each child was refused.
+    retries: list[int] = []
+
+    async def request(
+        self: OpenAIChatModel,
+        messages: list[ModelMessage],
+        _settings: Any,
+        parameters: ModelRequestParameters,
+    ) -> ModelResponse:
+        retries.append(_sdk_retries(self))
+        returned = [p for m in messages for p in m.parts if p.part_kind == "tool-return"]
+        if not returned and any(t.name == "delegate_task" for t in parameters.function_tools):
+            task = {"subagent": "helper", "task": "Say 7."}
+            return ModelResponse(parts=[ToolCallPart("delegate_task", task)])
+        if not parameters.output_tools:
+            return ModelResponse(parts=[TextPart("7")])  # the child's
+        return ModelResponse(parts=[ToolCallPart(parameters.output_tools[0].name, {"n": 7})])
+
+    monkeypatch.setattr(OpenAIChatModel, "request", request)
+    adapter = PydanticAdapter("openai-chat/gpt-5-mini")
+
+    assert compile_program(parse_program(DELEGATES), agent=adapter).run_main() == 7
+    assert retries == [0, 0, 0]
 
 
 def test_a_pydantic_model_object_keeps_its_own_retries() -> None:

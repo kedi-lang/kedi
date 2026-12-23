@@ -1,6 +1,6 @@
 from __future__ import annotations
 
-from collections.abc import Callable, Generator
+from collections.abc import Callable, Generator, Mapping
 from contextlib import contextmanager
 from contextvars import ContextVar
 from dataclasses import dataclass
@@ -64,6 +64,9 @@ _INVOCATION_OBSERVER: ContextVar[InvocationObserver | None] = ContextVar(
     "kedi_invocation_observer",
     default=None,
 )
+_INVOCATION_COUNTERS: ContextVar[Mapping[int, InvocationObserver]] = ContextVar(
+    "kedi_invocation_counters", default={}
+)
 
 
 @contextmanager
@@ -87,11 +90,25 @@ def observe_invocations(observer: InvocationObserver) -> Generator[None, None, N
         _INVOCATION_OBSERVER.reset(token)
 
 
+@contextmanager
+def count_invocations(budget: object, counter: InvocationObserver) -> Generator[None, None, None]:
+    """Count this scope's invocations for ``budget`` with ``counter``, in place of the scope of the
+    same budget around it: a request made by a tool of a turn is not counted again for the turn."""
+
+    token = _INVOCATION_COUNTERS.set({**_INVOCATION_COUNTERS.get(), id(budget): counter})
+    try:
+        yield
+    finally:
+        _INVOCATION_COUNTERS.reset(token)
+
+
 def invocation_observer() -> InvocationObserver | None:
     return _INVOCATION_OBSERVER.get()
 
 
 def report_invocation(usage: InvocationUsage) -> None:
+    for counter in _INVOCATION_COUNTERS.get().values():
+        counter(usage)
     observer = _INVOCATION_OBSERVER.get()
     if observer is not None:
         observer(usage)

@@ -27,6 +27,7 @@ from collections.abc import Iterator
 from concurrent.futures import Future as ConcurrentFuture
 from contextlib import contextmanager, nullcontext
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
+from types import SimpleNamespace
 from typing import Any
 
 import pytest
@@ -49,12 +50,23 @@ from kedi.agent_adapter.approvals.policy import (
 from kedi.agent_adapter.execution import _operation_event_loop, run_sync, use_async_owner_loop
 from kedi.agent_adapter.hooks import HookDispatcher, HookDispatcherSnapshot
 from kedi.agent_adapter.hooks.models import UserPromptSubmitRequest
+from kedi.agent_adapter.tools.conversion import kedi_procedure_tool_spec
 from kedi.agent_adapter.tools.specs import ToolSpec
 from kedi.agent_profile import AgentProfile, HookSettings
 from kedi.agent_profile.mcp import McpServerSpec
 from kedi.engine import SequentialEngine
 from kedi.lang import compile_program, parse_program
 
+PROCEDURE_TOOL = """@report(site: str) -> str:
+  ###
+  Report on a site.
+  ###
+  > tool:
+    risk: read_only
+  >> The mood of <site> is [mood: str].
+  = `mood`
+
+"""
 LOOKUP = """@lookup(key: str) -> str:
   ###
   Look up a value.
@@ -988,6 +1000,27 @@ def test_codex_tool_bridge_and_direct_calls_share_one_loop() -> None:
         finished.set()
         client.close()
     assert {id(loop) for loop, _, _ in recorder.spans} == {id(seen[0])}
+
+
+def test_a_claude_tool_that_asks_the_model_itself_ends() -> None:
+    # The SDK calls Kedi's tools on the loop their own requests need: the turn hung for ever.
+    from kedi.agent_adapter.adapters.claude.tools import _claude_sdk_tool
+
+    recorder = _Recorder()
+    program = parse_program(PROCEDURE_TOOL)
+    runtime = compile_program(program, agent=PydanticAdapter(FunctionModel(recorder.respond)))
+    spec = kedi_procedure_tool_spec(runtime, program.procedures[0])
+    call = _claude_sdk_tool(SimpleNamespace(tool=lambda **_: lambda handler: handler), spec)
+
+    async def turn() -> tuple[list[Any], asyncio.AbstractEventLoop]:
+        answers = await asyncio.gather(call({"site": "sunrise"}), call({"site": "storm"}))
+        return answers, asyncio.get_running_loop()
+
+    answers, loop = _bounded(lambda: run_sync(turn()), 20)
+    assert answers == [{"content": [{"type": "text", "text": "ok"}]}] * 2
+    (first, start, end), (second, other, _) = sorted(recorder.spans, key=lambda span: span[1])
+    assert first is second is loop
+    assert start <= other < end  # calls that come together overlap, as on the other adapters
 
 
 # The same over HTTP, where a second loop breaks the shared connection pool.

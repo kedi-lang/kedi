@@ -9,7 +9,7 @@ the body, so a direct answer's calls are all approved before any of them runs.
 from __future__ import annotations
 
 import inspect
-from collections.abc import Callable, Sequence
+from collections.abc import Callable, Mapping, Sequence
 from contextlib import AbstractContextManager, nullcontext
 from dataclasses import dataclass, replace
 from typing import Any
@@ -25,6 +25,19 @@ from ..hooks.tool_wrapper import (
 from .execution import resolve_tool_arguments_async
 from .records import track_tool_call
 from .specs import ToolSpec, tool_capability_policy
+
+
+async def run_tool_body(fn: Callable[..., Any], arguments: Mapping[str, Any]) -> Any:
+    """Run a tool's function from the loop that asked for it.
+
+    A synchronous one runs off the loop: calls gathered together overlap, the loop keeps serving
+    other Kedi work, and a body that asks the model itself does not wait for a loop it blocks.
+    """
+
+    if _is_async_callable(fn):
+        return await fn(**arguments)
+    result = await run_in_worker(fn, **arguments)
+    return await result if inspect.isawaitable(result) else result
 
 
 @dataclass(frozen=True)
@@ -49,14 +62,7 @@ class PreparedToolCall:
                 tool_call_id=self.call_id,
                 pre_hook_applied=True,
             )
-            if _is_async_callable(wrapped.fn):
-                return await wrapped.fn(**self.arguments)
-            # A synchronous body runs off the loop, so calls gathered together overlap and the
-            # loop keeps serving other Kedi work.
-            result = await run_in_worker(wrapped.fn, **self.arguments)
-            if inspect.isawaitable(result):
-                result = await result
-            return result
+            return await run_tool_body(wrapped.fn, self.arguments)
 
 
 async def prepare_tool_call(
@@ -125,4 +131,4 @@ async def invoke_tool_call(
     return await prepared.run(body_scope=body_scope)
 
 
-__all__ = ["PreparedToolCall", "invoke_tool_call", "prepare_tool_call"]
+__all__ = ["PreparedToolCall", "invoke_tool_call", "prepare_tool_call", "run_tool_body"]

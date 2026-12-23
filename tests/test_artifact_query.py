@@ -369,7 +369,7 @@ def test_query_signature_errors_are_model_correctable(stored, adapter, arguments
     )
     error = ModelRetry if adapter == "pydantic" else ToolException
     with pytest.raises(error, match="Artifact request rejected"):
-        function(**arguments)
+        asyncio.run(function(**arguments)) if adapter == "pydantic" else function(**arguments)
     assert not manager.history.snapshot()
 
 
@@ -427,7 +427,7 @@ def test_query_validation_does_not_hide_tool_implementation_errors(stored, monke
 
     monkeypatch.setattr(manager, "query", broken)
     with pytest.raises(TypeError, match="internal implementation defect"):
-        _validated_tool_function(spec)(ref_id="ref", query="needle")
+        asyncio.run(_validated_tool_function(spec)(ref_id="ref", query="needle"))
 
 
 def test_real_kedi_program_retrieves_answer_outside_preview():

@@ -1138,6 +1138,23 @@ def test_dynamic_workflow_executes_sequential_parallel_and_structured_children()
     ]
 
 
+@pytest.mark.parametrize(
+    "code",
+    [
+        "async def ask(child, task):\n    return await child(task=task)\n"
+        "result = await ask(worker, 'one')\nresult['task_summary']",
+        "import asyncio\nchildren = {'first': worker}\n"
+        "[result] = await asyncio.gather(*[child(task='one') for child in children.values()])\n"
+        "result['task_summary']",
+    ],
+    ids=["helper", "dict"],
+)
+def test_dynamic_workflow_uses_a_child_as_a_value(code: str) -> None:
+    adapter, _runtime, tool = _dynamic_workflow_tool()
+    assert asyncio.run(tool.fn(code=code)) == "child:one"
+    assert [call[0] for call in adapter.invocations] == ["one"]
+
+
 def test_dynamic_workflow_snapshots_local_child_definitions() -> None:
     adapter, runtime, tool = _dynamic_workflow_tool()
     runtime._profile_registry["worker"] = replace(runtime._profile_registry["worker"], members=())
@@ -1646,6 +1663,8 @@ def test_workflow_executor_snapshot_branches(monkeypatch: pytest.MonkeyPatch) ->
         output = None
 
     class Lookup:
+        variable_name = "unknown"
+
         def resume(self) -> Complete:
             return Complete()
 
