@@ -191,7 +191,7 @@ class LazyAdapter(HookRegistrationMixin):
 
     def conversation_scope(
         self,
-        conversation: AdapterConversationContext,
+        conversation: AdapterConversationContext | None,
     ) -> AbstractContextManager[None]:
         return self._ensure().conversation_scope(conversation)
 

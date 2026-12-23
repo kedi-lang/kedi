@@ -86,8 +86,11 @@ def _resolve_agent_tool_specs(
     adapter: Any,
     *,
     artifact_manager: ArtifactManager | None = None,
+    messages_parent: bool = False,
 ) -> tuple[Any, ...]:
-    """Resolve explicit Kedi tools plus the opt-in project-local skill tools."""
+    """Resolve explicit Kedi tools plus the opt-in project-local skill tools.
+
+    ``messages_parent``: the tools are a subagent's, whose parent takes messages."""
     from kedi.agent_adapter.meta import adapter_supports
     from kedi.agent_adapter.telemetry import adapter_shortname
     from kedi.core.capabilities import resolve_deferred_tool_specs, subagent_catalog_profile
@@ -148,17 +151,15 @@ def _resolve_agent_tool_specs(
                     control_tools=profile.subagent_control_tools,
                 )
             )
-    from kedi.agent_adapter.subagents.control import current_live_input
     from kedi.agent_adapter.subagents.messaging import input_tool_specs
 
-    live_control = current_live_input()
     if adapter_supports(adapter, "live_subagent_input"):
         specs.extend(
             input_tool_specs(
                 self,
                 children=bool(catalog_profile.subagents)
                 and profile.offers_control_tool("send_subagent_input"),
-                parent=live_control is not None and live_control.parent is not None,
+                parent=messages_parent,
             )
         )
     from kedi.agent_adapter.subagents.ownership import with_subagent_ownership

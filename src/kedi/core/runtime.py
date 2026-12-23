@@ -210,8 +210,10 @@ class KediRuntime:
                 assert_profile_override_supported=lambda profile, adapter: (
                     self._assert_profile_override_supported(profile, adapter)
                 ),
-                resolve_tools=lambda profile, adapter: self._resolve_agent_tool_specs(
-                    profile, adapter
+                resolve_tools=lambda profile, adapter, messages_parent: (
+                    self._resolve_agent_tool_specs(
+                        profile, adapter, messages_parent=messages_parent
+                    )
                 ),
                 instruction_parts_for_profile=lambda profile, adapter: (
                     self._agent_instruction_parts(profile, adapter)
@@ -882,11 +884,20 @@ class KediRuntime:
         return _tool_binding._resolve_tool_specs(self, profile, adapter)
 
     def _resolve_agent_tool_specs(
-        self, profile: Any, adapter: Any, *, artifact_manager: ArtifactManager | None = None
+        self,
+        profile: Any,
+        adapter: Any,
+        *,
+        artifact_manager: ArtifactManager | None = None,
+        messages_parent: bool = False,
     ) -> tuple[Any, ...]:
         """Resolve explicit Kedi tools plus the opt-in project-local skill tools."""
         return _tool_binding._resolve_agent_tool_specs(
-            self, profile, adapter, artifact_manager=artifact_manager
+            self,
+            profile,
+            adapter,
+            artifact_manager=artifact_manager,
+            messages_parent=messages_parent,
         )
 
     def _start_subagent(

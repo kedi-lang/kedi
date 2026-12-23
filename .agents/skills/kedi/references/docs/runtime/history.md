@@ -21,6 +21,31 @@ History is valid at top level, in procedures, and in profiles. A nested
 `> history: disabled` scope neither reads nor mutates enabled outer history.
 Failed and cancelled calls do not commit partial turns.
 
+A tool that is a procedure can ask a model itself, and so can a hook handler or
+a guard's judge. Such a request is not part of the turn it runs in: without
+history it neither reads nor changes the turn's conversation. With history in
+the same conversation it would have to wait for the turn, and the turn for the
+tool, so the statement fails with an error. Set `> history: disabled` in the
+tool's procedure:
+
+```kedi
+> history: enabled
+
+@translate(text: str) -> str:
+    > tool:
+        risk: read_only
+    > history: disabled
+    >> The French for <text> is [french].
+    = <french>
+
+> use: translate
+
+>> A short greeting for Ada is [greeting].
+>> With the translate tool, the same greeting in French is [result].
+
+= <result>
+```
+
 Prompt hooks run before a turn enters history. When `user_prompt_submit` edits a
 prompt, transport, budgeting, telemetry, cache identity, and history all use the
 same edited content. A successful prompt/result pair, native continuation,

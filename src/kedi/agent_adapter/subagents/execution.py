@@ -174,8 +174,9 @@ async def _execute_run(
             if model is not None:
                 span.set_attribute("gen_ai.request.model", model)
             self._deps.assert_profile_override_supported(child_profile, child_adapter)
-            with live_input_scope(self._controls[run_id]):
-                child_tools = self._deps.resolve_tools(child_profile, child_adapter)
+            child_tools = self._deps.resolve_tools(
+                child_profile, child_adapter, self._controls[run_id].parent is not None
+            )
             if not _uses_native_approvals(child_adapter):
                 # Native-approval adapters apply the ceiling from subagent_scope; for the
                 # others Kedi's tool wrappers are the only approval boundary.

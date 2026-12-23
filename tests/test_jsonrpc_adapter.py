@@ -691,6 +691,19 @@ def test_sessions_carry_the_bridge_state_kedi_committed(adapters: list) -> None:
     assert run(ECHO, adapter) == "Say hello. after [] (no session)"
 
 
+def test_a_tools_own_request_is_not_a_turn_of_the_bridges_session(adapters: list) -> None:
+    adapter = peer("sessions")
+    adapters.append(adapter)
+    source = (
+        "> history: enabled\n@note() -> str:\n  > tool:\n      risk: read_only\n"
+        "  > history: disabled\n  [hi] << Say hi.\n  = <hi>\n\n"
+        "> use: note\n[a] << First.\n[b] << Call note.\n[c] << Third.\n= `[b, c]`\n"
+    )
+    second, third = run(source, adapter)
+    assert second == "Call note. after ['First.']; it said: Say hi. after [] (no session)"
+    assert third == "Third. after ['First.', 'Call note.']"
+
+
 def test_a_bridge_without_sessions_refuses_history(adapters: list) -> None:
     adapter = peer("default")
     adapters.append(adapter)

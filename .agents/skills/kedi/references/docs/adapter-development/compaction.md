@@ -104,9 +104,10 @@ class CompactingAdapter(StatefulAdapter):
 
     @contextmanager
     def conversation_scope(
-        self, conversation: AdapterConversationContext
+        self, conversation: AdapterConversationContext | None
     ) -> Generator[None, None, None]:
-        self.cache_keys.append(conversation.cache_key)
+        if conversation is not None:
+            self.cache_keys.append(conversation.cache_key)
         with super().conversation_scope(conversation):
             yield
 
