@@ -805,16 +805,24 @@ def test_a2a_cli_closes_prepared_program_when_app_creation_fails(
     assert prepared.closed == 1
 
 
-def test_a2a_stream_recovery_polls_known_task_without_resending() -> None:
+@pytest.mark.parametrize("refusal", ["disconnected", "ended", "no streaming"])
+def test_a2a_stream_recovery_polls_known_task_without_resending(refusal: str) -> None:
     from a2a.client.errors import A2AClientError
     from a2a.types import Artifact, Part, Task, TaskState, TaskStatus
+    from a2a.utils.errors import UnsupportedOperationError
+
+    errors = {
+        "disconnected": A2AClientError("stream disconnected"),
+        "ended": UnsupportedOperationError("Task task-1 is in terminal state"),
+        "no streaming": NotImplementedError("server does not support resubscription"),
+    }
 
     class RecoveringClient:
         send_calls = 0
         status_calls = 0
 
         async def subscribe(self, _request: Any, *, context: Any):
-            raise A2AClientError("stream disconnected")
+            raise errors[refusal]
             yield  # pragma: no cover
 
         async def get_task(self, _request: Any, *, context: Any) -> Any:

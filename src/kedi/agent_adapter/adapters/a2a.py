@@ -716,8 +716,8 @@ async def _recover_observation(
     cause: Exception | None = None,
 ) -> None:
     try:
-        from a2a.client.errors import A2AClientError
         from a2a.types import GetTaskRequest, SubscribeToTaskRequest
+        from a2a.utils.errors import A2AError as A2AProtocolError
     except ImportError as exc:
         raise _missing_a2a_dependency() from exc
 
@@ -739,7 +739,9 @@ async def _recover_observation(
         )
     except asyncio.TimeoutError as exc:
         raise _task_timeout(accumulator) from exc
-    except A2AClientError as exc:
+    except (A2AProtocolError, NotImplementedError) as exc:
+        # The transport failed, the task has ended (it takes no subscriber then), or the agent does
+        # not stream: the task's status says where it stands.
         subscribe_error = exc
     if accumulator.is_complete:
         return
@@ -758,7 +760,7 @@ async def _recover_observation(
             if deadline <= asyncio.get_running_loop().time():
                 raise _task_timeout(accumulator) from exc
             consecutive_failures += 1
-        except A2AClientError as exc:
+        except A2AProtocolError as exc:
             consecutive_failures += 1
             subscribe_error = exc
         else:
