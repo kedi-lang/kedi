@@ -291,6 +291,19 @@ def render_expression(
     return _stringify_segments(rt, segments, kwargs, context=context)
 
 
+def native_expression(segments: list[Segment]) -> PythonExprNativeSegment | None:
+    """The sole single-backtick expression of a right-hand side, if it is one: it keeps its native
+    value."""
+    non_ws = [
+        s
+        for s in segments
+        if not (isinstance(s, TextSegment) and not s.escaped_whitespace and s.text.strip() == "")
+    ]
+    if len(non_ws) == 1 and isinstance(non_ws[0], PythonExprNativeSegment):
+        return non_ws[0]
+    return None
+
+
 def evaluate_binding_rhs(
     rt: KediRuntime, segments: list[Segment], kwargs: dict[str, Any], *, render: bool = True
 ) -> tuple[Any, str]:
@@ -301,13 +314,8 @@ def evaluate_binding_rhs(
     is then empty, and no ``__str__`` or ``__repr__`` of the value runs. With ``render=False``
     a template is not rendered either and the text is empty.
     """
-    non_ws = [
-        s
-        for s in segments
-        if not (isinstance(s, TextSegment) and not s.escaped_whitespace and s.text.strip() == "")
-    ]
-    if len(non_ws) == 1 and isinstance(non_ws[0], PythonExprNativeSegment):
-        seg = non_ws[0]
+    seg = native_expression(segments)
+    if seg is not None:
         return force(evaluate_python_inline(rt, seg.code, kwargs, span=seg.loc)), ""
     if not render:
         return NO_NATIVE_VALUE, ""

@@ -1959,7 +1959,8 @@ def test_the_scopes_of_the_running_statement_and_assignments_reach_the_hook(
 
 
 def test_a_statement_that_binds_a_value_is_told_around_the_value_and_the_binding() -> None:
-    """What runs beside the statement finds the value in the binding only once that is over."""
+    """What runs beside the statement finds the value in the binding only once that is over. (Of a
+    text, whose lines are only parts, nothing is told.)"""
 
     class Looking(Recorder):
         def __init__(self) -> None:
@@ -1981,11 +1982,12 @@ def test_a_statement_that_binds_a_value_is_told_around_the_value_and_the_binding
         runtime = compile_program(
             parse_program(
                 "[a: int] = `1`\n[b: int] = ```\nreturn a + 1\n```\n"
-                "[a] := `b + 1`\n[b] := ```\nreturn 5\n```\n= <a> <b>\n"
+                "[a] := `b + 1`\n[b] := ```\nreturn 5\n```\n"
+                "[text] = <`a`> and <`b`>\n= <text>\n"
             ),
             adapter=PydanticAdapter(scripted_pydantic()),
         )
-        assert runtime.run_main() == "3 5"
+        assert runtime.run_main() == "3 and 5"
     finally:
         _durability._uninstall()
     assert looking.bound == [

@@ -52,8 +52,8 @@ A package installs one hook with :func:`_install`. While it is installed:
   tool's function, the handlers): a hook can tell which of the program's values that code reaches;
 - a hook can look at the program's values around a call (``_scopes``: the bindings the running
   statement sees), and is told of every assignment to an existing binding (``assigned``). It is
-  asked for a context (``binding``) around a statement that evaluates a value and then gives it to
-  a binding: what runs beside the statement finds the value there only once that is over;
+  asked for a context (``binding``) around a statement that runs one line of Python and then gives
+  its value to a binding: what runs beside it finds the value there only once that is over;
 - a hook counts the tool attempts a call admits (``_counting_tool_attempts``), so a replayed
   call can charge the run's ``tool_attempt_limit`` the same (``_admit_tool_attempts``);
 - an artifact inventory Kedi opens without a session of its own (a runtime's, a conversation's,
@@ -865,9 +865,10 @@ def _noted_assignment(owner: dict[str, Any], name: str) -> None:
         _hook.assigned(owner, name)
 
 
-def _binding() -> AbstractContextManager[None]:
-    """Around a statement that evaluates a value and gives it to a binding, inside its frame."""
-    return nullcontext() if _hook is None else _hook.binding(_frames())
+def _binding(line: Any) -> AbstractContextManager[None]:
+    """Around a statement that gives the value of ``line``, one Python execution, to a binding,
+    inside the statement's frame. (A text is no line's value: ``None``.)"""
+    return nullcontext() if _hook is None or line is None else _hook.binding(_frames())
 
 
 def _scopes() -> list[tuple[KediRuntime, dict[str, Any]]]:
