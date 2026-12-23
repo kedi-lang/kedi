@@ -23,7 +23,7 @@ def test_model_resolver_applies_to_constructor_and_profile_override() -> None:
         with adapter.profile_override(AgentProfile(model="anthropic:another")):
             pass
 
-    assert seen == ["openai-chat:example", "anthropic:another"]
+    assert seen == ["openai-responses:example", "anthropic:another"]
     assert resolve_pydantic_model("openai-chat:example") == "openai-chat:example"
 
 

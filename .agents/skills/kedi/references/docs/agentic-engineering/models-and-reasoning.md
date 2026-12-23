@@ -32,6 +32,41 @@ A model directive applies to following calls in the current lexical scope:
 
 Each procedure captures the top-level state present when it is defined.
 
+## OpenAI's Two APIs
+
+With the Pydantic AI and LangChain adapters, `openai/<model>` uses OpenAI's
+Responses API. OpenAI's newer models take tools while they reason only there,
+and Kedi asks for a typed answer through a tool call too.
+
+OpenAI stores what the Responses API answers by default. Turn that off with
+`store: false`:
+
+```kedi
+> adapter: pydantic
+> model: openai/gpt-6-luna
+> settings:
+    store: false
+```
+
+To choose the API yourself, name it as the provider:
+
+| Model ID | API |
+| --- | --- |
+| `openai/<model>` | Responses, on OpenAI's own endpoint |
+| `openai-responses/<model>` | Responses, on any server |
+| `openai-chat/<model>` | Chat Completions, on any server |
+
+- **Another server.** Where `OPENAI_BASE_URL` names another server with OpenAI's
+  API (vLLM, Ollama, a proxy), `openai/<model>` stays on Chat Completions,
+  which may be all that server serves. (LangChain itself sends the tool calls of a
+  `gpt-6` model to the Responses API there.) A proxy to OpenAI's newer models
+  needs `openai-responses/<model>`.
+- **Audio models.** OpenAI serves audio models such as `openai/gpt-audio` on Chat
+  Completions only, so they stay there.
+- **Settings.** The Responses API takes no `seed`, `stop_sequences`,
+  `logit_bias`, `presence_penalty` or `frequency_penalty`: a request leaves
+  them out. `openai-chat/<model>` sends them.
+
 ## Dynamic Model Expressions
 
 ````kedi

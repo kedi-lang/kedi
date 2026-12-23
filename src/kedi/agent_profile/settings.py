@@ -96,9 +96,12 @@ def parse_plain_setting_value(raw: str) -> SettingValue:
 
 def pydantic_model_settings(settings: SettingsMap, model: object = None) -> dict[str, SettingValue]:
     """The settings a Pydantic AI model takes, with those its class declares in ``kedi_settings``."""
-    return _model_settings(
+    result = _model_settings(
         settings, PYDANTIC_MODEL_SETTING_KEYS | declared_model_settings(model), "pydantic"
     )
+    if "store" in result:
+        result["openai_store"] = result.pop("store")  # Pydantic AI's name for it
+    return result
 
 
 def langchain_model_settings(

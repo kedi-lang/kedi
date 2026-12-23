@@ -4,7 +4,10 @@ from collections.abc import Mapping
 from dataclasses import dataclass
 from typing import TYPE_CHECKING, Any, Literal, cast
 
+from kedi.model_normalization import provider_of
+
 from .conversation import AdapterConversationContext
+from .models import is_openai_endpoint
 
 if TYPE_CHECKING:
     from .subagents import SubagentConversationContext
@@ -192,7 +195,8 @@ def langchain_provider_cache_policy(model: str | object) -> ProviderCachePolicy:
     if provider == "openrouter":
         return _OPENROUTER_POLICY
     if provider == "openai":
-        return _OPENAI_RESPONSES_POLICY
+        chat_completions = getattr(model, "use_responses_api", None) is False
+        return _OPENAI_CHAT_POLICY if chat_completions else _OPENAI_RESPONSES_POLICY
     if provider == "anthropic":
         return _ANTHROPIC_POLICY
     if provider == "google":
@@ -361,10 +365,7 @@ def langchain_cache_settings(
 
 def _langchain_provider(model: str | object) -> str:
     if isinstance(model, str):
-        provider, separator, _ = model.partition(":")
-        if not separator:
-            return "unknown"
-        return _normalize_provider(provider)
+        return _normalize_provider(provider_of(model))
     module = type(model).__module__
     name = type(model).__name__
     if any(
@@ -428,12 +429,17 @@ def _normalize_provider(provider: object) -> str:
     return aliases.get(normalized, normalized)
 
 
-def _openai_compatible_provider(model: object) -> str:
+def openai_base_url(model: object) -> str:
+    """The address a ``ChatOpenAI``'s client calls, in lower case."""
     base_url = getattr(model, "openai_api_base", None)
     if base_url is None:
         client = getattr(model, "root_client", None)
         base_url = getattr(client, "base_url", None)
-    normalized_url = str(base_url or "").lower()
+    return str(base_url or "").lower()
+
+
+def _openai_compatible_provider(model: object) -> str:
+    normalized_url = openai_base_url(model)
     if "moonshot" in normalized_url or "platform.kimi" in normalized_url:
         return "moonshot"
     if "dashscope" in normalized_url or "aliyuncs.com" in normalized_url:
@@ -442,7 +448,7 @@ def _openai_compatible_provider(model: object) -> str:
         return "deepseek"
     if "bigmodel.cn" in normalized_url or "api.z.ai" in normalized_url:
         return "zai"
-    if not normalized_url or "api.openai.com" in normalized_url:
+    if is_openai_endpoint(normalized_url):
         return "openai"
     # Another OpenAI-compatible server (vLLM, Ollama, a proxy) may serve Chat Completions only,
     # without prompt_cache_key: OpenAI's Responses features apply only to a model that opts in.

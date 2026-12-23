@@ -23,6 +23,8 @@ Select the adapter and a Pydantic-style or LiteLLM-style model:
 ```
 
 Strings using `vendor/model` are normalized to Pydantic's model naming form.
+`openai/<model>` uses OpenAI's Responses API; see
+[OpenAI's Two APIs](../agentic-engineering/models-and-reasoning.md#openais-two-apis).
 An existing Pydantic AI `Model` may be passed to `PydanticAdapter` directly.
 
 CLI and Python API lazy adapter selection defer native provider-name validation
@@ -99,6 +101,7 @@ The full list of supported `> settings:` keys comes from Kedi's
 | `seed` | Seed for deterministic sampling where the provider supports it. |
 | `service_tier` | Provider service tier (`auto`, `default`, `flex`, `priority`). |
 | `stop_sequences` | Sequences that stop generation. |
+| `store` | Whether OpenAI stores what its Responses API answers; by default it does. |
 | `temperature` | Sampling temperature; higher values are more random. |
 | `thinking` | Thinking budget (`minimal`, `low`, `medium`, `high`, `xhigh`) or boolean. |
 | `timeout` | Request timeout in seconds. |

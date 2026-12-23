@@ -373,32 +373,31 @@ def _responses(bodies: list[bytes]) -> Any:
     def respond(request: httpx.Request) -> httpx.Response:
         bodies.append(request.content)
         body = json.loads(request.content)
-        if any(tool.get("name") == "final_result" for tool in body.get("tools", [])):
+        # A typed answer is asked for through an output tool: the one with a `steps` parameter.
+        output_tools = [
+            tool["name"]
+            for tool in body.get("tools", [])
+            if "steps" in tool.get("parameters", {}).get("properties", {})
+        ]
+        if output_tools:
             output: list[dict[str, Any]] = [
                 {
                     "type": "function_call",
                     "id": "fc_1",
                     "call_id": "call_1",
-                    "name": "final_result",
+                    "name": output_tools[0],
                     "arguments": json.dumps({"steps": "a, b"}),
                     "status": "completed",
                 }
             ]
         else:
-            structured = body.get("text", {}).get("format", {}).get("type") == "json_schema"
             output = [
                 {
                     "type": "message",
                     "id": "msg_1",
                     "role": "assistant",
                     "status": "completed",
-                    "content": [
-                        {
-                            "type": "output_text",
-                            "text": json.dumps({"steps": "a, b"}) if structured else "1. a 2. b",
-                            "annotations": [],
-                        }
-                    ],
+                    "content": [{"type": "output_text", "text": "1. a 2. b", "annotations": []}],
                 }
             ]
         return httpx.Response(
