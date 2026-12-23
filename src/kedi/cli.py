@@ -1,8 +1,9 @@
 from __future__ import annotations
 
 import sys
+from importlib import import_module
 from pathlib import Path
-from typing import Literal
+from typing import Any, Literal
 
 import click
 from click.core import ParameterSource
@@ -297,6 +298,44 @@ def _run_notebook_command(arguments: list[str]) -> int:
     return serve_cli(arguments)
 
 
+def _durable_cli() -> Any:
+    """What records durable runs, and reads their journal: the ``kedi-durable`` package."""
+    try:
+        return import_module("kedi_durable.cli")
+    except ModuleNotFoundError as exc:
+        if exc.name not in {"kedi_durable", "kedi_durable.cli"}:
+            raise
+        raise click.ClickException(
+            "Durable runs need the kedi-durable package: pip install 'kedi[durable]'."
+        ) from exc
+
+
+def _check_durable(
+    source: str | None,
+    command_source: str | None,
+    settings: dict[str, Any],
+    *,
+    durable: bool,
+    other_modes: dict[str, bool],
+) -> None:
+    """A durable run is one run of a program file: what it would not record, or what a resume
+    could not have the same, is refused."""
+    if source == "durable" and command_source is None:
+        settings = {name: value for name, value in settings.items() if name != "journal"}
+    elif durable:
+        given = [option for option, value in other_modes.items() if value]
+        if command_source is not None:
+            given.append("-c/--command")
+        if given:
+            raise click.UsageError(f"--durable cannot be combined with {', '.join(given)}.")
+        if source is None or not Path(source).is_file():
+            raise click.UsageError("--durable runs a program file: kedi PROGRAM.kedi --durable")
+        return
+    needless = [f"--{name.replace('_', '-')}" for name, value in settings.items() if value]
+    if needless:
+        raise click.UsageError(f"{', '.join(needless)}: only with --durable.")
+
+
 def _call_selection(ctx: click.Context, adapter: str, agent: str | None) -> tuple[str, CallMode]:
     """``--adapter`` runs model calls in direct mode and takes a framework; ``--agent`` runs them
     in agent mode and takes a framework or a harness (#172). ``KEDI_ADAPTER`` and ``KEDI_AGENT``
@@ -507,6 +546,41 @@ DIRECT_ADAPTER_CHOICES = tuple(
     help="Suppress progress output from codegen and GEPA optimization",
 )
 @click.option(
+    "--durable",
+    is_flag=True,
+    help="Record the run in a journal, so the same run can continue after it stops",
+)
+@click.option(
+    "--run-id",
+    metavar="ID",
+    help="Durable run: its name; the name of a recorded run continues it (default: a new name)",
+)
+@click.option(
+    "--journal",
+    type=click.Path(dir_okay=False, path_type=Path),
+    help="Durable run: the journal file (default: .kedi/durable.sqlite)",
+)
+@click.option(
+    "--interrupted-tools",
+    type=click.Choice(["rerun", "ask"]),
+    help="Durable run: run a tool the last attempt was cut in again, or ask first (default: rerun)",
+)
+@click.option(
+    "--lenient",
+    is_flag=True,
+    help="Durable run: run what changed since the run started live, instead of stopping",
+)
+@click.option(
+    "--keep-artifacts",
+    is_flag=True,
+    help="Durable run: keep every artifact for the whole run, whatever ttl the program sets",
+)
+@click.option(
+    "--artifact-expiry",
+    metavar="DURATION",
+    help="Durable run: end each artifact this long after it was made (24h, 90m, 2d)",
+)
+@click.option(
     "-p",
     "--parse",
     "parse_only",
@@ -547,6 +621,8 @@ def main(
     quiet: bool = False,
     parse_only: bool = False,
     show_help: bool = False,
+    durable: bool = False,
+    **durable_settings: Any,
 ):
     # `kedi --version` alone prints the version. It is not a declared option: after a
     # source, `--version` belongs to the program's `args`.
@@ -587,6 +663,8 @@ def main(
             click.echo(
                 "Usage: kedi explain SOURCE\n\nInspect model calls without running the program."
             )
+        elif source == "durable" and command_source is None:
+            _durable_cli().inspect_cli(["--help"], journal=None)
         elif source == "adapter" and command_source is None:
             click.echo(
                 f"{_ADAPTER_USAGE}\n\nCheck that an adapter sends the model what Kedi rendered. With"
@@ -596,6 +674,20 @@ def main(
         else:
             click.echo(ctx.get_help())
         return 0
+    _check_durable(
+        source,
+        command_source,
+        durable_settings,
+        durable=durable,
+        other_modes={
+            "--test": test,
+            "--eval": do_eval,
+            "--optimize": optimize,
+            "--idle": idle_mode,
+            "--parse": parse_only,
+            "--no-cache": no_cache,
+        },
+    )
     adapter, mode = _call_selection(ctx, adapter, agent_name)
     if trust_snapshot and (not idle_mode or load_session_path is None):
         raise click.UsageError("--trust-snapshot requires --idle --load.")
@@ -661,6 +753,8 @@ def main(
         return _run_notebook_command(list(ctx.args))
     if source in _PACKAGE_COMMANDS and command_source is None:
         return _run_package_command(source, list(ctx.args))
+    if source == "durable" and command_source is None:
+        return _durable_cli().inspect_cli(list(ctx.args), journal=durable_settings["journal"])
     if source == "adapter" and command_source is None:
         ctx.exit(0 if _check_adapter_command(list(ctx.args)) else 1)
     if source == "explain" and command_source is None:
@@ -838,6 +932,22 @@ def main(
             click.echo(err or "Code generation failed.", err=True)
             ctx.exit(1)
 
+        if durable:
+            out = _durable_cli().run_cli(
+                source,
+                typed=sys.argv[1:],
+                adapter=adapter,
+                mode=mode,
+                model=adapter_model,
+                args=runtime_args,
+                forms=forms,
+                quiet=quiet,
+                **durable_settings,
+            )
+            if out:
+                click.echo(out)
+            return 0
+
         # Execute program
         try:
             code, out = run_program_cli(
@@ -859,9 +969,8 @@ def main(
             if no_cache:
                 cache_path = Path(source).with_suffix(".cache.kedi")
                 cache_path.unlink(missing_ok=True)
-    except click.exceptions.Exit:
-        # Re-raise click Exit exceptions (from ctx.exit())
-        raise
+    except (click.exceptions.Exit, click.ClickException):
+        raise  # click's own: an exit code (ctx.exit()), and an error about the command
     except KediParseError as e:
         click.echo(render_parse_error(e, use_color=sys.stderr.isatty()), err=True, nl=False)
         ctx.exit(1)
