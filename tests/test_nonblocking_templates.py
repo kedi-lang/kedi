@@ -106,6 +106,50 @@ def test_promise_map_is_lazy_and_chains() -> None:
     assert derived.resolve() == 42
 
 
+def _come_while_callbacks_wait(source: Future, value: Any) -> tuple[threading.Thread, Any]:
+    """Settle ``source`` in a thread whose callbacks wait for the event that this returns. The code
+    that waits for the value goes on meanwhile."""
+    go_on = threading.Event()
+    source.add_done_callback(lambda _: go_on.wait(10))
+    worker = threading.Thread(target=source.set_result, args=(value,))
+    return worker, go_on
+
+
+def test_a_promise_is_mapped_before_its_value_is_given_out() -> None:
+    source: Future = Future()
+    worker, go_on = _come_while_callbacks_wait(source, {"rows": ["first"]})
+    rows = KediPromise(source, "rows")
+    shown, refused = rows.map("+".join), rows.map(lambda value: value["no list"])
+    worker.start()
+    rows.resolve().append("later")
+    go_on.set()
+    worker.join()
+    assert shown.resolve() == "first"
+    assert rows.map("+".join).resolve() == "first+later"
+    with pytest.raises(TypeError):
+        refused.resolve()
+
+
+def test_an_interrupt_while_a_promise_is_mapped_reaches_the_code_that_waits() -> None:
+    source: Future = Future()
+    worker, go_on = _come_while_callbacks_wait(source, {"rows": ["first"]})
+    rows = KediPromise(source, "rows")
+    interrupts = [KeyboardInterrupt()]
+
+    def show(value: list[str]) -> str:
+        if interrupts:
+            raise interrupts.pop()
+        return "+".join(value)
+
+    shown = rows.map(show)
+    worker.start()
+    with pytest.raises(KeyboardInterrupt):
+        rows.resolve()
+    go_on.set()
+    worker.join()
+    assert shown.resolve() == "first"
+
+
 def test_when_all_fires_once() -> None:
     calls = []
     f1: Future = Future()
@@ -139,6 +183,15 @@ CHAINS_SRC = (
     "= <gen()>\n"
 )
 
+CHANGED_LATER_SRC = """@gen():
+  >> list [rows: list[str]]
+  [seen] << seen <rows>
+  `rows.append("later")`
+  = <seen>, then <rows>
+
+= <gen()>
+"""
+
 
 def test_independent_templates_run_concurrently() -> None:
     adapter = ConcurrencyProbeAdapter(delay=0.01, overlap=2)
@@ -164,7 +217,11 @@ def test_sequential_does_not_overlap() -> None:
 
 @pytest.mark.parametrize(
     "src,expected",
-    [(INDEPENDENT_SRC, "a-value-b-value"), (CHAINS_SRC, "b-value+d-value")],
+    [
+        (INDEPENDENT_SRC, "a-value-b-value"),
+        (CHAINS_SRC, "b-value+d-value"),
+        (CHANGED_LATER_SRC, 'response:seen ["rows-a","rows-b"], then ["rows-a","rows-b","later"]'),
+    ],
 )
 def test_sequential_parallel_equivalence(src: str, expected: str) -> None:
     seq = _run(src, MockAdapter(), SequentialEngine())

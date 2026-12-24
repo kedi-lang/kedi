@@ -18,8 +18,8 @@ loudly instead of silently serializing or producing a wrong result.
 from __future__ import annotations
 
 import threading
-from concurrent.futures import CancelledError, Future
-from contextlib import nullcontext
+from concurrent.futures import Future
+from contextlib import nullcontext, suppress
 from typing import Any, Callable, NoReturn, Sequence, TypeVar
 
 from .debugging import waiting_for_capture
@@ -35,7 +35,7 @@ __all__ = [
 ]
 
 # Slot names that must never be treated as value-use by ``__getattr__``.
-_INTERNAL_ATTRS = frozenset({"_future", "_key", "_resolved", "_value"})
+_INTERNAL_ATTRS = frozenset({"_derived", "_future", "_key", "_resolved", "_value"})
 
 
 class KediPromiseLeak(RuntimeError):
@@ -68,18 +68,22 @@ class KediPromise:
     slot). Everything else raises :class:`KediPromiseLeak`.
     """
 
-    __slots__ = ("_future", "_key", "_resolved", "_value")
+    __slots__ = ("_derived", "_future", "_key", "_resolved", "_value")
 
     def __init__(self, future: Future, key: str | None) -> None:
         self._future = future
         self._key = key
+        self._derived: list[Callable[[], Any]] = []  # what `map` makes of a value to come
         self._resolved = False
         self._value: Any = None
 
     # -- the only legitimate value-producing operations --------------------------------
 
     def resolve(self) -> Any:
-        """Block on the underlying Future, select this key, memoize, and return the value."""
+        """Block on the underlying Future, select this key, memoize, and return the value.
+
+        What ``map`` was asked for by then is made first: the caller can change the value.
+        """
         if not self._resolved:
             from .engine import waiting
 
@@ -87,41 +91,38 @@ class KediPromise:
                 waiting(self._future, answer=self._key),
                 waiting_for_capture(self._key) if not self._future.done() else nullcontext(),
             ):
-                result = self._future.result()  # blocks; re-raises a failed Future's exception
-            self._value = result[self._key] if self._key is not None else result
+                self._value = self._result()  # blocks; re-raises a failed Future's exception
+            for made in self._derived:
+                with suppress(Exception):  # it is the derived promise's
+                    made()
+            self._derived.clear()
             self._resolved = True
         return self._value
 
     def map(self, fn: Callable[[Any], Any]) -> "KediPromise":
-        """Return a derived promise that applies ``fn`` to the resolved value.
+        """Return a derived promise that applies ``fn`` to the resolved value, as it comes.
 
         Runs ``fn`` in the source Future's completion callback (no pool slot), so laziness and
-        pipelining are preserved. A failure in the source or in ``fn`` propagates to the derived
-        promise.
+        pipelining are preserved, or in a ``resolve`` that is faster. A failure in the source or
+        in ``fn`` propagates to the derived promise.
         """
         derived = DependentFuture((self._future,))
-        key = self._key
+        made = _once(lambda: fn(self._result()))
+        if not self._future.done():
+            self._derived.append(made)
 
-        def _cb(f: Future) -> None:
+        def _cb(_f: Future) -> None:
             try:
-                exc = f.exception()
-            except CancelledError as cancelled:
-                # A cancelled source raises from .exception(); settle the derived promise instead
-                # of letting the callback raise and leave it forever pending.
-                derived.set_exception(cancelled)
-                return
-            if exc is not None:
-                derived.set_exception(exc)
-                return
-            try:
-                base = f.result()
-                base_val = base[key] if key is not None else base
-                derived.set_result(fn(base_val))  # bare value; resolved via key=None
-            except BaseException as inner:  # noqa: BLE001 - propagate to the derived promise
-                derived.set_exception(inner)
+                derived.set_result(made())  # bare value; resolved via key=None
+            except BaseException as error:  # noqa: BLE001 - propagate to the derived promise
+                derived.set_exception(error)
 
         self._future.add_done_callback(_cb)
         return KediPromise(derived, None)
+
+    def _result(self) -> Any:
+        result = self._future.result()
+        return result[self._key] if self._key is not None else result
 
     # -- safe, non-resolving introspection ---------------------------------------------
 
@@ -233,6 +234,23 @@ class KediPromise:
 
     def __index__(self) -> int:
         self._leak("__index__")
+
+
+def _once(make: Callable[[], _T]) -> Callable[[], _T]:
+    """``make`` called by whoever comes first. All get what it returned, or its error."""
+    lock = threading.Lock()
+    outcome: Future = Future()
+
+    def made() -> _T:
+        with lock:
+            if not outcome.done():
+                try:
+                    outcome.set_result(make())
+                except Exception as error:  # noqa: BLE001 - every caller gets it
+                    outcome.set_exception(error)
+        return outcome.result()
+
+    return made
 
 
 def force(value: Any) -> Any:
