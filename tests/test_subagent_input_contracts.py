@@ -393,7 +393,7 @@ async def test_history_processor_rejection_keeps_input_undelivered() -> None:
                     if not (
                         isinstance(part, UserPromptPart)
                         and isinstance(part.content, str)
-                        and "Kedi agent input:" in part.content
+                        and "Kedi agent input from" in part.content
                     )
                 ],
             )

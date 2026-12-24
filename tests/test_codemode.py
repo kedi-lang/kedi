@@ -5,6 +5,7 @@ import base64
 import hashlib
 import hmac
 import json
+import time
 from dataclasses import replace
 from typing import Any, cast
 
@@ -51,6 +52,7 @@ from kedi.agent_adapter.codemode import (
 )
 from kedi.agent_adapter.codemode.core import _name_score, _SequentialDispatchGate
 from kedi.agent_adapter.codemode.pydantic import PydanticCodeModeToolset
+from kedi.agent_adapter.execution import run_in_worker
 from kedi.agent_adapter.tools.execution import with_artifact_result
 from kedi.agent_adapter.tools.scope import artifact_admission_scope, current_required_tool_calls
 from kedi.agent_adapter.tools.specs import ToolSpec
@@ -452,7 +454,9 @@ def test_codemode_restarts_after_a_delivered_value_ends_the_worker() -> None:
             assert ended["error"].startswith("MemoryError: ")
             # The note is a sentence of its own after the error.
             assert ended["error"].endswith(
-                ". The sandbox restarted, so the variables of earlier cells are gone."
+                ". The sandbox restarted, so the variables of earlier cells are gone. These calls "
+                "already ran in this execution: fetch_rows(value=1); do not repeat them unless that "
+                "is intended."
             )
             assert await session.execute_code(code="kept", invoke=invoke) == {
                 "output": "",
@@ -864,7 +868,84 @@ def test_codemode_allows_tool_calls_awaited_later(code: str) -> None:
     asyncio.run(run())
 
 
-def test_codemode_coroutine_errors_name_the_tools_that_already_ran() -> None:
+@pytest.mark.parametrize(
+    "code, fixed, said",
+    [
+        # A call starts where the code makes it: this cell fails before it awaits any.
+        (
+            "import asyncio\nawait asyncio.gather(fix(value=-1), fix(value=-2), "
+            "return_exceptions=True)",
+            {-1, -2},
+            "gather() does not yet support keyword arguments. These were cancelled while they "
+            "ran, and may have done their work: fix(value=-1), fix(value=-2).",
+        ),
+        (
+            "done = await fix(value=1)\nlate = fix(value=-2)\n1 / 0\nawait late",
+            {1, -2},
+            "ZeroDivisionError: division by zero. These calls already ran in this execution: "
+            "fix(value=1); do not repeat them unless that is intended. These were cancelled while "
+            "they ran, and may have done their work: fix(value=-2).",
+        ),
+        (
+            "for n in range(100):\n    await fix(value=n)\n{}['none']",
+            {*range(100)},
+            "KeyError: none. These calls already ran in this execution: fix (100 calls); do not "
+            "repeat them unless that is intended.",
+        ),
+        ("1 / 0\nawait fix(value=1)", set(), "ZeroDivisionError: division by zero"),
+    ],
+    ids=["cut", "ran and cut", "many", "none"],
+)
+def test_the_error_of_a_cell_names_the_calls_that_ran(
+    code: str, fixed: set[int], said: str
+) -> None:
+    async def run() -> None:
+        session = CodeModeSession(limits=CodeModeLimits(max_nested_calls=100))
+        session.update_tools([_integer_tool("fix")])
+        session.get_tool_schema(tool_names=["fix"])
+        found: set[int] = set()
+
+        def fix(value: int) -> str:
+            time.sleep(0.2 if value < 0 else 0)
+            found.add(value)
+            return "fixed"
+
+        async def invoke(_name: str, arguments: dict[str, Any]) -> Any:
+            return await run_in_worker(fix, **arguments)
+
+        result = await session.execute_code(code=code, invoke=invoke)
+        assert result["error"].endswith(said)
+        assert found == fixed
+        await session.close()
+
+    asyncio.run(run())
+
+
+def test_a_failed_tool_call_names_the_calls_that_ran_before_it() -> None:
+    async def run() -> None:
+        session = CodeModeSession()
+        session.update_tools([_integer_tool("reserve"), _integer_tool("pay")])
+        session.get_tool_schema(tool_names=["reserve", "pay"])
+
+        async def invoke(name: str, arguments: dict[str, Any]) -> Any:
+            if name == "pay":
+                raise ValueError("the card was refused")
+            return arguments["value"]
+
+        with pytest.raises(CodeModeExecutionError) as failed:
+            await session.execute_code(
+                code="await reserve(value=1)\nawait pay(value=1)", invoke=invoke
+            )
+        assert str(failed.value).endswith(
+            "the card was refused. These calls already ran in this execution: reserve(value=1); do "
+            "not repeat them unless that is intended."
+        )
+        await session.close()
+
+    asyncio.run(run())
+
+
+def test_codemode_coroutine_errors_name_the_calls_that_already_ran() -> None:
     async def run() -> None:
         session = CodeModeSession()
         session.update_tools([_integer_tool("lookup")])
@@ -883,8 +964,8 @@ def test_codemode_coroutine_errors_name_the_tools_that_already_ran() -> None:
         assert calls == 1
         assert result["error"].startswith("TypeError: 'coroutine' object is not subscriptable. ")
         assert result["error"].endswith(
-            "Tool functions are async; call them with `await`. These tools already ran in "
-            "this execution: lookup; do not call them again unless repeating them is intended."
+            "Tool functions are async; call them with `await`. These calls already ran in "
+            "this execution: lookup(value=1); do not repeat them unless that is intended."
         )
 
         # A coroutine of the code's own makes no claim about tools.
@@ -2120,7 +2201,8 @@ def test_a_call_still_running_when_the_cell_ends_is_cancelled() -> None:
             )
             assert result["error"] == (
                 "These tool calls were not awaited and had not returned when the cell ended, so "
-                "Kedi cancelled them: lookup. Await each call in the cell that makes it."
+                "Kedi cancelled them: lookup. Await each call in the cell that makes it. These were "
+                "cancelled while they ran, and may have done their work: lookup(value=1)."
             )
             assert log == ["start", "cancelled"]
             assert not session._active_host_tasks

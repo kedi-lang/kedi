@@ -197,6 +197,7 @@ def test_child_message_wakes_mixed_backend_parent_and_parent_redirects_same_task
             assert returned["wait_subagent"]["status"] == "running"
             assert returned["wait_subagent"]["input_available"] is True
             assert "Which part should I review?" in str(messages)
+            assert "Kedi agent input from your subagent:" in str(messages)
             return "send_subagent_input", {
                 "task_id": task_id,
                 "message": "Review access tokens only.",
@@ -248,6 +249,7 @@ def test_child_message_wakes_mixed_backend_parent_and_parent_redirects_same_task
     assert run.requests >= 2
     assert "Inspect the change." in child_inputs[-1]
     assert "Review access tokens only." in child_inputs[-1]
+    assert "Kedi agent input from the parent agent that gave you this task" in child_inputs[-1]
 
 
 @pytest.mark.parametrize("backend", ["pydantic", "langchain"])
