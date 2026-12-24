@@ -643,18 +643,18 @@ async def test_truncated_duplicates_remain_terminal_failures() -> None:
 
 @pytest.mark.asyncio
 @pytest.mark.parametrize(
-    ("output_type", "wire", "name", "expected"),
+    ("output_type", "wire", "expected"),
     [
-        (IntegerResult, {"answer": 7}, "IntegerResult", IntegerResult(answer=7)),
-        (DateResult, {"when": "2026-11-22"}, "DateResult", DateResult(when=date(2026, 11, 22))),
-        (int, {"response": 7}, "KediTypedOutput", 7),
+        (IntegerResult, {"answer": 7}, IntegerResult(answer=7)),
+        (DateResult, {"when": "2026-11-22"}, DateResult(when=date(2026, 11, 22))),
+        (int, {"response": 7}, 7),
     ],
     ids=["typed", "strict-json-date", "scalar-wrapper"],
 )
 async def test_adapter_registration_recovers_typed_output_with_one_request(
-    output_type: type[Any], wire: dict[str, Any], name: str, expected: Any
+    output_type: type[Any], wire: dict[str, Any], expected: Any
 ) -> None:
-    model = ScriptedModel(responses=[_reply([wire] * 3, name=name)])
+    model = ScriptedModel(responses=[_reply([wire] * 3, name="final_result")])
     adapter = LangChainAdapter(model, output_retries=0)
     usage: list[InvocationUsage] = []
     with observe_invocations(usage.append):
@@ -677,9 +677,9 @@ async def test_adapter_registration_preserves_subagent_validation_and_summary(
 ) -> None:
     value = {"task_summary": "Checked.", "final_result": {"when": "2026-11-22"}}
     values = [value, {**value, "task_summary": "Different." if conflicting_summary else "Checked."}]
-    replies = [_reply(values, name="KediSubagentResult")]
+    replies = [_reply(values, name="final_result")]
     if conflicting_summary:
-        replies.append(_reply([value], name="KediSubagentResult", call_prefix="final"))
+        replies.append(_reply([value], name="final_result", call_prefix="final"))
     model = ScriptedModel(responses=replies)
     state = SubagentOutputState(TypeAdapter(DateResult)) if typed else None
     request = SubagentExecutionRequest(
@@ -723,14 +723,14 @@ async def test_adapter_registration_keeps_corrections_and_business_effects(case:
         values = [{"answer": True}] * 2
     elif case == "mixed-equal":
         values = [{"answer": 1}] * 2
-    initial = _reply(values, name="IntegerResult")
+    initial = _reply(values, name="final_result")
     mixed = case.startswith("mixed")
     if mixed:
         initial.tool_calls.append(
             {"name": "terminal", "args": {"step": 7}, "id": "effect-1", "type": "tool_call"}
         )
     model = ScriptedModel(
-        responses=[initial, _reply([{"answer": 9}], name="IntegerResult", call_prefix="final")]
+        responses=[initial, _reply([{"answer": 9}], name="final_result", call_prefix="final")]
     )
     adapter = LangChainAdapter(model)
     usage: list[InvocationUsage] = []
@@ -768,10 +768,10 @@ async def test_output_only_duplicate_rejections_use_existing_output_retry_budget
     elif case == "valid-invalid":
         values = [{"answer": 1}, {"answer": True}]
     failed = [
-        _reply(values, name="IntegerResult", call_prefix=f"attempt-{index}")
+        _reply(values, name="final_result", call_prefix=f"attempt-{index}")
         for index in range(output_retries + 1)
     ]
-    spare = _reply([{"answer": 9}], name="IntegerResult", call_prefix="unused")
+    spare = _reply([{"answer": 9}], name="final_result", call_prefix="unused")
     model = ScriptedModel(responses=[*failed, spare])
     adapter = LangChainAdapter(model, output_retries=output_retries)
     usage: list[InvocationUsage] = []
@@ -784,7 +784,7 @@ async def test_output_only_duplicate_rejections_use_existing_output_retry_budget
             )
     assert raised.value.ai_message.id == failed[-1].id
     assert raised.value.ai_message.tool_calls == failed[-1].tool_calls
-    assert raised.value.tool_names == ["IntegerResult", "IntegerResult"]
+    assert raised.value.tool_names == ["final_result", "final_result"]
     assert len(model.seen) == output_retries + 1
     assert model.responses == [spare]
     assert sum(item.requests for item in usage) == output_retries + 1
@@ -831,9 +831,9 @@ async def test_exhaustion_raises_the_contract_error_without_dropping_acknowledge
 async def test_duplicate_and_single_output_validation_share_one_attempt_counter(
     duplicate_first: bool,
 ) -> None:
-    duplicate = _reply([{"answer": 1}, {"answer": 2}], name="IntegerResult")
-    invalid_single = _reply([{"answer": True}], name="IntegerResult", call_prefix="invalid")
-    spare = _reply([{"answer": 9}], name="IntegerResult", call_prefix="unused")
+    duplicate = _reply([{"answer": 1}, {"answer": 2}], name="final_result")
+    invalid_single = _reply([{"answer": True}], name="final_result", call_prefix="invalid")
+    spare = _reply([{"answer": 9}], name="final_result", call_prefix="unused")
     rejected = [duplicate, invalid_single] if duplicate_first else [invalid_single, duplicate]
     model = ScriptedModel(responses=[*rejected, spare])
     adapter = LangChainAdapter(model, output_retries=1)
@@ -857,7 +857,7 @@ async def test_invalid_duplicate_subagent_exhaustion_preserves_real_output_state
     invalid = {"task_summary": "Missing final result."}
     model = ScriptedModel(
         responses=[
-            _reply([invalid] * 2, name="KediSubagentResult", call_prefix=f"attempt-{index}")
+            _reply([invalid] * 2, name="final_result", call_prefix=f"attempt-{index}")
             for index in range(output_retries + 1)
         ]
     )
@@ -892,12 +892,12 @@ async def test_mixed_duplicate_turn_keeps_business_effect_with_zero_output_retri
         return "recorded"
 
     values = [{"answer": 1}, {"answer": 2 if conflicting else 1}]
-    initial = _reply(values, name="IntegerResult")
+    initial = _reply(values, name="final_result")
     initial.tool_calls.append(
         {"name": "terminal", "args": {"step": 7}, "id": "effect-1", "type": "tool_call"}
     )
     model = ScriptedModel(
-        responses=[initial, _reply([{"answer": 9}], name="IntegerResult", call_prefix="final")]
+        responses=[initial, _reply([{"answer": 9}], name="final_result", call_prefix="final")]
     )
     adapter = LangChainAdapter(model, output_retries=0)
     with adapter.tool_scope([tool_spec(terminal)]):

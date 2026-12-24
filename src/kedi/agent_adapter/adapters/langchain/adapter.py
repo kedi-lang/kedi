@@ -33,6 +33,7 @@ from kedi.agent_adapter.adapters.langchain.middleware import (
 )
 from kedi.agent_adapter.adapters.langchain.structured import (
     agent_response_format,
+    as_output_tool,
 )
 from kedi.agent_adapter.adapters.langchain.tools import (
     _langchain_mcp_server_configs,
@@ -446,7 +447,7 @@ class LangChainAdapter(HookRegistrationMixin):
                 )
 
         output_model, unwrap_response = _langchain_typed_output(resolved_output_type)
-        response_schema = output_model.model_json_schema()
+        response_schema = as_output_tool(output_model.model_json_schema())
         instructions = self.active_profile.call_instructions(kwargs.pop("instructions", None))
         model = self._chat_model_for_run()
         async with self._projected_tools_for_run() as projection:
@@ -504,6 +505,7 @@ class LangChainAdapter(HookRegistrationMixin):
         output_schema: dict[str, Any],
         **kwargs: Any,
     ) -> Mapping[str, Any]:
+        output_schema = as_output_tool(output_schema)
         instructions = self.active_profile.call_instructions(kwargs.pop("instructions", None))
         validator = validator_for(output_schema)(output_schema)
         output_state = self._subagent_output_state_var.get()
@@ -1367,6 +1369,7 @@ class LangChainAdapter(HookRegistrationMixin):
                 model_id=_history_processor_model_id(model),
                 tool_retries=self._tool_retries,
                 conversation=self._conversation_var.get(),
+                corrected=bool(correction),
             ),
             *(caching if not backups else []),
             *self._approval_middleware_for_run(

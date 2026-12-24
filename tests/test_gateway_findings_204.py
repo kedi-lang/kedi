@@ -127,12 +127,11 @@ def test_business_tool_calls_run_before_the_output_correction():
             if not any(isinstance(m, ToolMessage) and m.name == "inspect" for m in messages):
                 calls = [
                     {"name": "inspect", "args": {"role": "policy"}, "id": "c1"},
-                    {"name": "Decision", "args": {"target": 5}, "id": "c2"},
+                    {"name": "final_result", "args": {"target": 5}, "id": "c2"},
                 ]
             else:
-                calls = [
-                    {"name": "Decision", "args": {"target": "main", "allowed": True}, "id": "c3"}
-                ]
+                answer = {"target": "main", "allowed": True}
+                calls = [{"name": "final_result", "args": answer, "id": "c3"}]
             return ChatResult(generations=[ChatGeneration(message=AIMessage("", tool_calls=calls))])
 
     def inspect_tool(role: str) -> str:

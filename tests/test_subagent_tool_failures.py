@@ -288,10 +288,7 @@ def test_pydantic_execution_uses_official_terminal_failure(asynchronous):
 
     wrapped = _validated_tool_function(failure_spec(afail if asynchronous else fail))
     with pytest.raises(ToolFailed, match="child failed"):
-        if asynchronous:
-            asyncio.run(wrapped(task="work"))
-        else:
-            wrapped(task="work")
+        asyncio.run(wrapped(task="work"))
 
 
 @pytest.mark.parametrize("backend", ["pydantic", "langchain"])

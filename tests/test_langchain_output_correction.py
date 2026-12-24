@@ -284,6 +284,80 @@ async def test_truncated_output_is_reported_as_incomplete_not_corrected(mode: st
     assert len(requests) == 1
 
 
+def _cut_off(*, text: str | None) -> dict[str, Any]:
+    """A reply that OpenAI stopped after a hundred items, none of them a call."""
+
+    reply = _responses_reply(None, text or "", 0, "incomplete")
+    if text is None:
+        reply["output"] = [
+            {
+                "type": "reasoning",
+                "id": f"rs_{n}",
+                "summary": [],
+                "encrypted_content": f"sealed {n}",
+            }
+            for n in range(2)
+        ]
+    return {**reply, "incomplete_details": {"reason": "max_messages"}}
+
+
+async def _run_after_a_cut_off_reply(
+    source: str, requests: list[dict[str, Any]], *, text: str | None, output_retries: int = 1
+) -> Any:
+    answers = _respond([{"code": "X7"} if source == TEMPLATE else GOOD], requests)
+
+    def respond(request: httpx.Request) -> httpx.Response:
+        answer = answers(request)
+        return httpx.Response(200, json=_cut_off(text=text)) if len(requests) == 1 else answer
+
+    async with httpx.AsyncClient(transport=httpx.MockTransport(respond)) as http:
+        model = ChatOpenAI(
+            model="gpt-5.2",
+            api_key="offline-fixture",
+            use_responses_api=True,
+            max_retries=0,
+            http_async_client=http,
+        )
+        with use_async_owner_loop():
+            runtime = compile_program(
+                parse_program(source),
+                agent=LangChainAdapter(model, output_retries=output_retries),
+                subagent_max_depth=1,
+                subagent_max_concurrency=2,
+            )
+            try:
+                return await asyncio.to_thread(runtime.run_main)
+            finally:
+                await runtime.aclose()
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("text", [None, "The code is"], ids=["only-reasoning", "text"])
+@pytest.mark.parametrize("source", [TEMPLATE, DELEGATION], ids=["template", "subagent"])
+async def test_a_reply_cut_off_before_its_call_is_asked_for_again(
+    source: str, text: str | None
+) -> None:
+    """Live, gpt-6-luna wrote a hundred reasoning items after its last tool result, and OpenAI ended
+    the response (``max_messages``): the run failed, where Pydantic AI asks again."""
+
+    requests: list[dict[str, Any]] = []
+    answer = await _run_after_a_cut_off_reply(source, requests, text=text)
+
+    assert answer == ("X7" if source == TEMPLATE else "checked")
+    assert len(requests) == 2
+    *_, feedback = requests[1]["input"]
+    assert feedback["role"] == "user"
+    assert "did not include the required structured output" in feedback["content"]
+
+
+@pytest.mark.asyncio
+async def test_a_reply_cut_off_before_its_call_says_so_past_the_corrections() -> None:
+    requests: list[dict[str, Any]] = []
+    with pytest.raises(KediExecutionError, match=r"incomplete \(reason: max_messages\)"):
+        await _run_after_a_cut_off_reply(TEMPLATE, requests, text=None, output_retries=0)
+    assert len(requests) == 1
+
+
 @pytest.mark.parametrize("output_retries", [-1, True, 1.5])
 def test_output_retries_must_be_a_non_negative_integer(output_retries: Any) -> None:
     with pytest.raises(ValueError, match="output_retries must be a non-negative integer"):

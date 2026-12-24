@@ -128,7 +128,10 @@ def test_tool_calls_are_part_of_the_answer_and_run_after_it() -> None:
     [(_, info)] = model.requests
     assert info.function_tools == []
     calls = schema(info)["properties"][TOOL_CALLS_KEY]
-    assert calls["anyOf"][0]["items"]["properties"]["tool"] == {"const": "record"}
+    assert calls["anyOf"][0]["items"]["properties"]["tool"] == {
+        "type": "string",
+        "const": "record",
+    }
 
 
 def recorder(recorded: list[str]) -> Any:

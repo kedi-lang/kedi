@@ -134,8 +134,8 @@ def test_several_tools_are_a_union_with_their_nested_types() -> None:
     calls = schema["properties"][TOOL_CALLS_KEY]
     variants = calls["anyOf"][0]["items"]["anyOf"]
     assert [variant["properties"]["tool"] for variant in variants] == [
-        {"const": "note"},
-        {"const": "order"},
+        {"type": "string", "const": "note"},
+        {"type": "string", "const": "order"},
     ]
     items = variants[1]["properties"]["args"]["properties"]["items"]["items"]
     assert items == {"$ref": "#/$defs/order__Item"}

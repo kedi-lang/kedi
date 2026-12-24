@@ -349,7 +349,7 @@ def test_langchain_text_models_name_a_tool_image(workspace: Path) -> None:
                 content="",
                 tool_calls=[
                     {
-                        "name": "KediTypedOutput",
+                        "name": "final_result",
                         "args": {"response": "satellite_result_1"},
                         "id": "c2",
                     }

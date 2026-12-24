@@ -7,7 +7,7 @@ from dataclasses import replace
 from typing import TYPE_CHECKING, Any, Callable, Mapping, Sequence
 
 from kedi.agent_adapter.history.provenance import history_source_scope
-from kedi.agent_adapter.invocation import observe_invocations
+from kedi.agent_adapter.invocation import count_invocations, observe_invocations
 from kedi.agent_adapter.request import SchemaOutput, SubmittedOutput, TypedOutput
 from kedi.agent_adapter.request.budget import (
     SupportsContextWindow,
@@ -199,7 +199,6 @@ def execute_request(
             ):
 
                 def observe(usage: InvocationUsage) -> None:
-                    reservation.observe(usage)
                     agent_telemetry.observe(usage)
                     model_telemetry.observe(usage)
                     if execution_observed():
@@ -215,7 +214,7 @@ def execute_request(
                             },
                         )
 
-                with observe_invocations(observe):
+                with observe_invocations(observe), count_invocations(budget, reservation.observe):
                     result = _call_with_live_input(
                         adapter,
                         request,

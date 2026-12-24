@@ -20,6 +20,7 @@ from pydantic_ai import UsageLimits
 from pydantic_ai.exceptions import UnexpectedModelBehavior
 from pydantic_ai.usage import RunUsage
 
+from kedi.agent_adapter.adapters.langchain.messages import _langchain_message_text
 from kedi.agent_adapter.adapters.langchain.request_retry import retain_retry_continuation_reset
 from kedi.agent_adapter.adapters.langchain.structured import agent_output_strategy
 from kedi.agent_adapter.codemode.submissions import MissingOutputCorrections
@@ -113,7 +114,10 @@ class LangChainRunMiddleware(AgentMiddleware):
         history_processor: HistoryProcessorRunner[Any] | None = None,
         model_id: str | None = None,
         conversation: AdapterConversationContext | SubagentConversationContext | None = None,
+        corrected: bool = False,
     ) -> None:
+        # The run asks again for a missing output.
+        self.corrected = corrected
         self.archiver = LangChainArtifactHistoryProcessor(archive) if archive is not None else None
         self.tool_retries = tool_retries
         self.history_processor = history_processor
@@ -242,11 +246,13 @@ class LangChainRunMiddleware(AgentMiddleware):
             state.native_usage.requests += 1
         control = current_live_input()
         if control is not None:
+            # A prompt with a cache mark or media is a list of blocks: their text carries the
+            # delivered input.
             control.confirm_contents(
                 tuple(
-                    message.content
+                    _langchain_message_text(message)
                     for message in request.messages
-                    if isinstance(message, HumanMessage) and isinstance(message.content, str)
+                    if isinstance(message, HumanMessage)
                 )
             )
         try:
@@ -255,7 +261,10 @@ class LangChainRunMiddleware(AgentMiddleware):
             # An unparsable response still used tokens, and may be truncated rather than wrong.
             _record_model_response(state, [exc.ai_message])
             raise
-        _record_model_response(state, getattr(response, "result", ()))
+        messages = getattr(response, "result", ())
+        _record_model_response(
+            state, messages, checked=not (self.corrected and _cut_off_without_call(messages))
+        )
         if state is not None and fingerprint is not None:
             state.instruction_digest = fingerprint
             state.instructions_changed = state.instructions_changed or instructions_changed
@@ -378,6 +387,7 @@ class LangChainOutputCorrectionMiddleware(AgentMiddleware):
                     # A final text reply instead of the structured output (for example a tool
                     # call written as text) gets a correction, like Pydantic AI's output retry.
                     if attempt >= self.retries:
+                        _check_model_completion(response.result)
                         return _with_corrections(response, corrections)
                     failed, feedback = list(response.result), _MISSING_OUTPUT_FEEDBACK
                 elif structured is None or (
@@ -516,6 +526,17 @@ def _answered_without_output(messages: Sequence[Any]) -> bool:
     return last is not None and not last.tool_calls
 
 
+def _cut_off_without_call(messages: Sequence[Any]) -> bool:
+    """OpenAI ends a response after a hundred items, and a model can go on reasoning until then.
+    Such a reply is no output yet, and is corrected like one, as on Pydantic AI."""
+    last = _last_answer(messages)
+    return (
+        last is not None
+        and not last.tool_calls
+        and _incomplete_reason(last.response_metadata) == "max_messages"
+    )
+
+
 def _unparsable_call(messages: Sequence[Any]) -> StructuredOutputValidationError | None:
     """The error of a response with a tool call whose arguments are not JSON: the one LangChain
     raises for native output that is not."""
@@ -553,7 +574,9 @@ def structured_output_feedback(error: BaseException) -> str:
     return output_correction(error)
 
 
-def _record_model_response(state: LangChainRunState | None, messages: Sequence[Any]) -> None:
+def _record_model_response(
+    state: LangChainRunState | None, messages: Sequence[Any], *, checked: bool = True
+) -> None:
     from kedi.agent_adapter.adapters.langchain import _langchain_invocation_usage
 
     if state is not None:
@@ -568,7 +591,8 @@ def _record_model_response(state: LangChainRunState | None, messages: Sequence[A
             state.native_usage.cache_write_tokens += usage.cache_write_tokens or 0
             state.limits.check_tokens(state.native_usage)
             state.limits.check_per_request_input_tokens(usage.input_tokens)
-    _check_model_completion(messages)
+    if checked:
+        _check_model_completion(messages)
 
 
 def _require_no_token_limits(limits: UsageLimits) -> None:
@@ -583,24 +607,24 @@ def _require_no_token_limits(limits: UsageLimits) -> None:
 
 
 def _check_model_completion(messages: Sequence[Any]) -> None:
-    for message in reversed(messages):
-        if not isinstance(message, AIMessage):
-            continue
-        metadata = message.response_metadata
-        status = metadata.get("status")
-        reason = metadata.get("finish_reason", metadata.get("stop_reason"))
-        if status in {"incomplete", "failed"}:
-            details = metadata.get("incomplete_details")
-            reason = details.get("reason") if isinstance(details, Mapping) else status
-        elif reason not in {"length", "max_tokens", "content_filter"}:
-            return
-        # Only expose a reason code, never arbitrary provider response text.
-        code = (
-            reason
-            if isinstance(reason, str) and len(reason) <= 64 and reason.replace("_", "").isalnum()
-            else "unknown"
-        )
+    last = _last_answer(messages)
+    if last is not None and (code := _incomplete_reason(last.response_metadata)) is not None:
         raise UnexpectedModelBehavior(f"LangChain model response is incomplete (reason: {code})")
+
+
+def _incomplete_reason(metadata: Mapping[str, Any]) -> str | None:
+    """Why the provider ended a response early; ``None`` for one that is complete."""
+    status = metadata.get("status")
+    reason = metadata.get("finish_reason", metadata.get("stop_reason"))
+    if status in {"incomplete", "failed"}:
+        details = metadata.get("incomplete_details")
+        reason = details.get("reason") if isinstance(details, Mapping) else status
+    elif reason not in {"length", "max_tokens", "content_filter"}:
+        return None
+    # Only expose a reason code, never arbitrary provider response text.
+    if isinstance(reason, str) and len(reason) <= 64 and reason.replace("_", "").isalnum():
+        return reason
+    return "unknown"
 
 
 def _without_stale_continuation(

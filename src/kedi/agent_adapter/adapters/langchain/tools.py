@@ -15,6 +15,7 @@ from kedi.agent_adapter.adapters.langchain.messages import _raise_langchain_code
 from kedi.agent_adapter.approvals.policy import ToolRisk
 from kedi.agent_adapter.codemode import CodeModeError
 from kedi.agent_adapter.codemode.tool_specs import CodeModeProjection
+from kedi.agent_adapter.execution import off_the_loop
 from kedi.agent_adapter.subagents.tool_activity import with_live_tool_tracking
 from kedi.agent_adapter.tools.errors import correctable_tool_error, terminal_tool_failure
 from kedi.agent_adapter.tools.execution import arguments_target_secret_file
@@ -47,6 +48,7 @@ def _langchain_tool_from_spec(tool: ToolSpec) -> Any:
         kwargs["coroutine"] = _langchain_async_tool_function(tool)
     else:
         kwargs["func"] = _langchain_sync_tool_function(tool)
+        kwargs["coroutine"] = off_the_loop(kwargs["func"])
     native_tool = StructuredTool.from_function(**kwargs)
     native_tool.metadata = (
         {**metadata, "kedi_sequential": True} if tool.sequential else tool.metadata

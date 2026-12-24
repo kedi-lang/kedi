@@ -67,6 +67,7 @@ async def open_realtime_session(
     from .model_ids import ModelIdRetries
     from .request_retry import RequestRetryCapability
     from .speech import _voice_settings, realtime_model
+    from .typed_output import MapAnswers
 
     # These act on model requests, and a realtime session makes none: the session admits each
     # reply to the run budget itself, and keeps no history to process.
@@ -74,6 +75,7 @@ async def open_realtime_session(
         ModelAdmissionCapability,
         RequestRetryCapability,
         ModelIdRetries,
+        MapAnswers,
         PydanticHistoryProcessingCapability,
         _KediEmptyToolResultCapability,
     )

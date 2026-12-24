@@ -16,8 +16,19 @@ from concurrent.futures import CancelledError as FutureCancelledError
 from concurrent.futures import Future, ThreadPoolExecutor
 from concurrent.futures import wait as wait_futures
 from contextlib import contextmanager, nullcontext
+from functools import wraps
 from threading import Condition, Event, Lock, Thread
-from typing import Awaitable, Callable, Coroutine, Generator, Iterable, ParamSpec, TypeVar, cast
+from typing import (
+    Any,
+    Awaitable,
+    Callable,
+    Coroutine,
+    Generator,
+    Iterable,
+    ParamSpec,
+    TypeVar,
+    cast,
+)
 
 _T = TypeVar("_T")
 _P = ParamSpec("_P")
@@ -54,6 +65,7 @@ _WORKER_POOLS: weakref.WeakKeyDictionary[asyncio.AbstractEventLoop, ThreadPoolEx
     weakref.WeakKeyDictionary()
 )
 _WORKER_POOLS_LOCK = Lock()
+_WORKERS = 40  # as many as Pydantic AI gives synchronous tools of its own (anyio's default)
 
 
 def _worker_pool(loop: asyncio.AbstractEventLoop) -> ThreadPoolExecutor:
@@ -65,7 +77,9 @@ def _worker_pool(loop: asyncio.AbstractEventLoop) -> ThreadPoolExecutor:
     with _WORKER_POOLS_LOCK:
         pool = _WORKER_POOLS.get(loop)
         if pool is None:
-            pool = _WORKER_POOLS[loop] = ThreadPoolExecutor(thread_name_prefix="kedi-worker")
+            pool = _WORKER_POOLS[loop] = ThreadPoolExecutor(
+                _WORKERS, thread_name_prefix="kedi-worker"
+            )
         return pool
 
 
@@ -76,7 +90,7 @@ def _reset_worker_pools() -> None:
     _WORKER_POOLS.clear()
 
 
-async def run_in_worker(fn: Callable[_P, _T], *args: _P.args, **kwargs: _P.kwargs) -> _T:
+async def run_in_worker(fn: Callable[_P, _T], /, *args: _P.args, **kwargs: _P.kwargs) -> _T:
     """Offload sync work, cancelling nested async calls and joining cleanup on cancellation.
 
     Python threads cannot be forcibly interrupted. A synchronous handler must return
@@ -128,6 +142,20 @@ async def run_in_worker(fn: Callable[_P, _T], *args: _P.args, **kwargs: _P.kwarg
     finally:
         if nested:
             executor.shutdown(wait=True)
+
+
+def off_the_loop(fn: Callable[_P, _T]) -> Callable[_P, Coroutine[Any, Any, _T]]:
+    """A synchronous tool as the coroutine function a framework gets: :func:`run_in_worker`.
+
+    A framework runs a synchronous tool in a pool of its own. Tools that ask the model themselves
+    fill that pool, and the tools of their requests then wait for a thread of it for ever.
+    """
+
+    @wraps(fn)
+    async def call(*args: _P.args, **kwargs: _P.kwargs) -> _T:
+        return await run_in_worker(fn, *args, **kwargs)
+
+    return call
 
 
 class RunDeadlineExceeded(TimeoutError):

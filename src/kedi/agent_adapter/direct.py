@@ -634,7 +634,7 @@ def _call_variant(tool: ToolSpec, defs: dict[str, Any], *, reason: bool) -> dict
         "type": "object",
         "title": f"{tool.name} call",
         "properties": {
-            "tool": {"const": tool.name},
+            "tool": {"type": "string", "const": tool.name},
             "args": _parameters(tool, defs, reason=reason),
         },
         "required": ["tool", "args"],

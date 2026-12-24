@@ -206,6 +206,70 @@ async def test_completed_business_tool_is_not_replayed_after_fallback():
 
 
 @pytest.mark.asyncio
+@pytest.mark.parametrize(
+    ("written", "asked"),
+    [
+        (
+            [
+                {"type": "reasoning", "id": "rs_1", "summary": []},
+                {"type": "function_call", "name": "terminal", "call_id": "call-1"},
+            ],
+            ["primary", "backup", "primary", "backup"],
+        ),
+        # The primary cannot take another model's signed reasoning, so it is not asked again.
+        (
+            [
+                {"type": "thinking", "thinking": "private", "signature": "signed"},
+                {"type": "tool_use", "name": "terminal", "id": "call-1", "input": {"step": 7}},
+            ],
+            ["primary", "backup", "backup"],
+        ),
+    ],
+    ids=["responses", "signed-reasoning"],
+)
+async def test_the_fallback_model_goes_on_with_what_it_wrote(written, asked):
+    calls = []
+    call = {"name": "terminal", "args": {"step": 7}, "id": "call-1"}
+    primary = candidate("primary", [http_error(), http_error()], calls)
+    backup = candidate(
+        "backup",
+        [AIMessage(content=written, tool_calls=[call]), AIMessage(content="done")],
+        calls,
+    )
+    adapter = LangChainAdapter(primary, fallback_models=[backup], request_retries=0)
+    with adapter.tool_scope([tool_spec(lambda step: "recorded")]):
+        assert await adapter.invoke(prompt="Record once") == "done"
+    assert [name for name, _ in calls] == asked
+    answers = [m.content for m in calls[-1][1] if isinstance(m, AIMessage)]
+    assert answers == [written]
+
+
+@pytest.mark.asyncio
+async def test_the_fallback_model_corrects_its_own_reply():
+    """A reply that ended before its call goes back to the model that wrote it: the backup."""
+
+    calls = []
+    cut_off = AIMessage(
+        content=[{"type": "reasoning", "id": "rs_1", "summary": [], "encrypted_content": "sealed"}],
+        response_metadata={
+            "status": "incomplete",
+            "incomplete_details": {"reason": "max_messages"},
+        },
+    )
+    call = {"name": "final_result", "args": {"city": "Istanbul"}, "id": "report-1"}
+    adapter = LangChainAdapter(
+        candidate("primary", [http_error(), http_error()], calls),
+        fallback_models=[
+            candidate("backup", [cut_off, AIMessage(content="", tool_calls=[call])], calls)
+        ],
+        request_retries=0,
+    )
+    result = await adapter.produce(template="Where? [city]", output_schema={"city": str})
+    assert result.city == "Istanbul"
+    assert [name for name, _ in calls] == ["primary", "backup", "backup"]
+
+
+@pytest.mark.asyncio
 async def test_fallback_preserves_typed_output_contract():
     class Report(BaseModel):
         city: str
@@ -216,7 +280,9 @@ async def test_fallback_preserves_typed_output_contract():
         [
             AIMessage(
                 content="",
-                tool_calls=[{"name": "Report", "args": {"city": "Istanbul"}, "id": "report-1"}],
+                tool_calls=[
+                    {"name": "final_result", "args": {"city": "Istanbul"}, "id": "report-1"}
+                ],
             )
         ],
         calls,
@@ -440,9 +506,17 @@ def test_portable_multimodal_history_preserves_content_and_removes_nested_cache_
 
 
 @pytest.mark.parametrize("has_portable_call", [False, True])
-def test_provider_tool_blocks_require_normalized_tool_calls(has_portable_call):
+@pytest.mark.parametrize(
+    "block",
+    [
+        {"type": "tool_use", "name": "lookup", "id": "call-1", "input": {}},
+        {"type": "function_call", "name": "lookup", "call_id": "call-1", "arguments": "{}"},
+    ],
+    ids=["anthropic", "responses"],
+)
+def test_provider_tool_blocks_require_normalized_tool_calls(has_portable_call, block):
     message = AIMessage(
-        content=[{"type": "tool_use", "name": "lookup", "id": "call-1", "input": {}}],
+        content=[block],
         tool_calls=[{"name": "lookup", "id": "call-1", "args": {}}] if has_portable_call else [],
     )
     request = ModelRequest(model=candidate("backup", [], []), messages=[message], model_settings={})
@@ -453,6 +527,16 @@ def test_provider_tool_blocks_require_normalized_tool_calls(has_portable_call):
         prepared = prepare_model_history(request, switching=True)
         assert prepared.messages[0].tool_calls == message.tool_calls
         assert prepared.messages[0].content == []
+
+
+def test_a_reasoning_item_without_a_summary_has_nothing_to_replay():
+    reasoning = {"type": "reasoning", "id": "rs_1", "summary": [], "index": 1}
+    message = AIMessage(content=[reasoning, {"type": "text", "text": "done"}])
+    prepared = prepare_model_history(
+        ModelRequest(model=candidate("backup", [], []), messages=[message], model_settings={}),
+        switching=True,
+    )
+    assert prepared.messages[0].content == [{"type": "text", "text": "done"}]
 
 
 @pytest.mark.parametrize("kind", ["reasoning", "computer_use", "unknown-provider-block"])
