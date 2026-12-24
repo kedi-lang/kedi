@@ -852,7 +852,6 @@ class CodexAppServerClient:
             self._tool_response(request_id, False, f"Unknown Kedi tool: {tool_name}")
             return
         turn_id = params.get("turnId")
-        state = None
         if isinstance(turn_id, str):
             with self._state_lock:
                 state = self._known_turn_state_locked(turn_id)
@@ -865,8 +864,15 @@ class CodexAppServerClient:
             if isinstance(exc, (KeyboardInterrupt, SystemExit)):
                 raise
             self._tool_response(request_id, False, f"{type(exc).__name__}: {exc}")
+        self._finish_if_asked(thread_id, turn_id)
+
+    def _finish_if_asked(self, thread_id: object, turn_id: object) -> None:
+        """End the turn if its ``finish_when`` says so, now that one of its calls is answered."""
+        if not isinstance(thread_id, str) or not isinstance(turn_id, str):
+            return
         with self._state_lock:
             finish = self._thread_finish.get(thread_id)
+            state = self._known_turn_state_locked(turn_id)
         if state is not None and finish is not None and finish():
             with self._state_lock:
                 state.finish_requested = True
@@ -911,6 +917,7 @@ class CodexAppServerClient:
                     },
                 }
             )
+            self._finish_if_asked(thread_id, params.get("turnId"))
             return
         self._send({"id": request_id, "result": response})
 

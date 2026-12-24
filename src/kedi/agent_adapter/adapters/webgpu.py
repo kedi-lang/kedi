@@ -29,7 +29,6 @@ from ..approvals.policy import ToolApprovalDenied
 from ..codemode import materialize_mcp_tool_specs
 from ..hooks import (
     HookDeniedError,
-    HookExecutionError,
     HookHandler,
     HookRegistrationMixin,
     ToolOrigin,
@@ -51,6 +50,7 @@ from ..request import (
 )
 from ..request.models import OutputContract
 from ..request.prompts import output_correction, protocol_correction
+from ..run_ending import RUN_ENDING_ERRORS
 from ..tools.execution import with_approval
 from ..tools.media import refuse_tool_media
 from ..tools.scope import ToolScope, required_correction, required_groups
@@ -451,7 +451,7 @@ class WebGPUAdapter(HookRegistrationMixin):
             )
         except (HookDeniedError, ToolApprovalDenied) as exc:
             content = {"ok": False, "error": _tool_error(exc)}
-        except HookExecutionError:
+        except RUN_ENDING_ERRORS:
             raise
         except Exception as exc:  # noqa: BLE001 - argument validation is not tool execution
             content = {"ok": False, "error": _tool_error(exc)}
@@ -480,7 +480,7 @@ class WebGPUAdapter(HookRegistrationMixin):
                     duration_seconds=monotonic() - started,
                     interrupted=is_tool_execution_interrupted(exc),
                 )
-                if not isinstance(exc, Exception):
+                if not isinstance(exc, Exception) or isinstance(exc, RUN_ENDING_ERRORS):
                     raise
                 content = {"ok": False, "error": _tool_error(exc)}
             else:

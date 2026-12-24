@@ -17,11 +17,8 @@ from typing import Any, cast
 import pytest
 
 from kedi.agent_adapter.adapters import ClaudeAdapter, CodexAdapter
-from kedi.agent_adapter.adapters.claude.hooks import (
-    _claude_post_tool_use_failure_hook,
-    fatal_hook_errors,
-    record_fatal_error,
-)
+from kedi.agent_adapter.adapters.claude.fatal_errors import fatal_hook_errors, record_fatal_error
+from kedi.agent_adapter.adapters.claude.hooks import _claude_post_tool_use_failure_hook
 from kedi.agent_adapter.adapters.claude.tools import _claude_sdk_mcp_server
 from kedi.agent_adapter.adapters.codex.app_server import CodexAppServerClient, CodexTurnResult
 from kedi.agent_adapter.approvals.policy import ApprovalPolicy, ToolApprovalDenied

@@ -889,7 +889,7 @@ def test_dispatcher_rejects_wrong_handler_results_and_unknown_events() -> None:
                 HookSettings(**{event.event: (handler,)}),
             )
         )
-        with pytest.raises(TypeError, match=message):
+        with pytest.raises(HookExecutionError, match=f"{message} handlers must return"):
             dispatcher.dispatch_sync(event)
 
     with pytest.raises(TypeError, match="Unsupported Kedi hook event"):

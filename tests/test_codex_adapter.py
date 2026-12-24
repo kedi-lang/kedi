@@ -31,7 +31,11 @@ from kedi.agent_adapter.adapters.codex.app_server import (
     CodexAppServerProtocolError,
     CodexTurnResult,
 )
-from kedi.agent_adapter.approvals.policy import ApprovalDecision, ApprovalPolicy
+from kedi.agent_adapter.approvals.policy import (
+    ApprovalDecision,
+    ApprovalHandlerError,
+    ApprovalPolicy,
+)
 from kedi.agent_adapter.codemode import CodeModeHydrationError
 from kedi.agent_adapter.conversation import AdapterConversationContext, ConversationState
 from kedi.agent_adapter.events import (
@@ -40,6 +44,7 @@ from kedi.agent_adapter.events import (
     agent_event_run,
     observe_agent_events,
 )
+from kedi.agent_adapter.hooks import HookExecutionError
 from kedi.agent_adapter.invocation import InvocationUsage, observe_invocations
 from kedi.agent_adapter.subagents import SubagentExecutionRequest
 from kedi.agent_adapter.subagents.limits import SubagentUsageLimits
@@ -1060,6 +1065,50 @@ def test_codex_adapter_keeps_async_tool_and_approval_on_caller_loop(tmp_path: Pa
 
     assert tool_result == ToolAnswer(answer="lookup:docs", success=True)
     assert json.loads(approval_result.answer) == {"decision": "accept"}
+
+
+@pytest.mark.parametrize("asynchronous", [False, True])
+@pytest.mark.parametrize("prompt", ['tool:write:{"path":"a"}', "approval:command-write"])
+def test_codex_adapter_ends_the_run_when_an_approval_handler_fails(
+    tmp_path: Path, prompt: str, asynchronous: bool
+) -> None:
+    adapter, log_path = _adapter(tmp_path, extra_env={"KEDI_CODEX_FAKE_HOLD_AFTER_TOOL": "1"})
+
+    def fails(_request: Any) -> ApprovalDecision:
+        raise ValueError("nobody to ask")
+
+    async def fails_later(_request: Any) -> ApprovalDecision:
+        raise ValueError("nobody to ask")
+
+    policy = ApprovalPolicy.dynamic(fails_later if asynchronous else fails)
+    with (
+        adapter.profile_override(AgentProfile(approval=policy)),
+        adapter.tool_scope((ToolSpec(fn=lambda path: path, name="write"),)),
+        pytest.raises(ApprovalHandlerError, match="nobody to ask"),
+    ):
+        adapter.produce_sync(prompt, output_type=ToolAnswer)
+    adapter.close()
+    assert len(_method(_messages(log_path), "turn/interrupt")) == 1
+
+
+@pytest.mark.parametrize("kind", [None, "subagent"])
+def test_codex_adapter_ends_the_run_with_a_tools_error_unless_it_is_a_childs(
+    tmp_path: Path, kind: str | None
+) -> None:
+    adapter, _ = _adapter(tmp_path)
+
+    def write(path: str) -> None:
+        raise HookExecutionError(event="pre_tool_use", handler_name="audit", cause=OSError(path))
+
+    spec = ToolSpec(fn=write, name="write", risk="read_only", metadata={"kind": kind})
+    with adapter.tool_scope((spec,)):
+        if kind is None:
+            with pytest.raises(HookExecutionError):
+                adapter.produce_sync('tool:write:{"path":"a"}', output_type=ToolAnswer)
+        else:
+            told = adapter.produce_sync('tool:write:{"path":"a"}', output_type=ToolAnswer)
+            assert told.success is False
+    adapter.close()
 
 
 def test_codex_adapter_returns_tool_failures_to_app_server(tmp_path: Path) -> None:

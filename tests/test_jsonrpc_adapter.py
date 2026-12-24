@@ -39,6 +39,7 @@ from kedi.agent_adapter.adapters.jsonrpc.protocol import (
 from kedi.agent_adapter.approvals.policy import (
     ApprovalCancelled,
     ApprovalDecision,
+    ApprovalHandlerError,
     ApprovalPolicy,
 )
 from kedi.agent_adapter.conformance import check_adapter
@@ -463,6 +464,13 @@ def test_denied_tools_and_fatal_tool_failures(adapters: list) -> None:
         adapter,
     )
     assert isinstance(fatal, ZeroDivisionError)
+
+    def undecided(_request: Any) -> ApprovalDecision:
+        raise ValueError("nobody to ask")
+
+    city = "@city() -> str:\n  = Ankara\n\n> approval: `undecided`\n> use: city\n"
+    with pytest.raises(ApprovalHandlerError, match="nobody to ask"):
+        run(city + "[r] << Where?\n= <r>\n", adapter, undecided=undecided)
     assert run(ECHO, adapter) == "echo: Say hello."
 
 
