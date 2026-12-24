@@ -41,6 +41,7 @@ from kedi.agent_adapter.codemode.tool_specs import (
 from kedi.agent_adapter.compaction.native_settings import codex_thread_params_with_native_compaction
 from kedi.agent_adapter.conversation import AdapterConversationContext
 from kedi.agent_adapter.events import agent_event_run
+from kedi.agent_adapter.execution import run_stop
 from kedi.agent_adapter.hooks import (
     HookHandler,
     HookRegistrationMixin,
@@ -406,8 +407,8 @@ class CodexAdapter(HookRegistrationMixin):
                         follow_up=follow_up,
                         final_message_optional=submissions is not None,
                         finish_when=run.finishes,
+                        raise_fatal=run.raise_fatal,
                     )
-                    run.raise_fatal()
                 else:
                     thread_id = self._conversation_thread_id(conversation, run)
                     result = await self._client.run_conversation_turn(
@@ -423,8 +424,8 @@ class CodexAdapter(HookRegistrationMixin):
                         follow_up=follow_up,
                         final_message_optional=submissions is not None,
                         finish_when=run.finishes,
+                        raise_fatal=run.raise_fatal,
                     )
-                    run.raise_fatal()
                     self._commit_conversation_turn(conversation, run, result, thread_id)
                 if invocation_observer() is not None:
                     report_invocation(_codex_invocation_usage(result))
@@ -485,35 +486,39 @@ class CodexAdapter(HookRegistrationMixin):
             )
             follow_up = None if corrections is None else corrections.next
             if conversation is None:
-                result = self._client.run_stateless_turn_sync(
-                    thread_params=run.thread_params,
-                    turn_params=run.turn_params,
-                    tools=run.tools,
-                    tool_context=tool_context,
-                    turn_timeout=run.timeout,
-                    approval_handler=run.native_approval_handler,
-                    approval_context=approval_context,
-                    event_resolver=resolver,
-                    follow_up=follow_up,
-                    finish_when=run.finishes,
-                )
-                run.raise_fatal()
+                with run_stop() as stop:
+                    result = self._client.run_stateless_turn_sync(
+                        thread_params=run.thread_params,
+                        turn_params=run.turn_params,
+                        tools=run.tools,
+                        tool_context=tool_context,
+                        turn_timeout=run.timeout,
+                        approval_handler=run.native_approval_handler,
+                        approval_context=approval_context,
+                        event_resolver=resolver,
+                        stop_event=stop,
+                        follow_up=follow_up,
+                        finish_when=run.finishes,
+                        raise_fatal=run.raise_fatal,
+                    )
             else:
                 thread_id = self._conversation_thread_id(conversation, run)
-                result = self._client.run_conversation_turn_sync(
-                    thread_id=thread_id,
-                    thread_params=run.thread_params,
-                    turn_params=run.turn_params,
-                    tools=run.tools,
-                    tool_context=tool_context,
-                    turn_timeout=run.timeout,
-                    approval_handler=run.native_approval_handler,
-                    approval_context=approval_context,
-                    event_resolver=resolver,
-                    follow_up=follow_up,
-                    finish_when=run.finishes,
-                )
-                run.raise_fatal()
+                with run_stop() as stop:
+                    result = self._client.run_conversation_turn_sync(
+                        thread_id=thread_id,
+                        thread_params=run.thread_params,
+                        turn_params=run.turn_params,
+                        tools=run.tools,
+                        tool_context=tool_context,
+                        turn_timeout=run.timeout,
+                        approval_handler=run.native_approval_handler,
+                        approval_context=approval_context,
+                        event_resolver=resolver,
+                        stop_event=stop,
+                        follow_up=follow_up,
+                        finish_when=run.finishes,
+                        raise_fatal=run.raise_fatal,
+                    )
                 self._commit_conversation_turn(conversation, run, result, thread_id)
             if invocation_observer() is not None:
                 report_invocation(_codex_invocation_usage(result))

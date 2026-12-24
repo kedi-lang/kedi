@@ -24,6 +24,7 @@ from ...agent_profile.settings import ACP_AGENT_SETTING_KEYS, acp_agent_settings
 from ...media import MediaError
 from ...resolved_types import ResolvedKediType
 from ..events import AgentMessageResolver, agent_event_run
+from ..execution import StopSignal
 from ..hooks import HookHandler, HookRegistrationMixin, hooked_agent_run
 from ..meta import AdapterCapabilities, AgentAdapterKind, HookCapabilities
 from ..request import take_prompt_media
@@ -193,7 +194,7 @@ class ACPClient:
         cwd: str,
         timeout: float,
         event_resolver: AgentMessageResolver | None = None,
-        _cancelled: Event | None = None,
+        _cancelled: StopSignal | None = None,
     ) -> str:
         session_id = self._new_session(cwd)
         state = _SessionState(
@@ -241,7 +242,7 @@ class ACPClient:
         params: JsonObject | None = None,
         *,
         timeout: float | None = None,
-        _cancelled: Event | None = None,
+        _cancelled: StopSignal | None = None,
     ) -> JsonObject | None:
         self._ensure_started(initialize=method != "initialize")
         future: Future[JsonObject | None] = Future()
@@ -632,7 +633,7 @@ class ACPAdapter(HookRegistrationMixin):
 
     @hooked_agent_run("prompt")
     def invoke_sync(self, *, prompt: str, **kwargs: Any) -> str:
-        from ..execution import run_sync
+        from ..execution import run_stop, run_sync
 
         client, cwd, timeout = self._client_for_run(kwargs)
         content = run_sync(self._prompt_content(client, prompt))
@@ -640,12 +641,14 @@ class ACPAdapter(HookRegistrationMixin):
             call_kwargs: dict[str, Any] = (
                 {"event_resolver": resolver} if resolver is not None else {}
             )
-            result = client.run_prompt_sync(
-                prompt=content,
-                cwd=cwd,
-                timeout=timeout,
-                **call_kwargs,
-            )
+            with run_stop() as stop:
+                result = client.run_prompt_sync(
+                    prompt=content,
+                    cwd=cwd,
+                    timeout=timeout,
+                    _cancelled=stop,
+                    **call_kwargs,
+                )
             if resolver is not None:
                 resolver.complete_run(final_text=result)
             return result

@@ -120,6 +120,14 @@ releases it.
     stay open, so a host's own concurrent requests on the same model keep
     theirs. Without this, the next run takes a connection bound to the closed
     loop and fails with "Event loop is closed" (#361).
+13. **A synchronous call that waits for its own process looks at the run's
+    stop.** A synchronous Codex turn and an ACP prompt wait on the calling
+    thread, outside any loop, so an owner's cancellation has no task to cancel
+    there. They wait inside `run_stop()`: its signal is set once an owner
+    cancels the run (`> interrupt:` and `> close` of a session, a notebook's
+    interrupt) or its deadline passes, and the call ends with the errors
+    `run_sync` raises. Without it the harness answered the turn to its end
+    first.
 
 ## Decisions and rejected alternatives
 
@@ -181,6 +189,7 @@ releases it.
   - interrupts, fork, and the last release on the loop itself.
 - `tests/test_nested_requests.py` covers many tools of one answer that ask the
   model themselves, on Pydantic AI and LangChain.
+- `tests/test_run_stop.py` covers the stop of synchronous harness calls.
 - `tests/test_realtime_sessions.py` covers a realtime session and the program's
   other calls sharing the invocation's loop, which closes with it.
 - Timing-dependent tests must run repeatedly. Run the file at least 20 times;
