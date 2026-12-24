@@ -462,8 +462,12 @@ class StatementCompiler:
                 # Strict validation with TypeAdapter
                 try:
                     value = kedi_type.validate(self.rt, closure_env, value)
-                except ValidationError:
-                    raise TypeError("Native initialization value does not match annotated type")
+                except ValidationError as exc:
+                    raise TypeError(
+                        mismatch_message(
+                            "Native initialization value does not match annotated type", exc
+                        )
+                    ) from None
             else:
                 if not isinstance(value, str):
                     raise TypeError(

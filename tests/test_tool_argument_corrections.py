@@ -60,4 +60,4 @@ def test_rejected_procedure_arguments_return_a_correction_to_the_model() -> None
 
     [correction] = corrections
     assert "Tool double failed: ToolArgumentError" in correction
-    assert "Parameter 'n' does not match annotated type" in correction
+    assert "Parameter 'n' does not match annotated type: Input should be a valid int" in correction

@@ -4,6 +4,8 @@ from dataclasses import dataclass, field
 from typing import TYPE_CHECKING, Any
 
 if TYPE_CHECKING:
+    from pydantic import ValidationError
+
     from kedi.lang.ast import Span
 
 
@@ -212,3 +214,15 @@ def frame_label(kind: str, procedure_name: str | None = None) -> str:
         "type_expression": "type expression",
     }
     return labels.get(kind, kind.replace("_", " "))
+
+
+def validation_summary(exc: ValidationError) -> str:
+    """The place and the reason of each error, as ``items[0].when: Field required``."""
+
+    issues = []
+    for error in exc.errors(include_input=False, include_url=False)[:8]:
+        place = "".join(
+            f"[{part}]" if isinstance(part, int) else f".{part}" for part in error["loc"]
+        ).removeprefix(".")
+        issues.append(f"{place}: {error['msg']}" if place else error["msg"])
+    return "; ".join(issues)

@@ -20,6 +20,8 @@ from typing import TYPE_CHECKING, Annotated, Any, Literal, Union
 from pydantic import BaseModel, ValidationError
 from pydantic_core import to_jsonable_python
 
+from kedi.errors import validation_summary
+
 from ..output_schema import build_output_model, output_field_metadata, output_value
 from .telemetry import codemode_span
 
@@ -191,7 +193,7 @@ class SubmittedFields:
                 )
             except ValidationError as exc:
                 active.set_attribute("kedi.codemode.submit.outcome", "rejected")
-                raise ValueError(self._rejection(field, _validation_summary(exc))) from None
+                raise ValueError(self._rejection(field, validation_summary(exc))) from None
             with self._lock:
                 previous = self._values.get(name, _NOT_FOUND)
                 if previous is _NOT_FOUND:
@@ -459,17 +461,6 @@ def _media_context() -> Any:
     from ..request.media import media_validation_context
 
     return media_validation_context()
-
-
-def _validation_summary(exc: ValidationError) -> str:
-    issues = []
-    for error in exc.errors(include_url=False)[:8]:
-        name, *path = error["loc"]
-        location = str(name) + "".join(
-            f"[{part}]" if isinstance(part, int) else f".{part}" for part in path
-        )
-        issues.append(f"{location}: {error['msg']}")
-    return "; ".join(issues)
 
 
 def _accepts_none(model: type[BaseModel], name: str) -> bool:
