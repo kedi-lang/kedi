@@ -5,6 +5,8 @@ from __future__ import annotations
 from kedi.run_budget import RunBudgetExceeded
 
 from .approvals.policy import ApprovalCancelled, ApprovalHandlerError
+from .cancellation import RunCancelled
+from .execution import RunDeadlineExceeded
 from .hooks.models import HookExecutionError
 from .tools.specs import ToolSpec
 
@@ -13,6 +15,8 @@ RUN_ENDING_ERRORS = (
     ApprovalHandlerError,
     ApprovalCancelled,
     RunBudgetExceeded,
+    RunCancelled,
+    RunDeadlineExceeded,
 )
 
 

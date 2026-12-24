@@ -17,6 +17,8 @@ from kedi.agent_adapter.approvals.policy import (
     ApprovalPolicy,
     ToolApprovalDenied,
 )
+from kedi.agent_adapter.cancellation import RunCancelled
+from kedi.agent_adapter.execution import RunDeadlineExceeded
 from kedi.agent_adapter.hooks import HookDeniedError, HookExecutionError
 from kedi.agent_adapter.tools.specs import ToolSpec
 from kedi.agent_profile import AgentProfile
@@ -25,7 +27,7 @@ from kedi.run_budget import RunBudgetExceeded
 from tests.test_agent_adapters import _install_fake_claude_sdk
 
 
-@pytest.fixture(params=["hook", "handler", "approval", "budget"])
+@pytest.fixture(params=["hook", "handler", "approval", "budget", "deadline", "cancelled"])
 def fatal_error(request: pytest.FixtureRequest) -> Exception:
     if request.param == "hook":
         return HookExecutionError(
@@ -35,6 +37,10 @@ def fatal_error(request: pytest.FixtureRequest) -> Exception:
         return ApprovalHandlerError(tool_name="write", cause=ValueError("no answer"))
     if request.param == "approval":
         return ApprovalCancelled("approval cancelled")
+    if request.param == "deadline":
+        return RunDeadlineExceeded("adapter execution deadline elapsed")
+    if request.param == "cancelled":
+        return RunCancelled("adapter execution was interrupted")
     return RunBudgetExceeded("request", 0, 0, 0)
 
 
@@ -226,6 +232,25 @@ def _writer(adapter_name: str) -> tuple[Any, list[Any]]:
         responses=[AIMessage(content="", tool_calls=[call]), AIMessage(content="done")]
     )
     return LangChainAdapter(model), model.seen
+
+
+@pytest.mark.parametrize("adapter_name", ["pydantic", "langchain"])
+def test_what_ends_the_run_inside_an_approval_handler_keeps_its_type(
+    adapter_name: str, fatal_error: Exception
+) -> None:
+    """A handler can ask a model itself, and that request meets the run's budget or deadline."""
+
+    def handler(_request: Any) -> Any:
+        raise fatal_error
+
+    adapter, asked = _writer(adapter_name)
+    with (
+        adapter.profile_override(AgentProfile(approval=ApprovalPolicy.dynamic(handler))),
+        adapter.tool_scope((ToolSpec(fn=lambda path: path, name="write"),)),
+        pytest.raises(type(fatal_error)) as caught,
+    ):
+        adapter.invoke_sync(prompt="Write it.")
+    assert (caught.value, len(asked)) == (fatal_error, 1)
 
 
 def _fails(_request: Any) -> Any:

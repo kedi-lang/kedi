@@ -315,13 +315,13 @@ async def _decide_async(handler: ApprovalHandler, request: ApprovalRequest) -> A
 
 @contextmanager
 def _handler_errors(request: ApprovalRequest) -> Generator[None, None, None]:
-    """What a handler raises, as the error that ends the run. A refusal, a cancelled prompt and a
-    spent budget stay what they are."""
-    from kedi.run_budget import RunBudgetExceeded
+    """What a handler raises, as the error that ends the run. A refusal stays one, and so does
+    what ends the run already: a cancelled prompt or run, a spent budget, the deadline."""
+    from ..run_ending import RUN_ENDING_ERRORS
 
     try:
         yield
-    except (ToolApprovalDenied, ApprovalCancelled, RunBudgetExceeded):
+    except (ToolApprovalDenied, *RUN_ENDING_ERRORS):
         raise
     except Exception as error:
         raise ApprovalHandlerError(tool_name=request.tool_name, cause=error) from error

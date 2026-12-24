@@ -1,6 +1,5 @@
 from __future__ import annotations
 
-import asyncio
 import builtins
 import copy
 import inspect
@@ -10,7 +9,7 @@ from functools import partial, update_wrapper, wraps
 from typing import Any, TypeVar, cast
 
 from kedi.errors import KediExecutionError, KediLoopIterationLimitError
-from kedi.run_budget import RunBudgetExceeded, admit_run_operation
+from kedi.run_budget import admit_run_operation
 
 from .records import attach_tool_call, current_tool_call_tracker
 
@@ -235,16 +234,12 @@ def _fresh_arguments(
 
 
 def _retry_candidate(exc: BaseException) -> Exception | None:
-    if isinstance(exc, (asyncio.CancelledError, KeyboardInterrupt, SystemExit, RunBudgetExceeded)):
-        return None
-    if isinstance(exc, KediExecutionError):
-        from kedi.agent_adapter.run_ending import RUN_ENDING_ERRORS
+    from kedi.agent_adapter.run_ending import RUN_ENDING_ERRORS
 
-        if isinstance(exc, (*RUN_ENDING_ERRORS, KediLoopIterationLimitError)):
-            return None
-        original = exc.original
-        return original if isinstance(original, Exception) else None
-    return exc if isinstance(exc, Exception) else None
+    if isinstance(exc, (*RUN_ENDING_ERRORS, KediLoopIterationLimitError)):
+        return None
+    cause = exc.original if isinstance(exc, KediExecutionError) else exc
+    return cause if isinstance(cause, Exception) else None
 
 
 __all__ = [

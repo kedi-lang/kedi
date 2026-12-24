@@ -6,7 +6,7 @@ from typing import Any, Mapping, Sequence
 
 from kedi.agent_adapter.adapters.claude.fatal_errors import record_fatal_error
 from kedi.agent_adapter.approvals.policy import ToolRisk
-from kedi.agent_adapter.run_ending import ends_run
+from kedi.agent_adapter.run_ending import RUN_ENDING_ERRORS, ends_run
 from kedi.agent_adapter.subagents.runs import safe_subagent_error_message
 from kedi.agent_adapter.tools.execution import arguments_target_secret_file, tool_result_text
 from kedi.agent_adapter.tools.invoke import run_tool_body
@@ -48,7 +48,7 @@ def _claude_sdk_tool(sdk: Any, tool: ToolSpec) -> Any:
         arguments = _validated_tool_arguments(tool, args)
         try:
             result = await run_tool_body(tool.fn, arguments)
-        except KediExecutionError as exc:
+        except (KediExecutionError, *RUN_ENDING_ERRORS) as exc:
             if ends_run(tool, exc):
                 record_fatal_error(exc)
                 raise

@@ -9,6 +9,7 @@ from pydantic import AfterValidator
 import kedi.agent_adapter.tools.conversion as conversion_module
 from kedi import HookExecutionError, query, tool
 from kedi.agent_adapter.events import bind_agent_run
+from kedi.agent_adapter.execution import RunDeadlineExceeded
 from kedi.agent_adapter.hooks import (
     AdapterHookSnapshot,
     HookDispatcher,
@@ -434,6 +435,8 @@ def test_retry_filter_deduplicates_and_never_retries_control_flow_errors() -> No
         return "ok"
 
     assert tool_retry_policy(lookup).retry_on == (TimeoutError,)
+    assert tool_retry_policy(lookup).matches(TimeoutError("slow")) is True
+    assert tool_retry_policy(lookup).matches(RunDeadlineExceeded("the run's deadline")) is False
     policy = ToolRetryPolicy(retries=1)
     assert policy.matches(asyncio.CancelledError()) is False
     assert policy.matches(KediLoopIterationLimitError("loop limit")) is False
