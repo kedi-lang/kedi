@@ -13,7 +13,10 @@ from pydantic_ai.tools import RunContext
 from kedi.agent_adapter.compaction.pydantic_archive import (
     PydanticArtifactHistoryCapability,
 )
-from kedi.agent_adapter.compaction.pydantic_codec import PydanticHistoryCodec
+from kedi.agent_adapter.compaction.pydantic_codec import (
+    PydanticHistoryCodec,
+    split_finished_turns,
+)
 from kedi.agent_adapter.history.processing import (
     HistoryProcessingError,
     HistoryProcessorRunner,
@@ -58,11 +61,12 @@ class PydanticHistoryProcessingCapability(AbstractCapability[Any]):
         request_context: ModelRequestContext,
     ) -> ModelRequestContext:
         outcome = await self.runner.process(
-            request_context.messages,
+            split_finished_turns(request_context.messages),
             model_id=_model_id(request_context),
         )
-        request_context.messages = outcome.messages.copy()
-        ctx.messages[:] = outcome.messages
+        messages = outcome.messages if outcome.changed else request_context.messages
+        request_context.messages = messages.copy()
+        ctx.messages[:] = messages
 
         directive = self.runner.prepare_transport()
         if not directive.rewritten:

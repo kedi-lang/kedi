@@ -216,8 +216,7 @@ Assigning a call, `pending = list_users(team="runtime")`, is allowed when the
 same cell awaits it later. A coroutine cannot be awaited by a later cell, so a
 call assigned only to names the snippet never reads fails the same check. If a
 kept coroutine is then used without `await`, the sandbox error adds the same
-hint and names the tools that already ran in that snippet, so the model does
-not repeat them. Monty starts a call when the code makes it: a call the snippet
+hint. Monty starts a call when the code makes it: a call the snippet
 never awaited that is still running when the snippet ends is cancelled, and
 the snippet fails.
 
@@ -245,6 +244,14 @@ the checkpoint and continue without
 repeating successful host calls. Application-tool failures, approval denials,
 and Kedi execution limits remain failed tool calls rather than successful
 sandbox results.
+
+A snippet can fail after some of its tool calls did their work. The error then
+names those calls with their arguments, so that the model does not repeat them,
+and the calls that were cancelled while they ran:
+
+```text
+ValueError: no stock for ord_2. These calls already ran in this execution: charge(order_id='ord_1'); do not repeat them unless that is intended.
+```
 
 A worker crash, a watchdog timeout, and a cell stopped at its memory or time
 limit are different: that session cannot be used again. Kedi discards it, the
