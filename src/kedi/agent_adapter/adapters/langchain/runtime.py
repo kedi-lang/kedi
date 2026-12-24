@@ -12,7 +12,7 @@ from typing import Any, Callable, Generator, Literal, Mapping, Sequence
 
 from langchain.agents.middleware import AgentMiddleware
 from langchain.agents.middleware.types import AgentState, ModelResponse, hook_config
-from langchain.agents.structured_output import StructuredOutputValidationError
+from langchain.agents.structured_output import StructuredOutputValidationError, ToolStrategy
 from langchain_core.messages import AIMessage, ToolCall, ToolMessage
 from langgraph.runtime import Runtime
 from langgraph.types import Overwrite
@@ -20,6 +20,7 @@ from pydantic_ai import UsageLimits
 from pydantic_ai.exceptions import UnexpectedModelBehavior
 from pydantic_ai.usage import RunUsage
 
+from kedi.agent_adapter.adapters.langchain.chat_model import tool_call_settings
 from kedi.agent_adapter.adapters.langchain.messages import _langchain_message_text
 from kedi.agent_adapter.adapters.langchain.request_retry import retain_retry_continuation_reset
 from kedi.agent_adapter.adapters.langchain.structured import agent_output_strategy
@@ -191,7 +192,7 @@ class LangChainRunMiddleware(AgentMiddleware):
             if isinstance(key, str) and key:
                 settings["prompt_cache_key"] = cache_epoch_key(key, checkpoint_id)
                 changed = True
-        model = request.model
+        model, tool_settings = tool_call_settings(request.model)
         fingerprint = None
         instructions_changed = False
         if self.conversation is not None and state is not None:
@@ -236,6 +237,10 @@ class LangChainRunMiddleware(AgentMiddleware):
                     )
                     changed = True
         response_format = agent_output_strategy(model, request.response_format)
+        if tool_settings:
+            changed = True
+            if request.tools or isinstance(response_format, ToolStrategy):
+                settings.update(tool_settings)
         if changed or response_format is not request.response_format:
             request = request.override(
                 model=model, model_settings=settings, response_format=response_format

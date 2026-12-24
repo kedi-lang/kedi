@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import warnings
 from collections.abc import Mapping
+from inspect import signature
 from typing import Any
 
 from kedi.agent_adapter.models import (
@@ -15,6 +16,8 @@ from kedi.agent_adapter.models import (
 from kedi.agent_adapter.prefix_cache import openai_base_url
 
 from .structured import as_earlier_claude, with_native_output
+
+_PARALLEL = "parallel_tool_calls"
 
 _OPENAI_APIS: Mapping[str, OpenAIApi] = {"openai-chat": "chat", "openai-responses": "responses"}
 
@@ -52,6 +55,20 @@ def chat_model_from_id(model_id: str, settings: Mapping[str, Any]) -> Any:
     # Kedi built this model, so its request retries own the model's retries
     # (docs/MODEL_REQUEST_RETRIES.md); a `max_retries` setting keeps the SDK's own.
     return chat if "max_retries" in settings else without_sdk_retries(chat)
+
+
+def tool_call_settings(chat: Any) -> tuple[Any, dict[str, Any]]:
+    """``chat`` without the ``parallel_tool_calls`` setting, and the setting for its ``bind_tools``.
+
+    The setting reaches the model with the constructor's arguments, which go into every request as
+    they are: Anthropic's SDK refuses the name, and OpenAI's API refuses it without tools. A model
+    class whose ``bind_tools`` takes the setting writes it as its provider spells it."""
+
+    given = getattr(chat, "model_kwargs", None) or {}
+    if _PARALLEL not in given or _PARALLEL not in signature(type(chat).bind_tools).parameters:
+        return chat, {}
+    others = {key: value for key, value in given.items() if key != _PARALLEL}
+    return chat.model_copy(update={"model_kwargs": others}), {_PARALLEL: given[_PARALLEL]}
 
 
 def stores_answers(chat: Any) -> bool:
