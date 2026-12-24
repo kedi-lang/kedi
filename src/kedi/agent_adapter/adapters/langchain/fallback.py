@@ -24,6 +24,8 @@ from kedi.agent_adapter.responses_session import model_responses_turn
 _MODEL_KEY = "kedi_fallback_model"
 _CONTINUATION = ("previous_response_id", "conversation", "conversation_id")
 _CACHE = ("prompt_cache_key", "prompt_cache_retention", "cache_control")
+# The provider's own form of a tool call in a message's content; `tool_calls` has the portable one.
+_TOOL_CALLS = {"tool_call", "tool_use", "function_call"}
 
 
 @dataclass
@@ -116,9 +118,11 @@ def _portable_message(message: Any) -> Any:
             kind = block.get("type")
             if kind in {"cache_point", "cachePoint"} or "cachePoint" in block:
                 continue
-            if isinstance(message, AIMessage) and kind in {"tool_call", "tool_use"}:
+            if isinstance(message, AIMessage) and kind in _TOOL_CALLS:
                 if not message.tool_calls:
                     raise HistoryProcessingError("Model fallback requires portable tool calls")
+                continue
+            if kind == "reasoning" and _is_empty(block):
                 continue
             if kind not in {"text", "image", "image_url", "audio", "input_audio", "video", "file"}:
                 raise HistoryProcessingError(
@@ -144,14 +148,23 @@ def _portable_message(message: Any) -> Any:
     )
 
 
-def prepare_model_history(request: Any, *, switching: bool = False) -> Any:
-    """Replay full local history when its provider ownership differs from this model."""
-    key = _model_key(request.model)
-    foreign = any(
-        isinstance(message, AIMessage)
-        and message.response_metadata.get(_MODEL_KEY) not in (None, key)
-        for message in request.messages
+def _is_empty(reasoning: Mapping[str, Any]) -> bool:
+    """A reasoning item of the Responses API that says nothing: it has an ID and no summary."""
+    return not any(
+        value for key, value in reasoning.items() if key not in {"type", "id", "index", "status"}
     )
+
+
+def _writer(message: Any) -> str | None:
+    """The candidate that wrote a message, once a run has fallback models."""
+    return message.response_metadata.get(_MODEL_KEY) if isinstance(message, AIMessage) else None
+
+
+def prepare_model_history(request: Any, *, switching: bool = False) -> Any:
+    """The full local history for a model that did not write all of it. The model's own messages
+    stay as they are; one of another model that has no portable form is an error."""
+    key = _model_key(request.model)
+    foreign = any(_writer(message) not in (None, key) for message in request.messages)
     if not switching and not foreign:
         return request
     model = request.model
@@ -174,7 +187,10 @@ def prepare_model_history(request: Any, *, switching: bool = False) -> Any:
     return request.override(
         model=model,
         model_settings=settings,
-        messages=[_portable_message(message) for message in request.messages],
+        messages=[
+            message if _writer(message) == key else _portable_message(message)
+            for message in request.messages
+        ],
         system_message=(
             _portable_message(request.system_message)
             if request.system_message is not None
@@ -237,12 +253,13 @@ class LangChainModelFallbackMiddleware(ModelFallbackMiddleware):
         async def eligible(candidate: Any) -> Any:
             nonlocal reset_continuation
             state = _StreamProgress(reset_continuation=reset_continuation)
+            switching = candidate.model is not request.model
+            if switching and not state.reset_continuation:
+                _check_server_history(request)
+            # A model that cannot take the history is passed over: another one may have written it.
+            candidate = prepare_model_history(candidate, switching=switching)
             token = _STREAM.set(state)
             try:
-                switching = candidate.model is not request.model
-                if switching and not state.reset_continuation:
-                    _check_server_history(request)
-                candidate = prepare_model_history(candidate, switching=switching)
                 callback = _ProgressHandler(state)
                 callbacks = getattr(candidate.model, "callbacks", None)
                 if callbacks is None or isinstance(callbacks, list):

@@ -859,7 +859,7 @@ def test_langchain_agent_fills_a_field_next_to_a_capture() -> None:
     from langchain_core.messages import AIMessage
 
     def output(plan: str, index: int) -> AIMessage:
-        call = {"name": "_OutputModel", "args": {"plan": plan}, "id": f"out_{index}"}
+        call = {"name": "final_result", "args": {"plan": plan}, "id": f"out_{index}"}
         return AIMessage(content="", tool_calls=[call])
 
     time = AIMessage(

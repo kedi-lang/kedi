@@ -165,7 +165,7 @@ def test_workflow_final_result_is_typed_from_profile_output_type_langchain() -> 
                                 content="",
                                 tool_calls=[
                                     {
-                                        "name": "KediSubagentResult",
+                                        "name": "final_result",
                                         "args": TYPED_RESULT,
                                         "id": "c1",
                                     }
