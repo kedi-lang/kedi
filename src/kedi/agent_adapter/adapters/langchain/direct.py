@@ -61,6 +61,7 @@ async def direct_request(
     from kedi.agent_adapter.conversation import AdapterConversationContext
 
     from .adapter import _chat_model_instance
+    from .chat_model import tool_call_settings
     from .messages import _capture_langchain_typesafe_decision_evidence
 
     model = adapter._chat_model_for_run()
@@ -78,19 +79,21 @@ async def direct_request(
     profile = adapter.active_profile
     alternatives = profile.fallback_models
     # The primary model, then each ``> fallback:`` model, each given the same messages.
+    models = (
+        chat,
+        *(
+            _chat_model_instance(
+                adapter._chat_model_for_run(
+                    adapter._resolve_model(item) if isinstance(item, str) else item
+                )
+            )
+            for item in (adapter.fallback_models if alternatives is None else alternatives)
+        ),
+    )
     candidates = [
         (candidate, candidate if output.text else _structured(candidate, output))
-        for candidate in (
-            chat,
-            *(
-                _chat_model_instance(
-                    adapter._chat_model_for_run(
-                        adapter._resolve_model(item) if isinstance(item, str) else item
-                    )
-                )
-                for item in (adapter.fallback_models if alternatives is None else alternatives)
-            ),
-        )
+        # The program's tools are not bound here, so a setting for them is not sent either.
+        for candidate, _ in map(tool_call_settings, models)
     ]
     attempts = 0
     while True:
