@@ -970,10 +970,8 @@ def test_a_result_holding_media_is_withheld_unjudged() -> None:
 
 
 def test_a_result_guard_on_claude_stops_the_run() -> None:
-    from kedi.agent_adapter.adapters.claude.hooks import (
-        _claude_post_tool_use_hook,
-        fatal_hook_errors,
-    )
+    from kedi.agent_adapter.adapters.claude.fatal_errors import fatal_hook_errors
+    from kedi.agent_adapter.adapters.claude.hooks import _claude_post_tool_use_hook
     from kedi.agent_adapter.events import bind_agent_run
 
     model = _Model()

@@ -5,11 +5,10 @@ from contextvars import ContextVar
 from dataclasses import replace
 from typing import TYPE_CHECKING, Any, Generator, Mapping, Sequence, cast
 
+from kedi.agent_adapter.adapters.claude.fatal_errors import fatal_hook_errors, record_fatal_error
 from kedi.agent_adapter.adapters.claude.hooks import (
     _with_kedi_approval_hook,
     _with_submitted_output_hook,
-    fatal_hook_errors,
-    record_fatal_error,
 )
 from kedi.agent_adapter.adapters.claude.media import claude_prompt
 from kedi.agent_adapter.adapters.claude.messages import (

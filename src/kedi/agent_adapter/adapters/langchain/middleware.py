@@ -14,15 +14,10 @@ from kedi.agent_adapter.adapters.langchain.tools import (
     _langchain_external_tool_spec,
     _langchain_tool_error,
 )
-from kedi.agent_adapter.approvals.policy import (
-    ApprovalCancelled,
-    ApprovalPolicy,
-    ToolApprovalDenied,
-)
+from kedi.agent_adapter.approvals.policy import ApprovalPolicy, ToolApprovalDenied
 from kedi.agent_adapter.approvals.reason import accepts_tool_reason, split_tool_reason
 from kedi.agent_adapter.hooks import (
     HookDeniedError,
-    HookExecutionError,
     ToolOrigin,
     dispatch_post_tool_result_failure,
     dispatch_post_tool_use,
@@ -33,6 +28,7 @@ from kedi.agent_adapter.hooks import (
 )
 from kedi.agent_adapter.hooks.tool_wrapper import note_result_observer_failure
 from kedi.agent_adapter.prefix_cache import langchain_provider_cache_policy
+from kedi.agent_adapter.run_ending import RUN_ENDING_ERRORS
 from kedi.agent_adapter.tools.execution import (
     admit_current_artifact_result,
     resolve_tool_arguments_async,
@@ -45,7 +41,6 @@ from kedi.agent_adapter.tools.specs import (
 )
 from kedi.agent_profile import AgentProfile
 from kedi.errors import KediExecutionError
-from kedi.run_budget import RunBudgetExceeded
 
 
 def _langchain_cache_middleware(model: Any, *, enabled: bool) -> list[Any]:
@@ -126,9 +121,9 @@ def _langchain_approval_middleware(
                             )
             except (HookDeniedError, ToolApprovalDenied) as exc:
                 return _langchain_tool_error(tool_name, tool_call_id, exc.message)
-            except (HookExecutionError, ApprovalCancelled, RunBudgetExceeded):
+            except RUN_ENDING_ERRORS:
                 raise
-            except Exception as exc:  # noqa: BLE001 - a failing hook or approval is the tool's error message
+            except Exception as exc:  # noqa: BLE001 - arguments that do not fit are the tool's error message
                 # str() of a KediExecutionError renders a Kedi stack trace; the model needs the message.
                 message = exc.message if isinstance(exc, KediExecutionError) else str(exc)
                 return _langchain_tool_error(tool_name, tool_call_id, message)

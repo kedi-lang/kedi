@@ -12,6 +12,7 @@ from kedi.agent_adapter.hooks import (
     AdapterHookSnapshot,
     HookDispatcher,
     HookDispatcherSnapshot,
+    HookExecutionError,
     PostToolResultFailureEvent,
     PostToolUseEvent,
     bind_hook_dispatcher,
@@ -80,7 +81,7 @@ def test_result_failure_observers_follow_the_notification_contract(
     with bind_hook_dispatcher(chain):
         if invalid_result:
             with pytest.raises(
-                TypeError, match="post_tool_result_failure handlers must return None"
+                HookExecutionError, match="post_tool_result_failure handlers must return None"
             ):
                 dispatch()
         else:

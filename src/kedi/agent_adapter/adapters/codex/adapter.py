@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import inspect
 import json
 import os
 from contextlib import AbstractContextManager, contextmanager
@@ -7,7 +8,7 @@ from contextvars import ContextVar, copy_context
 from copy import deepcopy
 from dataclasses import dataclass, field, replace
 from hashlib import sha256
-from typing import Any, Callable, Generator, Mapping, Sequence, cast
+from typing import Any, Awaitable, Callable, Generator, Mapping, Sequence, cast
 
 from pydantic import TypeAdapter
 
@@ -52,6 +53,7 @@ from kedi.agent_adapter.meta import AdapterCapabilities, AgentAdapterKind, HookC
 from kedi.agent_adapter.output_schema import build_output_model, validate_answer
 from kedi.agent_adapter.request import take_prompt_media
 from kedi.agent_adapter.request.context import run_sandbox_snapshots
+from kedi.agent_adapter.run_ending import RUN_ENDING_ERRORS, ends_run
 from kedi.agent_adapter.subagents import SubagentConversationContext, SubagentExecutionRequest
 from kedi.agent_adapter.subagents.attempts import DelegationFailurePolicy, delegation_scope
 from kedi.agent_adapter.subagents.limits import SubagentUsageLimits
@@ -103,9 +105,20 @@ class _CodexRun:
     output_type: type[Any] | None = None
     codemode_bridge: CodeModeToolSpecBridge | None = None
     submissions: SubmittedFields | None = None
-    # Fatal host errors out of ``execute_code``: the App Server answers the model with a
-    # tool's exception, so the turn is ended and the first one raised.
-    fatal_cell_errors: list[Exception] = field(default_factory=list)
+    # Errors that end the run, out of a tool, an approval or a CodeMode cell: the App Server
+    # answers the model with them, so the turn is ended and the first one raised.
+    fatal_errors: list[Exception] = field(default_factory=list)
+
+    def finishes(self) -> bool:
+        """Whether the turn ends after a tool call: after an error that ends the run, and after a
+        cell whose finalize() returned True."""
+        return bool(self.fatal_errors) or (
+            self.submissions is not None and self.submissions.finalized
+        )
+
+    def raise_fatal(self) -> None:
+        if self.fatal_errors:
+            raise self.fatal_errors[0]
 
 
 class CodexAdapter(HookRegistrationMixin):
@@ -380,16 +393,6 @@ class CodexAdapter(HookRegistrationMixin):
                     submissions, retries=self._output_retries, tools=self.scoped_tools
                 )
                 follow_up = None if corrections is None else corrections.next
-                # The turn ends after a cell whose finalize() returned True, and after one that
-                # raised a fatal host error.
-                finish_when = (
-                    None
-                    if run.codemode_bridge is None
-                    else lambda: (
-                        bool(run.fatal_cell_errors)
-                        or (submissions is not None and submissions.finalized)
-                    )
-                )
                 if conversation is None:
                     result = await self._client.run_stateless_turn(
                         thread_params=run.thread_params,
@@ -402,9 +405,9 @@ class CodexAdapter(HookRegistrationMixin):
                         event_resolver=resolver,
                         follow_up=follow_up,
                         final_message_optional=submissions is not None,
-                        finish_when=finish_when,
+                        finish_when=run.finishes,
                     )
-                    self._raise_fatal_cell_error(run)
+                    run.raise_fatal()
                 else:
                     thread_id = self._conversation_thread_id(conversation, run)
                     result = await self._client.run_conversation_turn(
@@ -419,9 +422,9 @@ class CodexAdapter(HookRegistrationMixin):
                         event_resolver=resolver,
                         follow_up=follow_up,
                         final_message_optional=submissions is not None,
-                        finish_when=finish_when,
+                        finish_when=run.finishes,
                     )
-                    self._raise_fatal_cell_error(run)
+                    run.raise_fatal()
                     self._commit_conversation_turn(conversation, run, result, thread_id)
                 if invocation_observer() is not None:
                     report_invocation(_codex_invocation_usage(result))
@@ -444,11 +447,6 @@ class CodexAdapter(HookRegistrationMixin):
         finally:
             if run.codemode_bridge is not None:
                 await run.codemode_bridge.close()
-
-    @staticmethod
-    def _raise_fatal_cell_error(run: _CodexRun) -> None:
-        if run.fatal_cell_errors:
-            raise run.fatal_cell_errors[0]
 
     @contextmanager
     def _turn_with_media(self, run: _CodexRun) -> Generator[_CodexRun, None, None]:
@@ -497,7 +495,9 @@ class CodexAdapter(HookRegistrationMixin):
                     approval_context=approval_context,
                     event_resolver=resolver,
                     follow_up=follow_up,
+                    finish_when=run.finishes,
                 )
+                run.raise_fatal()
             else:
                 thread_id = self._conversation_thread_id(conversation, run)
                 result = self._client.run_conversation_turn_sync(
@@ -511,7 +511,9 @@ class CodexAdapter(HookRegistrationMixin):
                     approval_context=approval_context,
                     event_resolver=resolver,
                     follow_up=follow_up,
+                    finish_when=run.finishes,
                 )
+                run.raise_fatal()
                 self._commit_conversation_turn(conversation, run, result, thread_id)
             if invocation_observer() is not None:
                 report_invocation(_codex_invocation_usage(result))
@@ -576,7 +578,7 @@ class CodexAdapter(HookRegistrationMixin):
         codemode_settings = self._codemode_settings()
         policies = self._approval_policies(profile.approval)
         codemode_bridge = None
-        fatal_cell_errors: list[Exception] = []
+        fatal_errors: list[Exception] = []
         if submissions is not None and codemode_settings is None:
             raise ValueError("submit_outputs requires CodeMode to be enabled")
         if codemode_settings is not None:
@@ -591,7 +593,7 @@ class CodexAdapter(HookRegistrationMixin):
                 preload_tools=codemode_settings.preload_tools,
                 submissions=submissions,
                 snapshots=run_sandbox_snapshots(codemode_settings),
-                on_fatal_error=fatal_cell_errors.append,
+                on_fatal_error=fatal_errors.append,
             )
             projected_tools = codemode_bridge.control_tools
         else:
@@ -622,7 +624,9 @@ class CodexAdapter(HookRegistrationMixin):
                 with_hook_lifecycle(tool, adapter_shortname=self.shortname)
                 for tool in projected_tools
             )
-        tools = {tool.name: tool.fn for tool in projected_tools}
+        tools = {
+            tool.name: _keeping_fatal(tool.fn, fatal_errors, tool=tool) for tool in projected_tools
+        }
         dynamic_tools = [_dynamic_tool_spec(tool) for tool in projected_tools]
 
         thread_params: dict[str, Any] = {
@@ -671,7 +675,9 @@ class CodexAdapter(HookRegistrationMixin):
             thread_params=thread_params,
             turn_params=turn_params,
             tools=tools,
-            native_approval_handler=_codex_native_approval_handler(policies),
+            native_approval_handler=_keeping_fatal(
+                _codex_native_approval_handler(policies), fatal_errors
+            ),
             timeout=float(timeout),
             thread_fingerprint=_codex_thread_fingerprint(
                 thread_params,
@@ -680,7 +686,7 @@ class CodexAdapter(HookRegistrationMixin):
             output_type=output_type,
             codemode_bridge=codemode_bridge,
             submissions=submissions,
-            fatal_cell_errors=fatal_cell_errors,
+            fatal_errors=fatal_errors,
         )
 
     def _conversation_thread_id(
@@ -804,6 +810,32 @@ def _json_object_result(result: CodexTurnResult) -> Mapping[str, Any]:
     if not isinstance(value, Mapping):
         raise CodexAppServerProtocolError("Codex subagent structured output must be an object.")
     return value
+
+
+def _keeping_fatal(
+    fn: Callable[..., Any], errors: list[Exception], *, tool: ToolSpec | None = None
+) -> Callable[..., Any]:
+    """``fn``, whose error is kept in ``errors`` when it ends the run."""
+
+    @contextmanager
+    def keeps() -> Generator[None, None, None]:
+        try:
+            yield
+        except RUN_ENDING_ERRORS as error:
+            if tool is None or ends_run(tool, error):
+                errors.append(error)
+            raise
+
+    async def resolve(result: Awaitable[Any]) -> Any:
+        with keeps():
+            return await result
+
+    def call(*args: Any, **kwargs: Any) -> Any:
+        with keeps():
+            result = fn(*args, **kwargs)
+        return resolve(result) if inspect.isawaitable(result) else result
+
+    return call
 
 
 def _codex_native_approval_handler(

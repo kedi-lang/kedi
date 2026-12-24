@@ -40,6 +40,16 @@ class InvalidApprovalDecision(ValueError):
     """Raised when an approval handler returns an invalid decision."""
 
 
+class ApprovalHandlerError(KediExecutionError):
+    """An approval handler failed, or returned no decision. Nobody decided on the call, so the run
+    ends: this is no refusal for the model to read."""
+
+    def __init__(self, *, tool_name: str, cause: Exception) -> None:
+        super().__init__(
+            message=f"The approval handler failed for tool {tool_name!r}", original=cause
+        )
+
+
 @dataclass(frozen=True)
 class ApprovalRequest:
     """Immutable context supplied to a dynamic approval handler."""
@@ -210,26 +220,7 @@ def resolve_tool_approval(
         try:
             record_pending(telemetry)
             with _approval_handler_agent_scope():
-                result = policy.handler(request)
-                if inspect.isawaitable(result):
-                    try:
-                        asyncio.get_running_loop()
-                    except RuntimeError:
-                        from ..execution import run_sync
-
-                        # The host's or the operation's loop when one is active.
-                        decision = run_sync(
-                            _resolve_awaitable(cast(Awaitable[ApprovalDecision], result))
-                        )
-                    else:
-                        if inspect.iscoroutine(result):
-                            result.close()
-                        raise RuntimeError(
-                            "async approval handlers require an async tool wrapper when called "
-                            "from an event loop"
-                        )
-                else:
-                    decision = _validated_decision(result)
+                decision = _decide(policy.handler, request)
         except ApprovalCancelled:
             record_cancelled(telemetry)
             raise
@@ -278,23 +269,62 @@ async def resolve_tool_approval_async(
         try:
             record_pending(telemetry)
             with _approval_handler_agent_scope():
-                handler = policy.handler
-                if isinstance(handler, SupportsAsyncApprovalResolution):
-                    result = handler.resolve_async(request)
-                elif inspect.iscoroutinefunction(handler) or inspect.iscoroutinefunction(
-                    getattr(handler, "__call__", None)
-                ):
-                    result = handler(request)
-                else:
-                    result = await _run_sync_handler(handler, request)
-                if inspect.isawaitable(result):
-                    result = await result
-                decision = _validated_decision(result)
+                decision = await _decide_async(policy.handler, request)
         except ApprovalCancelled:
             record_cancelled(telemetry)
             raise
         record_decision(telemetry, decision)
         return decision
+
+
+def _decide(handler: ApprovalHandler, request: ApprovalRequest) -> ApprovalDecision:
+    """Ask a dynamic handler, from code with no running event loop."""
+    with _handler_errors(request):
+        result = handler(request)
+        if not inspect.isawaitable(result):
+            return _validated_decision(result)
+        try:
+            asyncio.get_running_loop()
+        except RuntimeError:
+            from ..execution import run_sync
+
+            # The host's or the operation's loop when one is active.
+            return run_sync(_resolve_awaitable(cast(Awaitable[ApprovalDecision], result)))
+        if inspect.iscoroutine(result):
+            result.close()
+        raise RuntimeError(
+            "async approval handlers require an async tool wrapper when called from an event loop"
+        )
+
+
+async def _decide_async(handler: ApprovalHandler, request: ApprovalRequest) -> ApprovalDecision:
+    """Ask a dynamic handler, inside the caller's event loop."""
+    with _handler_errors(request):
+        if isinstance(handler, SupportsAsyncApprovalResolution):
+            result: Any = handler.resolve_async(request)
+        elif inspect.iscoroutinefunction(handler) or inspect.iscoroutinefunction(
+            getattr(handler, "__call__", None)
+        ):
+            result = handler(request)
+        else:
+            result = await _run_sync_handler(handler, request)
+        if inspect.isawaitable(result):
+            result = await result
+        return _validated_decision(result)
+
+
+@contextmanager
+def _handler_errors(request: ApprovalRequest) -> Generator[None, None, None]:
+    """What a handler raises, as the error that ends the run. A refusal, a cancelled prompt and a
+    spent budget stay what they are."""
+    from kedi.run_budget import RunBudgetExceeded
+
+    try:
+        yield
+    except (ToolApprovalDenied, ApprovalCancelled, RunBudgetExceeded):
+        raise
+    except Exception as error:
+        raise ApprovalHandlerError(tool_name=request.tool_name, cause=error) from error
 
 
 async def _run_sync_handler(

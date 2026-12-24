@@ -11,6 +11,8 @@ def correctable_tool_error(tool: ToolSpec, exc: Exception) -> str | None:
 
     from kedi.run_budget import RunBudgetExceeded
 
+    from ..run_ending import ends_run
+
     original = exc.original if isinstance(exc, KediExecutionError) else exc
     if isinstance(exc, (RunBudgetExceeded, RunCancelled)) or isinstance(
         original, (RunBudgetExceeded, RunCancelled)
@@ -23,6 +25,8 @@ def correctable_tool_error(tool: ToolSpec, exc: Exception) -> str | None:
         return None
     metadata = tool.metadata or {}
     kind = metadata.get("kedi_tool_kind") or metadata.get("kind")
+    if ends_run(tool, exc):
+        return None
     if kind == "codemode_control":
         from ..approvals.policy import ToolApprovalDenied
         from ..hooks.models import HookDeniedError

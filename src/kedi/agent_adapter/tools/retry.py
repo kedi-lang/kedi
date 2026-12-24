@@ -238,9 +238,9 @@ def _retry_candidate(exc: BaseException) -> Exception | None:
     if isinstance(exc, (asyncio.CancelledError, KeyboardInterrupt, SystemExit, RunBudgetExceeded)):
         return None
     if isinstance(exc, KediExecutionError):
-        from kedi.agent_adapter.hooks.models import HookExecutionError
+        from kedi.agent_adapter.run_ending import RUN_ENDING_ERRORS
 
-        if isinstance(exc, (HookExecutionError, KediLoopIterationLimitError)):
+        if isinstance(exc, (*RUN_ENDING_ERRORS, KediLoopIterationLimitError)):
             return None
         original = exc.original
         return original if isinstance(original, Exception) else None
