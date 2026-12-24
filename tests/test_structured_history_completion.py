@@ -21,6 +21,11 @@ from kedi.agent_adapter.adapters.langchain import LangChainAdapter
 from kedi.agent_adapter.adapters.langchain.history_processing import LangChainHistoryMessageCodec
 from kedi.agent_adapter.adapters.pydantic.history_processing import PydanticHistoryMessageCodec
 from kedi.agent_adapter.adapters.pydantic.messages import _capture_conversation_messages
+from kedi.agent_adapter.compaction.models import RESPONSE_COMPLETE_METADATA_KEY
+from kedi.agent_adapter.compaction.pydantic_codec import (
+    split_finished_turns,
+    with_response_complete,
+)
 from kedi.agent_adapter.conversation import AdapterConversationContext
 from kedi.agent_adapter.history.processing import HistoryProcessorRunner
 from kedi.agent_adapter.subagents.control import LiveInput, RunInterrupted, live_input_scope
@@ -152,6 +157,61 @@ def test_next_model_request_omits_completed_structured_turn(adapter_name):
     assert "obsolete task" in str(seen[0])
     assert "obsolete task" not in str(seen[1])
     assert "current task" in str(seen[1])
+
+
+@pytest.mark.parametrize("metadata", [None, {"code_mode": True}])
+def test_the_end_of_a_turn_comes_apart_from_the_prompt_it_was_joined_to(metadata):
+    returned = ToolReturnPart("output", "processed", "out", metadata=metadata)
+    end = with_response_complete(ModelRequest(parts=[returned]))
+    prompt = UserPromptPart("next")
+    first, second = split_finished_turns([ModelRequest(parts=[*end.parts, prompt])])
+    assert first.parts == end.parts and second.parts == [prompt]
+    assert split_finished_turns([first, second]) == [first, second]
+    kept = {**(metadata or {}), RESPONSE_COMPLETE_METADATA_KEY: True}
+    assert [part.metadata for part in end.parts] == [kept]
+
+
+@pytest.mark.parametrize("adapter_name", ["pydantic", "langchain"])
+def test_structured_turns_leave_the_history_one_after_another(adapter_name):
+    """Pydantic AI joins the end of a turn to the next prompt in the history of every later run."""
+    from pydantic_ai.models.function import FunctionModel
+
+    from kedi.agent_adapter import PydanticAdapter
+    from tests.test_langchain_user_history_processor import HistoryScriptedModel
+
+    def keep_one(ctx):
+        return ctx.keep_recent_groups(1)
+
+    if adapter_name == "pydantic":
+        seen = []
+
+        def respond(messages, info):
+            seen.append(list(messages))
+            name = info.output_tools[0].name
+            return ModelResponse(parts=[ToolCallPart(name, {"value": "ok"}, f"out-{len(seen)}")])
+
+        adapter = PydanticAdapter(FunctionModel(respond), history_processor=keep_one)
+    else:
+        calls = [
+            {"name": "final_result", "args": {"value": "ok"}, "id": f"out-{i}"} for i in "1234"
+        ]
+        model = HistoryScriptedModel(
+            responses=[AIMessage(content="", tool_calls=[call]) for call in calls]
+        )
+        seen = model.seen
+        adapter = LangChainAdapter(model, history_processor=keep_one)
+
+    async def run():
+        state = {}
+        for number in range(1, 5):
+            conversation = AdapterConversationContext(resume_state=state)
+            with adapter.conversation_scope(conversation):
+                await adapter.produce(template=f"task-{number}", output_type=Outcome)
+            state = conversation.result_state
+
+    asyncio.run(run())
+    shown = [[n for n in range(1, 5) if f"task-{n}" in str(messages)] for messages in seen]
+    assert shown == [[1], [1, 2], [2, 3], [3, 4]]
 
 
 @pytest.mark.parametrize(

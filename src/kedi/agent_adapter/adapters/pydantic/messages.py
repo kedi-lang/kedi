@@ -1,6 +1,5 @@
 from __future__ import annotations
 
-from dataclasses import replace
 from typing import (
     Any,
     Sequence,
@@ -11,7 +10,7 @@ from pydantic_ai.messages import (
     CompactionPart,
 )
 
-from kedi.agent_adapter.compaction.models import RESPONSE_COMPLETE_METADATA_KEY
+from kedi.agent_adapter.compaction.pydantic_codec import with_response_complete
 from kedi.agent_adapter.conversation import AdapterConversationContext
 from kedi.agent_adapter.subagents import SubagentConversationContext
 from kedi.decisions import capture_decision_evidence
@@ -42,9 +41,7 @@ def _capture_conversation_messages(
         ):
             # Only a successful run establishes that an output-tool exchange ended
             # the response. Ordinary tool returns inside a running loop do not.
-            messages[-1] = replace(
-                last, metadata={**(last.metadata or {}), RESPONSE_COMPLETE_METADATA_KEY: True}
-            )
+            messages[-1] = with_response_complete(last)
     conversation.result_state["pydantic_messages"] = ModelMessagesTypeAdapter.dump_python(
         messages, mode="json"
     )
