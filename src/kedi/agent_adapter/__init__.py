@@ -10,7 +10,7 @@ from kedi.agent_adapter.history.processing import (
     HistoryProcessorState,
 )
 
-from .approvals.policy import ApprovalCancelled
+from .approvals.policy import ApprovalCancelled, ApprovalHandlerError
 from .compaction.models import HistoryOrigin
 from .conversation import (
     AdapterConversationContext,
@@ -201,6 +201,7 @@ __all__ = [
     "HistoryProcessorState",
     "MissingAdapterCapabilityError",
     "ApprovalCancelled",
+    "ApprovalHandlerError",
     "AsyncAgentEventQueue",
     "bind_agent_event_dispatcher",
     "ACPAdapter",

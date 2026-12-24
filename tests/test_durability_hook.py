@@ -2426,7 +2426,7 @@ def test_claude_gets_no_answer_once_the_run_stopped_in_its_turn(
     """A tool or a hook that would answer waits for the turn's end instead, which cancels it."""
     from types import SimpleNamespace
 
-    from kedi.agent_adapter.adapters.claude.hooks import _fatal_hook_guard
+    from kedi.agent_adapter.adapters.claude.fatal_errors import fatal_hook_guard
     from kedi.agent_adapter.adapters.claude.tools import _claude_sdk_tool
     from kedi.agent_adapter.tools.specs import ToolSpec
 
@@ -2443,8 +2443,8 @@ def test_claude_gets_no_answer_once_the_run_stopped_in_its_turn(
     tool = _claude_sdk_tool(sdk, ToolSpec(fn=fails, name="fails"))
     callbacks = [
         lambda: tool({}),
-        lambda: _fatal_hook_guard(denies)({}, None, None),
-        lambda: _fatal_hook_guard(raises)({}, None, None),
+        lambda: fatal_hook_guard(denies)({}, None, None),
+        lambda: fatal_hook_guard(raises)({}, None, None),
     ]
 
     async def answered(call: Any) -> bool:

@@ -139,7 +139,7 @@ class HookDispatcher:
             try:
                 for handler in handlers:
                     result = await self._call_async(handler, current)
-                    current, decision, changed = _apply_result(current, result)
+                    current, decision, changed = _applied(handler, current, result)
                     edited = edited or changed
                     if _is_denied(decision):
                         telemetry.complete(denied=True)
@@ -173,7 +173,7 @@ class HookDispatcher:
             try:
                 for handler in handlers:
                     result = self._call_sync(handler, current)
-                    current, decision, changed = _apply_result(current, result)
+                    current, decision, changed = _applied(handler, current, result)
                     edited = edited or changed
                     if _is_denied(decision):
                         telemetry.complete(denied=True)
@@ -293,6 +293,17 @@ class HookDispatcher:
             sequence = self._sequences.get(event.run_id, 0) + 1
             self._sequences[event.run_id] = sequence
         return replace(event, sequence=sequence)
+
+
+def _applied(
+    handler: HookHandler, event: HookEvent, result: HookResult
+) -> tuple[HookEvent, HookResult, bool]:
+    try:
+        return _apply_result(event, result)
+    except TypeError as exc:  # not what a handler of this event returns
+        raise HookExecutionError(
+            event=event.event, handler_name=handler_identity(handler), cause=exc
+        ) from exc
 
 
 def _apply_result(

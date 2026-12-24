@@ -13,8 +13,12 @@ from pydantic import BaseModel, TypeAdapter
 from kedi.agent_adapter.request.media import media_validation_context
 from kedi.core import KediRuntime
 from kedi.lang.ast import ProcedureDef, TypeRef
-from kedi.lang.compiler.type_system import KediType, coerce_model_value, json_form
-from kedi.media import media_error_detail
+from kedi.lang.compiler.type_system import (
+    KediType,
+    coerce_model_value,
+    json_form,
+    mismatch_message,
+)
 
 from .errors import ToolArgumentError
 
@@ -122,11 +126,8 @@ def _coerce_tool_arguments(
                     rt, None, provided, context=context, wire=True
                 )
         except ValueError as exc:
-            # The model reads this error: say which media names it can use.
-            detail = media_error_detail(exc)
             raise ToolArgumentError(
-                f"Parameter '{param_name}' does not match annotated type"
-                + (f": {detail}" if detail else "")
+                mismatch_message(f"Parameter '{param_name}' does not match annotated type", exc)
             ) from exc
 
 

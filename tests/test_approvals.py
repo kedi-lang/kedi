@@ -22,6 +22,7 @@ from kedi.agent_adapter.approvals.cli import CliApprovalHandler
 from kedi.agent_adapter.approvals.policy import (
     ApprovalCancelled,
     ApprovalDecision,
+    ApprovalHandlerError,
     ApprovalPolicy,
     ApprovalRequest,
     ToolApprovalDenied,
@@ -778,7 +779,7 @@ def test_approval_handler_must_return_a_decision() -> None:
         adapter_shortname="test",
     )
 
-    with pytest.raises(ValueError, match="must return ApprovalDecision"):
+    with pytest.raises(ApprovalHandlerError, match="must return ApprovalDecision"):
         tool.fn(path="notes.txt", content="blocked")
 
 

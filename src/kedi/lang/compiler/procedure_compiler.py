@@ -171,8 +171,10 @@ class ProcedureCompiler:
             )
         try:
             return kedi_type.validate(self.rt, env, last_return)
-        except ValidationError:
-            raise KediTypeExecutionError("Return value does not match annotated type")
+        except ValidationError as exc:
+            raise KediTypeExecutionError(
+                mismatch_message("Return value does not match annotated type", exc)
+            ) from None
 
     @contextmanager
     def _nested_procedure_scope(self, proc: ProcedureDef, closure_env: dict):

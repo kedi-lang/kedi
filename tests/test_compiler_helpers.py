@@ -698,7 +698,7 @@ def test_procedure_compiler_type_and_environment_edges() -> None:
     proc = ProcedureDef(name="typed", params=["x"], param_type_annotations={"x": "int"})
     with pytest.raises(TypeError, match="Missing parameter"):
         compiler._enforce_param_types(proc, {})
-    with pytest.raises(TypeError, match="does not match annotated type"):
+    with pytest.raises(TypeError, match="does not match annotated type: Input should be a valid"):
         compiler._enforce_param_types(proc, {"x": "not-int"})
     kwargs: dict[str, Any] = {"x": 2}
     compiler._enforce_param_types(proc, kwargs)
@@ -714,7 +714,7 @@ def test_procedure_compiler_type_and_environment_edges() -> None:
     )
     assert mixed_kwargs == {"x": 2, "y": "kept"}
 
-    with pytest.raises(TypeError, match="Return value does not match annotated type"):
+    with pytest.raises(TypeError, match="Return value does not match annotated type: Input should"):
         compiler._enforce_return_type(
             ProcedureDef(name="ret", params=[], return_type_annotation="int"),
             "not-int",

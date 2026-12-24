@@ -949,7 +949,8 @@ def test_a_failed_generation_names_its_last_failing_test_and_error(tmp_path: Pat
     assert not mgr.orchestrate_generation(src, "@f(a: str) -> int:", "Return 1.", "")
     assert mgr.failures == [
         "f: generation failed (stages used: 1); the last failure: 1 of 2 generated tests failed; "
-        "the first, none_raises_value_error: Parameter 'a' does not match annotated type"
+        "the first, none_raises_value_error: Parameter 'a' does not match annotated type: "
+        "Input should be a valid string"
     ]
 
 
