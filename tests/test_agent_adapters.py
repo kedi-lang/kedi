@@ -8,6 +8,8 @@ import subprocess
 import sys
 import threading
 import typing
+from collections.abc import AsyncGenerator
+from contextlib import asynccontextmanager
 from contextvars import ContextVar
 from dataclasses import dataclass
 from datetime import date, datetime, time, timedelta
@@ -58,6 +60,7 @@ from kedi.agent_adapter.adapters import (
     PydanticAdapter,
     make_repr,
 )
+from kedi.agent_adapter.adapters.langchain.mcp import mcp_tools
 from kedi.agent_adapter.approvals.policy import ApprovalDecision, ApprovalPolicy
 from kedi.agent_adapter.codemode import CodeModeExecutionError, CodeModeHydrationError
 from kedi.agent_adapter.conversation import AdapterConversationContext
@@ -567,8 +570,12 @@ def _install_fake_langchain_modules(monkeypatch: pytest.MonkeyPatch) -> dict[str
         def __init__(self, configs: dict[str, Any]) -> None:
             events["mcp_configs"].append(configs)
 
-        async def get_tools(self, *, server_name: str | None = None) -> list[Any]:
-            return events.get("mcp_tools", [SimpleNamespace(name="mcp-tool", metadata=None)])
+        @asynccontextmanager
+        async def session(self, server_name: str) -> AsyncGenerator[None, None]:
+            yield None
+
+    async def fake_load_mcp_tools(session: Any, *, server_name: str) -> list[Any]:
+        return events.get("mcp_tools", [SimpleNamespace(name="mcp-tool", metadata=None)])
 
     def fake_init_chat_model(model: str, **settings: Any) -> dict[str, Any]:
         call = {"model": model, "settings": settings}
@@ -588,6 +595,7 @@ def _install_fake_langchain_modules(monkeypatch: pytest.MonkeyPatch) -> dict[str
     messages = ModuleType("langchain.messages")
     langchain_mcp_adapters = ModuleType("langchain_mcp_adapters")
     langchain_mcp_client = ModuleType("langchain_mcp_adapters.client")
+    langchain_mcp_tools = ModuleType("langchain_mcp_adapters.tools")
 
     setattr(chat_models, "init_chat_model", fake_init_chat_model)
     setattr(agents, "create_agent", fake_create_agent)
@@ -601,6 +609,7 @@ def _install_fake_langchain_modules(monkeypatch: pytest.MonkeyPatch) -> dict[str
     )
     setattr(langchain_core_tools, "StructuredTool", FakeStructuredTool)
     setattr(langchain_mcp_client, "MultiServerMCPClient", FakeMCPClient)
+    setattr(langchain_mcp_tools, "load_mcp_tools", fake_load_mcp_tools)
 
     monkeypatch.setitem(sys.modules, "langchain", langchain)
     monkeypatch.setitem(sys.modules, "langchain.chat_models", chat_models)
@@ -611,6 +620,7 @@ def _install_fake_langchain_modules(monkeypatch: pytest.MonkeyPatch) -> dict[str
     monkeypatch.setitem(sys.modules, "langchain_core.tools", langchain_core_tools)
     monkeypatch.setitem(sys.modules, "langchain_mcp_adapters", langchain_mcp_adapters)
     monkeypatch.setitem(sys.modules, "langchain_mcp_adapters.client", langchain_mcp_client)
+    monkeypatch.setitem(sys.modules, "langchain_mcp_adapters.tools", langchain_mcp_tools)
     return events
 
 
@@ -2236,6 +2246,10 @@ def _block_import(monkeypatch: pytest.MonkeyPatch, blocked_name: str) -> None:
 
 
 def test_langchain_adapter_dependency_errors(monkeypatch: pytest.MonkeyPatch) -> None:
+    async def connect(profile: AgentProfile) -> list[Any]:
+        async with mcp_tools(profile, adapter_shortname="langchain") as tools:
+            return tools
+
     with monkeypatch.context() as blocked:
         _block_import(blocked, "langchain.chat_models")
         with pytest.raises(ModuleNotFoundError, match="requires langchain"):
@@ -2255,11 +2269,7 @@ def test_langchain_adapter_dependency_errors(monkeypatch: pytest.MonkeyPatch) ->
     with monkeypatch.context() as blocked:
         _block_import(blocked, "langchain_mcp_adapters.client")
         with pytest.raises(ModuleNotFoundError, match="requires langchain-mcp-adapters"):
-            asyncio.run(
-                adapter._mcp_tools_for_profile(
-                    AgentProfile(mcp_servers=(McpServerSpec(command="vsh"),))
-                )
-            )
+            asyncio.run(connect(AgentProfile(mcp_servers=(McpServerSpec(command="vsh"),))))
 
     with monkeypatch.context() as blocked:
         _block_import(blocked, "langchain_core.tools")
@@ -2274,7 +2284,7 @@ def test_langchain_adapter_dependency_errors(monkeypatch: pytest.MonkeyPatch) ->
                 )
             )
 
-    assert asyncio.run(adapter._mcp_tools_for_profile(AgentProfile.empty())) == []
+    assert asyncio.run(connect(AgentProfile.empty())) == []
 
 
 def test_langchain_aws_dependency_is_loaded_only_for_enabled_bedrock(
