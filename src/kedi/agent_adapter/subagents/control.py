@@ -56,11 +56,11 @@ class InputReceipt:
 class AgentInput:
     message_id: str
     target_id: str
-    sender: Literal["parent", "subagent"]
     sender_id: str
     revision: int
     message: str
     interrupt: bool = False
+    sender: Literal["parent", "subagent"] = "parent"
 
     def render(self) -> str:
         """The input for its reader. A model cannot tell from an id whose message it is, and one
@@ -178,11 +178,11 @@ class LiveInput:
             item = AgentInput(
                 message_id=uuid4().hex,
                 target_id=self.target_id,
-                sender="parent" if from_parent else "subagent",
                 sender_id=sender_id,
                 revision=self._revision,
                 message=message,
                 interrupt=interrupt,
+                sender="parent" if from_parent else "subagent",
             )
             self._queue.append(item)
             self._bytes += size
