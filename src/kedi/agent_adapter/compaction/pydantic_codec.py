@@ -26,7 +26,7 @@ from .models import (
 )
 
 if TYPE_CHECKING:
-    from pydantic_ai.messages import ModelRequest, ModelResponse
+    from pydantic_ai.messages import ModelMessage, ModelRequest, ModelResponse
 
 # OpenAIChatModel assigns these field names as IDs to ordinary, unsigned text.
 # They are not provider-owned Responses reasoning item IDs.
@@ -187,9 +187,7 @@ class PydanticHistoryCodec:
             artifact_refs=extract_artifact_refs(canonical),
             complete=getattr(message, "state", "complete") == "complete",
             checkpoint=checkpoint,
-            response_complete=bool(
-                message.metadata and message.metadata.get(RESPONSE_COMPLETE_METADATA_KEY) is True
-            ),
+            response_complete=any(_ends_response(part) for part in message.parts),
             unknown=unknown,
             provider_required=(
                 has_mixed_system_prompt
@@ -241,6 +239,38 @@ class PydanticHistoryCodec:
         if serialized:
             return ModelMessagesTypeAdapter.dump_python([message], mode="json")[0]
         return message
+
+
+def with_response_complete(request: ModelRequest) -> ModelRequest:
+    """``request``, whose tool returns ended the response. A return says so, and not the request:
+    Pydantic AI joins the request to the next turn's prompt, and only its parts stay as they are."""
+    from pydantic_ai.messages import ToolReturnPart
+
+    parts = [
+        replace(part, metadata={**(part.metadata or {}), RESPONSE_COMPLETE_METADATA_KEY: True})
+        if isinstance(part, ToolReturnPart) and isinstance(part.metadata or {}, dict)
+        else part
+        for part in request.parts
+    ]
+    return replace(request, parts=parts)
+
+
+def _ends_response(part: object) -> bool:
+    metadata = getattr(part, "metadata", None)
+    return isinstance(metadata, dict) and metadata.get(RESPONSE_COMPLETE_METADATA_KEY) is True
+
+
+def split_finished_turns(messages: Sequence[ModelMessage]) -> list[ModelMessage]:
+    """The messages with the end of a turn and the next turn's prompt as two requests. A history is
+    shortened by whole turns, and the run's history has the two as one."""
+    split: list[ModelMessage] = []
+    for message in messages:
+        ends = [index for index, part in enumerate(message.parts, 1) if _ends_response(part)]
+        if ends and ends[-1] < len(message.parts):
+            split.append(replace(message, parts=message.parts[: ends[-1]]))
+            message = replace(message, parts=message.parts[ends[-1] :])
+        split.append(message)
+    return split
 
 
 def _history_state_deltas() -> tuple[type[Any], ...]:
