@@ -1539,7 +1539,7 @@ def test_an_a2a_turn_names_its_task_and_a_later_attempt_follows_it(
     from a2a.types import Artifact, Part, StreamResponse, Task, TaskState, TaskStatus
     from a2a.utils.errors import TaskNotFoundError, UnsupportedOperationError
 
-    from kedi.a2a.protocol import A2ATransportError
+    from kedi.a2a.protocol import A2AAmbiguousSendError, A2ATransportError
     from kedi.agent_adapter.adapters.a2a import A2AAdapter
     from kedi.agent_profile import A2AConnection
 
@@ -1555,6 +1555,8 @@ def test_an_a2a_turn_names_its_task_and_a_later_attempt_follows_it(
 
     async def send_message(request: Any, **_: Any) -> Any:
         sent.append(request)
+        if len(sent) == 3:
+            raise A2AClientError("reset")
         yield StreamResponse(task=task("WORKING"))
         assert hook.events[-1] == ("turn_work", "t")
         yield StreamResponse(task=task("COMPLETED", "sent"))
@@ -1613,6 +1615,11 @@ def test_an_a2a_turn_names_its_task_and_a_later_attempt_follows_it(
             ("left", None),
         ]
         assert len(sent) == 2
+
+        # The connection breaks before the agent names a task: it may work on the message.
+        with pytest.raises(A2AAmbiguousSendError):
+            adapter.invoke_sync(prompt="test")
+        assert resuming.events[-1] == ("left", "") and len(sent) == 3
     finally:
         _durability._runtimes.pop()
 

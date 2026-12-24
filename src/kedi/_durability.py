@@ -274,8 +274,9 @@ class _TurnNotes:
     work: Any = None
     """What goes on outside Kedi for the turn, as its agent names it (an A2A task's id): given by
     the hook when an earlier attempt began it, so the turn follows it, or by the agent
-    (:func:`_turn_work`). None before it is known and once it has ended; a turn that fails with
-    ``work`` set lost sight of it."""
+    (:func:`_turn_work`). Empty while the agent may have the message and has not named its work;
+    None before that and once the work has ended. A turn that fails with ``work`` set lost sight of
+    it."""
     earlier: tuple[_EarlierCall, ...] = ()
     """The turn's calls that earlier attempts recorded, in their order, given by the hook: a harness
     that goes on with the turn may not have read what they returned."""
@@ -666,13 +667,14 @@ async def _unless_stopped() -> None:
 
 async def _turn_work(notes: _TurnNotes | None, work: Any) -> None:
     """The agent named the turn's work, which the hook records before the turn goes on; or, with
-    None, that work has ended. ``notes`` are the turn's own: a request inside another turn (a
-    judge's) is part of that one, and its work is not followed."""
+    None, that work has ended. Empty, the turn's message is on its way to the agent. ``notes`` are
+    the turn's own: a request inside another turn (a judge's) is part of that one, and its work is
+    not followed."""
     hook = _hook
     if hook is None or notes is None or not notes.active or notes.work == work:
         return
     notes.work = work
-    if work is not None:
+    if work:
         await hook.turn_work(notes)
 
 

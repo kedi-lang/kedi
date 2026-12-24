@@ -526,6 +526,7 @@ class A2AAdapter(HookRegistrationMixin):
             with agent_event_run(self.shortname) as resolver:
                 try:
                     if begun is None:
+                        await _durability._turn_work(notes, "")
                         await _consume_stream(
                             client.send_message(request, context=call_context),
                             accumulator=accumulator,
@@ -714,7 +715,7 @@ async def _consume_stream(
         async for response in stream:
             accumulator.add(response)
             if not accumulator.is_complete:
-                await _durability._turn_work(notes, accumulator.task_id)
+                await _durability._turn_work(notes, accumulator.task_id or "")
             if event_resolver is not None and accumulator.latest_message_text:
                 event_resolver.complete_message(
                     f"a2a:{accumulator.task_id or fallback_message_id}",
