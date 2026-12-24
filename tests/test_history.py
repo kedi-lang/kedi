@@ -1342,7 +1342,6 @@ def test_langchain_replays_complete_message_history_including_tool_results(
             return {"messages": [*messages, AIMessage(content="second answer")]}
 
     monkeypatch.setattr(adapter, "_chat_model_for_run", lambda: object())
-    monkeypatch.setattr(adapter, "_tools_for_run", _empty_async_tools)
     monkeypatch.setattr(adapter, "_create_agent", lambda **_kwargs: FakeAgent())
 
     state = ConversationState()
@@ -1397,10 +1396,6 @@ def test_langchain_history_does_not_commit_request_time_cache_markers() -> None:
     serialized = conversation.result_state["langchain_messages"]
     assert isinstance(serialized, list)
     assert "cache_control" not in str(serialized)
-
-
-async def _empty_async_tools() -> list[Any]:
-    return []
 
 
 def test_history_lsp_hover_highlighting_and_unsupported_adapter_error() -> None:

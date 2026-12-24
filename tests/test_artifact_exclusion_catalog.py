@@ -24,6 +24,7 @@ from kedi.agent_profile.mcp import McpServerSpec
 from kedi.artifacts import ArtifactManager, ArtifactPolicy
 from kedi.artifacts.policy import warn_unmatched_tool_exclusions
 from kedi.lang import compile_program, parse_program
+from tests.langchain_mcp import serve_langchain_mcp
 
 
 class ChatModel(FakeMessagesListChatModel):
@@ -56,14 +57,10 @@ def test_exclusions_use_underlying_native_catalog(kind, codemode, mcp, monkeypat
             lambda name, config: MCPToolset(server),
         )
 
-        class Client:
-            def __init__(self, configs):
-                pass
+        async def load(name, config):
+            return [StructuredTool.from_function(lookup)]
 
-            async def get_tools(self, *, server_name):
-                return [StructuredTool.from_function(lookup)]
-
-        monkeypatch.setattr("langchain_mcp_adapters.client.MultiServerMCPClient", Client)
+        serve_langchain_mcp(monkeypatch, load)
 
     adapter = (
         PydanticAdapter(

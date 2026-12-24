@@ -1,6 +1,5 @@
 from __future__ import annotations
 
-import asyncio
 import json
 from contextlib import AbstractContextManager, asynccontextmanager, contextmanager
 from contextvars import ContextVar
@@ -14,6 +13,7 @@ from pydantic_ai.output import OutputDataT
 from typing_extensions import Self
 
 from kedi.agent_adapter.adapters.langchain.chat_model import chat_model_from_id, stores_answers
+from kedi.agent_adapter.adapters.langchain.mcp import mcp_tools
 from kedi.agent_adapter.adapters.langchain.messages import (
     _apply_langchain_effort_settings,
     _capture_langchain_typesafe_decision_evidence,
@@ -36,7 +36,6 @@ from kedi.agent_adapter.adapters.langchain.structured import (
     as_output_tool,
 )
 from kedi.agent_adapter.adapters.langchain.tools import (
-    _langchain_mcp_server_configs,
     _langchain_projection_tools,
     _langchain_tool_from_spec,
     _langchain_tool_parameters_schema,
@@ -100,7 +99,6 @@ from kedi.agent_adapter.subagents import (
 )
 from kedi.agent_adapter.subagents.attempts import DelegationFailurePolicy, delegation_scope
 from kedi.agent_adapter.subagents.limits import SubagentUsageLimits
-from kedi.agent_adapter.telemetry import mcp_initialization_span
 from kedi.agent_adapter.tools.scope import ToolScope, current_artifact_admission
 from kedi.agent_adapter.tools.specs import ToolSpec, tool_approval_policy
 from kedi.agent_profile import (
@@ -1204,11 +1202,8 @@ class LangChainAdapter(HookRegistrationMixin):
             kwargs["checkpointer"] = InMemorySaver(serde=KediCheckpointSerializer())
         return create_agent(**kwargs)
 
-    async def _tools_for_run(self) -> list[Any]:
-        tools = [
-            *self.scoped_tools,
-            *await self._mcp_tools_for_profile(self.active_profile),
-        ]
+    def _tools_for_run(self, mcp: Sequence[Any]) -> list[Any]:
+        tools = [*self.scoped_tools, *mcp]
         names: set[str] = set()
         for tool in tools:
             name = tool.name
@@ -1369,7 +1364,16 @@ class LangChainAdapter(HookRegistrationMixin):
     async def _projected_tools_for_run(
         self, submissions: SubmittedFields | None = None
     ) -> AsyncGenerator[CodeModeProjection, None]:
-        native_tools = await self._tools_for_run()
+        async with mcp_tools(self.active_profile, adapter_shortname=self.shortname) as mcp:
+            projection = self._tool_projection(self._tools_for_run(mcp), submissions)
+            try:
+                yield projection
+            finally:
+                await projection.close()
+
+    def _tool_projection(
+        self, native_tools: list[Any], submissions: SubmittedFields | None
+    ) -> CodeModeProjection:
         admission = current_artifact_admission()
         if admission is not None:
             _manager, policy = admission
@@ -1396,8 +1400,7 @@ class LangChainAdapter(HookRegistrationMixin):
                 from .reason import tools_with_reason
 
                 native_tools = tools_with_reason(native_tools, self.scoped_tool_specs)
-            yield CodeModeProjection(tools=tuple(native_tools))
-            return
+            return CodeModeProjection(tools=tuple(native_tools))
 
         limits = CodeModeLimits(**settings.limit_values())
         known_specs = {tool.name: tool for tool in self.scoped_tool_specs}
@@ -1409,7 +1412,7 @@ class LangChainAdapter(HookRegistrationMixin):
             elif spec.json_schema is None:
                 spec = replace(spec, json_schema=_langchain_tool_parameters_schema(tool))
             specs.append(spec)
-        projection = codemode_projection(
+        return codemode_projection(
             specs,
             limits=limits,
             policies=(),
@@ -1423,62 +1426,6 @@ class LangChainAdapter(HookRegistrationMixin):
             submissions=submissions,
             snapshots=run_sandbox_snapshots(settings),
         )
-        try:
-            yield projection
-        finally:
-            await projection.close()
-
-    async def _mcp_tools_for_profile(self, profile: AgentProfile) -> list[Any]:
-        if not profile.mcp_servers:
-            return []
-        try:
-            from langchain_mcp_adapters.client import MultiServerMCPClient
-        except ImportError as exc:
-            raise ModuleNotFoundError(
-                "LangChainAdapter MCP support requires langchain-mcp-adapters. "
-                "Install with: uv add 'kedi[langchain]'"
-            ) from exc
-        client = MultiServerMCPClient(cast(Any, _langchain_mcp_server_configs(profile)))
-        transports = {server.transport for server in profile.mcp_servers}
-        transport = next(iter(transports)) if len(transports) == 1 else "mixed"
-        with mcp_initialization_span(
-            adapter_shortname=self.shortname,
-            server_name="langchain_mcp",
-            transport=transport,
-            server_count=len(profile.mcp_servers),
-        ) as active:
-            from kedi.agent_profile.capabilities import capability_mcp_policy, mcp_server_identity
-
-            for server in profile.mcp_servers:
-                capability_mcp_policy(profile, mcp_server_identity(server))
-            discoveries = [
-                asyncio.create_task(client.get_tools(server_name=f"kedi_mcp_{index}"))
-                for index in range(len(profile.mcp_servers))
-            ]
-            try:
-                discovered_by_server = await asyncio.gather(*discoveries)
-            finally:
-                # gather does not cancel siblings when one discovery fails.
-                for discovery in discoveries:
-                    if not discovery.done():
-                        discovery.cancel()
-                await asyncio.gather(*discoveries, return_exceptions=True)
-            tools = []
-            for server, discovered in zip(profile.mcp_servers, discovered_by_server, strict=True):
-                for tool in discovered:
-                    metadata = getattr(tool, "metadata", None)
-                    tool.metadata = {
-                        **(dict(metadata) if isinstance(metadata, Mapping) else {}),
-                        "kedi_origin": "mcp",
-                        "kedi_mcp_server": mcp_server_identity(server),
-                    }
-                tools.extend(discovered)
-            active.set_attribute("kedi.mcp.tool_count", len(tools))
-            active.add_event(
-                "mcp tools discovered",
-                {"kedi.mcp.tool_count": len(tools)},
-            )
-            return tools
 
 
 def _final_text(result: Any, submissions: SubmittedFields | None) -> str:

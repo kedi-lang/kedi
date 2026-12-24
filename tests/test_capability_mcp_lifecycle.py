@@ -13,11 +13,13 @@ from pydantic_ai.mcp import MCPToolset
 from pydantic_ai.models.function import FunctionModel
 
 from kedi.agent_adapter.adapters import LangChainAdapter, PydanticAdapter
+from kedi.agent_adapter.adapters.langchain.mcp import mcp_tools
 from kedi.agent_adapter.approvals.policy import ApprovalPolicy
 from kedi.agent_profile import AgentProfile
 from kedi.agent_profile.capabilities import AppliedCapability
 from kedi.agent_profile.mcp import McpServerSpec
 from kedi.errors import KediExecutionError
+from tests.langchain_mcp import serve_langchain_mcp
 
 
 def owned_profile(*servers):
@@ -34,35 +36,33 @@ def owned_profile(*servers):
     )
 
 
+async def connected(profile):
+    async with mcp_tools(profile, adapter_shortname="langchain") as tools:
+        return [tool.name for tool in tools]
+
+
 @pytest.mark.parametrize("cancel", [False, True])
 def test_langchain_discovery_closes_siblings_before_error_escapes(monkeypatch, cancel):
     async def scenario():
         entered = asyncio.Event()
         closed = []
 
-        class Client:
-            def __init__(self, configs):
-                pass
+        async def load(name, config):
+            try:
+                if name == "kedi_mcp_0":
+                    entered.set()
+                    await asyncio.Event().wait()
+                else:
+                    await entered.wait()
+                    if not cancel:
+                        raise RuntimeError("MCP discovery failed")
+                    await asyncio.Event().wait()
+            finally:
+                closed.append(name)
 
-            async def get_tools(self, *, server_name):
-                try:
-                    if server_name == "kedi_mcp_0":
-                        entered.set()
-                        await asyncio.Event().wait()
-                    else:
-                        await entered.wait()
-                        if not cancel:
-                            raise RuntimeError("MCP discovery failed")
-                        await asyncio.Event().wait()
-                finally:
-                    closed.append(server_name)
-
-        monkeypatch.setattr("langchain_mcp_adapters.client.MultiServerMCPClient", Client)
-        adapter = LangChainAdapter(
-            FakeMessagesListChatModel(responses=[AIMessage(content="unused")])
-        )
+        serve_langchain_mcp(monkeypatch, load)
         profile = owned_profile(McpServerSpec(command="reader"), McpServerSpec(command="writer"))
-        task = asyncio.create_task(adapter._mcp_tools_for_profile(profile))
+        task = asyncio.create_task(connected(profile))
         await asyncio.wait_for(entered.wait(), 2)
         if cancel:
             task.cancel()
@@ -76,15 +76,11 @@ def test_langchain_discovery_closes_siblings_before_error_escapes(monkeypatch, c
 def test_langchain_conflicting_ownership_rejects_before_discovery(monkeypatch):
     calls = []
 
-    class Client:
-        def __init__(self, configs):
-            pass
+    async def load(name, config):
+        calls.append(name)
+        return []
 
-        async def get_tools(self, *, server_name):
-            calls.append(server_name)
-            return []
-
-    monkeypatch.setattr("langchain_mcp_adapters.client.MultiServerMCPClient", Client)
+    serve_langchain_mcp(monkeypatch, load)
     profile = owned_profile(McpServerSpec(command="reader"))
     original = profile.capabilities[0]
     conflicting = replace(
@@ -94,9 +90,8 @@ def test_langchain_conflicting_ownership_rejects_before_discovery(monkeypatch):
         profile=replace(original.profile, approval=ApprovalPolicy.deny()),
     )
     profile = replace(profile, capabilities=(original, conflicting))
-    adapter = LangChainAdapter(FakeMessagesListChatModel(responses=[AIMessage(content="unused")]))
     with pytest.raises(KediExecutionError, match="Conflicting capability approval"):
-        asyncio.run(adapter._mcp_tools_for_profile(profile))
+        asyncio.run(connected(profile))
     assert calls == []
 
 
@@ -108,19 +103,15 @@ def test_langchain_duplicate_mcp_catalog_fails_before_model(monkeypatch, codemod
         calls.append("tool")
         return "unused"
 
-    class Client:
-        def __init__(self, configs):
-            pass
-
-        async def get_tools(self, *, server_name):
-            return [StructuredTool.from_function(lookup, description="Find a revision.")]
+    async def load(name, config):
+        return [StructuredTool.from_function(lookup, description="Find a revision.")]
 
     class Model(FakeMessagesListChatModel):
         def bind_tools(self, tools, **kwargs):
             calls.append("model")
             return self
 
-    monkeypatch.setattr("langchain_mcp_adapters.client.MultiServerMCPClient", Client)
+    serve_langchain_mcp(monkeypatch, load)
     adapter = LangChainAdapter(Model(responses=[AIMessage(content="unused")]), codemode=codemode)
     profile = owned_profile(McpServerSpec(command="reader"), McpServerSpec(command="writer"))
     with adapter.profile_override(profile), pytest.raises(ValueError, match="Duplicate.*lookup"):

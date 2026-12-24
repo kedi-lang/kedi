@@ -25,6 +25,7 @@ from kedi.agent_profile.capabilities import (
 from kedi.agent_profile.hooks import HookSettings
 from kedi.agent_profile.mcp import McpServerSpec
 from kedi.errors import KediExecutionError
+from tests.langchain_mcp import serve_langchain_mcp
 
 
 def mcp_profile(events, *, deferred=False, deny_read=False):
@@ -146,17 +147,9 @@ def test_langchain_mcp_keeps_server_ownership_through_native_middleware(
         executed.append("write")
         return "written"
 
-    class Client:
-        def __init__(self, configs):
-            self.configs = configs
-
-        async def get_tools(self, *, server_name):
-            function = (
-                read_document
-                if self.configs[server_name]["command"] == "reader"
-                else write_document
-            )
-            return [StructuredTool.from_function(function, description=function.__name__)]
+    async def load(name, config):
+        function = read_document if config["command"] == "reader" else write_document
+        return [StructuredTool.from_function(function, description=function.__name__)]
 
     class Model(FakeMessagesListChatModel):
         def bind_tools(self, tools, **kwargs):
@@ -172,7 +165,7 @@ def test_langchain_mcp_keeps_server_ownership_through_native_middleware(
                 assert denied and "denied" in str(denied[-1].content)
             return super()._generate(messages, stop=stop, run_manager=run_manager, **kwargs)
 
-    monkeypatch.setattr("langchain_mcp_adapters.client.MultiServerMCPClient", Client)
+    serve_langchain_mcp(monkeypatch, load)
     responses = (
         [
             AIMessage(
