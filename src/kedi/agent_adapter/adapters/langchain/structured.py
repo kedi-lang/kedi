@@ -22,6 +22,7 @@ from __future__ import annotations
 import re
 from typing import Any, cast
 
+from kedi.agent_adapter.direct import OUTPUT_NAME
 from kedi.agent_adapter.output_schema import map_field
 from kedi.agent_adapter.prefix_cache import langchain_provider_cache_policy
 from kedi.errors import KediExecutionError
@@ -82,6 +83,14 @@ def with_native_output(chat: Any) -> Any:
     if getattr(chat, "model", None) != _CLAUDE_HAIKU:
         return chat
     return chat.model_copy(update={"profile": {**(chat.profile or {}), "structured_output": True}})
+
+
+def as_output_tool(schema: dict[str, Any]) -> dict[str, Any]:
+    """The schema of an agent's typed answer. LangChain reads the name and the description of the
+    tool that takes the answer from it: they are those of the tool on the Pydantic AI adapter."""
+
+    description = schema.get("description") or "The final response which ends this conversation"
+    return {**schema, "title": OUTPUT_NAME, "description": description}
 
 
 def native_structured_output(chat: Any) -> bool:

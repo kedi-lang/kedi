@@ -10,6 +10,8 @@ from typing import (
     Sequence,
 )
 
+from pydantic_ai.profiles.openai import openai_model_profile
+
 from kedi.agent_adapter.codemode import CodeModeError
 from kedi.agent_adapter.events import AgentMessageResolver
 from kedi.agent_adapter.invocation import InvocationUsage
@@ -250,6 +252,18 @@ def _usage_int(values: Mapping[str, Any], *names: str) -> int:
     return 0
 
 
+def _takes_minimal_effort(model: str | Any) -> bool:
+    """The lowest effort of Claude and of the newer OpenAI models is `low`: they refuse `minimal`.
+    Which OpenAI models take it is Pydantic AI's knowledge, so both adapters send the same."""
+
+    provider = langchain_provider_cache_policy(model).provider
+    if provider != "openai":
+        return provider != "anthropic"
+    name = model.rpartition(":")[2] if isinstance(model, str) else model.model_name
+    profile = openai_model_profile(name) or {}
+    return profile.get("openai_supports_minimal_reasoning_effort", True)
+
+
 def _apply_langchain_effort_settings(
     settings: dict[str, Any],
     model: str | Any,
@@ -258,8 +272,7 @@ def _apply_langchain_effort_settings(
     if effort is None:
         return
     mapped = pydantic_effort_value(effort)
-    if mapped == "minimal" and langchain_provider_cache_policy(model).provider == "anthropic":
-        # Claude's lowest effort is `low`; ChatAnthropic refuses `minimal`.
+    if mapped == "minimal" and not _takes_minimal_effort(model):
         mapped = "low"
     existing = settings.get("reasoning", getattr(model, "reasoning", None))
     if (isinstance(model, str) and model.startswith("openrouter:")) or isinstance(

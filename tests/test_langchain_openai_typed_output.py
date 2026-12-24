@@ -214,7 +214,7 @@ async def test_a_typed_agent_turn_on_the_responses_api_takes_one_request() -> No
 
     def handle(request: httpx.Request) -> httpx.Response:
         bodies.append(json.loads(request.content))
-        return _call({"name": "Apollo", "when": "2026-11-03"}, tool="Launch")
+        return _call({"name": "Apollo", "when": "2026-11-03"})
 
     async with httpx.AsyncClient(transport=httpx.MockTransport(handle)) as client:
         chat = _openai(use_responses_api=True, max_retries=0, http_async_client=client)
@@ -225,7 +225,45 @@ async def test_a_typed_agent_turn_on_the_responses_api_takes_one_request() -> No
 
     assert result == Launch(name="Apollo", when=date(2026, 11, 3))
     [body] = bodies
-    [tool] = [tool for tool in body["tools"] if tool["name"] == "Launch"]
+    [tool] = [tool for tool in body["tools"] if tool["name"] == OUTPUT_NAME]
+    assert tool["description"] == "A barge's launch."
     assert tool["parameters"]["properties"]["when"]["format"] == "date"
     assert body["tool_choice"] == "required"
     assert "format" not in body.get("text", {})
+
+
+def test_an_agent_is_told_which_tool_ends_its_turn() -> None:
+    # Named "_OutputModel" and without a description, the tool was no answer to gpt-6-luna: it had
+    # to call a tool, and wrote messages until the Codex backend cut the response.
+    tools: list[dict[str, Any]] = []
+
+    def handle(request: httpx.Request) -> httpx.Response:
+        [tool] = [t for t in json.loads(request.content)["tools"] if t["name"] == OUTPUT_NAME]
+        tools.append(tool)
+        if len(tools) == 1:
+            return _call({"berth": 7})
+        return _call({"task_summary": "Read the log.", "final_result": {"number": 8}})
+
+    chat = _openai(
+        use_responses_api=True,
+        max_retries=0,
+        http_async_client=httpx.AsyncClient(transport=httpx.MockTransport(handle)),
+    )
+    source = (
+        "~Berth(number: int)\n"
+        "> profile: clerk:\n    > output: Berth\n"
+        "> profile: office:\n    > subagent: clerk\n"
+        "> use: office\n"
+        ">> The barge lies at berth [berth: int].\n"
+        "> task [job]: clerk:\n    >> Read the berth from the log.\n"
+        "> await [read]: job\n"
+        "= `(berth, read.output.number)`\n"
+    )
+    runtime = compile_program(parse_program(source), agent=LangChainAdapter(chat))
+    try:
+        assert runtime.run_main() == (7, 8)
+    finally:
+        runtime.artifacts.close()
+
+    ends = "The final response which ends this conversation"
+    assert [tool["description"] for tool in tools] == [ends, ends]

@@ -211,10 +211,14 @@ def test_an_offered_output_tool_is_read_from_the_call_or_left_unparsed() -> None
         ("anthropic:claude-sonnet-5-5", "minimal", "low"),
         ("anthropic:claude-sonnet-5-5", "max", "xhigh"),
         ("openai:gpt-5", "minimal", "minimal"),
+        ("openai:gpt-6.2-sol", "minimal", "low"),
+        ("openrouter:openai/gpt-6.2-sol", "minimal", "minimal"),
     ],
 )
-def test_minimal_effort_on_claude_is_its_lowest_level(model: str, effort: str, sent: str) -> None:
-    # ChatAnthropic refuses `minimal`: Claude's levels start at `low`.
+def test_minimal_effort_is_the_lowest_level_a_model_takes(
+    model: str, effort: str, sent: str
+) -> None:
+    # ChatAnthropic refuses `minimal`, and so does OpenAI for its newer models.
     settings: dict[str, Any] = {}
     _apply_langchain_effort_settings(settings, model, effort)
-    assert settings == {"reasoning_effort": sent}
+    assert settings in ({"reasoning_effort": sent}, {"reasoning": {"effort": sent}})

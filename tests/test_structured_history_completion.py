@@ -125,7 +125,9 @@ def test_next_model_request_omits_completed_structured_turn(adapter_name):
             responses=[
                 AIMessage(
                     content="",
-                    tool_calls=[{"name": "Outcome", "args": {"value": "ok"}, "id": f"out-{i}"}],
+                    tool_calls=[
+                        {"name": "final_result", "args": {"value": "ok"}, "id": f"out-{i}"}
+                    ],
                 )
                 for i in range(2)
             ]

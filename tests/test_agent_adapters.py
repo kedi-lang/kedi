@@ -1163,7 +1163,11 @@ def test_langchain_subagent_execution_contract(monkeypatch: pytest.MonkeyPatch) 
     assert "recursion_limit" not in seen["payload"]
     assert "usage_limits" not in seen["payload"]
     assert seen["config"]["recursion_limit"] == 21
-    assert seen["agent_kwargs"]["response_format"] == {"type": "object"}
+    assert seen["agent_kwargs"]["response_format"] == {
+        "type": "object",
+        "title": "final_result",
+        "description": "The final response which ends this conversation",
+    }
     assert seen["agent_kwargs"]["system_prompt"] == "child system"
     assert adapter.telemetry_model_name() is None
     assert usages == [

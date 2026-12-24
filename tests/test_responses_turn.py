@@ -64,7 +64,9 @@ def _model(framework: str, *, structured: bool = False) -> tuple[Any, dict[str, 
             return super()._generate(*args, **kwargs)
 
     response = (
-        AIMessage(content="", tool_calls=[{"name": "Result", "args": {"value": 1}, "id": "result"}])
+        AIMessage(
+            content="", tool_calls=[{"name": "final_result", "args": {"value": 1}, "id": "result"}]
+        )
         if structured
         else AIMessage(content="ok")
     )

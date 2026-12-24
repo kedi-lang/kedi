@@ -249,7 +249,7 @@ def _artifact_langchain(stored: list[str], searches: list[Any]) -> Any:
                 return call("read_artifact", {"ref_id": stored[-1]})
             if last.tool_call_id == "search_artifacts":
                 searches.append(_decoded(last.content))
-            return call("_OutputModel", {"value": 5})
+            return call("final_result", {"value": 5})
 
     return LangChainAdapter(Artifacts())
 

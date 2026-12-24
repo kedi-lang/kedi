@@ -59,7 +59,7 @@ ENVELOPE = {"task_summary": "Checked.", "final_result": {"status": "delivered"}}
 
 def _envelope_call(index: int) -> dict[str, Any]:
     return {
-        "name": "KediSubagentResult",
+        "name": "final_result",
         "args": ENVELOPE,
         "id": f"out-{index}",
         "type": "tool_call",
