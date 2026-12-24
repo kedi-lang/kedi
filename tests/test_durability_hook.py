@@ -6,6 +6,7 @@ from __future__ import annotations
 
 import asyncio
 import inspect
+import pickle
 from contextlib import contextmanager, nullcontext
 from threading import Event
 from typing import Any
@@ -63,6 +64,10 @@ class Recorder:
     def python(self, run: _durability._PythonRun, execute: Any) -> Any:
         self.events.append(("python", run))
         return execute()
+
+    def text(self, text: _durability._Text, make: Any) -> Any:
+        self.events.append(("text", text))
+        return make()
 
     def approval(self, call: _durability._Approval, decide: Any) -> Any:
         self.events.append(("approval", call))
@@ -680,6 +685,87 @@ def test_a_directives_value_passes_the_hook_and_a_handler_does_not(hook: Recorde
     }
     assert directives["0.5 if FAST else 0.1"].frames[-1].span.start_line == 7  # its own line
     assert all(r.kind != "directive" or "approve" not in r.code for r in _python_runs(hook))
+
+
+SHOWN = """```
+from pydantic import BaseModel
+from kedi.media import Image
+class Row(BaseModel):
+    x: int = 1
+```
+@listed() -> list[int]:
+  = `[7]`
+[rows: Any] = `[{"x": 0}]`
+[row: Any] = `Row()`
+[photos: Any] = `[Image(data=bytes([137, 80, 78, 71, 13, 10, 26, 10]), media_type="image/png")]`
+[name] = Ada
+[a] << By name <rows> of <name>
+[b] << In Python <`rows`>
+>> In a field [c] of <rows>
+[d] << By reference <<rows>>
+>> In a field [e] of the reference <<rows>>
+[f] << A call <listed()>
+[g] << A reference to a call <<listed()>>
+[h] << A model <<row>>
+[i] << Media <<photos>>
+> if: <rows> has rows
+  [name] := Bo
+[found: list[str]] << List fruits
+[j] << Still to come: <found>
+[k] << And its reference: <<found>>
+>> In a field [l] of <found>
+= <a> <b> <c> <d> <e> <f> <g> <h> <i> <j> <k> <l> <rows>
+"""
+
+
+def run_shown() -> tuple[str, list[str]]:
+    """The program's result, and what its requests showed."""
+    prompts: list[str] = []
+
+    def model(messages: Any, info: Any) -> ModelResponse:
+        prompts.append(str([p.content for m in messages for p in m.parts if p.part_kind[0] == "u"]))
+        if not info.output_tools:
+            return ModelResponse(parts=[TextPart("ok")])
+        tool = info.output_tools[0]
+        answers = {"array": ["fig"], "boolean": True, "string": "ok"}
+        fields = tool.parameters_json_schema["properties"].items()
+        return ModelResponse(
+            parts=[ToolCallPart(tool.name, {name: answers[of["type"]] for name, of in fields})]
+        )
+
+    result = run(SHOWN, PydanticAdapter(FunctionModel(model)), agent=False)
+    return result, sorted(prompts)
+
+
+def test_what_a_template_shows_of_a_value_that_can_change_passes_the_hook() -> None:
+    """A durable run records it: the lines beside it can change the value before a resume makes the
+    text again. A text, a number, media and what is still to come do not pass the hook."""
+    shown = run_shown()
+
+    class Recorded(Recorder):
+        def text(self, text: _durability._Text, make: Any) -> Any:
+            return pickle.loads(pickle.dumps(super().text(text, make)))
+
+    recorder = Recorded()
+    _durability._install(recorder)
+    try:
+        assert run_shown() == shown
+    finally:
+        _durability._uninstall()
+    texts = recorder.of("text")
+    assert [text.subject for text in texts] == [
+        "rows", "`rows`", "rows", "<rows>", "<rows>", "listed()", "<listed()>", "<row>", "rows",
+        "rows",
+    ]  # fmt: skip
+    assert all(text.frames for text in texts)
+
+
+def test_what_the_hook_answers_is_what_a_template_shows(hook: Recorder) -> None:
+    program = "[rows: Any] = `[1]`\n= <rows>\n"
+    adapter = PydanticAdapter(scripted_pydantic())
+    assert run(program, adapter, agent=False) == "[1]"
+    hook.text = lambda text, make: "[earlier]"
+    assert run(program, adapter, agent=False) == "[earlier]"
 
 
 HISTORY_PROCESSOR = """@keep_recent(ctx: Any) -> list[Any]:

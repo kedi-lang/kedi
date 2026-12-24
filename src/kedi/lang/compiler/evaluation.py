@@ -247,7 +247,10 @@ def _call_subject(seg: CallSegment) -> str:
 
 
 def _call_reference(seg: CallSegment, value: Any) -> Reference:
-    return reference(native_value(value), call=seg.name)
+    value = native_value(value)
+    return _durability._shown(
+        value, f"<{_call_subject(seg)}>", lambda: reference(value, call=seg.name)
+    )
 
 
 def render_prompt_parts(

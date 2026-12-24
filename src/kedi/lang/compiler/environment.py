@@ -643,7 +643,9 @@ def substitution_text(value: Any, subject: str) -> str:
     ``<<x>>``).
     """
 
-    return substitution_value_and_text(value, subject)[1]
+    return _durability._shown(
+        value, subject, lambda: substitution_value_and_text(value, subject)[1]
+    )
 
 
 def substitution_value_and_text(value: Any, subject: str) -> tuple[Any, str]:

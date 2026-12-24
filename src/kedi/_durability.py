@@ -18,6 +18,9 @@ A package installs one hook with :func:`_install`. While it is installed:
   definitions (the prelude, type expressions, defaults), Python inside a history processor or
   its condition, even one written as a Kedi procedure (``_running_live``), and connections (MCP
   servers, an agent's connection);
+- what a prompt or an output shows of a list, a dict or a model that the program has is handed to
+  the hook with ``text``: other code can change the value by the time a resume makes that text
+  again. What a request shows of a value that is still to come (``_as_it_comes``) is not;
 - ``KediRuntime.run_main`` reports its start and end, and requests, tool calls and Python carry
   the running program's trace frames, which name the Kedi statement that made them. A procedure
   imported from another module runs on that module's runtime: its frames follow the caller's.
@@ -158,6 +161,15 @@ class _Approval:
     handler: Any
     """What decides. One with a ``restore`` method is told of a recorded answer, so it keeps its own
     state."""
+
+
+@dataclass(frozen=True)
+class _Text:
+    """What a template shows of a list, a dict or a model."""
+
+    frames: tuple[KediTraceFrame, ...]
+    subject: str
+    """What stands inside ``<...>``."""
 
 
 @dataclass(frozen=True)
@@ -383,6 +395,8 @@ class _Hook(Protocol):
     def tool_call_sync(self, call: _ToolCall, send: Callable[[], Any]) -> Any: ...
 
     def python(self, run: _PythonRun, execute: Callable[[], Any]) -> Any: ...
+
+    def text(self, text: _Text, make: Callable[[], Any]) -> Any: ...
 
     def approval(self, call: _Approval, decide: Callable[[], Any]) -> Any: ...
 
@@ -865,6 +879,32 @@ def _python(
         return execute()
     frames = _frames() + ((at,) if at is not None else ())
     return hook.python(_PythonRun(kind, frames, code, runtime, env), execute)
+
+
+def _shown(value: Any, subject: str, make: Callable[[], Any]) -> Any:
+    """What a template shows of a value, made by ``make``: through the hook, if there is one and
+    other code can change the value. (Media are the value itself: what is shown is their name.)"""
+    hook = _hook
+    if hook is None or not _runtimes or _in_turn() or _live.get():
+        return make()
+    from .media import contains_media
+    from .text_form import is_structured
+
+    frames = _frames()
+    if not frames or not is_structured(value) or contains_media(value):
+        return make()
+    return hook.text(_Text(frames, subject), make)
+
+
+def _as_it_comes(show: Callable[[Any], Any]) -> Callable[[Any], Any]:
+    """``show`` for a value that is still to come: it is shown as the request that gives it ends,
+    which is no step of the program."""
+
+    def shown(value: Any) -> Any:
+        with _running_live():
+            return show(value)
+
+    return shown
 
 
 def _writes_back() -> None:
