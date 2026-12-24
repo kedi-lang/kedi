@@ -414,7 +414,9 @@ class _Hook(Protocol):
 
     async def turn_step_async(self, step: _TurnStep, run: Callable[[], Awaitable[Any]]) -> Any: ...
 
-    def assigned(self, owner: dict[str, Any], name: str) -> None: ...
+    def writes_back(self) -> None: ...
+
+    def assigned(self, owner: dict[str, Any], name: str, previous: Any) -> None: ...
 
     def binding(self, frames: tuple[KediTraceFrame, ...]) -> AbstractContextManager[None]: ...
 
@@ -865,10 +867,17 @@ def _python(
     return hook.python(_PythonRun(kind, frames, code, runtime, env), execute)
 
 
-def _noted_assignment(owner: dict[str, Any], name: str) -> None:
-    """A binding of ``owner`` that exists was assigned a value (``[x] := ...``, or Python's)."""
+def _writes_back() -> None:
+    """The Python code that runs here is over, and the bindings it assigned get their values now."""
     if _hook is not None:
-        _hook.assigned(owner, name)
+        _hook.writes_back()
+
+
+def _noted_assignment(owner: dict[str, Any], name: str, previous: Any) -> None:
+    """A binding of ``owner`` that exists was assigned a value (``[x] := ...``, or Python's) in
+    place of ``previous``."""
+    if _hook is not None:
+        _hook.assigned(owner, name, previous)
 
 
 def _binding(line: Any) -> AbstractContextManager[None]:

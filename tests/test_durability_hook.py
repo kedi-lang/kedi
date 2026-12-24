@@ -112,7 +112,9 @@ class Recorder:
         self.events.append(("turn_step", step))
         return await run()
 
-    def assigned(self, owner: dict[str, Any], name: str) -> None: ...
+    def writes_back(self) -> None: ...
+
+    def assigned(self, owner: dict[str, Any], name: str, previous: Any) -> None: ...
 
     def binding(self, frames: Any) -> Any:
         return nullcontext()
@@ -1916,7 +1918,7 @@ def test_the_scopes_of_the_running_statement_and_assignments_reach_the_hook(
 ) -> None:
     """A hook can compare what a call's Python can reach of the program: the scopes the statement
     sees, the caller's of an imported procedure too. Assigning an existing binding is told, by
-    Kedi (`:=`) or Python; a new binding is not."""
+    Kedi (`:=`) or Python, with the value that it held; a new binding is not."""
     (tmp_path / "helpers.kedi").write_text(
         "@ask(word: str) -> str:\n  [inner: list[str]] = `[word]`\n"
         "  > loop [i]: `[1]`:\n    [said] << Say hi to <word>\n    [inner] := `[said]`\n"
@@ -1932,8 +1934,8 @@ def test_the_scopes_of_the_running_statement_and_assignments_reach_the_hook(
             self.scopes.append(_durability._scopes())
             return await send()
 
-        def assigned(self, owner: dict[str, Any], name: str) -> None:
-            self.events.append(("assigned", name, owner))
+        def assigned(self, owner: dict[str, Any], name: str, previous: Any) -> None:
+            self.events.append(("assigned", name, owner, previous))
 
     looking = Looking()
     assert _durability._scopes() == []
@@ -1957,9 +1959,33 @@ def test_the_scopes_of_the_running_statement_and_assignments_reach_the_hook(
     module, program = scopes[0][0], scopes[-1][0]
     assert module is not runtime and program is runtime
     assigned = [event[1:] for event in looking.events if event[0] == "assigned"]
-    assert [name for name, _ in assigned] == ["inner", "n"]
+    assert [(name, previous) for name, _, previous in assigned] == [("inner", ["a"]), ("n", 1)]
     # The scopes are the program's own, though the request ran in a job with a copy of them.
     assert assigned[0][1] is scopes[1][1] and assigned[1][1] is scopes[-1][1]
+
+
+def test_the_end_of_python_code_is_told_before_its_bindings_get_their_values() -> None:
+    """The values of a line get into the bindings at once for what waits from there on."""
+    held: list[Any] = []
+
+    class Looking(Recorder):
+        def writes_back(self) -> None:
+            _, scope = _durability._scopes()[-1]
+            held.append(("over", scope["n"], scope["m"]))
+
+        def assigned(self, owner: dict[str, Any], name: str, previous: Any) -> None:
+            held.append((name, previous, owner[name]))
+
+    _durability._install(Looking())
+    try:
+        runtime = compile_program(
+            parse_program("[n: int] = `1`\n[m: int] = `2`\n`n, m = m, n`\n= <n> <m>\n"),
+            adapter=PydanticAdapter(scripted_pydantic()),
+        )
+        assert runtime.run_main() == "2 1"
+    finally:
+        _durability._uninstall()
+    assert held == [("over", 1, 2), ("n", 1, 2), ("m", 2, 1)]
 
 
 def test_a_statement_that_binds_a_value_is_told_around_the_value_and_the_binding() -> None:

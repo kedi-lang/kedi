@@ -11,7 +11,7 @@ import keyword
 import linecache
 import re
 import typing
-from collections.abc import Generator, Mapping
+from collections.abc import Generator, Iterable, Mapping
 from contextlib import contextmanager
 from contextvars import ContextVar
 from dataclasses import dataclass
@@ -539,8 +539,7 @@ def running_python(
         (owners[name], name, validate_owned_value(rt, owners[name], name, value, env))
         for name, value in sorted(written.items())
     ]
-    for owner, name, value in validated:
-        write_owned_value(owner, name, value)
+    write_owned_values(validated)
 
 
 def assert_kedienv_routing() -> None:
@@ -712,6 +711,7 @@ def snapshot_visible_values(mapping: dict[str, Any]) -> VisibleValues:
 def write_owned_value(owner: dict[str, Any], name: str, value: Any) -> None:
     """Update a binding through its recorded owner without redeclaring it."""
     assert_not_cli_args_identifier(name)
+    previous = dict.get(owner, name)
     if isinstance(owner, ScopeFrame):
         if not owner.owns(name):
             raise RuntimeError(f"Scope frame does not own binding {name!r}")
@@ -723,7 +723,15 @@ def write_owned_value(owner: dict[str, Any], name: str, value: Any) -> None:
             owner._binding_metadata[name] = dataclasses.replace(metadata, decision=None)
     else:
         owner[name] = value
-    _durability._noted_assignment(owner, name)
+    _durability._noted_assignment(owner, name, previous)
+
+
+def write_owned_values(assigned: Iterable[tuple[dict[str, Any], str, Any]]) -> None:
+    """Give the bindings what Python code assigned them, each through its owner. The values passed
+    their type contracts, all of them."""
+    _durability._writes_back()
+    for owner, name, value in assigned:
+        write_owned_value(owner, name, value)
 
 
 def validate_owned_value(
