@@ -273,7 +273,7 @@ def test_literal_default_and_native_initialization_helpers() -> None:
         initialize_value_from_native("1", KediType("int"), rt, {})
     assert initialize_value_from_native("x", KediType("str"), rt, {}) == "x"
     assert initialize_value_from_native(1, KediType("int"), rt, {}) == 1
-    with pytest.raises(TypeError, match="Native initialization value"):
+    with pytest.raises(TypeError, match="Native initialization value .* type: Input should"):
         initialize_value_from_native([1], KediType("int"), rt, {})
     pop_type_env(KediRuntime())
 

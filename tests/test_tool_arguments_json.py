@@ -148,7 +148,19 @@ def test_a_python_functions_own_value_is_validated_as_the_object_it_is() -> None
 def test_a_tool_argument_is_still_validated_strictly() -> None:
     refused = _tool_result("count: int", {"count": "7"}, "count")
 
-    assert "Parameter 'count' does not match annotated type" in refused
+    assert "Parameter 'count' does not match annotated type: Input should be a valid" in refused
+
+
+def test_a_refused_argument_says_where_it_does_not_fit_and_why() -> None:
+    """A model corrects what it is told of, as with a Python function's arguments."""
+    plans = [{"name": "Apollo", "when": "2026-11-03"}, {"name": "Gemini", "when": "3 November"}]
+    refused = _tool_result("plans: list[Launch]", {"plans": plans}, "len(plans)")
+
+    assert (
+        "'plans' does not match annotated type: [1].when: Input should be a valid date" in refused
+    )
+    missing = _tool_result("launch: Launch", {"launch": {"name": "Apollo"}}, "launch.name")
+    assert "'launch' does not match annotated type: when: Field required" in missing
 
 
 def test_a_type_argument_is_read_from_a_json_object_or_its_text() -> None:

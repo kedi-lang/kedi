@@ -21,7 +21,7 @@ from pydantic import BaseModel, ConfigDict, Field, TypeAdapter, ValidationError
 
 from ...core import KediRuntime
 from ...dynamic_models import build_dynamic_model
-from ...errors import KediTypeExecutionError
+from ...errors import KediTypeExecutionError, validation_summary
 from ...resolved_types import is_resolved_kedi_type
 from ..ast import (
     TypeApply,
@@ -558,10 +558,13 @@ def _is_immutable_default(value: Any) -> bool:
 
 
 def mismatch_message(message: str, exc: BaseException) -> str:
-    """A type mismatch message with the media reason, when a media value caused it."""
+    """A type mismatch message with its reason: where the value does not fit, and why. A model
+    reads it about the arguments of its own call."""
     from ...media import media_error_detail
 
     detail = media_error_detail(exc)
+    if detail is None and isinstance(exc, ValidationError):
+        detail = validation_summary(exc)
     return message if detail is None else f"{message}: {detail}"
 
 
