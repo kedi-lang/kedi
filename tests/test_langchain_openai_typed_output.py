@@ -240,7 +240,7 @@ def test_an_agent_is_told_which_tool_ends_its_turn() -> None:
     def handle(request: httpx.Request) -> httpx.Response:
         [tool] = [t for t in json.loads(request.content)["tools"] if t["name"] == OUTPUT_NAME]
         tools.append(tool)
-        if len(tools) == 1:
+        if "berth" in tool["parameters"]["properties"]:  # the two requests can overlap
             return _call({"berth": 7})
         return _call({"task_summary": "Read the log.", "final_result": {"number": 8}})
 

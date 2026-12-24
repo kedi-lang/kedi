@@ -245,6 +245,31 @@ async def test_the_fallback_model_goes_on_with_what_it_wrote(written, asked):
 
 
 @pytest.mark.asyncio
+async def test_the_fallback_model_corrects_its_own_reply():
+    """A reply that ended before its call goes back to the model that wrote it: the backup."""
+
+    calls = []
+    cut_off = AIMessage(
+        content=[{"type": "reasoning", "id": "rs_1", "summary": [], "encrypted_content": "sealed"}],
+        response_metadata={
+            "status": "incomplete",
+            "incomplete_details": {"reason": "max_messages"},
+        },
+    )
+    call = {"name": "final_result", "args": {"city": "Istanbul"}, "id": "report-1"}
+    adapter = LangChainAdapter(
+        candidate("primary", [http_error(), http_error()], calls),
+        fallback_models=[
+            candidate("backup", [cut_off, AIMessage(content="", tool_calls=[call])], calls)
+        ],
+        request_retries=0,
+    )
+    result = await adapter.produce(template="Where? [city]", output_schema={"city": str})
+    assert result.city == "Istanbul"
+    assert [name for name, _ in calls] == ["primary", "backup", "backup"]
+
+
+@pytest.mark.asyncio
 async def test_fallback_preserves_typed_output_contract():
     class Report(BaseModel):
         city: str

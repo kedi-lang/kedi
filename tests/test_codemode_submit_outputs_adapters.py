@@ -337,6 +337,22 @@ def test_langchain_fills_fields_from_code_and_corrects_a_turn_that_left_one_miss
     assert corrections[-1].content == _missing_b()
 
 
+def test_langchain_asks_for_a_missing_field_after_a_reply_that_was_cut_off() -> None:
+    """OpenAI ended the reply after a hundred items without a call; the fields decide."""
+    cut = {"status": "incomplete", "incomplete_details": {"reason": "max_messages"}}
+    chat = _Chat(
+        responses=[
+            _call(FIRST, "c1"),
+            AIMessage("", response_metadata=cut),
+            _call(SECOND, "c2"),
+            AIMessage("done", response_metadata=cut),
+        ]
+    )
+
+    assert _run(TWO, LangChainAdapter(chat)) == (1, 2)
+    assert [m.content for m in chat.seen[2] if isinstance(m, HumanMessage)][-1] == _missing_b()
+
+
 def test_langchain_fails_with_missing_outputs_past_its_retries() -> None:
     chat = _Chat(responses=[_call(FIRST, "c1"), AIMessage("done")])
 

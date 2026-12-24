@@ -1355,6 +1355,7 @@ class LangChainAdapter(HookRegistrationMixin):
                 model_id=_history_processor_model_id(model),
                 tool_retries=self._tool_retries,
                 conversation=self._conversation_var.get(),
+                corrected=bool(correction),
             ),
             *(caching if not backups else []),
             *self._approval_middleware_for_run(
