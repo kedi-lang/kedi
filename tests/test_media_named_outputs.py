@@ -312,6 +312,34 @@ def test_a_model_that_draws_and_takes_tools_may_name_a_tool_image(workspace: Pat
     assert "MediaOutputInstructions" not in json.dumps(body)
 
 
+def test_a_model_that_draws_may_name_an_image_in_plain_text(workspace: Path) -> None:
+    def said(text: str) -> list[dict[str, Any]]:
+        content = [{"type": "output_text", "text": text, "annotations": []}]
+        return [
+            {
+                "type": "message",
+                "id": "m1",
+                "role": "assistant",
+                "status": "completed",
+                "content": content,
+            }
+        ]
+
+    bodies: list[dict[str, Any]] = []
+    model = _openai_responses([said("The second one is blue."), said("<image cats_2>")], bodies)
+    source = (
+        "> import: media\n"
+        '[cats: list[Image]] = `[image("red.png"), image("blue.png")]`\n'
+        "[blue: Image] << Which of <<cats>> is blue?\n= `blue`\n"
+    )
+    assert _run(source, PydanticAdapter(model=model)).data == BLUE
+    # The model may draw, so nothing makes it call the output tool.
+    assert [body.get("tool_choice", "auto") for body in bodies] == ["auto", "auto"]
+    retry = json.dumps(bodies[1]["input"][-1])
+    assert "the name of an image in this request (cats_1, cats_2)" in retry
+    assert "The second one is blue." in retry and "Write only the name" in retry
+
+
 def test_an_image_model_that_takes_no_tools_is_refused_with_tools(workspace: Path) -> None:
     from pydantic_ai.models.google import GoogleModel
     from pydantic_ai.providers.google import GoogleProvider

@@ -13,6 +13,7 @@ from contextvars import ContextVar
 from copy import deepcopy
 from typing import TYPE_CHECKING, Any, Generator, Literal, Mapping, Sequence, cast, overload
 
+from pydantic import TypeAdapter, ValidationError
 from pydantic_ai import (
     Agent,
     AgentModelSettings,
@@ -20,6 +21,7 @@ from pydantic_ai import (
     AgentSpec,
     CancellationToken,
     Conversation,
+    ModelRetry,
 )
 from pydantic_ai.agent.abstract import AgentInstructions, AgentMetadata, RunOutputDataT
 from pydantic_ai.capabilities import (
@@ -31,7 +33,7 @@ from pydantic_ai.messages import (
     UserContent,
 )
 from pydantic_ai.models import KnownModelName, Model
-from pydantic_ai.output import OutputDataT, OutputSpec
+from pydantic_ai.output import OutputDataT, OutputSpec, TextOutput
 from pydantic_ai.run import AgentRun
 from pydantic_ai.tools import (
     AgentDepsT,
@@ -140,6 +142,7 @@ from kedi.agent_profile.settings import (
     speech_voice,
     tool_reason_enabled,
 )
+from kedi.errors import validation_summary
 from kedi.resolved_types import ResolvedKediType
 from kedi.run_budget import current_run_budget
 
@@ -159,6 +162,18 @@ def _takes_tools(model: object) -> bool:
 
         return bool(infer_model_profile(model).get("supports_tools", True))
     return True
+
+
+def _named_image(text: str) -> Any:
+    """The image a model names in plain text: a model that may draw instead is not made to call
+    the output tool."""
+
+    from kedi.media import Image
+
+    try:
+        return TypeAdapter(Image).validate_python(text, context=media_validation_context())
+    except ValidationError as exc:
+        raise ModelRetry(f"{validation_summary(exc)}. Write only the name, or draw it.") from exc
 
 
 def _with_media_names(context: Any) -> Callable[[RunContext[Any]], Any]:
@@ -711,7 +726,9 @@ class PydanticAdapter(HookRegistrationMixin, Agent[AgentDepsT, OutputDataT]):
                     "takes tools"
                 )
             may_name = False
-        run_kwargs["output_type"] = [BinaryImage, Image] if may_name else BinaryImage
+        run_kwargs["output_type"] = (
+            [BinaryImage, Image, TextOutput(_named_image)] if may_name else BinaryImage
+        )
         return True
 
     def _may_return_media(self) -> bool:
