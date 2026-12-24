@@ -10,6 +10,7 @@ import json
 import keyword
 import re
 import secrets
+from collections import Counter
 from collections.abc import Awaitable, Callable, Mapping, Sequence
 from contextlib import AsyncExitStack
 from dataclasses import dataclass, field
@@ -61,6 +62,8 @@ FATAL_HOST_ERRORS = (KediExecutionError, RunBudgetExceeded, CodeModeResultError)
 # Raised out of ``execute_code`` too, but a denial stays a failed call the model can answer: it
 # never ends the run ("approval denials remain failed tool calls").
 DENIED_HOST_ERRORS = (ToolApprovalDenied, HookDeniedError)
+# How much of a failed cell's calls its error shows in full.
+_MAX_CALLS_TEXT = 1000
 _RESTARTED = "The sandbox restarted, so the variables of earlier cells are gone."
 # How Monty words the stop at a limit it enforces, with the measured value and the limit. A tool's
 # error, or code raising MemoryError or TimeoutError itself, does not read like this.
@@ -84,8 +87,9 @@ f-strings, `mapping[key]`, mapping methods such as `.get()`, and helper function
 Tool functions are async; call them with `await`. Chain dependent calls by
 passing prior results directly: `user = await find_user(name="Ada")`, then
 `orders = await list_orders(user_id=user["id"])`. For independent calls, first `import asyncio`, then
-use `await asyncio.gather(...)`. No third-party packages, host filesystem, environment, network,
-generators, or unrestricted OS access are available. Prefer direct expressions over dynamic code.
+use `await asyncio.gather(...)`, which takes no keyword arguments here. No third-party packages, host
+filesystem, environment, network, generators, or unrestricted OS access are available. Prefer direct
+expressions over dynamic code.
 Return only the value needed by the agent.
 Treat `execute_code` calls as persistent notebook cells: assign reusable outputs to variables and
 continue from those variables in later calls. Never repeat a successful application tool call merely
@@ -133,6 +137,20 @@ SNAPSHOT_EXECUTE_CODE_DESCRIPTION = (
 )
 
 ToolInvoker = Callable[[str, dict[str, Any]], Awaitable[Any]]
+
+
+@dataclass
+class _NestedCall:
+    """A tool call that a cell's code made. ``ended``: it "ran", or it was "cut" (cancelled) while it
+    ran; None: it did not begin, or failed."""
+
+    name: str
+    arguments: Mapping[str, Any]
+    ended: str | None = None
+
+    def __str__(self) -> str:
+        given = ", ".join(f"{name}={value!r}" for name, value in self.arguments.items())
+        return f"{self.name}({given})"
 
 
 @dataclass(frozen=True, slots=True)
@@ -523,9 +541,10 @@ class CodeModeSession:
         # Monty can cancel callbacks before feed_run reports cancellation.
         dispatch_cancelled = False
         handoffs: list[ToolResultHandoff] = []
-        completed: list[str] = []
-        # Monty starts a call when the code makes it, awaited or not.
+        # Monty starts a call when the code makes it, awaited or not. So a cell can fail before an
+        # `await`, and its tools have run: the model is told of these.
         running: list[str] = []
+        calls: list[_NestedCall] = []
 
         async def dispatch(
             tool: CodeModeTool,
@@ -541,6 +560,8 @@ class CodeModeSession:
                     f"CodeMode allows at most {self.limits.max_nested_calls} nested calls per execution"
                 )
 
+            nested = _NestedCall(tool.callable_name, kwargs)
+            calls.append(nested)
             handoff = ToolResultHandoff()
             handoffs.append(handoff)
             with defer_tool_handoff(handoff):
@@ -550,8 +571,12 @@ class CodeModeSession:
                     # queued_tools reaches it on most runs, not all).
                     if dispatch_cancelled:  # pragma: no cover - timing of Monty's cancellation
                         raise asyncio.CancelledError
-                    result = await invoke(tool.name, kwargs)
-            completed.append(tool.callable_name)
+                    try:
+                        result = await invoke(tool.name, kwargs)
+                    except asyncio.CancelledError:
+                        nested.ended = "cut"
+                        raise
+            nested.ended = "ran"
             try:
                 # Media stay with the request; the code receives their placeholders.
                 jsonable, size = _json_boundary_value(sandbox_value(result, tool_name=tool.name))
@@ -730,7 +755,10 @@ class CodeModeSession:
                     # A tool failed: a failed call for the model, not a cell result. It has no
                     # fields, so the sandbox it can continue is named in the text.
                     raise CodeModeExecutionError(
-                        _with_note(error, _sandbox_text(sandbox, ended=ended))
+                        _with_note(
+                            _with_note(error, _calls_note(calls)),
+                            _sandbox_text(sandbox, ended=ended),
+                        )
                     ) from host_error
             active.set_attribute("kedi.codemode.execute.nested_calls", call_count)
             active.set_attribute(
@@ -744,8 +772,10 @@ class CodeModeSession:
                 f"TypeError: the cell's value contains a {unsupported}, which has no JSON form; "
                 "end the cell with plain data (str, int, float, bool, None, list, dict)"
             )
-        if error is not None and "coroutine" in error:
-            error = f"{error}. {_unawaited_hint(completed)}"
+        if error is not None:
+            if "coroutine" in error:
+                error = _with_note(error, "Tool functions are async; call them with `await`.")
+            error = _with_note(error, _calls_note(calls))
         # With ``> history: enabled``, the fields this cell submitted are recorded in its
         # result, so the conversation keeps them: inline or as artifact references.
         submitted = submissions.take_records() if submissions is not None else []
@@ -1137,12 +1167,27 @@ def _target_names(target: ast.expr) -> list[str] | None:
     return None
 
 
-def _unawaited_hint(completed: Sequence[str]) -> str:
-    hint = "Tool functions are async; call them with `await`."
-    if completed:
-        ran = ", ".join(dict.fromkeys(completed))
-        hint += f" These tools already ran in this execution: {ran}; do not call them again unless repeating them is intended."
-    return hint
+def _calls_note(calls: Sequence[_NestedCall]) -> str:
+    """What a failed cell had done: the model would repeat it, or take it for not done."""
+    ran, cut = (_calls_text([c for c in calls if c.ended == ended]) for ended in ("ran", "cut"))
+    note = ""
+    if ran:
+        note = (
+            f"These calls already ran in this execution: {ran}; do not repeat them unless that is "
+            "intended."
+        )
+    if cut:
+        cut = f"These were cancelled while they ran, and may have done their work: {cut}."
+    return f"{note} {cut}".strip()
+
+
+def _calls_text(calls: Sequence[_NestedCall]) -> str:
+    """The calls, or how many of each tool where they are long."""
+    text = ", ".join(map(str, calls))
+    if len(text) <= _MAX_CALLS_TEXT:
+        return text
+    counts = Counter(call.name for call in calls)
+    return ", ".join(f"{name} ({count} calls)" for name, count in counts.items())
 
 
 def _python_identifier(name: str) -> str:

@@ -161,6 +161,10 @@ an arbitrary recipient; it can address only its direct parent. A parent can
 address only its own direct child tasks, not siblings or another invocation's
 tasks. Input cannot alter tools, permissions, models, or output schemas.
 
+The text a model reads begins with who sent it: the parent agent that gave the
+child its task, whose message is part of that task, or a subagent. Its message,
+the ids and the revision follow as JSON.
+
 A child message does not pause that child or guarantee a reply. It enters the
 parent's next model request. A model-facing `wait_subagent` can return a running
 handle with `input_available=true` when such input arrives. The parent must wait

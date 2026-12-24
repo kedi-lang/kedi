@@ -851,7 +851,7 @@ async def test_native_owner_receives_child_messages_without_parent_inference() -
         messages = await asyncio.wait_for(scope.receive_messages(), 2)
         assert len(messages) == 1
         assert messages[0].message == "Need migration evidence"
-        assert messages[0].sender_id == job.run_id
+        assert (messages[0].sender, messages[0].sender_id) == ("subagent", job.run_id)
         waiting = asyncio.create_task(job.wait())
         await asyncio.sleep(0)
         assert not waiting.done()

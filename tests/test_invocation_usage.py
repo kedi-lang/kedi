@@ -5,7 +5,9 @@ from __future__ import annotations
 from types import SimpleNamespace
 from typing import Any
 
+import httpx
 import pytest
+from langchain_openai import ChatOpenAI
 from pydantic_ai.usage import UsageLimits
 
 from kedi.agent_adapter.adapters.claude.messages import _claude_invocation_usage
@@ -178,3 +180,39 @@ def test_langchain_counts_anthropic_cache_writes_reported_per_ttl() -> None:
     )
     usage = _langchain_invocation_usage({"messages": [message]})
     assert (usage.cache_read_tokens, usage.cache_write_tokens) == (0, 11312)
+
+
+@pytest.mark.parametrize("tier", ["default", "flex", "priority"])
+@pytest.mark.parametrize("responses", [True, False], ids=["responses", "chat"])
+def test_langchain_counts_cached_tokens_of_every_openai_service_tier(
+    tier: str, responses: bool
+) -> None:
+    """langchain-openai puts the tier that answered before the names of these counts."""
+    reply = {"id": "r1", "model": "gpt-6.3-astra", "service_tier": tier}
+    cached = {"cached_tokens": 900, "cache_write_tokens": 40}
+    if responses:
+        text = {"type": "output_text", "text": "fig", "annotations": []}
+        said = {"type": "message", "id": "m1", "role": "assistant", "status": "completed"}
+        reply |= {"object": "response", "created_at": 0, "output": [said | {"content": [text]}]}
+        reply |= {"parallel_tool_calls": True, "tool_choice": "auto", "tools": []}
+        counts = {"input_tokens": 1000, "output_tokens": 5, "input_tokens_details": cached}
+        counts["output_tokens_details"] = {"reasoning_tokens": 0}
+    else:
+        said = {"index": 0, "finish_reason": "stop"}
+        said["message"] = {"role": "assistant", "content": "fig"}
+        reply |= {"object": "chat.completion", "created": 0, "choices": [said]}
+        counts = {"prompt_tokens": 1000, "completion_tokens": 5, "prompt_tokens_details": cached}
+    reply["usage"] = counts | {"total_tokens": 1005}
+    answers = httpx.MockTransport(lambda _: httpx.Response(200, json=reply))
+    with httpx.Client(transport=answers) as client:
+        chat = ChatOpenAI(  # pyright: ignore[reportCallIssue]
+            model="gpt-6.3-astra",
+            api_key="test",  # pyright: ignore[reportArgumentType]
+            http_client=client,
+            use_responses_api=responses,
+        )
+        message = chat.invoke("Name a fruit.")
+
+    usage = _langchain_invocation_usage({"messages": [message]})
+    assert (usage.cache_read_tokens, usage.cache_write_tokens) == (900, 40)
+    assert usage.uncached_input_tokens == 100

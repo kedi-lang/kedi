@@ -175,14 +175,19 @@ def _langchain_invocation_usage(
             input_tokens += _usage_int(usage, "input_tokens", "inputTokens")
             input_details = usage.get("input_token_details")
             if isinstance(input_details, Mapping):
+                # langchain-openai names them by the service tier that answered: "flex_cache_read".
                 cache_read_tokens += _usage_int(
                     input_details,
                     "cache_read",
+                    "priority_cache_read",
+                    "flex_cache_read",
                     "cached_tokens",
                 )
                 cache_write_tokens += _usage_int(
                     input_details,
                     "cache_creation",
+                    "priority_cache_creation",
+                    "flex_cache_creation",
                     "cache_write_tokens",
                 )
                 # langchain-anthropic moves cache writes into per-TTL keys and zeroes

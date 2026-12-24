@@ -60,10 +60,17 @@ class AgentInput:
     revision: int
     message: str
     interrupt: bool = False
+    sender: Literal["parent", "subagent"] = "parent"
 
     def render(self) -> str:
+        """The input for its reader. A model cannot tell from an id whose message it is, and one
+        that nobody vouches for is not followed."""
+        sender = {
+            "parent": "the parent agent that gave you this task. Its message is part of the task",
+            "subagent": "your subagent",
+        }[self.sender]
         # JSON separates user-provided content from runtime-owned identity and routing.
-        return "Kedi agent input:\n" + json.dumps(asdict(self), ensure_ascii=True)
+        return f"Kedi agent input from {sender}:\n" + json.dumps(asdict(self), ensure_ascii=True)
 
 
 class RunInterrupted(BaseException):
@@ -167,8 +174,15 @@ class LiveInput:
             if interrupt:
                 self._revision += 1
                 self._interrupting = True
+            from_parent = self.parent is not None and sender_id == self.parent.target_id
             item = AgentInput(
-                uuid4().hex, self.target_id, sender_id, self._revision, message, interrupt
+                message_id=uuid4().hex,
+                target_id=self.target_id,
+                sender_id=sender_id,
+                revision=self._revision,
+                message=message,
+                interrupt=interrupt,
+                sender="parent" if from_parent else "subagent",
             )
             self._queue.append(item)
             self._bytes += size

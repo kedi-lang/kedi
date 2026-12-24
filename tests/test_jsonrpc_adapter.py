@@ -1096,7 +1096,8 @@ def test_live_input_reaches_a_running_child(adapters: list) -> None:
     child = json.loads(parent["waited"]["result"]["result"]["task_summary"])
     # Kedi's rendering of the input reached the child's bridge run while it ran.
     (delivered,) = child["inputs"]
-    assert delivered.startswith("Kedi agent input:") and "Use the blue one." in delivered
+    assert delivered.startswith("Kedi agent input from the parent agent")
+    assert "Use the blue one." in delivered
 
 
 def test_an_interrupt_restarts_the_child_from_its_interrupted_state(adapters: list) -> None:

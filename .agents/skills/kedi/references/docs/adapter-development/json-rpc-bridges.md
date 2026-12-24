@@ -384,8 +384,8 @@ carries the earlier turns as text.
 
 With `liveInput`, a parent's `send_subagent_input` and a child's
 `send_parent_message` reach a run while it is running. Kedi sends `run/input`
-with each item's `text`, Kedi's rendering of the message. Add each text as a
-user turn before the next model request, and answer `{"delivered": true}` once a
+with each item's `text`, Kedi's rendering of the message, which begins with who
+sent it. Add each text as it is, as a user turn before the next model request, and answer `{"delivered": true}` once a
 model request carries it. Answer `{"delivered": false}` if the run ends first:
 Kedi then starts another attempt of the same task with the input in its prompt,
 and counts that input delivered when the attempt's first request is admitted.
