@@ -21,6 +21,8 @@ T = TypeVar("T")
 if TYPE_CHECKING:
     from collections.abc import Generator
 
+    from kedi.agent_adapter.execution import StopSignal
+
     from .app_server import CodexTurnResult
 
 
@@ -87,7 +89,7 @@ class TurnBindings:
                 raise UnconfirmedStop("Codex turn bindings did not stop before cleanup deadline")
 
 
-def ensure_turn_current(control: LiveInput | None, revision: int, stop: Event | None) -> None:
+def ensure_turn_current(control: LiveInput | None, revision: int, stop: StopSignal | None) -> None:
     if stop is not None and stop.is_set():
         raise asyncio.CancelledError
     if control is not None and control.revision != revision:

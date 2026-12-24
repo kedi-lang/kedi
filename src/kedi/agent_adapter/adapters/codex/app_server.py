@@ -22,6 +22,7 @@ from kedi.agent_adapter.events import AgentMessagePhase, AgentMessageResolver
 from kedi.agent_adapter.execution import (
     _SHARED_LOOP,
     OwnedAsyncLoop,
+    StopSignal,
     _running_loop,
     current_async_owner_loop,
     run_sync,
@@ -181,6 +182,7 @@ class CodexAppServerClient:
         follow_up: Callable[[], str | None] | None = None,
         final_message_optional: bool = False,
         finish_when: Callable[[], bool] | None = None,
+        raise_fatal: Callable[[], None] | None = None,
     ) -> CodexTurnResult:
         loop = asyncio.get_running_loop()
         return await run_cancellable_turn(
@@ -198,6 +200,7 @@ class CodexAppServerClient:
                 follow_up=follow_up,
                 final_message_optional=final_message_optional,
                 finish_when=finish_when,
+                raise_fatal=raise_fatal,
             )
         )
 
@@ -216,6 +219,7 @@ class CodexAppServerClient:
         follow_up: Callable[[], str | None] | None = None,
         final_message_optional: bool = False,
         finish_when: Callable[[], bool] | None = None,
+        raise_fatal: Callable[[], None] | None = None,
     ) -> CodexTurnResult:
         loop = asyncio.get_running_loop()
         return await run_cancellable_turn(
@@ -234,6 +238,7 @@ class CodexAppServerClient:
                 follow_up=follow_up,
                 final_message_optional=final_message_optional,
                 finish_when=finish_when,
+                raise_fatal=raise_fatal,
             )
         )
 
@@ -249,10 +254,11 @@ class CodexAppServerClient:
         approval_context: Context | None = None,
         await_result: AwaitResult | None = None,
         event_resolver: AgentMessageResolver | None = None,
-        stop_event: Event | None = None,
+        stop_event: StopSignal | None = None,
         follow_up: Callable[[], str | None] | None = None,
         final_message_optional: bool = False,
         finish_when: Callable[[], bool] | None = None,
+        raise_fatal: Callable[[], None] | None = None,
     ) -> CodexTurnResult:
         return self._run_turn_sync(
             thread_id=None,
@@ -270,6 +276,7 @@ class CodexAppServerClient:
             follow_up=follow_up,
             final_message_optional=final_message_optional,
             finish_when=finish_when,
+            raise_fatal=raise_fatal,
         )
 
     def run_conversation_turn_sync(
@@ -285,10 +292,11 @@ class CodexAppServerClient:
         approval_context: Context | None = None,
         await_result: AwaitResult | None = None,
         event_resolver: AgentMessageResolver | None = None,
-        stop_event: Event | None = None,
+        stop_event: StopSignal | None = None,
         follow_up: Callable[[], str | None] | None = None,
         final_message_optional: bool = False,
         finish_when: Callable[[], bool] | None = None,
+        raise_fatal: Callable[[], None] | None = None,
     ) -> CodexTurnResult:
         return self._run_turn_sync(
             thread_id=thread_id,
@@ -306,6 +314,7 @@ class CodexAppServerClient:
             follow_up=follow_up,
             final_message_optional=final_message_optional,
             finish_when=finish_when,
+            raise_fatal=raise_fatal,
         )
 
     def _run_turn_sync(
@@ -322,16 +331,19 @@ class CodexAppServerClient:
         approval_context: Context | None,
         await_result: AwaitResult | None,
         event_resolver: AgentMessageResolver | None,
-        stop_event: Event | None,
+        stop_event: StopSignal | None,
         follow_up: Callable[[], str | None] | None = None,
         final_message_optional: bool = False,
         finish_when: Callable[[], bool] | None = None,
+        raise_fatal: Callable[[], None] | None = None,
     ) -> CodexTurnResult:
         """Run one turn, then each follow-up turn ``follow_up()`` asks for on the same thread.
 
         ``final_message_optional``: the turn's result does not need a final message.
         ``finish_when()``, asked after each tool call's result is sent, ends the turn there
         (``submit_outputs``: ``finalize()`` returned True), with no follow-up.
+        ``raise_fatal()``, asked once the turns have ended, raises an error of a tool that ends
+        the run. A run that fails or is stopped leaves no turn in its conversation.
         """
 
         control = current_live_input()
@@ -477,6 +489,10 @@ class CodexAppServerClient:
                     **turn_params,
                     "input": [{"type": "text", "text": follow_up_text}],
                 }
+            if stop_event is not None and stop_event.is_set():
+                raise asyncio.CancelledError
+            if raise_fatal is not None:
+                raise_fatal()
             final_message = _final_turn_message(messages)
             if final_message is None and not interrupted and not final_message_optional:
                 raise CodexAppServerProtocolError(
@@ -508,9 +524,16 @@ class CodexAppServerClient:
             try:
                 lifetime.close()
             finally:
-                if not retain_thread or (created_thread and not completed):
-                    with suppress(CodexAppServerError, TimeoutError):
+                with suppress(CodexAppServerError, TimeoutError):
+                    if not retain_thread or (created_thread and not completed):
                         self.delete_thread(resolved_thread_id)
+                    elif turn_ids and not completed:
+                        # The thread goes on without this run's turns. An app server that
+                        # cannot take them out keeps them.
+                        self.request(
+                            "thread/revert",
+                            {"threadId": resolved_thread_id, "beforeTurnId": turn_ids[0]},
+                        )
 
     def delete_thread(self, thread_id: str) -> None:
         self.request("thread/delete", {"threadId": thread_id})
