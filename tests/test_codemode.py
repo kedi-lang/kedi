@@ -5,7 +5,6 @@ import base64
 import hashlib
 import hmac
 import json
-import time
 from dataclasses import replace
 from typing import Any, cast
 
@@ -52,7 +51,6 @@ from kedi.agent_adapter.codemode import (
 )
 from kedi.agent_adapter.codemode.core import _name_score, _SequentialDispatchGate
 from kedi.agent_adapter.codemode.pydantic import PydanticCodeModeToolset
-from kedi.agent_adapter.execution import run_in_worker
 from kedi.agent_adapter.tools.execution import with_artifact_result
 from kedi.agent_adapter.tools.scope import artifact_admission_scope, current_required_tool_calls
 from kedi.agent_adapter.tools.specs import ToolSpec
@@ -875,13 +873,13 @@ def test_codemode_allows_tool_calls_awaited_later(code: str) -> None:
         (
             "import asyncio\nawait asyncio.gather(fix(value=-1), fix(value=-2), "
             "return_exceptions=True)",
-            {-1, -2},
+            set(),
             "gather() does not yet support keyword arguments. These were cancelled while they "
             "ran, and may have done their work: fix(value=-1), fix(value=-2).",
         ),
         (
             "done = await fix(value=1)\nlate = fix(value=-2)\n1 / 0\nawait late",
-            {1, -2},
+            {1},
             "ZeroDivisionError: division by zero. These calls already ran in this execution: "
             "fix(value=1); do not repeat them unless that is intended. These were cancelled while "
             "they ran, and may have done their work: fix(value=-2).",
@@ -905,13 +903,11 @@ def test_the_error_of_a_cell_names_the_calls_that_ran(
         session.get_tool_schema(tool_names=["fix"])
         found: set[int] = set()
 
-        def fix(value: int) -> str:
-            time.sleep(0.2 if value < 0 else 0)
-            found.add(value)
-            return "fixed"
-
         async def invoke(_name: str, arguments: dict[str, Any]) -> Any:
-            return await run_in_worker(fix, **arguments)
+            if arguments["value"] < 0:
+                await asyncio.Event().wait()  # until it is cancelled
+            found.add(arguments["value"])
+            return "fixed"
 
         result = await session.execute_code(code=code, invoke=invoke)
         assert result["error"].endswith(said)
