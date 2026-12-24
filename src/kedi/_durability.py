@@ -280,9 +280,10 @@ class _TurnNotes:
     """The turn's calls that earlier attempts recorded, in their order, given by the hook: a harness
     that goes on with the turn may not have read what they returned."""
     stopped: Event = field(default_factory=Event)
-    """Set by the hook when the run stops while the turn is open: the turn ends there. A harness
-    that keeps its turns (Codex, Claude) gets no answer to the call the run stopped in: its model
-    would go on from the error, and the next attempt from what it made of that."""
+    """Set by the hook when the run stops while the turn is open: the turn ends there, cancelled, and
+    the hook says why. A harness that keeps its turns (Codex, Claude) gets no answer to the call
+    the run stopped in: its model would go on from the error, and the next attempt from what it
+    made of that."""
 
 
 class _LostWork(Exception):

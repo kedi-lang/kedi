@@ -43,6 +43,7 @@ from kedi.agent_adapter.codemode.tool_specs import (
 from kedi.agent_adapter.compaction.native_settings import codex_thread_params_with_native_compaction
 from kedi.agent_adapter.conversation import AdapterConversationContext
 from kedi.agent_adapter.events import agent_event_run
+from kedi.agent_adapter.execution import run_stop
 from kedi.agent_adapter.hooks import (
     HookHandler,
     HookRegistrationMixin,
@@ -412,8 +413,8 @@ class CodexAdapter(HookRegistrationMixin):
                         follow_up=follow_up,
                         final_message_optional=submissions is not None,
                         finish_when=run.finishes,
+                        raise_fatal=run.raise_fatal,
                     )
-                    run.raise_fatal()
                 else:
                     thread_id = self._conversation_thread_id(conversation, run)
                     result = await self._turn(
@@ -432,8 +433,9 @@ class CodexAdapter(HookRegistrationMixin):
                         follow_up=follow_up,
                         final_message_optional=submissions is not None,
                         finish_when=run.finishes,
+                        raise_fatal=run.raise_fatal,
+                        keep_unfinished=notes is not None,
                     )
-                    run.raise_fatal()
                     self._commit_conversation_turn(conversation, run, result, thread_id)
                 if invocation_observer() is not None:
                     report_invocation(_codex_invocation_usage(result))
@@ -496,8 +498,6 @@ class CodexAdapter(HookRegistrationMixin):
     ) -> CodexTurnResult:
         """The synchronous counterpart of :meth:`_turn`."""
 
-        request["stop_event"] = getattr(notes, "stopped", None)
-
         def resume() -> CodexTurnResult:
             continued, notes.kept = self._continued_request(request, notes.earlier)
             return continued if isinstance(continued, CodexTurnResult) else send(**continued)
@@ -508,16 +508,17 @@ class CodexAdapter(HookRegistrationMixin):
             value = request["tools"][name](**arguments)
             return run_sync(value) if inspect.isawaitable(value) else value
 
-        return _durability._harness_turn_sync(
-            self.shortname,
-            self._turn_subject(run, request),
-            notes,
-            lambda: send(**request),
-            unrecorded="code mode" if run.codemode_bridge is not None else None,
-            resume=resume,
-            call=call,
-            keeps=True,
-        )
+        with run_stop(getattr(notes, "stopped", None)) as request["stop_event"]:
+            return _durability._harness_turn_sync(
+                self.shortname,
+                self._turn_subject(run, request),
+                notes,
+                lambda: send(**request),
+                unrecorded="code mode" if run.codemode_bridge is not None else None,
+                resume=resume,
+                call=call,
+                keeps=True,
+            )
 
     def _continued_request(
         self, request: Mapping[str, Any], earlier: Sequence[_durability._EarlierCall]
@@ -610,8 +611,8 @@ class CodexAdapter(HookRegistrationMixin):
                     event_resolver=resolver,
                     follow_up=follow_up,
                     finish_when=run.finishes,
+                    raise_fatal=run.raise_fatal,
                 )
-                run.raise_fatal()
             else:
                 thread_id = self._conversation_thread_id(conversation, run)
                 result = self._turn_sync(
@@ -629,8 +630,9 @@ class CodexAdapter(HookRegistrationMixin):
                     event_resolver=resolver,
                     follow_up=follow_up,
                     finish_when=run.finishes,
+                    raise_fatal=run.raise_fatal,
+                    keep_unfinished=notes is not None,
                 )
-                run.raise_fatal()
                 self._commit_conversation_turn(conversation, run, result, thread_id)
             if invocation_observer() is not None:
                 report_invocation(_codex_invocation_usage(result))

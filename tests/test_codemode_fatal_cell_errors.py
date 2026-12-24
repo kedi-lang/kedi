@@ -318,6 +318,7 @@ class _CodexCells:
             if finish_when is not None and finish_when():
                 self.finished = True
                 break
+        kwargs["raise_fatal"]()
         return CodexTurnResult(text="the model went on", turn={}, finished=self.finished)
 
     def close(self) -> None:

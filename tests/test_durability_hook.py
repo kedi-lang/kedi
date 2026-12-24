@@ -1859,6 +1859,64 @@ CONVERSATION = """> history: enabled
 """
 
 
+@pytest.mark.parametrize("runs", ["sync", "async"])
+@pytest.mark.parametrize(
+    ("prompt", "seconds", "error", "stays"),
+    [
+        pytest.param("timeout", 0.5, "deadline", True, id="cut"),
+        pytest.param("failed-turn", None, "failed", True, id="failed"),
+        pytest.param('tool:audit:{"path":"a"}', None, "OSError", False, id="a tool's error"),
+    ],
+)
+def test_a_durable_run_keeps_a_turn_that_codex_did_not_finish(
+    tmp_path: Any, prompt: str, seconds: float | None, error: str, stays: bool, runs: str
+) -> None:
+    """A run that is started again goes on with it in its thread. The next turn of this process
+    does not find it there. A turn that Codex finished leaves at once: it answered without what
+    ended the run."""
+    import json
+    import time
+    from types import SimpleNamespace
+
+    from kedi.agent_adapter.conversation import ConversationState
+    from kedi.agent_adapter.execution import run_sync, use_run_deadline
+    from kedi.agent_adapter.hooks import HookExecutionError
+    from kedi.agent_adapter.tools.specs import ToolSpec
+
+    def audit(path: str) -> None:
+        raise HookExecutionError(event="pre_tool_use", handler_name="audit", cause=OSError(path))
+
+    _durability._install(Recorder())
+    _durability._runtimes.append(SimpleNamespace(current_trace_frames=lambda: ()))  # type: ignore[arg-type]
+    adapter, log = _fake_codex(tmp_path, "kept")
+    conversation = ConversationState(session_id="kept")
+
+    def ask(text: str) -> str:
+        with conversation.adapter_turn("codex") as turn, adapter.conversation_scope(turn):
+            if runs == "sync":
+                return adapter.invoke_sync(prompt=text)
+            return run_sync(adapter.invoke(prompt=text))
+
+    def sent() -> list[str]:
+        methods = [json.loads(line).get("method", "") for line in log.read_text().splitlines()]
+        return [m for m in methods if m in ("turn/start", "thread/revert")]
+
+    try:
+        with adapter.tool_scope((ToolSpec(fn=audit, name="audit", risk="read_only"),)):
+            ask("first")
+            deadline = None if seconds is None else time.monotonic() + seconds
+            with use_run_deadline(deadline), pytest.raises(Exception, match=error):
+                ask(prompt)
+            left = [] if stays else ["thread/revert"]
+            assert sent() == ["turn/start", "turn/start", *left]
+            ask("third")
+            assert sent() == ["turn/start", "turn/start", "thread/revert", "turn/start"]
+    finally:
+        _durability._runtimes.pop()
+        _durability._uninstall()
+        adapter.close()
+
+
 def test_a_replayed_codex_turn_restores_its_thread_for_the_next_turn(tmp_path: Any) -> None:
     """A Codex turn is a harness turn. Replayed in a new process (a new app server), it gives the
     conversation the thread it ran on, and the next, live, turn resumes that thread."""
@@ -2395,7 +2453,8 @@ def test_a_codex_turn_ends_where_the_run_stops(tmp_path: Any, where: str) -> Non
     _durability._install(Stopping())
     adapter, log = _fake_codex(tmp_path, "stopped")
     try:
-        assert compile_program(parse_program(STOPPED_IN[where]), agent=adapter).run_main() == ""
+        with pytest.raises(asyncio.CancelledError):  # the hook says what stopped the run
+            compile_program(parse_program(STOPPED_IN[where]), agent=adapter).run_main()
     finally:
         _durability._uninstall()
         adapter.close()
@@ -2412,7 +2471,8 @@ def test_an_async_codex_turn_ends_where_the_run_stops(tmp_path: Any) -> None:
     adapter, log = _fake_codex(tmp_path, "async")
     adapter.register_tool(ToolSpec(fn=lambda city: city, name="lookup_city"))
     try:
-        assert asyncio.run(adapter.invoke(prompt='tool:lookup_city:{"city": "Ankara"}')) == ""
+        with pytest.raises(asyncio.CancelledError):
+            asyncio.run(adapter.invoke(prompt='tool:lookup_city:{"city": "Ankara"}'))
     finally:
         _durability._runtimes.pop()
         _durability._uninstall()

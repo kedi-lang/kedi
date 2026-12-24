@@ -25,6 +25,7 @@ from kedi.agent_adapter.adapters.acp import (
     _SessionState,
 )
 from kedi.agent_adapter.events import AgentMessageEvent, AgentRunStateEvent, observe_agent_events
+from kedi.agent_adapter.execution import StopSignal
 from kedi.agent_adapter.registry import adapter_capabilities, build_adapter
 from kedi.agent_adapter.tools.specs import ToolSpec
 from kedi.agent_profile import ACP_AGENT_SETTING_KEYS, AgentProfile
@@ -40,7 +41,10 @@ class FakeACPClient:
         self.async_calls: list[dict[str, Any]] = []
         self.closed = False
 
-    def run_prompt_sync(self, *, prompt: str, cwd: str, timeout: float) -> str:
+    def run_prompt_sync(
+        self, *, prompt: str, cwd: str, timeout: float, _cancelled: StopSignal
+    ) -> str:
+        assert not _cancelled.is_set()
         self.sync_calls.append({"prompt": prompt, "cwd": cwd, "timeout": timeout})
         return f"sync:{prompt}:{cwd}:{timeout:g}"
 

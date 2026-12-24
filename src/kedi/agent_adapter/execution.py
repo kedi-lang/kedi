@@ -26,6 +26,7 @@ from typing import (
     Generator,
     Iterable,
     ParamSpec,
+    Protocol,
     TypeVar,
     cast,
 )
@@ -548,6 +549,55 @@ def use_run_deadline(deadline_monotonic: float | None) -> Generator[None, None, 
         yield
     finally:
         _RUN_DEADLINE.reset(token)
+
+
+class StopSignal(Protocol):
+    """What a wait looks at to end early: a ``threading.Event``, or a run's own stop."""
+
+    def is_set(self) -> bool: ...
+
+
+class _RunStop:
+    """Set once an owner of the run has cancelled it or its deadline has passed, or ``also``."""
+
+    def __init__(self, also: StopSignal | None) -> None:
+        from .cancellation import current_run_cancellations
+
+        self._also = also
+        self._owners = current_run_cancellations()
+        self._deadline = _RUN_DEADLINE.get()
+
+    def _error(self) -> BaseException | None:
+        from .cancellation import RunCancelled
+
+        if any(owner.cancelled for owner in self._owners):
+            return RunCancelled("adapter execution was interrupted")
+        if self._deadline is not None and time.monotonic() >= self._deadline:
+            return RunDeadlineExceeded("adapter execution deadline elapsed")
+        return None
+
+    def is_set(self) -> bool:
+        return (self._also is not None and self._also.is_set()) or self._error() is not None
+
+    def check(self) -> None:
+        if (error := self._error()) is not None:
+            raise error
+
+
+@contextmanager
+def run_stop(also: StopSignal | None = None) -> Generator[StopSignal, None, None]:
+    """What ends a synchronous adapter call from outside, for one that waits for its own process
+    and not in ``run_sync``: its wait looks at the signal, and the call ends as ``run_sync`` ends
+    one, with ``RunCancelled`` or ``RunDeadlineExceeded``. ``also``: a stop of the caller's own,
+    which the caller explains."""
+
+    stop = _RunStop(also)
+    try:
+        yield stop
+    except (asyncio.CancelledError, FutureCancelledError):
+        stop.check()
+        raise
+    stop.check()
 
 
 def run_sync(awaitable: Awaitable[_T]) -> _T:
