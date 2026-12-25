@@ -37,6 +37,10 @@ Resolution rules, the same for both models:
 4. A handler decides. An `edit` replaces the arguments; they are validated
    again, and an edit that raises the risk is asked again.
 5. A denial raises `ToolApprovalDenied("Tool '<name>' was denied: <reason>")`.
+   A handler can raise it too.
+6. A handler that raises anything else, or returns no `ApprovalDecision`, raises
+   `ApprovalHandlerError`, with what it raised in `original`. Nobody decided, so
+   the run ends: do not hand this error to the model.
 
 ## Native Approvals
 
