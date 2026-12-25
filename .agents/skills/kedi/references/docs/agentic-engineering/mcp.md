@@ -102,8 +102,11 @@ configuration.
 
 ## Adapter Support
 
-Pydantic and LangChain map specs through their MCP integrations.
-Harness and provider support varies.
+Pydantic and LangChain map specs through their MCP integrations. They connect to
+a server once for each agent run: all calls of its tools in that run reach the
+same session, so a server can keep something between them (an open page, a
+transaction). The connection closes when the run ends, and the next one connects
+anew. Harness and provider support varies.
 
 The LSP emits capability diagnostics when the selected adapter cannot attach
 MCP tools. Treat that as an unmet profile contract. Kedi does not emulate an MCP

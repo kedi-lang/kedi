@@ -57,6 +57,9 @@ History is partitioned by concrete adapter and compatible model, settings, MCP,
 and tool-contract lane. Each lane keeps its native or portable message sequence,
 tool lifecycle, and stable cache identity. Changing an incompatible input starts
 a fresh native continuation rather than replaying the previous checkpoint.
+So a `> use:` or `> mcp:` in the middle of a conversation starts a new one, and
+the model does not see the turns before it: attach the tools before the first
+turn.
 Kedi does not translate private provider messages between frameworks, and tool
 calls/results remain native causal messages rather than being flattened into a
 user prompt. Artifact release and expiry do not delete or reorder existing
