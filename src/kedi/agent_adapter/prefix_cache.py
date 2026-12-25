@@ -4,6 +4,7 @@ from collections.abc import Mapping
 from dataclasses import dataclass
 from typing import TYPE_CHECKING, Any, Literal, cast
 
+from kedi import _durability
 from kedi.model_normalization import provider_of
 
 from .conversation import AdapterConversationContext
@@ -257,7 +258,11 @@ def pydantic_cache_settings(
         server_conversation = result.get(
             "openai_conversation_id", configured.get("openai_conversation_id")
         )
-        if not server_conversation and not _pydantic_response_storage_disabled(result, configured):
+        if (
+            not server_conversation
+            and not _pydantic_response_storage_disabled(result, configured)
+            and not _durability._resumable()
+        ):
             _setdefault_unconfigured(result, configured, "openai_previous_response_id", "auto")
     elif policy.backend == "openrouter":
         if conversation is not None:
@@ -358,6 +363,7 @@ def langchain_cache_settings(
         policy.continuation
         and not server_conversation
         and not _langchain_response_storage_disabled(result, model)
+        and not _durability._resumable()
     ):
         result.setdefault("use_previous_response_id", True)
     return result

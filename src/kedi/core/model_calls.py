@@ -5,6 +5,7 @@ from concurrent.futures import CancelledError, Future, InvalidStateError
 from contextlib import contextmanager, nullcontext
 from contextvars import ContextVar
 from dataclasses import dataclass, replace
+from functools import partial
 from typing import (
     TYPE_CHECKING,
     Annotated,
@@ -21,6 +22,7 @@ from typing import (
 
 from pydantic import Field, TypeAdapter
 
+from kedi import _durability
 from kedi.agent_adapter.tools.capture_results import ToolResults, procedure_name, recorded_tools
 from kedi.agent_adapter.tools.scope import validate_required_tool_calls
 from kedi.core.expressions import (
@@ -87,8 +89,12 @@ def _snapshot_prompt_input(
             part=ref,
             identity=DecisionInput(name=name, fingerprint=fingerprint, supported=True),
         )
-    model_value, text = substitution_value_and_text(value, name)
-    fingerprint = fingerprint_value(model_value)
+
+    def show() -> tuple[str, str | None]:
+        model_value, text = substitution_value_and_text(value, name)
+        return text, fingerprint_value(model_value)
+
+    text, fingerprint = _durability._shown(value, name, show)
     return _PromptInputSnapshot(
         part=text,
         identity=DecisionInput(
@@ -317,8 +323,6 @@ class _SubmittedCall:
         """Fresh fields for an attempt. With ``> history: enabled`` (a conversation), each
         accepted field also gets its history record, under the scope's artifact policy. With
         artifacts enabled, code may submit a field by an artifact of ``artifacts``."""
-
-        from functools import partial
 
         from kedi.agent_adapter.codemode.submissions import SubmittedFields, submission_record
 
@@ -977,11 +981,8 @@ def _kedi_run(
             by_reference = isinstance(expr, ReferenceExpr)
             value = self._lookup_value(key, env)
             if isinstance(value, KediPromise):
-                captured = value.map(
-                    lambda item, key=key, by_reference=by_reference: _snapshot_prompt_input(
-                        key, item, by_reference=by_reference
-                    )
-                )
+                snapshot = partial(_snapshot_prompt_input, key, by_reference=by_reference)
+                captured = value.map(_durability._as_it_comes(snapshot))
                 text = captured.map(lambda item: item.part)
                 input_snapshots.append(captured)
             else:

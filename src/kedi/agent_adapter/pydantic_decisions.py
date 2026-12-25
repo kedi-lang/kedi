@@ -41,6 +41,24 @@ class PydanticDecisionClient:
     def __init__(self, model: protocol.DecisionModel[Any]) -> None:
         self._model = model
 
+    async def _decide(self, request: protocol.DecisionRequest) -> protocol.DecisionResponse:
+        """Send one decision request; a durability hook (#119), when installed, receives it."""
+        from kedi import _durability
+
+        hook = _durability._active()
+        if hook is None:
+            return await self._model.decide(request, {})
+        return await hook.model_request(
+            _durability._ModelRequest(
+                "pydantic",
+                "decision",
+                _durability._frames(),
+                {"request": request},
+                _durability._model_name(self._model),
+            ),
+            lambda: self._model.decide(request, {}),
+        )
+
     async def decide(
         self,
         state: JSONValue,
@@ -84,7 +102,7 @@ class PydanticDecisionClient:
         # (docs/EVENT_LOOPS.md).
         self._model._refresh_http_client()
         async with self._model._run_scope():
-            response = await self._model.decide(request, {})
+            response = await self._decide(request)
         answers: dict[str, Answer] = {}
         for name, answer in response.answers.items():
             if isinstance(answer, protocol.NoulAnswer):

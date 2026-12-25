@@ -12,6 +12,7 @@ from pydantic import ValidationError
 from kedi.lang.parser.text_initialization import text_initialization_message
 from kedi.realtime.streams import is_stream_type, shown_stream
 
+from ... import _durability
 from ...agent_profile import AgentProfile, block_agent_profile_scope
 from ...agent_profile.directives import (
     eval_adapter_directive,
@@ -97,6 +98,7 @@ from .control_flow import (
     evaluate_condition,
     evaluate_iterable,
     group_trace,
+    iteration_trace,
     loop_binding,
     loop_trace,
     managed_loop_iterator,
@@ -109,6 +111,7 @@ from .evaluation import (
     execute_inline_side_effects,
     execute_python_block,
     merge_template_block_lines,
+    native_expression,
     prepare_segments,
     render_expression,
 )
@@ -426,13 +429,11 @@ class StatementCompiler:
 
     def execute_variable_init(self, stmt: VariableInitStmt, closure_env: dict[str, Any]) -> None:
         """Initialize a variable in the active lexical frame."""
-        with self.rt.trace_frame(
-            KediTraceFrame(
-                kind="variable_init",
-                label=f"variable initialization {stmt.name}",
-                span=stmt.loc,
-            )
-        ):
+        frame = KediTraceFrame(
+            kind="variable_init", label=f"variable initialization {stmt.name}", span=stmt.loc
+        )
+        line = native_expression(stmt.expr)
+        with self.rt.trace_frame(frame), _durability._binding(line):
             kedi_type = KediType.from_node(stmt.type_expr, stmt.type_annotation)
             value = self._evaluate_initialization_value(stmt.expr, kedi_type, closure_env)
             self._declare_value(
@@ -447,13 +448,10 @@ class StatementCompiler:
         self, stmt: VariableInitBlockStmt, closure_env: dict[str, Any]
     ) -> None:
         """Initialize a variable from a fenced Python value."""
-        with self.rt.trace_frame(
-            KediTraceFrame(
-                kind="variable_init_block",
-                label=f"variable initialization {stmt.name}",
-                span=stmt.loc,
-            )
-        ):
+        frame = KediTraceFrame(
+            kind="variable_init_block", label=f"variable initialization {stmt.name}", span=stmt.loc
+        )
+        with self.rt.trace_frame(frame), _durability._binding(stmt.code):
             result = execute_python_block(stmt.code, self.rt, closure_env, span=stmt.loc)
             kedi_type = KediType.from_node(stmt.type_expr, stmt.type_annotation)
 
@@ -484,9 +482,9 @@ class StatementCompiler:
 
     def execute_assignment(self, stmt: AssignmentStmt, closure_env: dict[str, Any]) -> None:
         """Update the nearest existing binding while preserving its type contract."""
-        with self.rt.trace_frame(
-            KediTraceFrame(kind="assignment", label=f"assignment {stmt.name}", span=stmt.loc)
-        ):
+        frame = KediTraceFrame(kind="assignment", label=f"assignment {stmt.name}", span=stmt.loc)
+        line = native_expression(stmt.expr)
+        with self.rt.trace_frame(frame), _durability._binding(line):
             kedi_type = self._assignment_type(stmt.name, closure_env)
             native, rendered = evaluate_binding_rhs(self.rt, stmt.expr, closure_env)
             value = native if native is not NO_NATIVE_VALUE else rendered
@@ -505,13 +503,10 @@ class StatementCompiler:
         self, stmt: AssignmentBlockStmt, closure_env: dict[str, Any]
     ) -> None:
         """Evaluate a fenced native value and update its nearest binding owner."""
-        with self.rt.trace_frame(
-            KediTraceFrame(
-                kind="assignment_block",
-                label=f"assignment {stmt.name}",
-                span=stmt.loc,
-            )
-        ):
+        frame = KediTraceFrame(
+            kind="assignment_block", label=f"assignment {stmt.name}", span=stmt.loc
+        )
+        with self.rt.trace_frame(frame), _durability._binding(stmt.code):
             value = execute_python_block(stmt.code, self.rt, closure_env, span=stmt.loc)
             kedi_type = self._assignment_type(stmt.name, closure_env)
             if kedi_type is not None and not kedi_type.is_none():
@@ -862,8 +857,9 @@ class StatementExecutor:
                 records: list[tuple[Any, AgentProfile]] = []
                 values = evaluate_iterable(self.rt, stmt, closure_env)
                 with managed_loop_iterator(values):
-                    for value in values:
+                    for index, value in enumerate(values):
                         with (
+                            iteration_trace(self.rt, index),
                             loop_binding(self.rt, closure_env, stmt.binder, value) as iteration_env,
                             run_budget_scope(RunBudget()),
                         ):
@@ -913,6 +909,7 @@ class StatementExecutor:
                 while evaluate_condition(self.rt, stmt, closure_env):
                     assert_conditional_loop_capacity(self.rt, completed_iterations)
                     with (
+                        iteration_trace(self.rt, completed_iterations),
                         child_scope(self.rt, closure_env) as iteration_env,
                         run_budget_scope(RunBudget()),
                     ):

@@ -12,6 +12,7 @@ from copy import deepcopy
 from dataclasses import dataclass, replace
 from typing import Generic, Protocol, TypeAlias, TypeVar, cast
 
+from kedi import _durability
 from kedi.agent_adapter.compaction.classification import classify_snapshot
 from kedi.agent_adapter.compaction.codecs import drop_bound_reasoning
 from kedi.agent_adapter.compaction.models import (
@@ -308,15 +309,16 @@ class HistoryProcessorRunner(Generic[MessageT]):
 
         active_token = self._inside_processor.set(True)
         try:
-            if _is_async_callable(processor):
-                result = processor(context)
-            else:
-                # History policies may serialize, redact, or summarize large native
-                # histories. Keep synchronous policy work off the adapter event loop;
-                # asyncio.to_thread also propagates this run's ContextVars.
-                result = await asyncio.to_thread(processor, context)
-            if inspect.isawaitable(result):
-                result = await cast("Awaitable[Sequence[MessageT]]", result)
+            with _durability._running_live():
+                if _is_async_callable(processor):
+                    result = processor(context)
+                else:
+                    # History policies may serialize, redact, or summarize large native
+                    # histories. Keep synchronous policy work off the adapter event loop;
+                    # asyncio.to_thread also propagates this run's ContextVars.
+                    result = await asyncio.to_thread(processor, context)
+                if inspect.isawaitable(result):
+                    result = await cast("Awaitable[Sequence[MessageT]]", result)
         except asyncio.CancelledError:
             raise
         except HistoryProcessingError:
@@ -373,13 +375,14 @@ class HistoryProcessorRunner(Generic[MessageT]):
     ) -> bool:
         active_token = self._inside_processor.set(True)
         try:
-            result = (
-                condition(state)
-                if _is_async_callable(condition)
-                else await asyncio.to_thread(condition, state)
-            )
-            if inspect.isawaitable(result):
-                result = await result
+            with _durability._running_live():
+                result = (
+                    condition(state)
+                    if _is_async_callable(condition)
+                    else await asyncio.to_thread(condition, state)
+                )
+                if inspect.isawaitable(result):
+                    result = await result
         except asyncio.CancelledError:
             raise
         except HistoryProcessingError:

@@ -123,7 +123,8 @@ def artifact_tool_specs(
             code=code,
             artifact_refs=artifact_refs,
         )
-        effective_policy = (policy or ArtifactPolicy()).resolved()
+        # Unresolved, so a durable run can tell what the program set (#119).
+        effective_policy = policy or ArtifactPolicy.patch({})
         sensitive = any(manager.metadata(ref)["sensitive"] for ref in execution.source_refs)
         provenance = artifact_code_provenance(
             code,

@@ -4,6 +4,7 @@ from __future__ import annotations
 
 from typing import Any
 
+from kedi import _durability
 from kedi.realtime.streams import KediStream, is_stream_type
 
 from ...core import KediRuntime
@@ -72,7 +73,9 @@ def evaluate_python_inline(
 ) -> Any:
     """Evaluate inline Python expression or statement."""
     with rt.trace_frame(KediTraceFrame(kind="python_inline", label="inline python", span=span)):
-        return rt.executor.evaluate_inline(rt, code, local_env)
+        return _durability._python(
+            rt, "inline", code, local_env, lambda: rt.executor.evaluate_inline(rt, code, local_env)
+        )
 
 
 def _evaluate_python_segment(
@@ -99,7 +102,9 @@ def _evaluate_python_segment(
 def execute_python_block(code: str, rt: KediRuntime, kwargs: dict[str, Any], *, span=None) -> Any:
     """Execute a multi-line Python block with return value."""
     with rt.trace_frame(KediTraceFrame(kind="python_block", label="python block", span=span)):
-        return rt.executor.execute_block(rt, code, kwargs)
+        return _durability._python(
+            rt, "block", code, kwargs, lambda: rt.executor.execute_block(rt, code, kwargs)
+        )
 
 
 def execute_inline_side_effects(
@@ -115,11 +120,17 @@ def execute_inline_side_effects(
     with rt.trace_frame(
         KediTraceFrame(kind="python_side_effects", label="python statement", span=span)
     ):
-        rt.executor.execute_side_effects(
+        _durability._python(
             rt,
+            "side_effects",
             code,
             env_map,
-            kedi_line_offset=kedi_line_offset,
+            lambda: rt.executor.execute_side_effects(
+                rt,
+                code,
+                env_map,
+                kedi_line_offset=kedi_line_offset,
+            ),
         )
 
 
@@ -236,7 +247,10 @@ def _call_subject(seg: CallSegment) -> str:
 
 
 def _call_reference(seg: CallSegment, value: Any) -> Reference:
-    return reference(native_value(value), call=seg.name)
+    value = native_value(value)
+    return _durability._shown(
+        value, f"<{_call_subject(seg)}>", lambda: reference(value, call=seg.name)
+    )
 
 
 def render_prompt_parts(
@@ -280,6 +294,19 @@ def render_expression(
     return _stringify_segments(rt, segments, kwargs, context=context)
 
 
+def native_expression(segments: list[Segment]) -> PythonExprNativeSegment | None:
+    """The sole single-backtick expression of a right-hand side, if it is one: it keeps its native
+    value."""
+    non_ws = [
+        s
+        for s in segments
+        if not (isinstance(s, TextSegment) and not s.escaped_whitespace and s.text.strip() == "")
+    ]
+    if len(non_ws) == 1 and isinstance(non_ws[0], PythonExprNativeSegment):
+        return non_ws[0]
+    return None
+
+
 def evaluate_binding_rhs(
     rt: KediRuntime, segments: list[Segment], kwargs: dict[str, Any], *, render: bool = True
 ) -> tuple[Any, str]:
@@ -290,13 +317,8 @@ def evaluate_binding_rhs(
     is then empty, and no ``__str__`` or ``__repr__`` of the value runs. With ``render=False``
     a template is not rendered either and the text is empty.
     """
-    non_ws = [
-        s
-        for s in segments
-        if not (isinstance(s, TextSegment) and not s.escaped_whitespace and s.text.strip() == "")
-    ]
-    if len(non_ws) == 1 and isinstance(non_ws[0], PythonExprNativeSegment):
-        seg = non_ws[0]
+    seg = native_expression(segments)
+    if seg is not None:
         return force(evaluate_python_inline(rt, seg.code, kwargs, span=seg.loc)), ""
     if not render:
         return NO_NATIVE_VALUE, ""

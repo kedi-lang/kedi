@@ -4,6 +4,7 @@ import sys
 from importlib.util import find_spec
 from typing import Any, Mapping, Sequence
 
+from kedi import _durability
 from kedi.agent_adapter.adapters.claude.fatal_errors import record_fatal_error
 from kedi.agent_adapter.approvals.policy import ToolRisk
 from kedi.agent_adapter.run_ending import RUN_ENDING_ERRORS, ends_run
@@ -44,10 +45,17 @@ def _claude_sdk_tool(sdk: Any, tool: ToolSpec) -> Any:
     json_schema = tool_parameters_schema(tool)
     description = tool.description or tool.name
 
+    async def _run(arguments: dict[str, Any]) -> Any:
+        try:
+            return await run_tool_body(tool.fn, arguments)
+        except Exception:
+            await _durability._unless_stopped()
+            raise
+
     async def _call(args: dict[str, Any]) -> dict[str, Any]:
         arguments = _validated_tool_arguments(tool, args)
         try:
-            result = await run_tool_body(tool.fn, arguments)
+            result = await _run(arguments)
         except (KediExecutionError, *RUN_ENDING_ERRORS) as exc:
             if ends_run(tool, exc):
                 record_fatal_error(exc)

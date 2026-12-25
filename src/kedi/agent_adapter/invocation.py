@@ -107,11 +107,14 @@ def invocation_observer() -> InvocationObserver | None:
 
 
 def report_invocation(usage: InvocationUsage) -> None:
+    from kedi import _durability
+
     for counter in _INVOCATION_COUNTERS.get().values():
         counter(usage)
     observer = _INVOCATION_OBSERVER.get()
     if observer is not None:
         observer(usage)
+    _durability._noted_invocation(usage)
 
 
 def _add_count(left: int | None, right: int | None) -> int | None:

@@ -14,7 +14,7 @@ exchange.
 
 from __future__ import annotations
 
-from collections.abc import Mapping
+from collections.abc import Awaitable, Mapping
 from functools import partial
 from typing import TYPE_CHECKING, Any, cast
 
@@ -187,7 +187,7 @@ async def _send(
     if moved is not None:
         settings, messages = moved[0] or None, moved[1]
     return await _request(
-        model, messages, settings, _parameters(model, output), output.stream, instrument
+        model, messages, settings, _parameters(model, output), output.stream, instrument, primary
     )
 
 
@@ -242,10 +242,10 @@ async def _request(
     parameters: ModelRequestParameters,
     stream: StreamBuffer | FieldSink | None,
     instrument: InstrumentationSettings | bool | None,
+    asked: Model,
 ) -> ModelResponse:
-    """One request; ``instrument`` comes from :func:`_instrumentation`."""
-
-    from pydantic_ai.direct import model_request
+    """One request on ``model``, written for ``asked`` (the primary model, when ``model`` is a
+    fallback); ``instrument`` comes from :func:`_instrumentation`."""
 
     from .run_config import require_claim_threshold
 
@@ -258,18 +258,9 @@ async def _request(
     model._refresh_http_client()  # pyright: ignore[reportPrivateUsage]
     try:
         async with model._run_scope():  # pyright: ignore[reportPrivateUsage]
-            if stream is None:
-                response = await model_request(
-                    model,
-                    messages,
-                    model_settings=cast("Any", settings),
-                    model_request_parameters=parameters,
-                    instrument=instrument,
-                )
-            else:
-                response = await _streamed_request(
-                    model, messages, settings, parameters, stream, instrument
-                )
+            response = await _provider_request(
+                model, messages, settings, parameters, stream, instrument, asked
+            )
     except BaseException:
         # A failed request still counts, with nothing measured.
         report_invocation(
@@ -289,6 +280,46 @@ async def _request(
         )
     )
     return response
+
+
+async def _provider_request(
+    model: Model,
+    messages: list[ModelMessage],
+    settings: Mapping[str, Any] | None,
+    parameters: ModelRequestParameters,
+    stream: StreamBuffer | FieldSink | None,
+    instrument: InstrumentationSettings | bool | None,
+    asked: Model,
+) -> ModelResponse:
+    """The provider call itself, inside admission and usage reporting. A durability hook
+    (#119), when installed, receives it and decides whether it is sent."""
+    from pydantic_ai.direct import model_request
+
+    from kedi import _durability
+
+    def send() -> Awaitable[ModelResponse]:
+        if stream is None:
+            return model_request(
+                model,
+                messages,
+                model_settings=cast("Any", settings),
+                model_request_parameters=parameters,
+                instrument=instrument,
+            )
+        return _streamed_request(model, messages, settings, parameters, stream, instrument)
+
+    hook = _durability._active()
+    if hook is None:
+        return await send()
+    request = _durability._ModelRequest(
+        "pydantic",
+        "direct",
+        _durability._frames(),
+        {"messages": messages, "settings": settings, "parameters": parameters},
+        _durability._model_name(asked),
+        streamed=stream is not None,
+    )
+    return cast("ModelResponse", await hook.model_request(request, send))
 
 
 async def _streamed_request(

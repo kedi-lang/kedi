@@ -2,7 +2,6 @@ from __future__ import annotations
 
 import asyncio
 import json
-import secrets
 from collections import deque
 from collections.abc import AsyncGenerator, Generator, Iterable
 from concurrent.futures import Future
@@ -13,7 +12,7 @@ from hashlib import sha256
 from threading import Condition, RLock
 from typing import TYPE_CHECKING, Any, Callable, Literal, Protocol, runtime_checkable
 
-from kedi.artifacts import ArtifactHistory, ArtifactManager
+from kedi.artifacts import ArtifactManager
 from kedi.promise import DependentFuture
 
 if TYPE_CHECKING:
@@ -153,17 +152,11 @@ class ConversationState:
     ) -> None:
         if artifacts is not None and session_id is not None and session_id != artifacts.session_id:
             raise ValueError("conversation and artifact session IDs must match")
-        self.session_id = (
-            artifacts.session_id
-            if artifacts is not None
-            else session_id or f"conversation_{secrets.token_urlsafe(18)}"
-        )
         self._owns_artifacts = artifacts is None
-        self.history = artifacts.history if artifacts is not None else ArtifactHistory()
-        self.artifacts = artifacts or ArtifactManager(
-            session_id=self.session_id,
-            history=self.history,
-        )
+        # Unnamed, the inventory takes the session a durable run gives it (#119).
+        self.artifacts = artifacts or ArtifactManager(session_id=session_id)
+        self.session_id = self.artifacts.session_id
+        self.history = self.artifacts.history
         from kedi.agent_adapter.request.media import MediaNamer
 
         # One namer for every request of the conversation: a name never means two media.

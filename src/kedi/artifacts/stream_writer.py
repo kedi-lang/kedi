@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import math
 from contextlib import AbstractContextManager
 from datetime import timedelta
 from typing import TYPE_CHECKING, Any, cast
@@ -27,6 +28,7 @@ class _StreamingWrite:
         self,
         manager: ArtifactManager,
         policy: ArtifactPolicy,
+        lifetimes: tuple[float | None, float | None],
         source: str | None,
         sensitive: bool,
         stream: ArtifactStream[Any],
@@ -34,6 +36,7 @@ class _StreamingWrite:
     ) -> None:
         self.manager = manager
         self.policy = policy
+        self.lifetimes = lifetimes
         self.source = source
         self.sensitive = sensitive
         self.stream = stream
@@ -112,6 +115,7 @@ class _StreamingWrite:
 
         now_monotonic = self.manager._monotonic()
         now_wall = self.manager._wall_clock()
+        ttl, idle_ttl = self.lifetimes
         ref = ArtifactRef[Any](
             ref_id=self.ref_id,
             logical_type=streamed.logical_type,
@@ -121,7 +125,7 @@ class _StreamingWrite:
             size_bytes=streamed.size_bytes,
             char_count=streamed.char_count,
             created_at=now_wall,
-            expires_at=now_wall + timedelta(seconds=self.policy.ttl_seconds),
+            expires_at=None if ttl is None else now_wall + timedelta(seconds=ttl),
             sensitive=self.sensitive,
         )
         record = ArtifactRecord(
@@ -131,8 +135,8 @@ class _StreamingWrite:
             status=ArtifactStatus.ACTIVE,
             created_monotonic=now_monotonic,
             last_accessed_monotonic=now_monotonic,
-            expires_monotonic=now_monotonic + self.policy.ttl_seconds,
-            idle_ttl_seconds=self.policy.idle_ttl_seconds,
+            expires_monotonic=now_monotonic + (math.inf if ttl is None else ttl),
+            idle_ttl_seconds=idle_ttl,
             source=self.source,
             digest=streamed.digest,
         )

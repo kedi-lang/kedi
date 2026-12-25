@@ -15,7 +15,7 @@ from __future__ import annotations
 
 import json
 from functools import partial
-from typing import TYPE_CHECKING, Any
+from typing import TYPE_CHECKING, Any, cast
 
 from kedi.agent_adapter.direct import (
     OUTPUT_NAME,
@@ -77,6 +77,7 @@ async def direct_request(
         system = SystemMessage(content=system)
     sent = [system, *messages] if system is not None else list(messages)
     profile = adapter.active_profile
+    asked = adapter._hook_model()
     alternatives = profile.fallback_models
     # The primary model, then each ``> fallback:`` model, each given the same messages.
     models = (
@@ -107,6 +108,8 @@ async def direct_request(
                     sent,
                     structured=not output.text,
                     stream=output.stream,
+                    schema=None if output.text else output.json_schema,
+                    asked=asked,
                 )
                 for candidate, runnable in candidates
             ],
@@ -182,13 +185,51 @@ def _offered_tool(chat: Any, schema: dict[str, Any]) -> Any:
 
 
 async def _request(
-    chat: Any, runnable: Any, messages: list[Any], *, structured: bool, stream: Any
+    chat: Any,
+    runnable: Any,
+    messages: list[Any],
+    *,
+    structured: bool,
+    stream: Any,
+    schema: Any,
+    asked: tuple[str, dict[str, Any]],
 ) -> tuple[Any, Any]:
     from .runtime import _check_model_completion
 
     assert_no_hidden_model_retries(chat)
     admit_run_operation("request")
     try:
+        raw, parsed = await _provider_request(
+            runnable, messages, structured=structured, stream=stream, schema=schema, asked=asked
+        )
+    except BaseException:
+        # The request was made; what it used is not known (not zero, cache counts included).
+        report_invocation(InvocationUsage.unmeasured())
+        raise
+    _check_model_completion([raw])
+    # The agent path's own reading of a response's usage: the two paths report the same counts
+    # for the same response, cache writes and their per-TTL keys included.
+    report_invocation(_langchain_invocation_usage({"messages": [raw]}))
+    return raw, parsed
+
+
+async def _provider_request(
+    runnable: Any,
+    messages: list[Any],
+    *,
+    structured: bool,
+    stream: Any,
+    schema: Any,
+    asked: tuple[str, dict[str, Any]],
+) -> tuple[Any, Any]:
+    """The provider call itself, inside admission and usage reporting: the raw message and, for
+    a typed call, what LangChain parsed. A durability hook (#119), when installed, receives it
+    and decides whether it is sent. It also gets what the runnable already carries, so it can
+    tell two requests apart: ``schema``, the typed answer's JSON schema, and ``asked``, the
+    model the request is written for with its settings (``LangChainAdapter._hook_model``)."""
+    from kedi import _durability
+
+    async def send() -> tuple[Any, Any]:
         if stream is None:
             result = await runnable.ainvoke(messages)
         else:
@@ -199,20 +240,22 @@ async def _request(
                 if text:
                     stream.publish(text)
                 result = chunk if result is None else result + chunk
-    except BaseException:
-        # The request was made; what it used is not known (not zero, cache counts included).
-        report_invocation(InvocationUsage.unmeasured())
-        raise
-    raw, parsed = (
-        (result.get("raw"), result.get("parsed"))
-        if structured and isinstance(result, dict)
-        else (result, None)
+        if structured and isinstance(result, dict):
+            return result.get("raw"), result.get("parsed")
+        return result, None
+
+    hook = _durability._active()
+    if hook is None:
+        return await send()
+    request = _durability._ModelRequest(
+        "langchain",
+        "direct",
+        _durability._frames(),
+        {"messages": messages, "structured": structured, "schema": schema, **asked[1]},
+        asked[0],
+        streamed=stream is not None,
     )
-    _check_model_completion([raw])
-    # The agent path's own reading of a response's usage: the two paths report the same counts
-    # for the same response, cache writes and their per-TTL keys included.
-    report_invocation(_langchain_invocation_usage({"messages": [raw]}))
-    return raw, parsed
+    return cast("tuple[Any, Any]", await hook.model_request(request, send))
 
 
 def _read(output: DirectOutput, raw: Any, parsed: Any) -> tuple[Any, list[Any]]:

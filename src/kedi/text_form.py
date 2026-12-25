@@ -64,7 +64,7 @@ def text_form(value: Any, *, models: bool = False) -> tuple[str, bool]:
     text = to_json(value, fallback=fallback).decode("utf-8")
     if text.startswith('"'):
         return json.loads(text), False
-    return text, isinstance(value, _CONTAINERS) or _is_model(value)
+    return text, is_structured(value)
 
 
 def _check(value: Any, path: str, depth: int, active: set[int], models: bool) -> None:
@@ -178,6 +178,11 @@ def _key_label(key: Any) -> str:
     if isinstance(key, (str, int, float, bool)) or key is None:
         return json.dumps(key, ensure_ascii=False)
     return f"<{type(key).__name__}>"
+
+
+def is_structured(value: Any) -> bool:
+    """Whether a value's text is a JSON container's or a model's."""
+    return isinstance(value, _CONTAINERS) or _is_model(value)
 
 
 def _is_model(value: Any) -> bool:

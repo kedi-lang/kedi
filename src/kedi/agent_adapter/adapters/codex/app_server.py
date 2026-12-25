@@ -153,6 +153,8 @@ class CodexAppServerClient:
         self._thread_approvals: dict[str, _ApprovalBinding] = {}
         self._thread_event_resolvers: dict[str, AgentMessageResolver] = {}
         self._thread_finish: dict[str, Callable[[], bool]] = {}
+        self._thread_stops: dict[str, StopSignal] = {}
+        self._unfinished_turns: dict[str, str] = {}
         self._retained_threads: set[str] = set()
         self._stderr_tail: deque[str] = deque(maxlen=40)
         self._next_request_id = 1
@@ -179,6 +181,7 @@ class CodexAppServerClient:
         approval_handler: ServerApprovalHandler | None = None,
         approval_context: Context | None = None,
         event_resolver: AgentMessageResolver | None = None,
+        stop_event: Event | None = None,
         follow_up: Callable[[], str | None] | None = None,
         final_message_optional: bool = False,
         finish_when: Callable[[], bool] | None = None,
@@ -201,7 +204,8 @@ class CodexAppServerClient:
                 final_message_optional=final_message_optional,
                 finish_when=finish_when,
                 raise_fatal=raise_fatal,
-            )
+            ),
+            stop_event,
         )
 
     async def run_conversation_turn(
@@ -216,10 +220,12 @@ class CodexAppServerClient:
         approval_handler: ServerApprovalHandler | None = None,
         approval_context: Context | None = None,
         event_resolver: AgentMessageResolver | None = None,
+        stop_event: Event | None = None,
         follow_up: Callable[[], str | None] | None = None,
         final_message_optional: bool = False,
         finish_when: Callable[[], bool] | None = None,
         raise_fatal: Callable[[], None] | None = None,
+        keep_unfinished: bool = False,
     ) -> CodexTurnResult:
         loop = asyncio.get_running_loop()
         return await run_cancellable_turn(
@@ -239,7 +245,9 @@ class CodexAppServerClient:
                 final_message_optional=final_message_optional,
                 finish_when=finish_when,
                 raise_fatal=raise_fatal,
-            )
+                keep_unfinished=keep_unfinished,
+            ),
+            stop_event,
         )
 
     def run_stateless_turn_sync(
@@ -297,6 +305,7 @@ class CodexAppServerClient:
         final_message_optional: bool = False,
         finish_when: Callable[[], bool] | None = None,
         raise_fatal: Callable[[], None] | None = None,
+        keep_unfinished: bool = False,
     ) -> CodexTurnResult:
         return self._run_turn_sync(
             thread_id=thread_id,
@@ -315,6 +324,7 @@ class CodexAppServerClient:
             final_message_optional=final_message_optional,
             finish_when=finish_when,
             raise_fatal=raise_fatal,
+            keep_unfinished=keep_unfinished,
         )
 
     def _run_turn_sync(
@@ -336,6 +346,7 @@ class CodexAppServerClient:
         final_message_optional: bool = False,
         finish_when: Callable[[], bool] | None = None,
         raise_fatal: Callable[[], None] | None = None,
+        keep_unfinished: bool = False,
     ) -> CodexTurnResult:
         """Run one turn, then each follow-up turn ``follow_up()`` asks for on the same thread.
 
@@ -344,6 +355,8 @@ class CodexAppServerClient:
         (``submit_outputs``: ``finalize()`` returned True), with no follow-up.
         ``raise_fatal()``, asked once the turns have ended, raises an error of a tool that ends
         the run. A run that fails or is stopped leaves no turn in its conversation.
+        ``keep_unfinished``: a turn that Codex did not finish stays there until this client sends
+        the next one, since a durable run that is started again goes on with it (#119).
         """
 
         control = current_live_input()
@@ -391,8 +404,13 @@ class CodexAppServerClient:
                 self._thread_event_resolvers[resolved_thread_id] = event_resolver
             if finish_when is not None:
                 self._thread_finish[resolved_thread_id] = finish_when
+            if stop_event is not None:
+                self._thread_stops[resolved_thread_id] = stop_event
+            unfinished = self._unfinished_turns.pop(resolved_thread_id, None)
+        if unfinished is not None:
+            self._take_out(resolved_thread_id, unfinished)
         turn_ids: list[str] = []
-        completed = False
+        completed = answered = False
         try:
             input_params = turn_params
             usage: dict[str, int] = {}
@@ -404,6 +422,7 @@ class CodexAppServerClient:
             # correction for ``submit_outputs``.
             while True:
                 ensure_turn_current(control, revision, stop_event)
+                answered = False
                 turn_response = self.request(
                     "turn/start", {**input_params, "threadId": resolved_thread_id}
                 )
@@ -481,6 +500,7 @@ class CodexAppServerClient:
                         usage[key] = usage.get(key, 0) + value
                     model_requests += state.model_requests
                     tool_calls += state.tool_calls
+                answered = finished or not interrupted
                 any_compacted = any_compacted or compacted
                 follow_up_text = None if interrupted or follow_up is None else follow_up()
                 if follow_up_text is None:
@@ -518,22 +538,39 @@ class CodexAppServerClient:
                 self._thread_approvals.pop(resolved_thread_id, None)
                 self._thread_event_resolvers.pop(resolved_thread_id, None)
                 self._thread_finish.pop(resolved_thread_id, None)
+                self._thread_stops.pop(resolved_thread_id, None)
                 for turn_id in turn_ids:
                     self._turns.pop(turn_id, None)
                     self._finished_turn_ids.append(turn_id)
             try:
                 lifetime.close()
             finally:
-                with suppress(CodexAppServerError, TimeoutError):
-                    if not retain_thread or (created_thread and not completed):
+                if not retain_thread or (created_thread and not completed):
+                    with suppress(CodexAppServerError, TimeoutError):
                         self.delete_thread(resolved_thread_id)
-                    elif turn_ids and not completed:
-                        # The thread goes on without this run's turns. An app server that
-                        # cannot take them out keeps them.
-                        self.request(
-                            "thread/revert",
-                            {"threadId": resolved_thread_id, "beforeTurnId": turn_ids[0]},
-                        )
+                elif turn_ids and not completed:
+                    if keep_unfinished and not answered:
+                        with self._state_lock:
+                            self._unfinished_turns[resolved_thread_id] = turn_ids[0]
+                    else:
+                        self._take_out(resolved_thread_id, turn_ids[0])
+
+    def _take_out(self, thread_id: str, turn_id: str) -> None:
+        """The thread goes on without this turn and those after it. An app server that cannot take
+        them out keeps them."""
+        with suppress(CodexAppServerError, TimeoutError):
+            self.request("thread/revert", {"threadId": thread_id, "beforeTurnId": turn_id})
+
+    def thread_turns(self, thread_id: str, *, limit: int = 20) -> list[JsonObject]:
+        """The thread's latest turns, newest first, with their items."""
+        result = self.request(
+            "thread/turns/list",
+            {"threadId": thread_id, "limit": limit, "sortDirection": "desc", "itemsView": "full"},
+        )
+        data = result.get("data")
+        if not isinstance(data, list):
+            raise CodexAppServerProtocolError("thread/turns/list returned no turns.")
+        return [turn for turn in data if isinstance(turn, dict)]
 
     def delete_thread(self, thread_id: str) -> None:
         self.request("thread/delete", {"threadId": thread_id})
@@ -886,6 +923,8 @@ class CodexAppServerClient:
         except BaseException as exc:
             if isinstance(exc, (KeyboardInterrupt, SystemExit)):
                 raise
+            if self._ending(thread_id):
+                return
             self._tool_response(request_id, False, f"{type(exc).__name__}: {exc}")
         self._finish_if_asked(thread_id, turn_id)
 
@@ -931,6 +970,8 @@ class CodexAppServerClient:
         except BaseException as exc:
             if isinstance(exc, (KeyboardInterrupt, SystemExit)):
                 raise
+            if self._ending(thread_id):
+                return
             self._send(
                 {
                     "id": request_id,
@@ -943,6 +984,13 @@ class CodexAppServerClient:
             self._finish_if_asked(thread_id, params.get("turnId"))
             return
         self._send({"id": request_id, "result": response})
+
+    def _ending(self, thread_id: Any) -> bool:
+        """Whether the thread's turn is being ended. What fails in it then gets no answer: Codex
+        ends the call with the turn, and its model does not go on from the error."""
+        with self._state_lock:
+            stop = self._thread_stops.get(thread_id)
+        return stop is not None and stop.is_set()
 
     def _tool_response(self, request_id: int | str, success: bool, text: str) -> None:
         self._send(

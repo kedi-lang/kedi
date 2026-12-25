@@ -138,7 +138,7 @@ class PlaygroundExecutor:
         from ..lang.compiler.environment import (
             build_python_env,
             validate_owned_value,
-            write_owned_value,
+            write_owned_values,
         )
 
         execution_env = build_python_env(rt, {})
@@ -164,8 +164,7 @@ class PlaygroundExecutor:
             for name in assigned
             if name in owners and name in namespace
         ]
-        for owner, name, value in validated:
-            write_owned_value(owner, name, value)
+        write_owned_values(validated)
         return {name: value for name, value in namespace.items() if name not in owners}
 
     def create_dynamic_function(
@@ -226,7 +225,7 @@ class PlaygroundExecutor:
             from ..lang.compiler.environment import (
                 build_python_env,
                 validate_owned_value,
-                write_owned_value,
+                write_owned_values,
             )
 
             execution_env = build_python_env(rt, target)
@@ -249,8 +248,7 @@ class PlaygroundExecutor:
                 for name, owner in owners.items()
                 if name in updates
             ]
-            for owner, name, value in validated:
-                write_owned_value(owner, name, value)
+            write_owned_values(validated)
             result = _decode_bridge_value(response.get("result"), self._functions(rt))
         except Exception as exc:
             self._emit_debug(

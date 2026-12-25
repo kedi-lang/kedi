@@ -77,10 +77,31 @@ if TYPE_CHECKING:
     )
 
 
-def _evaluate_directive_expression(rt: KediRuntime, code: str, env: dict[str, Any]) -> Any:
+def _evaluate_directive_expression(
+    rt: KediRuntime,
+    code: str,
+    env: dict[str, Any],
+    *,
+    label: str = "directive value",
+    span: Any = None,
+    recorded: bool = True,
+) -> Any:
+    """A directive's value in backticks. A durable run records it (#119), unless ``recorded`` is
+    false: a connection's value is made again on every attempt."""
+    from kedi import _durability
+
     from ..lang.compiler.environment import build_type_env
 
-    return rt.executor.evaluate_type_expression(rt, code, build_type_env(rt, env))
+    def evaluate() -> Any:
+        return rt.executor.evaluate_type_expression(rt, code, build_type_env(rt, env))
+
+    if not recorded:
+        return evaluate()
+    return _durability._directive_value(rt, code, env, evaluate, label=label, span=span)
+
+
+_HANDLER_FIELDS = frozenset({("history", "processor"), ("history", "processor_condition")})
+"""Settings-like fields whose value is a function the run calls: made again on every attempt."""
 
 
 def eval_model_value(
@@ -92,7 +113,9 @@ def eval_model_value(
     env: dict[str, Any],
 ) -> str:
     if backtick_code is not None:
-        value = _evaluate_directive_expression(rt, backtick_code, env)
+        value = _evaluate_directive_expression(
+            rt, backtick_code, env, label=f"{directive_name} value"
+        )
         if not isinstance(value, str):
             raise TypeError(
                 f"{directive_name} directive must evaluate to str, got {type(value).__name__}"
@@ -180,7 +203,9 @@ def _eval_fallback_values(
     models: list[str] = []
     for entry in values:
         value = (
-            _evaluate_directive_expression(rt, entry.backtick_code, env)
+            _evaluate_directive_expression(
+                rt, entry.backtick_code, env, label="fallback value", span=entry.loc
+            )
             if entry.backtick_code is not None
             else entry.plain_value
         )
@@ -358,7 +383,9 @@ def _agent_connection_values(
             values[item.name] = _agent_connection_values(rt, item.fields, env=env)
             continue
         if item.backtick_code is not None:
-            values[item.name] = _evaluate_directive_expression(rt, item.backtick_code, env)
+            values[item.name] = _evaluate_directive_expression(
+                rt, item.backtick_code, env, recorded=False
+            )
         elif item.plain_value is not None:
             values[item.name] = item.plain_value.strip()
         else:
@@ -671,11 +698,20 @@ def eval_settings_field_value(
     # Profiles are reusable patches. Their SDK option domains belong to the
     # final adapter, which may differ from the caller evaluating this patch.
     if field.backtick_code is not None:
-        return validate_field(
-            scope,
-            field.name,
-            rt.executor.evaluate_inline(rt, field.backtick_code, env),
-        )
+        code = field.backtick_code
+
+        def evaluate() -> Any:
+            return rt.executor.evaluate_inline(rt, code, env)
+
+        if (scope, field.name) in _HANDLER_FIELDS:
+            value = evaluate()
+        else:
+            from kedi import _durability
+
+            value = _durability._directive_value(
+                rt, code, env, evaluate, label=f"{scope} {field.name}", span=field.loc
+            )
+        return validate_field(scope, field.name, value)
     assert field.plain_value is not None
     return parse_field(scope, field.name, field.plain_value)
 
@@ -705,7 +741,11 @@ def eval_artifacts_field_value(
 ) -> Any:
     if field.backtick_code is not None:
         value = validate_field(
-            "artifacts", field.name, _evaluate_directive_expression(rt, field.backtick_code, env)
+            "artifacts",
+            field.name,
+            _evaluate_directive_expression(
+                rt, field.backtick_code, env, label=f"artifacts {field.name}", span=field.loc
+            ),
         )
     elif field.plain_value is not None:
         value = parse_field("artifacts", field.name, field.plain_value)

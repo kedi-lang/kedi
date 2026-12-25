@@ -2203,6 +2203,9 @@ codex-model = [
 dspy = [
     { name = "dspy" },
 ]
+durable = [
+    { name = "kedi-durable" },
+]
 groq = [
     { name = "groq" },
 ]
@@ -2283,6 +2286,7 @@ requires-dist = [
     { name = "groq", marker = "extra == 'groq'", specifier = "==1.7.0" },
     { name = "harbor", extras = ["daytona"], marker = "python_full_version >= '3.12' and extra == 'terminal-bench'", specifier = "==0.25.0" },
     { name = "jsonschema", specifier = ">=4.26,<5" },
+    { name = "kedi-durable", marker = "extra == 'durable'", git = "https://github.com/kedi-lang/kedi-durable?branch=durable-execution" },
     { name = "kedi-notebook", marker = "extra == 'notebook'", editable = "notebook" },
     { name = "kedi-typesafe", marker = "extra == 'typesafe'", specifier = ">=0.3.8,<0.4" },
     { name = "langchain", marker = "extra == 'langchain'", specifier = "==1.7.1" },
@@ -2308,7 +2312,7 @@ requires-dist = [
     { name = "uvicorn", marker = "extra == 'a2a-persistence'", specifier = "==0.54.0" },
     { name = "uvicorn", marker = "extra == 'playground'", specifier = ">=0.54,<0.55" },
 ]
-provides-extras = ["a2a", "a2a-persistence", "claude", "codex-model", "dspy", "groq", "langchain", "langchain-aws", "notebook", "playground", "snapshots", "terminal-bench", "typesafe"]
+provides-extras = ["a2a", "a2a-persistence", "claude", "codex-model", "dspy", "durable", "groq", "langchain", "langchain-aws", "notebook", "playground", "snapshots", "terminal-bench", "typesafe"]
 
 [package.metadata.requires-dev]
 dev = [
@@ -2360,6 +2364,14 @@ langchain = [
 ]
 pydantic = [
     { name = "pydantic-ai-slim" },
+]
+
+[[package]]
+name = "kedi-durable"
+version = "0.0.1"
+source = { git = "https://github.com/kedi-lang/kedi-durable?branch=durable-execution#58fd479a6ee2ae900f00ce071f26525641ccb4af" }
+dependencies = [
+    { name = "kedi" },
 ]
 
 [[package]]

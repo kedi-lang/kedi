@@ -98,8 +98,9 @@ def ensure_turn_current(control: LiveInput | None, revision: int, stop: StopSign
 
 async def run_cancellable_turn(
     fn: Callable[[Event], CodexTurnResult],
+    stop_event: Event | None = None,
 ) -> CodexTurnResult:
-    stop_event = Event()
+    stop_event = stop_event if stop_event is not None else Event()
     task = asyncio.create_task(asyncio.to_thread(fn, stop_event))
     task.add_done_callback(_consume_exception)
     try:

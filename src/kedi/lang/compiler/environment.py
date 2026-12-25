@@ -11,7 +11,7 @@ import keyword
 import linecache
 import re
 import typing
-from collections.abc import Generator, Mapping
+from collections.abc import Generator, Iterable, Mapping
 from contextlib import contextmanager
 from contextvars import ContextVar
 from dataclasses import dataclass
@@ -21,6 +21,7 @@ from typing import Any
 import typing_extensions
 from pydantic import BaseModel, EmailStr, FileUrl, HttpUrl, ValidationError
 
+from kedi import _durability
 from kedi.realtime.streams import Commentary, Stream
 
 from ...agent_adapter.approvals.policy import ApprovalDecision, ApprovalRequest
@@ -237,15 +238,7 @@ class ScopeFrame(dict[str, Any]):
         owner = self.resolve_owner(name)
         if owner is None:
             raise NameError(f"Cannot assign unknown Kedi binding: {name}")
-        if isinstance(owner, ScopeFrame):
-            metadata = owner._binding_metadata.get(name)
-            if metadata is not None and not metadata.assignable:
-                raise ValueError(f"Kedi binding {name!r} is read-only")
-            dict.__setitem__(owner, name, value)
-            if metadata is not None and metadata.decision is not None:
-                owner._binding_metadata[name] = dataclasses.replace(metadata, decision=None)
-            return
-        owner[name] = value
+        write_owned_value(owner, name, value)
 
     def visible_bindings(self) -> dict[str, tuple[dict[str, Any], Any]]:
         """Return visible names paired with their nearest owning mapping."""
@@ -546,8 +539,7 @@ def running_python(
         (owners[name], name, validate_owned_value(rt, owners[name], name, value, env))
         for name, value in sorted(written.items())
     ]
-    for owner, name, value in validated:
-        write_owned_value(owner, name, value)
+    write_owned_values(validated)
 
 
 def assert_kedienv_routing() -> None:
@@ -651,7 +643,9 @@ def substitution_text(value: Any, subject: str) -> str:
     ``<<x>>``).
     """
 
-    return substitution_value_and_text(value, subject)[1]
+    return _durability._shown(
+        value, subject, lambda: substitution_value_and_text(value, subject)[1]
+    )
 
 
 def substitution_value_and_text(value: Any, subject: str) -> tuple[Any, str]:
@@ -703,14 +697,23 @@ def visible_bindings(
     return {name: (mapping, _raw_mapping_value(mapping, name)) for name in mapping}
 
 
-def snapshot_visible_values(mapping: dict[str, Any]) -> dict[str, Any]:
+class VisibleValues(dict[str, Any]):
+    """The raw values a scope shows, copied for a deferred job, and the ``scope`` they come from."""
+
+    def __init__(self, scope: dict[str, Any]) -> None:
+        super().__init__((name, value) for name, (_, value) in visible_bindings(scope).items())
+        self.scope = scope
+
+
+def snapshot_visible_values(mapping: dict[str, Any]) -> VisibleValues:
     """Copy every currently visible raw value for deferred read-only execution."""
-    return {name: value for name, (_, value) in visible_bindings(mapping).items()}
+    return VisibleValues(mapping)
 
 
 def write_owned_value(owner: dict[str, Any], name: str, value: Any) -> None:
     """Update a binding through its recorded owner without redeclaring it."""
     assert_not_cli_args_identifier(name)
+    previous = dict.get(owner, name)
     if isinstance(owner, ScopeFrame):
         if not owner.owns(name):
             raise RuntimeError(f"Scope frame does not own binding {name!r}")
@@ -720,8 +723,17 @@ def write_owned_value(owner: dict[str, Any], name: str, value: Any) -> None:
         dict.__setitem__(owner, name, value)
         if metadata is not None and metadata.decision is not None:
             owner._binding_metadata[name] = dataclasses.replace(metadata, decision=None)
-        return
-    owner[name] = value
+    else:
+        owner[name] = value
+    _durability._noted_assignment(owner, name, previous)
+
+
+def write_owned_values(assigned: Iterable[tuple[dict[str, Any], str, Any]]) -> None:
+    """Give the bindings what Python code assigned them, each through its owner. The values passed
+    their type contracts, all of them."""
+    _durability._writes_back()
+    for owner, name, value in assigned:
+        write_owned_value(owner, name, value)
 
 
 def validate_owned_value(

@@ -971,6 +971,17 @@ class LangChainAdapter(HookRegistrationMixin):
             model = chat_model_from_id(model, settings)
         return langchain_cache_settings(settings, model=model, conversation=conversation)
 
+    def _hook_model(self) -> tuple[str, dict[str, Any]]:
+        """For a durability hook (#119): the model the next request is written for (its Kedi ID
+        when it has one, else its class), and the settings and effort the active profile gives
+        it, which a LangChain request does not hold. Settings Kedi keeps to itself
+        (``request_retries``) are not among them. A fallback model changes none of them."""
+        profile = self.active_profile
+        model = self._model_for_run()
+        name = profile.model or self.default_model() or type(model).__name__
+        settings = langchain_model_settings(profile.settings, model)
+        return name, {"settings": settings, "effort": profile.effort}
+
     def _chat_model_for_run(self, model: Any = None) -> Any:
         model = self._model_for_run() if model is None else model
         settings = self._settings_for_run(model)
@@ -1269,9 +1280,11 @@ class LangChainAdapter(HookRegistrationMixin):
         fallbacks: bool = True,
         submissions: SubmittedFields | None = None,
     ) -> list[Any]:
+        from kedi import _durability
         from kedi.agent_adapter.adapters.langchain.duplicate_output import (
             LangChainDuplicateOutputMiddleware,
         )
+        from kedi.agent_adapter.adapters.langchain.durability import KediDurabilityMiddleware
         from kedi.agent_adapter.adapters.langchain.fallback import LangChainModelFallbackMiddleware
         from kedi.agent_adapter.adapters.langchain.request_retry import (
             LangChainTextStreamMiddleware,
@@ -1325,6 +1338,7 @@ class LangChainAdapter(HookRegistrationMixin):
         caching = _langchain_cache_middleware(
             model, enabled=self._conversation_var.get() is not None
         )
+        hook = _durability._active()
         return [
             *correction,
             *(
@@ -1358,7 +1372,17 @@ class LangChainAdapter(HookRegistrationMixin):
                 approval_enabled=not codemode_enabled,
             ),
             LangChainToolMediaMiddleware(model, media_limit=self.active_media_limit),
+            # Innermost: a durability hook (#119) records the call itself, retries outside it.
+            *(
+                [KediDurabilityMiddleware(hook, self._tool_spec, *self._hook_model())]
+                if hook is not None
+                else []
+            ),
         ]
+
+    def _tool_spec(self, name: str) -> ToolSpec | None:
+        """The scoped tool named ``name``."""
+        return next((spec for spec in self.scoped_tool_specs if spec.name == name), None)
 
     @asynccontextmanager
     async def _projected_tools_for_run(

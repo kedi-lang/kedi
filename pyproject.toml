@@ -66,6 +66,9 @@ codex-model = [
 dspy = [
     "dspy==3.4.1",
 ]
+durable = [
+    "kedi-durable>=0.0.1,<0.1",
+]
 groq = [
     "groq==1.7.0",
 ]
@@ -154,6 +157,8 @@ conflicts = [
 [tool.uv.sources]
 tree-sitter-kedi = { path = "tree-sitter-kedi", editable = true }
 kedi-notebook = { path = "notebook", editable = true }
+# Until kedi-durable is on PyPI, it comes from the branch of its own pull request.
+kedi-durable = { git = "https://github.com/kedi-lang/kedi-durable", branch = "durable-execution" }
 
 [tool.ruff]
 line-length = 100
