@@ -117,6 +117,35 @@ jobs:
           assert 'kedi_notebook/static/vendor/pyodide/pydantic-2.12.5-py3-none-any.whl' in names;
           assert 'kedi_notebook/static/grammars/kedi/tree-sitter-kedi.wasm' in names"
 
+  durable:
+    # kedi-durable comes from its repository (`tool.uv.sources`) until it is on PyPI.
+    name: Durable run with kedi-durable
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
+        with:
+          submodules: recursive
+
+      - name: Install uv
+        uses: astral-sh/setup-uv@94527f2e458b27549849d47d273a16bec83a01e9 # v7
+        with:
+          version: "0.11.21"
+
+      - name: Set up Python
+        uses: actions/setup-python@ece7cb06caefa5fff74198d8649806c4678c61a1 # v6
+        with:
+          python-version: "3.12"
+
+      - name: Install Kedi with kedi-durable
+        run: uv sync --locked --dev --extra durable --python 3.12
+
+      - name: Verify the durable CLI
+        run: uv run --group dev --extra durable --python 3.12 kedi durable --help
+
+      - name: Cut a durable run and continue it
+        run: uv run --group dev --extra durable --python 3.12 pytest tests/test_durable_package.py -q -p no:cov
+
   terminal-bench:
     name: Python 3.12 Harbor integration
     runs-on: ubuntu-latest
