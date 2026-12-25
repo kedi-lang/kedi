@@ -13,7 +13,7 @@ When `tool.fn(**arguments)` raises, the adapter must pick one of three paths:
 |---|---|---|
 | `ToolApprovalDenied` (approval policy) or `HookDeniedError` (`pre_tool_use` hook) | return `exc.message` to the model as a failed tool result | `Tool 'delete_file' was denied: static deny policy` |
 | `correctable_tool_error(tool, exc)` returns a message | return that message to the model | `Tool lookup failed: ValueError: unknown city. Correct the arguments if they caused this, or continue without this result.` |
-| `correctable_tool_error(tool, exc)` returns `None` | re-raise; the program call fails | a `RuntimeError` in a procedure, `RunBudgetExceeded`, run cancellation |
+| `correctable_tool_error(tool, exc)` returns `None` | re-raise; the program call fails | a `RuntimeError` in a procedure, `RunBudgetExceeded`, run cancellation, a failing approval handler (`ApprovalHandlerError`) |
 
 `kedi.agent_adapter.tools.errors.correctable_tool_error(tool, exc)` is the
 classification Kedi's built-in adapters use. It returns Kedi's model-facing

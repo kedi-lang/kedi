@@ -56,5 +56,8 @@ replace or deduplicate them. Adapter capability differs: unsupported adapters
 must fail or report the capability limitation rather than silently emulate an
 MCP server.
 
+A connection lasts for one agent run, so a server's session holds what the calls
+of that run did, and not what an earlier run did.
+
 MCP servers are external code or services. Stdio commands run with the host
 process's authority, and remote headers may carry credentials.
