@@ -229,6 +229,10 @@ class Maybe:
 class Box(BaseModel, typing.Generic[T]):
     item: T
 
+def boxed(item):
+    # In a function: at the top level Pydantic would add the class to the module, `builtins` here.
+    return Box[type(item)](item=item)
+
 one_of = Choice()
 ```
 """
@@ -243,7 +247,7 @@ one_of = Choice()
         ('Literal["left"]', "'left'", "'right'"),
         ('Maybe["Person"]', "Person(name='Ada')", "'Ada'"),
         ('Annotated[int, "Person"]', "1", "'Ada'"),
-        ('Box["Person"]', "Box[Person](item=Person(name='Ada'))", "'Ada'"),
+        ('Box["Person"]', "boxed(Person(name='Ada'))", "'Ada'"),
     ],
 )
 def test_text_that_a_type_reads_itself_stays_text(annotation: str, good: str, bad: str) -> None:
@@ -270,7 +274,7 @@ def test_a_type_with_dimensions_in_its_brackets() -> None:
 
 
 def test_a_generic_models_text_reaches_the_executor() -> None:
-    source = TYPES_OF_ITS_OWN + f'\n[x: Box["{NOTE}"]] = `Box[int](item=1)`\n= `x.item`\n'
+    source = TYPES_OF_ITS_OWN + f'\n[x: Box["{NOTE}"]] = `boxed(1)`\n= `x.item`\n'
 
     assert _run(source, executor=ElsewhereExecutor()) == 1
     assert _seen and all(_seen)
