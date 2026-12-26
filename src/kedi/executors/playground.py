@@ -6,10 +6,11 @@ import dataclasses
 import inspect
 import operator
 import symtable
-import threading
 import typing
+from collections.abc import Generator
+from contextlib import contextmanager, suppress
 from functools import reduce
-from typing import TYPE_CHECKING, Any, Callable, Mapping, Protocol, cast
+from typing import TYPE_CHECKING, Any, Callable, Mapping, Protocol, TypeVar, cast
 
 import typing_extensions
 from pydantic import BaseModel, Field, create_model
@@ -17,9 +18,13 @@ from pydantic import BaseModel, Field, create_model
 from .. import media
 from ..promise import KediPromise, force
 from .debug import ExecutorDebugEvent, ExecutorDebugExporter
+from .turns import WorkerTurns
 
 if TYPE_CHECKING:
     from ..core import KediRuntime
+    from ..lang.compiler.environment import KediEnv
+
+_Env = TypeVar("_Env", bound="dict[str, Any]")
 
 _REFERENCE_KEY = "__kedi_playground_ref__"
 _LEGACY_REFERENCE_KEY = "__kedi_pyodide_ref__"
@@ -37,8 +42,10 @@ class PlaygroundBridge(Protocol):
     reach the worker as ``{"__kedi_playground_procedure__": name}``. When worker code calls
     one, the worker answers with ``{"call": {"procedure", "args", "kwargs"}}`` instead of a
     result and waits. The executor runs the procedure and replies with a
-    ``procedure_result`` request. Python that the procedure runs meanwhile arrives at the
-    worker as nested requests, which it answers before the procedure result.
+    ``procedure_result`` request. Python that the procedure runs meanwhile, or another line of
+    the program, arrives at the worker as nested requests, which it answers before the
+    procedure result. The executor sends one message at a time, and a procedure result only
+    when the call it belongs to is the innermost one.
 
     A worker-owned callable reaches Kedi as ``{"__kedi_playground_function__": {"handle",
     "name", "doc", "parameters", "returns"}}`` and becomes a Python function of that
@@ -69,10 +76,7 @@ class PlaygroundExecutor:
         self._bridge = bridge
         self._timeout = timeout
         self._stdout: list[str] = []
-        # The latest call reply written back per module name, from which worker (#362).
-        self._writeback_lock = threading.Lock()
-        self._written: dict[str, int] = {}
-        self._written_worker: object = None
+        self._turns = WorkerTurns(self._drop_call)
         self.debug_exporter = debug_exporter
 
     def set_debug_exporter(self, exporter: ExecutorDebugExporter | None) -> None:
@@ -118,14 +122,16 @@ class PlaygroundExecutor:
     def execute_prelude(self, rt: KediRuntime, code: str) -> dict[str, Any]:
         from ..lang.compiler.environment import build_python_env
 
-        execution_env = build_python_env(rt, {})
-        response = self._request(
-            rt,
-            "execute_prelude",
-            code,
-            execution_env,
-            sync_names=_prelude_names(code),
-        )
+        referenced = _referenced_names(code, "execute_prelude")
+        with self._turn(referenced, lambda: build_python_env(rt, {})) as execution_env:
+            response = self._request(
+                rt,
+                "execute_prelude",
+                code,
+                execution_env,
+                referenced,
+                sync_names=_prelude_names(code),
+            )
         return _response_env(response, self._functions(rt))
 
     def execute_prelude_incremental(
@@ -141,31 +147,33 @@ class PlaygroundExecutor:
             write_owned_value,
         )
 
-        execution_env = build_python_env(rt, {})
-        owners = execution_env.binding_owners()
+        referenced = _referenced_names(code, "execute_prelude")
         assigned = _prelude_names(code)
         sync_names: list[str] = list(dict.fromkeys([*(env or {}), *assigned]))
-        response = self._request(
-            rt,
-            "execute_prelude",
-            code,
-            execution_env,
-            sync_names=sync_names,
-        )
-        namespace = _response_env(response, self._functions(rt))
-        # Kedi variables stay Kedi's: the fragment's assignments to them are written back under
-        # their type contracts, all or nothing, and do not enter the prelude namespace.
-        validated = [
-            (
-                owners[name],
-                name,
-                validate_owned_value(rt, owners[name], name, namespace[name], execution_env),
+        with self._turn(referenced, lambda: build_python_env(rt, {})) as execution_env:
+            owners = execution_env.binding_owners()
+            response = self._request(
+                rt,
+                "execute_prelude",
+                code,
+                execution_env,
+                referenced,
+                sync_names=sync_names,
             )
-            for name in assigned
-            if name in owners and name in namespace
-        ]
-        for owner, name, value in validated:
-            write_owned_value(owner, name, value)
+            namespace = _response_env(response, self._functions(rt))
+            # Kedi variables stay Kedi's: the fragment's assignments to them are written back
+            # under their type contracts, all or nothing, and do not enter the prelude namespace.
+            validated = [
+                (
+                    owners[name],
+                    name,
+                    validate_owned_value(rt, owners[name], name, namespace[name], execution_env),
+                )
+                for name in assigned
+                if name in owners and name in namespace
+            ]
+            for owner, name, value in validated:
+                write_owned_value(owner, name, value)
         return {name: value for name, value in namespace.items() if name not in owners}
 
     def create_dynamic_function(
@@ -204,7 +212,11 @@ class PlaygroundExecutor:
         code: str,
         env: dict[str, Any],
     ) -> Any:
-        response = self._request(rt, "evaluate_type_expression", code, env)
+        referenced = _referenced_names(code, "evaluate_type_expression")
+        with self._turn(referenced, lambda: env):
+            response = self._request(
+                rt, "evaluate_type_expression", code, env, referenced, sync_names=[]
+            )
         if "result" in response:
             return _decode_bridge_value(response["result"])
         descriptor = response.get("type")
@@ -229,28 +241,32 @@ class PlaygroundExecutor:
                 write_owned_value,
             )
 
-            execution_env = build_python_env(rt, target)
-            owners = execution_env.binding_owners()
-            response = self._request(
-                rt,
-                action,
-                code,
-                execution_env,
-                kedi_line_offset=kedi_line_offset,
-                sync_names=list(owners),
-            )
-            updates = _response_env(response, self._functions(rt))
-            validated = [
-                (
-                    owner,
-                    name,
-                    validate_owned_value(rt, owner, name, updates[name], target),
+            referenced = _referenced_names(code, action)
+            with self._turn(referenced, lambda: build_python_env(rt, target)) as execution_env:
+                owners = execution_env.binding_owners()
+                sent = {name: dict.__getitem__(execution_env, name) for name in owners}
+                response = self._request(
+                    rt,
+                    action,
+                    code,
+                    execution_env,
+                    referenced,
+                    kedi_line_offset=kedi_line_offset,
                 )
-                for name, owner in owners.items()
-                if name in updates
-            ]
-            for owner, name, value in validated:
-                write_owned_value(owner, name, value)
+                updates = _response_env(response, self._functions(rt))
+                for name in owners.keys() & updates.keys():
+                    _refuse_overwriting(code, name, updates[name], sent[name], owners[name])
+                validated = [
+                    (
+                        owner,
+                        name,
+                        validate_owned_value(rt, owner, name, updates[name], target),
+                    )
+                    for name, owner in owners.items()
+                    if name in updates
+                ]
+                for owner, name, value in validated:
+                    write_owned_value(owner, name, value)
             result = _decode_bridge_value(response.get("result"), self._functions(rt))
         except Exception as exc:
             self._emit_debug(
@@ -271,24 +287,55 @@ class PlaygroundExecutor:
         )
         return result
 
+    @contextmanager
+    def _turn(self, referenced: set[str], build: Callable[[], _Env]) -> Generator[_Env, None, None]:
+        """The worker's turn, with the program's values as they are then.
+
+        Answers that the code refers to are waited for before it: the request that still works on
+        one may need the worker for its own tools.
+        """
+        while True:
+            with self._turns.turn():
+                env = build()
+                coming = [
+                    value
+                    for name, value in env.items()
+                    if name in referenced and not _is_here(value)
+                ]
+                if not coming:
+                    yield env
+                    return
+            for answer in coming:
+                force(answer)
+
     def _request(
         self,
         rt: KediRuntime,
         action: str,
         code: str,
         env: dict[str, Any],
+        referenced: set[str],
         *,
         kedi_line_offset: int = 0,
         sync_names: list[str] | None = None,
     ) -> Mapping[str, Any]:
-        referenced = _referenced_names(code, action)
+        """Run ``code`` in the worker. Only within a turn.
+
+        ``sync_names`` come back if the code changed them; without it, the program's own values
+        do. One that is not sent, such as an answer the code does not refer to, comes back only
+        if the code assigns it: the worker may still hold an older value under that name.
+        """
         procedures = _visible_procedures(rt, env)
+        values = _serialize_env(env, referenced, procedures)
+        if sync_names is None:
+            given = {*values, *_prelude_names(code)}
+            sync_names = [name for name in cast("KediEnv", env).binding_owners() if name in given]
         payload = {
             "operation": "python",
             "action": action,
             "code": code,
-            "env": _serialize_env(env, referenced, procedures),
-            "syncNames": list(env) if sync_names is None else sync_names,
+            "env": values,
+            "syncNames": sync_names,
             "kediLineOffset": kedi_line_offset,
         }
         return self._send(payload, procedures)
@@ -312,24 +359,12 @@ class PlaygroundExecutor:
             "args": _json_value(list(args)),
             "kwargs": _json_value(kwargs),
         }
-        # The callable may call Kedi procedures back, as the module's Python can.
-        procedures = _visible_procedures(rt, build_python_env(rt, {}))
-        response = self._send(payload, procedures)
-        updates = _response_env(response, self._functions(rt))
-        sequence = response.get("sequence")
-        with self._writeback_lock:
-            if response.get("worker") != self._written_worker:
-                # A restarted worker counts from the start again.
-                self._written_worker, self._written = response.get("worker"), {}
-            for name, value in updates.items():
-                if name not in prelude:
-                    continue
-                if isinstance(sequence, int):
-                    # Concurrent calls return in any order: keep the latest value per name.
-                    if sequence <= self._written.get(name, 0):
-                        continue
-                    self._written[name] = sequence
-                prelude[name] = value
+        with self._turns.turn():
+            # The callable may call Kedi procedures back, as the module's Python can.
+            procedures = _visible_procedures(rt, build_python_env(rt, {}))
+            response = self._send(payload, procedures)
+            updates = _response_env(response, self._functions(rt))
+            prelude.update({name: value for name, value in updates.items() if name in prelude})
         return _decode_bridge_value(response.get("result"), self._functions(rt))
 
     def _functions(self, rt: KediRuntime) -> Callable[[Mapping[str, Any]], Callable[..., Any]]:
@@ -342,7 +377,13 @@ class PlaygroundExecutor:
         response = self._exchange(payload)
         failure: Exception | None = None
         while "call" in response:
-            reply, error = _call_procedure(procedures, response["call"])
+            wait = self._turns.leave()
+            try:
+                reply, error = _call_procedure(procedures, response["call"])
+                self._turns.resume(wait)
+            except BaseException:
+                self._turns.abandon(wait)
+                raise
             failure = error or failure
             response = self._exchange({"operation": "procedure_result", **reply})
         if response.get("ok") is not True:
@@ -354,8 +395,24 @@ class PlaygroundExecutor:
             raise RuntimeError(f"{error_type}: {message}")
         return response
 
+    def _drop_call(self) -> None:
+        """Fail the worker's innermost procedure call: its line has gone on without the answer."""
+        reply = {
+            "operation": "procedure_result",
+            "ok": False,
+            "errorType": "RuntimeError",
+            "error": "The program no longer waits for this procedure",
+        }
+        with suppress(Exception):  # a worker that is gone says so at the next request
+            while "call" in self._exchange(reply):
+                pass
+
     def _exchange(self, payload: Mapping[str, Any]) -> Mapping[str, Any]:
-        response = self._bridge.request(payload, timeout=self._timeout)
+        try:
+            response = self._bridge.request(payload, timeout=self._timeout)
+        except BaseException as error:
+            self._turns.lose(error)
+            raise
         if not isinstance(response, Mapping):
             raise TypeError("Playground bridge response must be an object")
         stdout = response.get("stdout", "")
@@ -379,16 +436,60 @@ class PlaygroundExecutor:
 
 
 def _referenced_names(code: str, action: str) -> set[str]:
+    """Names whose value ``code`` needs; ``x += y`` needs that of ``x``."""
     tree = ast.parse(code, mode="eval" if action == "evaluate_type_expression" else "exec")
+    augmented = _augmented(tree)
     return {
         node.id
         for node in ast.walk(tree)
-        if isinstance(node, ast.Name) and isinstance(node.ctx, ast.Load)
+        if isinstance(node, ast.Name) and (not isinstance(node.ctx, ast.Store) or node in augmented)
     }
 
 
+def _assigned_names(code: str) -> set[str]:
+    """Names that ``code`` binds to another value; ``x += y`` can change that of ``x`` in place."""
+    tree = ast.parse(code)
+    augmented = _augmented(tree)
+    return {
+        node.id
+        for node in ast.walk(tree)
+        if isinstance(node, ast.Name) and isinstance(node.ctx, ast.Store) and node not in augmented
+    }
+
+
+def _augmented(tree: ast.AST) -> set[ast.AST]:
+    return {node.target for node in ast.walk(tree) if isinstance(node, ast.AugAssign)}
+
+
+def _refuse_overwriting(code: str, name: str, value: Any, sent: Any, owner: dict[str, Any]) -> None:
+    """Raise if ``code`` changed a list or dict in place that got another value meanwhile.
+
+    The worker had a copy from before, and writing that back would undo the other change. A name
+    that the code binds anew keeps the last value written, as it does in one process.
+    """
+    current = dict.get(owner, name)
+    if (
+        current is sent
+        or not isinstance(value, (list, dict))
+        or name in _assigned_names(code)
+        # An answer that is still to come is another value.
+        or (_is_here(current) and force(current) == force(sent))
+    ):
+        return
+    raise RuntimeError(
+        f"{name!r} got another value before this Python was done, and its own change to "
+        f"{name!r} would overwrite that. If the Python calls a procedure, take the result "
+        f"first and change {name!r} in a line of its own"
+    )
+
+
+def _is_here(value: Any) -> bool:
+    return not isinstance(value, KediPromise) or value.is_resolved()
+
+
 def _prelude_names(code: str) -> list[str]:
-    """Names a prelude binds at module level, including ``global`` writes in its functions."""
+    """Names that code, such as a prelude, binds at module level, including ``global`` writes in
+    its functions."""
     names: dict[str, None] = {}
     pending = [symtable.symtable(code, "<kedi-playground:prelude>", "exec")]
     while pending:
