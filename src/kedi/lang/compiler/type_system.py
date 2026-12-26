@@ -15,7 +15,7 @@ from __future__ import annotations
 import ast
 import copy
 import json
-from typing import Annotated, Any, ForwardRef, Optional, Union, cast
+from typing import Annotated, Any, ForwardRef, Literal, Optional, Union, cast, get_args, get_origin
 
 from pydantic import BaseModel, ConfigDict, Field, TypeAdapter, ValidationError
 
@@ -109,21 +109,27 @@ def _resolve_expr(
         )
         if any(a is _UNRESOLVED for a in args):
             return _UNRESOLVED
+        if any(isinstance(a, (str, list)) for a in args) and not _takes_text(base, args):
+            # What follows Annotated's type is metadata.
+            types = 1 if base is Annotated else len(args)
+            args = (*(_resolve_text(rt, a, type_env) for a in args[:types]), *args[types:])
+            if any(a is _UNRESOLVED for a in args):
+                return _UNRESOLVED
         if base is Annotated:
             if not args:
                 return _UNRESOLVED
             if len(args) == 1:
                 return args[0]
         try:
-            if len(args) == 1:
-                return base[args[0]]
-            return base[args]
+            return _apply(base, args)
         except Exception:  # noqa: BLE001 - user type expression: a failure leaves it unresolved
             return _UNRESOLVED
 
     if isinstance(expr, TypeUnion):
-        left = _resolve_expr(rt, expr.left, type_env) if expr.left is not None else None
-        right = _resolve_expr(rt, expr.right, type_env) if expr.right is not None else None
+        left, right = (
+            None if side is None else _resolve_text(rt, _resolve_expr(rt, side, type_env), type_env)
+            for side in (expr.left, expr.right)
+        )
         if left is None or right is None or left is _UNRESOLVED or right is _UNRESOLVED:
             return _UNRESOLVED
         try:
@@ -155,6 +161,51 @@ def _resolve_expr(
         return expr.value
 
     return _UNRESOLVED
+
+
+def _apply(base: Any, args: tuple[Any, ...]) -> Any:
+    return base[args[0]] if len(args) == 1 else base[args]
+
+
+def _takes_text(base: Any, args: tuple[Any, ...]) -> bool:
+    """Whether the text among ``args`` is a value that ``base`` reads, as ``Literal`` does, or a
+    type of the program's own with a pattern or dimensions in its brackets."""
+    if isinstance(base, type) and issubclass(base, BaseModel):
+        return False
+    try:
+        return not _names_type_by_text(_apply(base, args))
+    except Exception:  # noqa: BLE001 - user type: one that refuses the text does not read it
+        return False
+
+
+def _names_type_by_text(annotation: Any) -> bool:
+    """Whether text still stands in a type's place somewhere in ``annotation``."""
+    if isinstance(annotation, (str, ForwardRef)):
+        return True
+    if isinstance(annotation, list):
+        return any(_names_type_by_text(item) for item in annotation)
+    origin = get_origin(annotation)
+    if origin is Literal:
+        return False
+    args = get_args(annotation)
+    return any(_names_type_by_text(arg) for arg in (args[:1] if origin is Annotated else args))
+
+
+def _resolve_text(rt: KediRuntime, value: Any, type_env: dict[str, Any]) -> Any:
+    """Text in a type's place is a type written ahead of its definition (``list["Node"]``).
+
+    Kedi resolves it as it resolves every other type expression, through the executor.
+    """
+    if isinstance(value, list):
+        # The parameter list of a Callable.
+        items = [_resolve_text(rt, item, type_env) for item in value]
+        return _UNRESOLVED if any(item is _UNRESOLVED for item in items) else items
+    if not isinstance(value, str):
+        return value
+    expr = TypeRef(name=value) if value.isidentifier() else TypePython(code=value)
+    resolved = _resolve_expr(rt, expr, type_env)
+    # A name bound to more text names no type: following `[T] = T` would never end.
+    return resolved if is_resolved_kedi_type(resolved) else _UNRESOLVED
 
 
 def _build_type_adapter(resolved: Any) -> TypeAdapter:
@@ -229,6 +280,8 @@ class KediType:
         if self._expr is not None:
             type_env = build_type_env(rt, env)
             resolved = _resolve_expr(rt, self._expr, type_env, metadata=metadata)
+            if not metadata:
+                resolved = _resolve_text(rt, resolved, type_env)
             return None if resolved is _UNRESOLVED else resolved
         if self._legacy_str:
             return self._legacy_resolve(rt, env)
@@ -332,17 +385,14 @@ class KediType:
             and annotation.endswith("`")
             and annotation.count("`") == 2
         ):
-            expr = annotation[1:-1]
-            type_env = build_type_env(rt, env)
-            try:
-                return rt.executor.evaluate_type_expression(rt, expr, type_env)
-            except Exception:  # noqa: BLE001 - user type expression: a failure leaves it unresolved
-                return None
+            annotation = annotation[1:-1]
         type_env = build_type_env(rt, env)
         try:
-            return rt.executor.evaluate_type_expression(rt, annotation, type_env)
+            resolved = rt.executor.evaluate_type_expression(rt, annotation, type_env)
+            resolved = _resolve_text(rt, resolved, type_env)
         except Exception:  # noqa: BLE001 - user type expression: a failure leaves it unresolved
             return None
+        return None if resolved is _UNRESOLVED else resolved
 
 
 def _unsupported_type_name_from_expr(expr: Optional[TypeExpr]) -> Optional[str]:
@@ -504,8 +554,6 @@ def register_type(
         field_defs,
         __config__=ConfigDict(strict=True, extra="forbid"),
     )
-    init_namespace = build_type_env(rt, local_env or {})
-    init_namespace[typedef.name] = new_model
     setattr(
         new_model,
         "__init__",
@@ -513,7 +561,7 @@ def register_type(
             typedef,
             new_model,
             default_values=default_values,
-            namespace=init_namespace,
+            field_types=field_types,
         ),
     )
 

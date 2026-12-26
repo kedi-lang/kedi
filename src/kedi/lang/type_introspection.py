@@ -59,6 +59,7 @@ class TypeInitMetadata:
         return "\n".join(lines) + "\n"
 
     def executable_source(self) -> str:
+        """The constructor's code; its annotations are the resolved field types."""
         lines = [self._executable_signature()]
         for index, (field, default_source) in enumerate(
             zip(self.fields, self.default_sources, strict=False)
@@ -103,19 +104,13 @@ class TypeInitMetadata:
         return f"def __init__({self.self_name}, {params}) -> None:"
 
     def _executable_signature(self) -> str:
-        params = ", ".join(
-            self._param_signature(
-                field,
-                typ,
-                f"__kedi_default_{index}" if default is not None else None,
-            )
-            for index, (field, typ, default) in enumerate(
-                zip(self.fields, self.field_types, self.default_sources, strict=False)
+        params = "".join(
+            f", {field}" if default is None else f", {field}=__kedi_default_{index}"
+            for index, (field, default) in enumerate(
+                zip(self.fields, self.default_sources, strict=False)
             )
         )
-        if not params:
-            return f"def __init__({self.self_name}) -> None:"
-        return f"def __init__({self.self_name}, {params}) -> None:"
+        return f"def __init__({self.self_name}{params}):"
 
     def _param_signature(self, field: str, typ: str, default_source: str | None) -> str:
         piece = f"{field}: {typ}"
@@ -161,7 +156,7 @@ def make_type_init(
     model_class: type[BaseModel],
     *,
     default_values: dict[str, Any],
-    namespace: dict[str, Any],
+    field_types: list[Any],
 ):
     metadata = TypeInitMetadata(
         name=typedef.name,
@@ -183,10 +178,12 @@ def make_type_init(
     def init_model(instance: BaseModel, /, **kwargs: Any) -> None:
         super(model_class, instance).__init__(**kwargs)
 
-    default_namespace = metadata.default_namespace()
-    init_namespace = dict(namespace)
-    init_namespace.update(default_namespace)
-    init_namespace["__kedi_model_init__"] = init_model
+    # The type's own name resolves the fields that refer to it.
+    init_namespace: dict[str, Any] = {
+        typedef.name: model_class,
+        **metadata.default_namespace(),
+        "__kedi_model_init__": init_model,
+    }
     exec(
         compile(metadata.executable_source(), init_filename, "exec", dont_inherit=True),
         init_namespace,
@@ -213,6 +210,10 @@ def make_type_init(
     init.__module__ = module_name
     init.__doc__ = "This stub is generated for Python introspection."
     init.__signature__ = metadata.introspection_signature()
+    init.__annotations__ = {
+        **dict(zip(metadata.fields, field_types, strict=True)),
+        "return": None,
+    }
     model_class.__module__ = module_name
     model_class.__qualname__ = typedef.name
     # An empty docstring, not the stub's: Pydantic turns a class docstring into the schema
