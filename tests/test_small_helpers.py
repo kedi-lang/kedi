@@ -222,7 +222,7 @@ def test_type_init_metadata_handles_empty_and_defaulted_fields() -> None:
         "    __kedi_model_init__(self)\n"
     )
     assert "class Empty:" in empty.display_class_source()
-    assert "def __init__(self) -> None:" in empty.executable_source()
+    assert "def __init__(self):" in empty.executable_source()
     assert empty.default_namespace() == {}
 
     defaulted = TypeInitMetadata(

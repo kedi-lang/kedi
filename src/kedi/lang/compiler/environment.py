@@ -25,6 +25,7 @@ from kedi.realtime.streams import Commentary, Stream
 
 from ...agent_adapter.approvals.policy import ApprovalDecision, ApprovalRequest
 from ...core import KediRuntime
+from ...executors.base import DefaultExecutor
 from ...judges import JudgeResult
 from ...resolved_types import is_resolved_kedi_type
 from ..procedure_introspection import get_procedure_def, get_procedure_metadata
@@ -1007,7 +1008,6 @@ def _make_proc_wrapper(
         return _make_generic_proc_wrapper(rt, proc_name)
 
     display_source = metadata.display_source()
-    executable_source = metadata.executable_source()
     filename = f"<kedi-proc:{proc_name}:{id(proc_fn)}>"
     linecache.cache[filename] = (
         len(display_source),
@@ -1015,8 +1015,14 @@ def _make_proc_wrapper(
         display_source.splitlines(True),
         filename,
     )
-    definition_rt = getattr(proc_fn, "__kedi_definition_runtime__", rt)
-    namespace = build_type_env(definition_rt, local_env if definition_rt is rt else None)
+    # Annotations are for Python that runs in this process (``typing.get_type_hints``). The types
+    # themselves are resolved by the executor.
+    annotated = isinstance(rt.executor, DefaultExecutor)
+    executable_source = metadata.executable_source(annotated=annotated)
+    namespace: dict[str, Any] = {}
+    if annotated:
+        definition_rt = getattr(proc_fn, "__kedi_definition_runtime__", rt)
+        namespace = build_type_env(definition_rt, local_env if definition_rt is rt else None)
     namespace.update(metadata.default_namespace())
     namespace[metadata.call_name] = lambda *args: rt._invoke_procedure(
         rt._get_proc(proc_name), args

@@ -47,24 +47,25 @@ class ProcedurePythonMetadata:
         )
         return f"def {self.name}({annotated_params}) -> {self.return_type}:"
 
-    def _param_signature(self, name: str, typ: str, default_source: str | None) -> str:
-        piece = f"{name}: {typ}"
+    def _param_signature(self, name: str, typ: str | None, default_source: str | None) -> str:
+        piece = name if typ is None else f"{name}: {typ}"
         if default_source is not None:
             piece += f" = {default_source}"
         return piece
 
-    def _executable_signature(self) -> str:
-        annotated_params = ", ".join(
+    def _executable_signature(self, *, annotated: bool) -> str:
+        params = ", ".join(
             self._param_signature(
                 name,
-                typ,
+                typ if annotated else None,
                 f"__kedi_default_{index}" if default is not None else None,
             )
             for index, (name, typ, default) in enumerate(
                 zip(self.params, self.param_types, self.param_defaults, strict=False)
             )
         )
-        return f"def {self.name}({annotated_params}) -> {self.return_type}:"
+        returns = f" -> {self.return_type}" if annotated else ""
+        return f"def {self.name}({params}){returns}:"
 
     def default_namespace(self) -> dict[str, Any]:
         return {
@@ -84,10 +85,12 @@ class ProcedurePythonMetadata:
         lines.append(f"    return {call}")
         return "\n".join(lines) + "\n"
 
-    def executable_source(self) -> str:
+    def executable_source(self, *, annotated: bool) -> str:
+        """The stub's code, with the types as annotations where the program's Python can read
+        them."""
         args = ", ".join(self.params)
         call = f"{self.call_name}({args})"
-        return f"{self._executable_signature()}\n    return {call}\n"
+        return f"{self._executable_signature(annotated=annotated)}\n    return {call}\n"
 
     def introspection_signature(self) -> inspect.Signature:
         """Return the stable Python-facing signature for a generated stub."""
