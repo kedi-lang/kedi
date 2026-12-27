@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import json
 from dataclasses import dataclass, replace
 from typing import Any
 
@@ -37,7 +38,7 @@ import kedi
 from kedi.agent_adapter import PydanticAdapter, pydantic_toolset_from_specs
 from kedi.agent_adapter.approvals.policy import ApprovalDecision, ApprovalPolicy, ApprovalRequest
 from kedi.agent_adapter.tools.specs import ToolSpec
-from kedi.agent_profile import AgentProfile
+from kedi.agent_profile import AgentProfile, HookSettings
 from kedi.errors import KediExecutionError
 from kedi.lang import compile_program, parse_program
 from kedi.run_budget import RunBudget, run_budget_scope
@@ -303,12 +304,83 @@ def test_a_call_that_needs_no_approval_is_deferred_once() -> None:
     assert (calls.answers, seen) == (["blue"], [1])
 
 
+class Named(Calls):
+    """Calls the tools of a less trusted capability by name, through the tool offered for them."""
+
+    def __init__(self, *turns: tuple[str, dict[str, Any]]) -> None:
+        super().__init__()
+        self.turns, self.sent = turns, []  # type: ignore[var-annotated]
+        self.model = FunctionModel(self.name_them)
+
+    async def name_them(self, messages: list[ModelMessage], info: AgentInfo) -> ModelResponse:
+        await self.respond(messages, info)
+        if len(self.answers) == len(self.turns):
+            return ModelResponse(parts=[TextPart("done")])
+        name, args = self.turns[len(self.answers)]
+        if name == "send":
+            (gate,) = self.offered[-1]
+            name, args = gate, {"tool_name": name, "args_json": json.dumps(args)}
+        return ModelResponse(parts=[ToolCallPart(name, args)])
+
+    def send(self, to: str) -> str:
+        """Send a message."""
+        if to == "nobody":
+            raise ModelRetry("nobody is not here")
+        self.sent.append(to)
+        return f"sent to {to}"
+
+    def adapter(self, *others: Any, **options: Any) -> PydanticAdapter[Any, Any]:
+        capability = Toolset(FunctionToolset([self.send]), id="less").with_authority("user")
+        return PydanticAdapter(self.model, capabilities=[capability, *others], **options)
+
+
+TO_BOB = ("send", {"to": "bob"})
+
+
 @pytest.mark.parametrize("allowed", [False, True])
-def test_a_less_trusted_capability_asks_too(allowed: bool) -> None:
-    calls = Calls("send")
-    capability = Toolset(calls.toolset("send"), id="less").with_authority("user")
-    run(PydanticAdapter(calls.model, capabilities=[capability]), ALLOW if allowed else DENY)
-    assert calls.ran == (["send"] if allowed else [])
+def test_a_less_trusted_capabilitys_tool_is_asked_about_by_its_name(allowed: bool) -> None:
+    asked: list[Any] = []
+
+    def decide(request: ApprovalRequest) -> ApprovalDecision:
+        asked.append((request.tool_name, dict(request.arguments)))
+        return ApprovalDecision.allow() if allowed else ApprovalDecision.deny()
+
+    calls = Named(TO_BOB)
+    run(calls.adapter(), ApprovalPolicy(handler=decide))
+    assert asked == [("send", {"to": "bob"})]
+    assert calls.sent == (["bob"] if allowed else [])
+
+
+def test_hooks_see_a_less_trusted_capabilitys_tool_once() -> None:
+    seen: list[Any] = []
+
+    def before(event: Any) -> Any:
+        seen.append(("before", event.tool_name))
+        return (
+            kedi.PreToolUseDecision.edit({"to": "ann"}) if event.arguments["to"] == "bob" else None
+        )
+
+    hooks = HookSettings(
+        pre_tool_use=(before,),
+        post_tool_use=(lambda event: seen.append(("after", event.tool_name)),),
+        post_tool_use_failure=(lambda event: seen.append(("failed", event.tool_name)),),
+    )
+    calls = Named(TO_BOB, ("send", {"to": "nobody"}))
+    adapter = calls.adapter()
+    with adapter.profile_override(AgentProfile(approval=ALLOW, hooks=hooks)):
+        adapter.run_sync("go")
+    assert calls.sent == ["ann"]
+    assert seen == [("before", "send"), ("after", "send"), ("before", "send"), ("failed", "send")]
+    assert "nobody is not here" in calls.answers[1]
+
+
+def test_codemode_calls_a_less_trusted_capabilitys_tool() -> None:
+    calls = Named(
+        ("get_tool_schema", {"tool_names": ["send"]}),
+        ("execute_code", {"code": "await send(to='bob')"}),
+    )
+    run(calls.adapter(codemode=True), ALLOW)
+    assert calls.sent == ["bob"]
 
 
 def test_two_of_a_kind_are_still_combined() -> None:
@@ -509,6 +581,24 @@ def test_the_host_answers_when_it_resolves_approvals(
     else:
         assert [call.tool_name for call in output.approvals] == ["send"]
         assert calls.ran == []
+
+
+@pytest.mark.parametrize("answers", [False, True])
+def test_the_host_answers_for_a_less_trusted_capabilitys_tool(answers: bool) -> None:
+    asked: list[Any] = []
+
+    async def approve(_ctx: Any, requests: DeferredToolRequests) -> DeferredToolResults:
+        asked.extend((call.tool_name, call.args_as_dict()) for call in requests.approvals)
+        return requests.build_results(approve_all=True)
+
+    calls = Named(TO_BOB)
+    host = [HandleDeferredToolCalls(approve)] if answers else []
+    adapter = calls.adapter(*host, approval_resolution="external")
+    output = run(adapter, None, output_type=[str, DeferredToolRequests])
+    if not answers:
+        asked = [(call.tool_name, call.args_as_dict()) for call in output.approvals]
+    assert asked == [("send", {"to": "bob"})]
+    assert calls.sent == (["bob"] if answers else [])
 
 
 def test_capabilities_must_be_a_list() -> None:

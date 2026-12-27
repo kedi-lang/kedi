@@ -98,7 +98,7 @@ The full list of supported `> settings:` keys comes from Kedi's
 | `seed` | Seed for deterministic sampling where the provider supports it. |
 | `stop` | Stop strings for the chat model. |
 | `stop_sequences` | Sequences that stop generation. |
-| `store` | Whether OpenAI stores what its Responses API answers; by default it does. |
+| `store` | Whether OpenAI stores what its Responses API answers. Off by default for a model named by its ID; a model object keeps its own setting. |
 | `stream_usage` | Include token usage in streamed responses. |
 | `streaming` | Enable streaming responses. |
 | `tags` | Tags attached to model calls. |

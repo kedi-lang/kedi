@@ -27,6 +27,7 @@ from pydantic_ai.native_tools import AbstractNativeTool
 from pydantic_ai.tool_manager import ToolManager
 from pydantic_ai.tools import DeferredToolRequests, RunContext, ToolDefinition, ToolDenied
 from pydantic_ai.toolsets import ApprovalRequiredToolset, FunctionToolset, ToolsetTool
+from pydantic_ai.toolsets._definition_gate import gate_group_of
 
 from kedi.agent_adapter.approvals.policy import ApprovalPolicy
 from kedi.agent_profile import AgentProfile
@@ -44,6 +45,16 @@ _CODEMODE_CONTROL = "kedi_codemode_control"
 _LOOKUP_KINDS = {"tool-search", "capability-load"}
 # Whether the call in progress is of a tool without the mark.
 _in_added_tool: ContextVar[bool] = ContextVar("kedi_in_added_tool", default=False)
+
+
+def names_another_tool(ctx: RunContext[Any], call: ToolCallPart) -> bool:
+    """Whether a call only names the tool to run, which then has a call of its own.
+
+    Pydantic AI offers the tools of a capability below the operator's authority this way.
+    """
+    manager = ctx.tool_manager
+    tool = None if manager is None else (manager.tools or {}).get(call.tool_name)
+    return tool is not None and gate_group_of(tool) is not None
 
 
 @dataclass
@@ -126,6 +137,7 @@ class ApprovalGate(AbstractCapability[Any]):
             and not ctx.tool_call_approved
             and _CODEMODE_CONTROL not in metadata
             and tool_def.tool_kind not in _LOOKUP_KINDS
+            and not names_another_tool(ctx, call)
         ):
             raise ApprovalRequired
         return args
@@ -139,6 +151,8 @@ class ApprovalGate(AbstractCapability[Any]):
         args: dict[str, Any],
         handler: WrapToolExecuteHandler,
     ) -> Any:
+        if names_another_tool(ctx, call):
+            return await handler(args)
         added = _GATED not in (tool_def.metadata or {})
         # A host that resolves approvals answers for the call it sees.
         inside = _in_added_tool.set(added and self.adapter.active_approval_resolution == "kedi")

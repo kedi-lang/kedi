@@ -38,14 +38,16 @@ With the Pydantic AI and LangChain adapters, `openai/<model>` uses OpenAI's
 Responses API. OpenAI's newer models take tools while they reason only there,
 and Kedi asks for a typed answer through a tool call too.
 
-OpenAI stores what the Responses API answers by default. Turn that off with
-`store: false`:
+OpenAI stores what the Responses API answers unless a request says otherwise.
+Kedi says so for a model you name by its ID, and the model's encrypted reasoning
+goes back to it in the conversation instead. To let OpenAI store the answers,
+set `store: true`:
 
 ```kedi
 > adapter: pydantic
 > model: openai/gpt-6-luna
 > settings:
-    store: false
+    store: true
 ```
 
 To choose the API yourself, name it as the provider:

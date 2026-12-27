@@ -15,7 +15,7 @@ from pydantic_ai.providers.openai import OpenAIProvider
 
 from kedi.agent_adapter import LangChainAdapter, PydanticAdapter
 from kedi.agent_adapter.adapters.pydantic.compat import effective_model
-from kedi.agent_adapter.adapters.pydantic.model_ids import ModelIdRetries
+from kedi.agent_adapter.adapters.pydantic.model_ids import ModelIdSetup
 from kedi.agent_profile import AgentProfile
 from kedi.lang import compile_program, parse_program
 from kedi.run_budget import RunBudget, assert_no_hidden_model_retries, run_budget_scope
@@ -43,10 +43,14 @@ def test_each_attempt_at_a_model_selected_by_id_has_no_sdk_retries() -> None:
     # Pydantic AI builds `> model:` and `> fallback:` models from their IDs at the attempt.
     from pydantic_ai.models import infer_model
 
-    named = SimpleNamespace(model=infer_model("openai:gpt-5-mini"), model_id="openai:gpt-5-mini")
-    given = SimpleNamespace(model=infer_model("openai:gpt-5-mini"), model_id=None)
+    named = SimpleNamespace(
+        model=infer_model("openai:gpt-5-mini"), model_id="openai:gpt-5-mini", model_settings=None
+    )
+    given = SimpleNamespace(
+        model=infer_model("openai:gpt-5-mini"), model_id=None, model_settings=None
+    )
     for context in (named, given):
-        asyncio.run(ModelIdRetries().prepare_model_request(None, context))  # pyright: ignore[reportArgumentType]
+        asyncio.run(ModelIdSetup().prepare_model_request(None, context))  # pyright: ignore[reportArgumentType]
     assert (_sdk_retries(named.model), _sdk_retries(given.model)) == (0, 2)
 
     # A model named in `> model:` and resolved by Kedi for direct mode or a budget.

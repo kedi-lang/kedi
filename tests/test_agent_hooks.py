@@ -1654,7 +1654,7 @@ def test_pydantic_hook_capability_maps_denial_failure_and_cancellation() -> None
         with bind_agent_run("run"), bind_hook_dispatcher(deny_dispatcher):
             with pytest.raises(ModelRetry, match="blocked"):
                 await capability.before_tool_execute(
-                    cast(Any, SimpleNamespace(tool_call_approved=False)),
+                    cast(Any, SimpleNamespace(tool_call_approved=False, tool_manager=None)),
                     call=ToolCallPart("native_tool", {"value": 1}, "deny-call"),
                     tool_def=tool_def,
                     args={"value": 1},
@@ -1676,7 +1676,7 @@ def test_pydantic_hook_capability_maps_denial_failure_and_cancellation() -> None
         with bind_agent_run("run"), bind_hook_dispatcher(failure_dispatcher):
             cancel_call = ToolCallPart("native_tool", {"value": 2}, "cancel-call")
             await capability.before_tool_execute(
-                cast(Any, SimpleNamespace(tool_call_approved=False)),
+                cast(Any, SimpleNamespace(tool_call_approved=False, tool_manager=None)),
                 call=cancel_call,
                 tool_def=tool_def,
                 args={"value": 2},
@@ -1687,7 +1687,7 @@ def test_pydantic_hook_capability_maps_denial_failure_and_cancellation() -> None
 
             with pytest.raises(asyncio.CancelledError):
                 await capability.wrap_tool_execute(
-                    cast(Any, SimpleNamespace()),
+                    cast(Any, SimpleNamespace(tool_manager=None)),
                     call=cancel_call,
                     tool_def=tool_def,
                     args={"value": 2},
@@ -1696,7 +1696,7 @@ def test_pydantic_hook_capability_maps_denial_failure_and_cancellation() -> None
 
             error_call = ToolCallPart("native_tool", {"value": 3}, "error-call")
             await capability.before_tool_execute(
-                cast(Any, SimpleNamespace(tool_call_approved=False)),
+                cast(Any, SimpleNamespace(tool_call_approved=False, tool_manager=None)),
                 call=error_call,
                 tool_def=tool_def,
                 args={"value": 3},
@@ -1704,7 +1704,7 @@ def test_pydantic_hook_capability_maps_denial_failure_and_cancellation() -> None
             adapter._remember_hook_started("error-call")
             with pytest.raises(ValueError, match="tool failed"):
                 await capability.on_tool_execute_error(
-                    cast(Any, SimpleNamespace()),
+                    cast(Any, SimpleNamespace(tool_manager=None)),
                     call=error_call,
                     tool_def=tool_def,
                     args={"value": 3},
@@ -1713,7 +1713,7 @@ def test_pydantic_hook_capability_maps_denial_failure_and_cancellation() -> None
 
             retry_call = ToolCallPart("native_tool", {"value": 4}, "retry-call")
             await capability.before_tool_execute(
-                cast(Any, SimpleNamespace(tool_call_approved=False)),
+                cast(Any, SimpleNamespace(tool_call_approved=False, tool_manager=None)),
                 call=retry_call,
                 tool_def=tool_def,
                 args={"value": 4},
@@ -1724,7 +1724,7 @@ def test_pydantic_hook_capability_maps_denial_failure_and_cancellation() -> None
 
             with pytest.raises(ModelRetry, match="correct the arguments"):
                 await capability.wrap_tool_execute(
-                    cast(Any, SimpleNamespace()),
+                    cast(Any, SimpleNamespace(tool_manager=None)),
                     call=retry_call,
                     tool_def=tool_def,
                     args={"value": 4},
@@ -1747,7 +1747,7 @@ def test_pydantic_hook_capability_maps_denial_failure_and_cancellation() -> None
 
         with pytest.raises(ValueError, match="framework error"):
             await capability.wrap_tool_execute(
-                cast(Any, SimpleNamespace()),
+                cast(Any, SimpleNamespace(tool_manager=None)),
                 call=ToolCallPart("native_tool", {}, "framework-call"),
                 tool_def=tool_def,
                 args={},
@@ -1755,7 +1755,7 @@ def test_pydantic_hook_capability_maps_denial_failure_and_cancellation() -> None
             )
         with pytest.raises(HookDeniedError, match="blocked"):
             await capability.on_tool_execute_error(
-                cast(Any, SimpleNamespace()),
+                cast(Any, SimpleNamespace(tool_manager=None)),
                 call=ToolCallPart("native_tool", {}, "denied-error"),
                 tool_def=tool_def,
                 args={},

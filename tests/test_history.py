@@ -1213,7 +1213,7 @@ def test_pydantic_compaction_marks_only_a_new_prefix_rewrite() -> None:
 
 
 def test_langchain_adapter_applies_prefix_defaults_inside_conversation_scope() -> None:
-    adapter = LangChainAdapter("openai:gpt-5.4")
+    adapter = LangChainAdapter("openai:gpt-5.4", model_settings={"store": True})
     conversation = AdapterConversationContext(cache_key="adapter-cache-key")
 
     with adapter.conversation_scope(conversation):
