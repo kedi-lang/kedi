@@ -550,9 +550,11 @@ class LangChainAdapter(HookRegistrationMixin):
                 **kwargs,
             }
             async with model_responses_turn(model):
-                result = _langchain_structured_response(
-                    await self._invoke_agent(agent, payload, emit_final=False)
-                )
+                state = await self._invoke_agent(agent, payload, emit_final=False)
+            from .native import refuse_early_end
+
+            refuse_early_end(state, self.active_profile, structured=True)
+            result = _langchain_structured_response(state)
             if not isinstance(result, Mapping):
                 raise TypeError("LangChain subagent structured output must be an object")
             return result
@@ -1210,7 +1212,11 @@ class LangChainAdapter(HookRegistrationMixin):
             from kedi.agent_adapter.adapters.langchain.checkpoint import KediCheckpointSerializer
 
             kwargs["checkpointer"] = InMemorySaver(serde=KediCheckpointSerializer())
-        return create_agent(**kwargs)
+        agent = create_agent(**kwargs)
+        from .native import show_tools
+
+        show_tools(middleware)
+        return agent
 
     def _tools_for_run(self, mcp: Sequence[Any]) -> list[Any]:
         from .native import native_tools

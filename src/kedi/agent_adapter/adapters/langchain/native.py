@@ -6,7 +6,7 @@ approval, hooks and budget each time. Kedi offers its tools itself, next to the 
 
 from __future__ import annotations
 
-from collections.abc import Generator, Mapping
+from collections.abc import Generator, Mapping, Sequence
 from contextlib import contextmanager
 from contextvars import ContextVar
 from typing import TYPE_CHECKING, Any
@@ -51,15 +51,27 @@ def native_middleware(adapter: LangChainAdapter) -> tuple[list[Any], list[Any]]:
     )
 
 
+_HIDDEN = property(lambda _self: [])
+
+
 def _without_tools(middleware: Any) -> Any:
-    """The same object, with the same state, whose tools the agent does not see."""
+    """The same object, with the same state, whose tools ``create_agent`` does not see."""
 
     if not getattr(middleware, "tools", None):
         return middleware
     kind = type(middleware)
-    view = object.__new__(type(kind.__name__, (kind,), {"tools": property(lambda _self: [])}))
+    view = object.__new__(type(kind.__name__, (kind,), {"tools": _HIDDEN}))
     view.__dict__ = middleware.__dict__
     return view
+
+
+def show_tools(middleware: Sequence[Any]) -> None:
+    """Let the object's own hooks see its tools, once the agent is built."""
+
+    for view in middleware:
+        kind = type(view)
+        if vars(kind).get("tools") is _HIDDEN:
+            del kind.tools
 
 
 def added_tool_policy(profile: AgentProfile, name: str) -> CapabilityToolPolicy | None:

@@ -23,6 +23,7 @@ from langchain_core.outputs import ChatGeneration, ChatResult
 from langchain_core.tools import InjectedToolCallId, tool
 from langchain_core.utils.function_calling import convert_to_openai_tool
 from langgraph.types import interrupt
+from pydantic import BaseModel
 from pydantic_ai import FunctionToolset
 from pydantic_ai.capabilities import (
     AbstractCapability,
@@ -291,6 +292,10 @@ def test_only_the_procedure_that_uses_it_has_it(kind: str) -> None:
         assert script.offered == offered
 
 
+class Answer(BaseModel):
+    number: int
+
+
 class Delegates(Script):
     """The host hands the task to its helper, which sends the message."""
 
@@ -478,6 +483,18 @@ def test_langchain_says_so_when_a_middleware_ends_or_pauses_the_agent() -> None:
     message = error("> use: person\n" + ASK, script.agent("langchain"), person=pauses)
     assert "paused the agent for a person" in message
     assert script.requests == 0
+
+
+def test_langchain_says_so_when_a_middleware_ends_a_typed_subagent() -> None:
+    ends = kedi.Capability.wrap(name="limit", langchain=Ends())
+    message = error(
+        "> profile: helper:\n  > instructions: Help.\n  > output: Answer\n  > use: limit\n"
+        f"> profile: host:\n  > instructions: Lead.\n  > subagent: helper\n> use: host\n{ASK}",
+        Delegates().agent("langchain"),
+        limit=ends,
+        Answer=Answer,
+    )
+    assert "ended the agent before its typed answer" in message
 
 
 @pytest.mark.parametrize("approval", ["allow", "deny"])
@@ -768,6 +785,31 @@ def test_langchain_hooks_and_tools_share_the_object() -> None:
     langchain("> approval: allow\n", script, session)
     assert script.back == ["client sent to bob"]
     assert (session.client, len(session.tools)) == ("client", 1)
+
+
+class Counts(AgentMiddleware):
+    """Its hooks look at its own tools, and replace the list."""
+
+    def __init__(self, *tools: Any) -> None:
+        super().__init__()
+        self.tools, self.seen = list(tools), []
+
+    def before_agent(self, state: Any, runtime: Any) -> None:
+        self.tools = [*self.tools]
+
+    async def awrap_tool_call(self, request: Any, handler: Any) -> Any:
+        if request.tool_call["name"] in {own.name for own in self.tools}:
+            self.seen.append(request.tool_call["name"])
+        return await handler(request)
+
+
+def test_langchain_hooks_see_the_objects_own_tools() -> None:
+    script = Script()
+    counts = Counts(tool(script.send))
+    for _ in range(2):
+        assert langchain("> approval: allow\n", script, counts) == "done"
+        assert script.offered == ["send"]
+    assert counts.seen == ["send", "send"]
 
 
 def test_langchain_ends_with_every_error_that_ends_a_run() -> None:
