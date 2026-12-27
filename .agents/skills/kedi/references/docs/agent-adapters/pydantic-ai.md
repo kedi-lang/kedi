@@ -101,7 +101,7 @@ The full list of supported `> settings:` keys comes from Kedi's
 | `seed` | Seed for deterministic sampling where the provider supports it. |
 | `service_tier` | Provider service tier (`auto`, `default`, `flex`, `priority`). |
 | `stop_sequences` | Sequences that stop generation. |
-| `store` | Whether OpenAI stores what its Responses API answers. Off by default for a model named by its ID; a model object keeps its own setting. |
+| `store` | Whether OpenAI stores what its Responses API answers; by default it does. |
 | `temperature` | Sampling temperature; higher values are more random. |
 | `thinking` | Thinking budget (`minimal`, `low`, `medium`, `high`, `xhigh`) or boolean. |
 | `timeout` | Request timeout in seconds. |

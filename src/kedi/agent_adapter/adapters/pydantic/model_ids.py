@@ -1,4 +1,4 @@
-"""A model selected by its ID is built from that ID, so Kedi sets it up."""
+"""A model selected by its ID is built from that ID, so Kedi's request retries own its retries."""
 
 from __future__ import annotations
 
@@ -6,14 +6,13 @@ from typing import Any
 
 from pydantic_ai.capabilities import AbstractCapability
 from pydantic_ai.models import ModelRequestContext
-from pydantic_ai.settings import merge_model_settings
 from pydantic_ai.tools import RunContext
 
-from .compat import set_up_model_from_id
+from kedi.agent_adapter.models import without_sdk_retries
 
 
-class ModelIdSetup(AbstractCapability[Any]):
-    """Set up each attempt's model that was selected by its ID: no SDK retries, no storage.
+class ModelIdRetries(AbstractCapability[Any]):
+    """Turn off the SDK's own retries on each attempt's model that was selected by its ID.
 
     Pydantic AI builds such a model from the ID (`> model:`, `> fallback:`, a model string), and
     Kedi's request retries own its retries (docs/MODEL_REQUEST_RETRIES.md). A model the caller
@@ -26,9 +25,5 @@ class ModelIdSetup(AbstractCapability[Any]):
         # Each attempt, also one a fallback moved to a candidate it names by ID, before the
         # serving wrappers (a request budget's among them) check the model.
         if request_context.model_id is not None:
-            model = set_up_model_from_id(request_context.model)
-            # The request's settings were put together before this model was set up.
-            request_context.model_settings = merge_model_settings(
-                model.settings, request_context.model_settings
-            )
+            without_sdk_retries(request_context.model)
         return request_context
