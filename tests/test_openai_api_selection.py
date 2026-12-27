@@ -13,7 +13,6 @@ from typing import Any
 import httpx
 import pytest
 from langchain_anthropic import ChatAnthropic
-from langchain_openai import ChatOpenAI
 from openai import AsyncOpenAI
 from pydantic_ai.models import infer_model
 from pydantic_ai.models.openai import OpenAIChatModel, OpenAIResponsesModel
@@ -250,26 +249,30 @@ def _two_turns(
     return seen
 
 
+UNSTORED = "> settings:\n  store: false\n"
+
+
 @pytest.mark.parametrize("backend", ["pydantic", "langchain"])
-def test_direct_mode_stores_nothing_either(backend: str) -> None:
-    [first, _second] = _two_turns(backend, mode="adapter")
-    assert first[1]["store"] is False
-
-
-STORED = "> settings:\n  store: true\n"
+@pytest.mark.parametrize("mode", ["agent", "adapter"])
+def test_storage_is_openais_default_unless_the_program_says(backend: str, mode: str) -> None:
+    for _url, body in _two_turns(backend, mode=mode):
+        assert "store" not in body
+    for store in (True, False):
+        settings = f"> settings:\n  store: {str(store).lower()}\n"
+        for _url, body in _two_turns(backend, mode=mode, settings=settings):
+            assert body["store"] is store
 
 
 def test_langchain_sends_an_openai_id_to_the_responses_api() -> None:
-    [first, second] = _two_turns("langchain", settings=STORED)
+    [first, second] = _two_turns("langchain")
     assert first[0] == second[0] == f"{OPENAI}/responses"
     # OpenAI stored the first answer, so the second turn continues from it.
     assert second[1]["previous_response_id"] == "resp_1"
 
 
 @pytest.mark.parametrize("backend", ["pydantic", "langchain"])
-@pytest.mark.parametrize("settings", ["", "> settings:\n  store: false\n"])
-def test_nothing_is_stored_unless_the_program_asks(backend: str, settings: str) -> None:
-    [first, second] = _two_turns(backend, settings=settings)
+def test_store_false_keeps_a_conversation_off_openais_storage(backend: str) -> None:
+    [first, second] = _two_turns(backend, settings=UNSTORED)
     assert first[1]["store"] is second[1]["store"] is False
     # Nothing is stored to continue from: the turn sends the history itself, and no item
     # that only the storage could resolve.
@@ -284,24 +287,9 @@ def test_nothing_is_stored_unless_the_program_asks(backend: str, settings: str) 
 
 @pytest.mark.parametrize("backend", ["pydantic", "langchain"])
 def test_a_model_without_reasoning_is_not_asked_for_it(backend: str) -> None:
-    [first, _second] = _two_turns(backend, model="openai/gpt-4o")
+    [first, _second] = _two_turns(backend, model="openai/gpt-4o", settings=UNSTORED)
     assert first[1]["store"] is False
     assert not first[1].get("include")
-
-
-def test_a_profiles_model_and_a_fallback_store_nothing_either() -> None:
-    fallback = model_from_id("openai-responses:gpt-6-luna")
-    assert fallback.settings == {"openai_store": False}
-    adapter = PydanticAdapter("openai-chat/gpt-4o")
-    with adapter.profile_override(AgentProfile(model="openai/gpt-6-luna")):
-        assert effective_model(adapter).settings == {"openai_store": False}
-
-
-def test_a_model_object_keeps_its_own_storage() -> None:
-    model = OpenAIResponsesModel("gpt-6-luna")
-    assert effective_model(PydanticAdapter(model)).settings is None
-    chat = ChatOpenAI(model="gpt-6-luna", use_responses_api=True)
-    assert LangChainAdapter(chat)._chat_model_for_run().store is None
 
 
 @pytest.mark.parametrize("backend", ["pydantic", "langchain"])
