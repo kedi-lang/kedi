@@ -41,6 +41,7 @@ from pydantic_ai.tools import (
     ToolDefinition,
 )
 
+from kedi.agent_adapter.adapters.pydantic.approval_gate import names_another_tool
 from kedi.agent_adapter.adapters.pydantic.media import tool_result_content
 from kedi.agent_adapter.adapters.pydantic.tools import (
     KEDI_APPROVAL_METADATA_KEY,
@@ -229,8 +230,9 @@ class _KediToolResultCapability(AbstractCapability[Any]):
         result: Any,
     ) -> Any:
         del args
-        if results_go_to_code():
-            # A nested CodeMode call: the code receives placeholders at its boundary.
+        if results_go_to_code() or names_another_tool(ctx, call):
+            # A nested CodeMode call: the code receives placeholders at its boundary. A call that
+            # only named another tool: that one's result was admitted.
             return result
         lowered = lower_tool_media(
             result,
@@ -474,10 +476,11 @@ class _KediExternalApprovalCapability(AbstractCapability[Any]):
         args: ValidatedToolArgs,
         handler: WrapToolExecuteHandler,
     ) -> Any:
-        del ctx
         try:
             return await handler(args)
         except ApprovalRequired as exc:
+            if names_another_tool(ctx, call):
+                raise
             tool, _origin = self.adapter._hook_tool_for_call_id(
                 call.tool_call_id,
                 self.adapter._hook_tool_for_call(call.tool_name, tool_def),

@@ -3982,7 +3982,7 @@ def test_pydantic_adapter_registers_deferred_approval_capability_for_approval_to
     assert len(names) == 9
     assert names[:4] == [
         "RequestRetryCapability",
-        "ModelIdRetries",
+        "ModelIdSetup",
         "AnthropicSystemPrompt",
         "MapAnswers",
     ]

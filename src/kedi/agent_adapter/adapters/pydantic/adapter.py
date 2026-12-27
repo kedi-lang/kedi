@@ -63,6 +63,7 @@ from kedi.agent_adapter.adapters.pydantic.compat import (
     effective_model,
     has_application_tools,
     infer_agent_name,
+    set_up_model_from_id,
 )
 from kedi.agent_adapter.adapters.pydantic.run_config import (
     _responses_session_model,
@@ -106,7 +107,6 @@ from kedi.agent_adapter.models import (
     model_factory,
     model_template_prompt_mode,
     pydantic_model_id,
-    without_sdk_retries,
 )
 from kedi.agent_adapter.output_schema import build_output_model
 from kedi.agent_adapter.pydantic_decisions import adopt_decision_model
@@ -454,7 +454,7 @@ class PydanticAdapter(HookRegistrationMixin, Agent[AgentDepsT, OutputDataT]):
         # Pydantic AI may build the default model now, from the ID Kedi gave it.
         built = getattr(self, "_model", None)
         if isinstance(model, str) and isinstance(built, Model):
-            without_sdk_retries(built)
+            set_up_model_from_id(built)
 
     @staticmethod
     def _validate_required_tool_calls(output: Any) -> Any:
@@ -1426,7 +1426,7 @@ class PydanticAdapter(HookRegistrationMixin, Agent[AgentDepsT, OutputDataT]):
             with self.override(**override_kwargs):
                 if isinstance(override_kwargs.get("model"), str):
                     # Pydantic AI built the profile's model from the ID Kedi gave it.
-                    without_sdk_retries(native_model_override(self))
+                    set_up_model_from_id(native_model_override(self))
                 yield
         finally:
             if before_token is not None:

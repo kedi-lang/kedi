@@ -2,7 +2,8 @@ from __future__ import annotations
 
 import asyncio
 from dataclasses import dataclass, replace
-from typing import Any
+from types import SimpleNamespace
+from typing import Any, cast
 
 import pytest
 from langchain_core.messages import ToolMessage
@@ -232,7 +233,7 @@ def test_pydantic_post_hook_errors_preserve_available_records(
     ):
         asyncio.run(
             capability.after_tool_execute(
-                None,
+                cast(Any, SimpleNamespace(tool_manager=None)),
                 call=ToolCallPart("body", {}, tool_call_id="one"),
                 tool_def=ToolDefinition(name="body"),
                 args={},

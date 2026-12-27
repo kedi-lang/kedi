@@ -153,8 +153,6 @@ def effective_model(
     request retries own them (docs/MODEL_REQUEST_RETRIES.md). A model object is used as given.
     """
 
-    from kedi.agent_adapter.models import without_sdk_retries
-
     try:
         resolved = agent._get_model_outside_run(model)
     except AttributeError as exc:
@@ -162,7 +160,7 @@ def effective_model(
     # A model selected by its ID reached this point only through `infer_model`: Pydantic AI
     # refuses a configured ID that a capability would resolve with run dependencies.
     by_id = isinstance(configured_prompt_model(agent, model), str)
-    return without_sdk_retries(resolved) if by_id else resolved
+    return set_up_model_from_id(resolved) if by_id else resolved
 
 
 def model_from_id(model: Model | str) -> Model:
@@ -174,9 +172,22 @@ def model_from_id(model: Model | str) -> Model:
 
     from pydantic_ai.models import infer_model
 
+    return set_up_model_from_id(infer_model(model)) if isinstance(model, str) else model
+
+
+def set_up_model_from_id(model: Any) -> Any:
+    """A model built from its ID, its SDK retries off. OpenAI stores what its Responses API
+    answers unless told not to; Kedi asks for that only with ``store: true``."""
+
+    from pydantic_ai.models.openai import OpenAIResponsesModel, OpenAIResponsesModelSettings
+
     from kedi.agent_adapter.models import without_sdk_retries
 
-    return without_sdk_retries(infer_model(model)) if isinstance(model, str) else model
+    model = without_sdk_retries(model)
+    if isinstance(model, OpenAIResponsesModel):
+        given = model.settings or {}
+        model._settings = OpenAIResponsesModelSettings(**{"openai_store": False, **given})
+    return model
 
 
 def native_model_override(agent: Agent[Any, Any]) -> object | None:
