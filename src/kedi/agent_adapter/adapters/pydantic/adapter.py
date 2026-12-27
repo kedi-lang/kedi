@@ -50,6 +50,7 @@ from kedi.agent_adapter.adapters.pydantic import hooks as _hooks
 from kedi.agent_adapter.adapters.pydantic import messages as _messages
 from kedi.agent_adapter.adapters.pydantic import run_config as _run_config
 from kedi.agent_adapter.adapters.pydantic import tools as _tools
+from kedi.agent_adapter.adapters.pydantic.approval_gate import bring_tools
 from kedi.agent_adapter.adapters.pydantic.budget import budget_model
 from kedi.agent_adapter.adapters.pydantic.capabilities import (
     _KediDeferredApprovalCapability,
@@ -1172,7 +1173,7 @@ class PydanticAdapter(HookRegistrationMixin, Agent[AgentDepsT, OutputDataT]):
     def _build_toolset_list(
         self, cap_toolsets: Sequence[Any] | None = None, *, ignore_overrides: bool = False
     ) -> list[Any]:
-        """Require native approval for every application-provided Pydantic toolset."""
+        """Require native approval for every toolset of the application and its capabilities."""
         return _tools._build_toolset_list(self, cap_toolsets, ignore_overrides=ignore_overrides)
 
     def _application_toolset_count(self) -> int:
@@ -1181,9 +1182,9 @@ class PydanticAdapter(HookRegistrationMixin, Agent[AgentDepsT, OutputDataT]):
         return application_toolset_count(self)
 
     def _has_native_approval_tools(self) -> bool:
-        """Whether constructor or inherited Pydantic toolsets can issue a call."""
+        """Whether constructor or inherited Pydantic toolsets and capabilities can issue a call."""
 
-        return has_application_tools(self)
+        return has_application_tools(self) or bring_tools((self.effective_root_capability,))
 
     def _toolsets_for_run(self) -> list[Any] | None:
         return _tools._toolsets_for_run(self)
@@ -1195,7 +1196,7 @@ class PydanticAdapter(HookRegistrationMixin, Agent[AgentDepsT, OutputDataT]):
         return _with_capability(
             existing,
             _KediDeferredApprovalCapability,
-            lambda: _KediDeferredApprovalCapability(handler=self._handle_deferred_tool_calls),
+            lambda: _KediDeferredApprovalCapability(self),
         )
 
     def _with_external_approval_capability(self, existing: object | None) -> list[Any]:

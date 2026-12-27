@@ -36,7 +36,6 @@ from pydantic_ai.tools import (
 )
 
 from kedi.agent_adapter.adapters.pydantic.capabilities import (
-    _KediDeferredApprovalCapability,
     _KediExternalApprovalCapability,
     _KediRequiredToolCapability,
     _KediTelemetryCapability,
@@ -86,7 +85,6 @@ class _KediHookCapability(AbstractCapability[Any]):
         return CapabilityOrdering(
             wraps=(
                 PydanticCodeModeCapability,
-                _KediDeferredApprovalCapability,
                 _KediExternalApprovalCapability,
                 _KediRequiredToolCapability,
                 _KediToolResultCapability,

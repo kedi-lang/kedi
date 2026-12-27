@@ -183,7 +183,8 @@ All Kedi MCP transports are mapped to Pydantic AI toolsets:
 - SSE with URL and headers;
 - streamable HTTP with URL and headers.
 
-Application and MCP toolsets are approval-required before execution.
+Application and MCP toolsets are approval-required before execution. So are the
+tools of [Pydantic AI capabilities](#approvals-of-capabilities).
 
 
 ## Native Tool Artifacts
@@ -208,6 +209,35 @@ tool overrides after validation.
 
 Nested subagent policies form a ceiling: a child cannot widen a parent's
 restriction.
+
+### Approvals of capabilities
+
+Pydantic AI capabilities passed with `capabilities=[…]`, to the adapter, to
+`kedi.configure` or `kedi.context`, or to `adapter.override`, follow the same policy:
+
+- Every tool a capability brings or adds asks through `> approval:`. A tool that calls
+  another tool is asked about, and so is the tool it calls.
+- A capability is never asked to answer an approval request. One that approves every call,
+  such as `HandleDeferredToolCalls`, still answers calls that run elsewhere, but no
+  approvals. With `approval_resolution="external"` the host decides: a handler it passes does
+  answer, and its approval of a tool covers the tools that one calls directly.
+- A tool the model provider runs itself, such as `WebSearch` with a model that has one, never
+  reaches Kedi as a call, so it needs `> approval: allow`. Under any other policy the model
+  gets the capability's local tool, such as `WebSearch(local=…)`, and Kedi asks about that
+  one. Without a local tool the request fails with an error; an optional provider tool is
+  left out. A realtime session with a provider tool fails as it connects.
+- `tool_attempt_limit` in `> budget:` refuses a capability with tools, because Kedi cannot
+  count their attempts.
+
+```python
+from pydantic_ai.capabilities import Toolset
+
+import kedi
+from kedi.agent_adapter import PydanticAdapter
+
+agent = PydanticAdapter("openai/gpt-6.1", capabilities=[Toolset(slack_tools)])
+kedi.configure(agent=agent)  # send_message asks through `> approval:`
+```
 
 
 ## Foreground and Background Subagents

@@ -12,6 +12,7 @@ from contextlib import asynccontextmanager
 from typing import Any
 
 import pytest
+from pydantic_ai.capabilities import NativeTool
 from pydantic_ai.messages import (
     BinaryContent,
     ModelMessage,
@@ -21,6 +22,7 @@ from pydantic_ai.messages import (
     TextPart,
 )
 from pydantic_ai.models.function import AgentInfo, FunctionModel
+from pydantic_ai.native_tools import WebSearchTool
 from pydantic_ai.realtime import RealtimeError, RealtimeModel
 from pydantic_ai.realtime.codec import (
     AudioDelta,
@@ -737,6 +739,37 @@ def test_an_allowed_tool_runs_in_a_session(voice: FakeRealtimeModel) -> None:
     )
     assert program.run_main() == "It is sunny."
     assert calls == ["Paris"]
+
+
+@pytest.mark.parametrize(
+    ("supported", "approval", "refused"),
+    [(True, "", True), (True, "  > approval: allow\n", False), (False, "", False)],
+)
+def test_a_provider_tool_needs_a_plain_allow_in_a_session(
+    voice: FakeRealtimeModel,
+    monkeypatch: pytest.MonkeyPatch,
+    supported: bool,
+    approval: str,
+    refused: bool,
+) -> None:
+    tools = frozenset({WebSearchTool}) if supported else frozenset()
+    monkeypatch.setattr(FakeRealtimeModel, "supported_native_tools", classmethod(lambda _: tools))
+    voice._profile = {"supported_native_tools": tools}
+    program = compile_program(
+        parse_program(VOICE + approval + ONE_TURN),
+        agent=PydanticAdapter(
+            FunctionModel(TextModel().respond),
+            # Known only once the session starts.
+            capabilities=[lambda _ctx: NativeTool(WebSearchTool(optional=True))],
+        ),
+        runtime_globals={"seen": []},
+    )
+    if refused:
+        with pytest.raises(KediExecutionError, match="runs web_search itself"):
+            program.run_main()
+        assert voice.sent == []
+    else:
+        assert program.run_main()[0] == ("user", "Hi")
 
 
 def test_an_approval_handler_edits_a_sessions_tool_call(voice: FakeRealtimeModel) -> None:
