@@ -194,6 +194,7 @@ class PydanticAdapter(HookRegistrationMixin, Agent[AgentDepsT, OutputDataT]):
 
     kind: AgentAdapterKind = "agent-framework"
     shortname = "pydantic"
+    native_framework = "pydantic"
     supports_native_subagent_resume = True
     fallback_models: tuple[Model | str, ...] = ()
     approval_resolution: PydanticApprovalResolution
@@ -738,7 +739,7 @@ class PydanticAdapter(HookRegistrationMixin, Agent[AgentDepsT, OutputDataT]):
 
         return (
             self._has_native_approval_tools()
-            or bool(self.active_profile.mcp_servers)
+            or bool(self.active_profile.mcp_servers or self.active_profile.native_capabilities)
             or self._history_archive is not None
         )
 

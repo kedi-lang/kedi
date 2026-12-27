@@ -17,6 +17,7 @@ from .capabilities import capability_patch
 from .definitions import ProfileDefinition
 from .hooks import HookInput, HookSettings, normalize_hook_settings
 from .mcp import McpServerSpec
+from .native import NativeCapability, NativeFramework, native_object
 from .profile import AgentProfile
 
 
@@ -41,6 +42,7 @@ class Capability:
     hooks: HookSettings | HookInput = None
     requires: Sequence[AdapterCapability] = ()
     defer: bool = False
+    _native: NativeCapability | None = field(default=None, repr=False)
 
     def __post_init__(self) -> None:
         if not isinstance(self.name, str) or not self.name.isidentifier():
@@ -79,6 +81,27 @@ class Capability:
         object.__setattr__(self, "mcp_servers", deepcopy(self.mcp_servers))
         # Materialize and validate schemas once, retaining callable identity.
         object.__setattr__(self, "tools", self._tool_specs())
+
+    @classmethod
+    def wrap(cls, *, name: str, pydantic: Any = None, langchain: Any = None) -> Capability:
+        """A ready-made framework object as a capability: ``> use: name`` applies it.
+
+        ``pydantic`` is a Pydantic AI capability and ``langchain`` a LangChain middleware; the
+        agent in use takes its own. Its tools pass Kedi's approval, hooks and budgets like any
+        other. Use the result inside another capability to add guidance or rules.
+        """
+        given: dict[NativeFramework, Any] = {"pydantic": pydantic, "langchain": langchain}
+        objects: dict[NativeFramework, Any] = {
+            framework: native_object(name, framework, value)
+            for framework, value in given.items()
+            if value is not None
+        }
+        if not objects:
+            raise ValueError(f"capability {name!r} wraps nothing; pass pydantic= or langchain=")
+        native = NativeCapability(
+            identity=f"python:{name}", name=name, objects=MappingProxyType(objects)
+        )
+        return cls(name=name, _native=native)
 
     def __deepcopy__(self, memo: dict[int, Any]) -> Capability:
         # Copy mutable definition data, not executable tool/hook objects.
@@ -134,6 +157,7 @@ class Capability:
             approval=self.approval,
             hooks=normalize_hook_settings(self.hooks),
             requirements=tuple(self.requires),
+            native_capabilities=() if self._native is None else (self._native,),
         )
         for child in self.capabilities:
             profile = profile.merge(child.as_profile())

@@ -80,6 +80,66 @@ configuration are not constructor parameters. Use an agent/profile or a separate
 child invocation for those concerns. `user_prompt_submit` and disabling inherited
 hooks are not capability operations.
 
+## Wrap a Ready-Made Object
+
+Pydantic AI, its harness and LangChain come with many ready-made integrations.
+`kedi.Capability.wrap` makes a Kedi capability of one, and `> use:` applies it:
+
+```python
+import kedi
+from langchain.agents.middleware import TodoListMiddleware
+from pydantic_ai_harness.planning import Planning
+
+planning = kedi.Capability.wrap(
+    name="planning", pydantic=Planning(), langchain=TodoListMiddleware()
+)
+
+
+@kedi.query(env={"planning": planning}, approval="allow")
+def release_steps(notes: str) -> str:
+    """kedi
+    > use: planning
+    >> Plan the release described in <notes>, then answer with its steps: [steps].
+    = <steps>
+    """
+    ...
+```
+
+| Argument | Contract |
+| --- | --- |
+| `name` | Required identifier. |
+| `pydantic` | A Pydantic AI capability object. |
+| `langchain` | A LangChain `AgentMiddleware` object. |
+
+Give at least one object; the agent in use takes its own side, and an agent without one
+fails before the first request. `wrap` has no other arguments. To add guidance or rules,
+use the result inside another capability:
+
+```python
+team_planning = kedi.Capability(
+    name="team_planning",
+    instructions="Keep the plan under five steps.",
+    approval=kedi.ApprovalPolicy.allow(),
+    capabilities=[planning],
+)
+```
+
+- **Approval stays with Kedi.** The object's tools pass `> approval:`, `> hooks:` and
+  CodeMode as any other tool. An object that only asks for approval, such as LangChain's
+  `HumanInTheLoopMiddleware`, is refused; use `> approval:`.
+- **Provider tools need `> approval: allow`.** The model provider runs a tool such as web
+  search itself, so Kedi has no call to ask about.
+- **No deferred loading.** A wrapped object inside a capability with `defer=True` is an
+  error.
+- **`tool_attempt_limit` in `> budget:` refuses an object with tools**, because Kedi cannot
+  count their attempts.
+- **The object is your own Python code.** Kedi sees the tools it offers, not what its hooks
+  do themselves. All runs share the one object, and a session that uses it cannot be saved.
+
+The adapter pages describe what is particular to
+[Pydantic AI](../agent-adapters/pydantic-ai.md#wrapped-capabilities) and
+[LangChain](../agent-adapters/langchain.md#wrapped-middleware).
+
 ## Composition and Reset
 
 The [language capability guide](../agentic-engineering/capabilities.md) shows the
@@ -139,4 +199,5 @@ Native Pydantic AI capability objects are not portable Kedi descriptors. The
 native `capabilities=` option passed through `kedi.configure` or `kedi.context`
 still belongs to Pydantic AI, but [approval stays with
 Kedi](../agent-adapters/pydantic-ai.md#approvals-of-capabilities). `@kedi.query` does not gain a `capabilities=` option;
-use its existing `env` plus `> use:` for Kedi descriptors.
+use its existing `env` plus `> use:` for Kedi descriptors. To use such an object in one
+program or procedure rather than on the whole adapter, [wrap it](#wrap-a-ready-made-object).

@@ -39,6 +39,7 @@ from kedi.agent_adapter.approvals.policy import ApprovalDecision, ApprovalPolicy
 from kedi.agent_adapter.tools.specs import ToolSpec
 from kedi.agent_profile import AgentProfile
 from kedi.errors import KediExecutionError
+from kedi.lang import compile_program, parse_program
 from kedi.run_budget import RunBudget, run_budget_scope
 from kedi.tool_context import kedi_tool_call_context
 
@@ -513,3 +514,27 @@ def test_the_host_answers_when_it_resolves_approvals(
 def test_capabilities_must_be_a_list() -> None:
     with pytest.raises(TypeError, match="must be a list or tuple"):
         run(PydanticAdapter(Calls().model), capabilities=WebSearch())
+
+
+@pytest.mark.parametrize("kind", ["toolset", "around"])
+def test_hooks_see_a_capability_tool_before_the_approval(kind: str) -> None:
+    calls, order = Calls("send"), []
+    tools = calls.toolset("send")
+
+    def refuse(event: Any) -> Any:
+        order.append(event.tool_name)
+        return kedi.PreToolUseDecision.deny("hook says no")
+
+    adapter = PydanticAdapter(
+        calls.model, capabilities=[Toolset(tools) if kind == "toolset" else Adds(tools)]
+    )
+    program = "> approval: allow\n> hooks:\n  pre_tool_use: `refuse`\n[x] << Go.\n= <x>\n"
+    runtime = compile_program(
+        parse_program(program), agent=adapter, runtime_globals={"refuse": refuse}
+    )
+    try:
+        runtime.run_main()
+    finally:
+        runtime.artifacts.close()
+    assert (order, calls.ran) == (["send"], [])
+    assert "hook says no" in calls.answers[0]

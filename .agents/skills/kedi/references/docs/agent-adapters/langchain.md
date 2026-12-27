@@ -337,6 +337,31 @@ For application-defined retention or summarization, pass a native
 LangGraph `Overwrite`, so removed history cannot reappear on a later tool step.
 See [User-Defined History Processing](../runtime/history.md#user-defined-history-processing).
 
+## Wrapped Middleware
+
+[`kedi.Capability.wrap`](../python-api/capabilities.md#wrap-a-ready-made-object) turns a
+LangChain middleware into a Kedi capability that a program applies with `> use:`:
+
+```python
+import kedi
+from langchain.agents.middleware import TodoListMiddleware
+
+todo = kedi.Capability.wrap(name="todo", langchain=TodoListMiddleware())
+```
+
+The middleware runs outside Kedi's own. Kedi therefore asks about the arguments it settled
+on, and `> hooks:` see each call that a retry middleware repeats.
+
+- What ends a run, such as a spent `> budget:` or a failed approval or hook, ends it even if
+  the middleware catches the error or repeats the call.
+- Kedi runs the agent asynchronously, so a middleware needs the `awrap_model_call` and
+  `awrap_tool_call` forms of its wrappers.
+- A middleware that ends the agent before a typed answer, or pauses it for a person, gives an
+  error. A text answer cannot be told from the model's: `ModelCallLimitMiddleware` returns
+  its message as the answer unless it has `exit_behavior="error"`.
+- In CodeMode, a tool that reads the agent's state, such as `write_todos`, stays beside
+  `execute_code`, and Kedi asks about it as usual.
+
 ## Capability Limits
 
 Backend-specific settings still depend on the selected chat model. Native

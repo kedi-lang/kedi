@@ -158,6 +158,15 @@ def capability_mcp_policy(
     )
 
 
+def capability_native_policy(profile: AgentProfile, identity: str) -> CapabilityToolPolicy | None:
+    return _resource_policy(
+        profile,
+        owns=lambda owned: any(native.identity == identity for native in owned.native_capabilities),
+        label=f"native capability {identity!r}",
+        include_deferred=True,
+    )
+
+
 def capability_subagent_policy(
     profile: AgentProfile,
     subagent: str,

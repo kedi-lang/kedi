@@ -42,7 +42,7 @@ from kedi.agent_adapter.adapters.langchain.tools import (
     _langchain_tool_spec_from_native,
 )
 from kedi.agent_adapter.approvals.policy import ApprovalPolicy
-from kedi.agent_adapter.codemode import CodeModeLimits
+from kedi.agent_adapter.codemode import CONTROL_TOOL_NAMES, CodeModeLimits
 from kedi.agent_adapter.codemode.submissions import SubmittedFields, request_submissions
 from kedi.agent_adapter.codemode.tool_specs import (
     CodeModeProjection,
@@ -175,6 +175,7 @@ class LangChainAdapter(HookRegistrationMixin):
 
     kind: AgentAdapterKind = "agent-framework"
     shortname = "langchain"
+    native_framework = "langchain"
     capabilities = AdapterCapabilities(
         supports_capabilities=True,
         supports_deferred_tools=False,
@@ -437,6 +438,7 @@ class LangChainAdapter(HookRegistrationMixin):
             if (
                 not tools_may_return_media(self.scoped_tool_specs)
                 and not self.active_profile.mcp_servers
+                and not self.active_profile.native_capabilities
                 and self._history_archive is None
                 and not request_attaches("image")
             ):
@@ -488,6 +490,9 @@ class LangChainAdapter(HookRegistrationMixin):
                 result,
                 input_messages=payload.get("messages"),
             )
+            from .native import refuse_early_end
+
+            refuse_early_end(result, self.active_profile, structured=True)
             structured = _langchain_structured_response(result)
             if structured is not None and not isinstance(structured, output_model):
                 structured = output_model.model_validate_json(
@@ -820,6 +825,7 @@ class LangChainAdapter(HookRegistrationMixin):
         emit_final: bool,
         submissions: SubmittedFields | None = None,
     ) -> Any:
+        from kedi.agent_adapter.adapters.langchain.native import final_error_scope, refuse_early_end
         from kedi.agent_adapter.adapters.langchain.runtime import langchain_run_scope
         from kedi.agent_adapter.request.context import tool_media_scope
 
@@ -832,9 +838,11 @@ class LangChainAdapter(HookRegistrationMixin):
         elif "recursion_limit" not in config:
             request_limit = limits.request_limit if limits is not None else 50
             if request_limit is not None:
-                # Each cycle runs before_model, model, after_model, and tools.
+                # Each cycle runs before_model, model, after_model, and tools, and a wrapped
+                # middleware can add its own before and after steps.
                 # Native request admission, not graph bookkeeping, owns the budget.
-                config["recursion_limit"] = request_limit * 4 + 5
+                added = 2 * len(self.active_profile.native_capabilities)
+                config["recursion_limit"] = request_limit * (4 + added) + 5 + added
         conversation = self._conversation_var.get()
         with (
             self._history_processor_runner.run_scope(
@@ -866,23 +874,24 @@ class LangChainAdapter(HookRegistrationMixin):
                 from kedi.agent_adapter.subagents.control import current_live_input
 
                 control = current_live_input()
-                if control is None:
-                    result = await agent.ainvoke(payload, config=config)
-                else:
-                    from langchain.agents.middleware.types import InputAgentState
-                    from langchain_core.runnables import RunnableConfig
+                with final_error_scope():
+                    if control is None:
+                        result = await agent.ainvoke(payload, config=config)
+                    else:
+                        from langchain.agents.middleware.types import InputAgentState
+                        from langchain_core.runnables import RunnableConfig
 
-                    from .live import run_with_input
+                        from .live import run_with_input
 
-                    result = await run_with_input(
-                        agent,
-                        cast(InputAgentState, payload),
-                        cast(RunnableConfig, config),
-                        control,
-                        lambda messages: self._capture_conversation_messages(
-                            {"messages": messages}, run_state=run_state
-                        ),
-                    )
+                        result = await run_with_input(
+                            agent,
+                            cast(InputAgentState, payload),
+                            cast(RunnableConfig, config),
+                            control,
+                            lambda messages: self._capture_conversation_messages(
+                                {"messages": messages}, run_state=run_state
+                            ),
+                        )
             finally:
                 if invocation_observer() is not None and run_state.native_usage.requests:
                     report_invocation(
@@ -892,6 +901,7 @@ class LangChainAdapter(HookRegistrationMixin):
                             tool_calls=run_state.native_usage.tool_calls,
                         )
                     )
+            refuse_early_end(result, self.active_profile, structured=False)
             self._capture_conversation_messages(result, run_state=run_state, response_complete=True)
             if invocation_observer() is not None and not run_state.usage.requests:
                 report_invocation(
@@ -1203,7 +1213,9 @@ class LangChainAdapter(HookRegistrationMixin):
         return create_agent(**kwargs)
 
     def _tools_for_run(self, mcp: Sequence[Any]) -> list[Any]:
-        tools = [*self.scoped_tools, *mcp]
+        from .native import native_tools
+
+        tools = [*self.scoped_tools, *mcp, *native_tools(self.active_profile)]
         names: set[str] = set()
         for tool in tools:
             name = tool.name
@@ -1218,11 +1230,14 @@ class LangChainAdapter(HookRegistrationMixin):
         self,
         tools: Sequence[Any],
         *,
-        approval_enabled: bool = True,
+        codemode_enabled: bool = False,
     ) -> list[Any]:
-        if not tools:
+        natives = self.active_profile.native_capabilities
+        if not tools and not natives:
             return []
         known_specs = {tool.name: tool for tool in self.scoped_tool_specs}
+        # Kedi asks about the calls a CodeMode program makes, not about the program.
+        control_tools = CONTROL_TOOL_NAMES if codemode_enabled else frozenset()
         dispatcher = current_hook_dispatcher()
         has_tool_hooks = dispatcher is not None and any(
             dispatcher.handlers_for(event)
@@ -1234,7 +1249,9 @@ class LangChainAdapter(HookRegistrationMixin):
             )
         )
         if (
-            not approval_enabled
+            all(tool.name in control_tools for tool in tools)
+            # A wrapped middleware can add a tool while the agent runs.
+            and not natives
             and not has_tool_hooks
             and current_artifact_admission() is None
             and current_run_budget() is None
@@ -1250,8 +1267,8 @@ class LangChainAdapter(HookRegistrationMixin):
                 profile=self.active_profile,
                 tools=tool_specs,
                 approval_ceiling=self._approval_ceiling_var.get(),
-                approval_enabled=approval_enabled,
                 tool_reason=self.active_tool_reason,
+                control_tools=control_tools,
             )
         ]
 
@@ -1273,6 +1290,7 @@ class LangChainAdapter(HookRegistrationMixin):
             LangChainDuplicateOutputMiddleware,
         )
         from kedi.agent_adapter.adapters.langchain.fallback import LangChainModelFallbackMiddleware
+        from kedi.agent_adapter.adapters.langchain.native import native_middleware
         from kedi.agent_adapter.adapters.langchain.request_retry import (
             LangChainTextStreamMiddleware,
             RequestRetryMiddleware,
@@ -1325,8 +1343,10 @@ class LangChainAdapter(HookRegistrationMixin):
         caching = _langchain_cache_middleware(
             model, enabled=self._conversation_var.get() is not None
         )
+        wrapped, provider_check = native_middleware(self)
         return [
             *correction,
+            *wrapped,
             *(
                 [
                     LangChainDuplicateOutputMiddleware(
@@ -1353,11 +1373,9 @@ class LangChainAdapter(HookRegistrationMixin):
                 corrected=bool(correction),
             ),
             *(caching if not backups else []),
-            *self._approval_middleware_for_run(
-                tools,
-                approval_enabled=not codemode_enabled,
-            ),
+            *self._approval_middleware_for_run(tools, codemode_enabled=codemode_enabled),
             LangChainToolMediaMiddleware(model, media_limit=self.active_media_limit),
+            *provider_check,
         ]
 
     @asynccontextmanager
@@ -1404,15 +1422,22 @@ class LangChainAdapter(HookRegistrationMixin):
 
         limits = CodeModeLimits(**settings.limit_values())
         known_specs = {tool.name: tool for tool in self.scoped_tool_specs}
-        specs = []
+        specs: list[ToolSpec] = []
+        direct: list[Any] = []
         for tool in native_tools:
             spec = known_specs.get(tool.name)
             if spec is None:
+                if getattr(tool, "_injected_args_keys", None):
+                    # It reads the agent's state, which only a call from the agent gives it.
+                    if tool.name in CONTROL_TOOL_NAMES:
+                        raise ValueError(f"CodeMode reserves tool name {tool.name!r}")
+                    direct.append(tool)
+                    continue
                 spec = _langchain_tool_spec_from_native(tool, self.active_profile)
             elif spec.json_schema is None:
                 spec = replace(spec, json_schema=_langchain_tool_parameters_schema(tool))
             specs.append(spec)
-        return codemode_projection(
+        projection = codemode_projection(
             specs,
             limits=limits,
             policies=(),
@@ -1426,6 +1451,7 @@ class LangChainAdapter(HookRegistrationMixin):
             submissions=submissions,
             snapshots=run_sandbox_snapshots(settings),
         )
+        return replace(projection, tools=(*projection.tools, *direct))
 
 
 def _final_text(result: Any, submissions: SubmittedFields | None) -> str:
