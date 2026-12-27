@@ -415,6 +415,12 @@ def encode_profile(
         raise UnsupportedSessionValue(path, profile, "maximum nesting depth exceeded")
     if profile.tool_bindings:
         raise UnsupportedSessionValue(path + ".tool_bindings", profile.tool_bindings)
+    if profile.native_capabilities:
+        raise UnsupportedSessionValue(
+            path + ".native_capabilities",
+            profile.native_capabilities,
+            "framework objects are process-local",
+        )
     if profile.subagent_bindings:
         raise UnsupportedSessionValue(path + ".subagent_bindings", profile.subagent_bindings)
     if profile.approval is not None and profile.approval.handler is not None:

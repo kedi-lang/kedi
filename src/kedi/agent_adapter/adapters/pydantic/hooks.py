@@ -334,6 +334,12 @@ def _hook_tool_for_call(
             tool, capability_policy=capability_mcp_policy(self.active_profile, server_identity)
         )
         origin = "mcp"
+    elif self.active_profile.native_capabilities:
+        from dataclasses import replace
+
+        from .approval_gate import native_policy
+
+        tool = replace(tool, capability_policy=native_policy(self, tool_def))
     return tool, origin
 
 

@@ -21,6 +21,7 @@ from .history import HistoryProcessingSettings
 from .hooks import HookSettings, normalize_hook_settings
 from .instructions import CapabilityInstruction, merge_capability_instructions
 from .mcp import McpServerSpec
+from .native import NativeCapability
 from .settings import early_fields_enabled, realtime_setting, tool_reason_enabled
 from .skills import SkillsSettings, skills_settings
 
@@ -64,6 +65,7 @@ class AgentProfile:
     # them into the importer's flat procedure/environment namespaces.
     tool_bindings: Mapping[str, ToolSpec] = field(default_factory=dict)
     mcp_servers: tuple[McpServerSpec, ...] = ()
+    native_capabilities: tuple[NativeCapability, ...] = ()
     approval: ApprovalPolicy | None = None
     hooks: HookSettings | None = None
     _hook_enforcement: HookSettings | None = field(default=None, repr=False)
@@ -213,6 +215,15 @@ class AgentProfile:
                 updates["mcp_servers"] = tuple(servers)
             else:
                 updates["mcp_servers"] = self.mcp_servers + other.mcp_servers
+        if other.native_capabilities:
+            updates["native_capabilities"] = (
+                *self.native_capabilities,
+                *(
+                    native
+                    for native in other.native_capabilities
+                    if not any(native.same(mine) for mine in self.native_capabilities)
+                ),
+            )
         if other.approval is not None:
             updates["approval"] = other.approval
         if other.hooks is not None:

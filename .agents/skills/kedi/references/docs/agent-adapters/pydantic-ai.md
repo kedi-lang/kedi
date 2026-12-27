@@ -239,6 +239,20 @@ agent = PydanticAdapter("openai/gpt-6.1", capabilities=[Toolset(slack_tools)])
 kedi.configure(agent=agent)  # send_message asks through `> approval:`
 ```
 
+### Wrapped capabilities
+
+[`kedi.Capability.wrap`](../python-api/capabilities.md#wrap-a-ready-made-object) turns such
+an object into a Kedi capability that one program or procedure applies with `> use:`:
+
+```python
+slack = kedi.Capability.wrap(name="slack", pydantic=Toolset(slack_tools))
+```
+
+The rules above hold for it too. If the capability around it has its own approval or hooks,
+its tools follow those. Kedi finds the owner of a tool through the object that brought it. A
+few objects hide this, for example two bridges that each add tools around the run's; if
+their rules differ, the call fails with an error that asks for the same rule.
+
 
 ## Foreground and Background Subagents
 

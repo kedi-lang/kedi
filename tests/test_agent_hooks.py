@@ -1856,9 +1856,8 @@ def test_langchain_hook_middleware_reports_error_results_and_cancellation() -> N
         )
     )
     middleware = _langchain_approval_middleware(
-        profile=AgentProfile.empty(),
+        profile=AgentProfile(approval=ApprovalPolicy.allow()),
         tools=(),
-        approval_enabled=False,
     )
 
     @dataclass(frozen=True)

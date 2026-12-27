@@ -364,6 +364,37 @@ def test_a_denied_tool_does_not_run_in_a_session(voice: FakeRealtimeModel) -> No
     assert answer.startswith("It is ") and "sunny" not in answer
 
 
+@pytest.mark.parametrize("approval", ["allow", "deny"])
+def test_a_session_offers_a_wrapped_capabilitys_tools(
+    voice: FakeRealtimeModel, approval: str
+) -> None:
+    from pydantic_ai import FunctionToolset
+    from pydantic_ai.capabilities import Toolset
+
+    from kedi import Capability
+
+    calls: list[str] = []
+
+    def weather(city: str) -> str:
+        calls.append(city)
+        return "sunny"
+
+    source = WEATHER[WEATHER.index("> profile:") :]
+    program = compile_program(
+        parse_program(
+            source.replace("  > use: weather\n", f"  > use: city\n  > approval: {approval}\n")
+        ),
+        agent=PydanticAdapter(FunctionModel(TextModel().respond)),
+        runtime_globals={
+            "seen": [],
+            "city": Capability.wrap(name="city", pydantic=Toolset(FunctionToolset([weather]))),
+        },
+    )
+    program.run_main()
+    assert "weather" in voice.tools
+    assert calls == (["Paris"] if approval == "allow" else [])
+
+
 def test_interrupt_cuts_the_spoken_reply_short(voice: FakeRealtimeModel) -> None:
     seen: list[str] = []
     source = """> session [call]: voice:

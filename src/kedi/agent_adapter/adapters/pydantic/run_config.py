@@ -186,7 +186,10 @@ def _run_kwargs(
             run_kwargs["model_settings"] = cache_settings
     toolsets = self._toolsets_for_run()
     caller_toolsets = _toolset_sequence(run_kwargs.get("toolsets"))
-    run_capabilities = _capability_list(run_kwargs.get("capabilities"))
+    run_capabilities = [
+        *_capability_list(run_kwargs.get("capabilities")),
+        *(native.for_framework("pydantic") for native in self.active_profile.native_capabilities),
+    ]
     budget = current_run_budget()
     assert_run_budget_supported(
         self,

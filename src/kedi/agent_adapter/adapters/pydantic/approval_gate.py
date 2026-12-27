@@ -28,6 +28,10 @@ from pydantic_ai.tool_manager import ToolManager
 from pydantic_ai.tools import DeferredToolRequests, RunContext, ToolDefinition, ToolDenied
 from pydantic_ai.toolsets import ApprovalRequiredToolset, FunctionToolset, ToolsetTool
 
+from kedi.agent_adapter.approvals.policy import ApprovalPolicy
+from kedi.agent_profile import AgentProfile
+from kedi.agent_profile.capabilities import CapabilityToolPolicy, capability_native_policy
+from kedi.agent_profile.native import NATIVE_CAPABILITY_KEY, NativeCapability, common_policy
 from kedi.errors import KediExecutionError
 
 if TYPE_CHECKING:
@@ -88,6 +92,44 @@ class ApprovalGate(AbstractCapability[Any]):
     def get_ordering(self) -> CapabilityOrdering:
         return CapabilityOrdering(position="innermost", wrapped_by=[AbstractCapability])
 
+    async def prepare_tools(
+        self, ctx: RunContext[Any], tool_defs: list[ToolDefinition]
+    ) -> list[ToolDefinition]:
+        if not self.adapter.active_profile.native_capabilities:
+            return tool_defs
+        # Whose rule a call follows, while the run can still tell where its tool came from.
+        return [
+            replace(
+                tool,
+                metadata={
+                    **tool.metadata,
+                    NATIVE_CAPABILITY_KEY: _owners(self.adapter, ctx, tool.capability_id),
+                },
+            )
+            if tool.metadata and _GATED in tool.metadata
+            else tool
+            for tool in tool_defs
+        ]
+
+    async def before_tool_execute(
+        self,
+        ctx: RunContext[Any],
+        *,
+        call: ToolCallPart,
+        tool_def: ToolDefinition,
+        args: dict[str, Any],
+    ) -> dict[str, Any]:
+        # The last of these hooks, so Kedi's own have seen the call, as with a gated tool.
+        metadata = tool_def.metadata or {}
+        if (
+            _GATED not in metadata
+            and not ctx.tool_call_approved
+            and _CODEMODE_CONTROL not in metadata
+            and tool_def.tool_kind not in _LOOKUP_KINDS
+        ):
+            raise ApprovalRequired
+        return args
+
     async def wrap_tool_execute(
         self,
         ctx: RunContext[Any],
@@ -97,15 +139,7 @@ class ApprovalGate(AbstractCapability[Any]):
         args: dict[str, Any],
         handler: WrapToolExecuteHandler,
     ) -> Any:
-        metadata = tool_def.metadata or {}
-        added = _GATED not in metadata
-        if (
-            added
-            and not ctx.tool_call_approved
-            and _CODEMODE_CONTROL not in metadata
-            and tool_def.tool_kind not in _LOOKUP_KINDS
-        ):
-            raise ApprovalRequired
+        added = _GATED not in (tool_def.metadata or {})
         # A host that resolves approvals answers for the call it sees.
         inside = _in_added_tool.set(added and self.adapter.active_approval_resolution == "kedi")
         try:
@@ -137,34 +171,51 @@ class ApprovalGate(AbstractCapability[Any]):
     ) -> ModelRequestContext:
         del ctx
         parameters = request_context.model_request_parameters
-        if _allows_provider_tools(self.adapter):
+        refused = _refused_provider_tools(self.adapter, parameters.native_tools)
+        if not refused:
             return request_context
         # Pydantic AI offers the local tool instead of a provider's tool that is not there, and
         # Kedi asks about that one.
         local = {tool.unless_native for tool in parameters.function_tools}
         refuse_provider_tools(
             self.adapter,
-            [
-                tool
-                for tool in parameters.native_tools
-                if not tool.optional and tool.unique_id not in local
-            ],
+            [tool for tool in refused if not tool.optional and tool.unique_id not in local],
         )
-        lookup = [tool for tool in parameters.native_tools if tool.kind == "tool_search"]
+        allowed = [tool for tool in parameters.native_tools if tool not in refused]
         return replace(
-            request_context, model_request_parameters=replace(parameters, native_tools=lookup)
+            request_context, model_request_parameters=replace(parameters, native_tools=allowed)
         )
 
 
-def _allows_provider_tools(adapter: PydanticAdapter[Any, Any]) -> bool:
-    policies = (
-        adapter.active_profile.approval,
-        *adapter._approval_ceiling_for_current_adapter().get(),
-    )
-    return all(
-        policy is not None and policy.mode == "allow" and policy.handler is None
-        for policy in policies
-    )
+def _refused_provider_tools(
+    adapter: PydanticAdapter[Any, Any], tools: Iterable[AbstractNativeTool]
+) -> list[AbstractNativeTool]:
+    """The tools the provider runs itself without a plain allow of whoever brought them."""
+
+    profile = adapter.active_profile
+    ceilings = adapter._approval_ceiling_for_current_adapter().get()
+
+    natives = {native.identity: native for native in profile.native_capabilities}
+    leaves = _leaves_by_owner(adapter)
+
+    def allowed(tool: AbstractNativeTool) -> bool:
+        owners = {
+            identity
+            for identity, leaf in leaves
+            for brought in leaf.get_native_tools()
+            if getattr(brought, "unique_id", None) == tool.unique_id
+        }
+        policies = [
+            profile.approval if identity is None else _native_approval(profile, natives[identity])
+            # Nobody shows it yet when a capability chooses it in the run: then any could have.
+            for identity in owners or {None, *natives}
+        ]
+        return all(
+            policy is not None and policy.mode == "allow" and policy.handler is None
+            for policy in (*policies, *ceilings)
+        )
+
+    return [tool for tool in tools if tool.kind != "tool_search" and not allowed(tool)]
 
 
 def refuse_provider_tools(
@@ -172,12 +223,87 @@ def refuse_provider_tools(
 ) -> None:
     """Refuse the tools the provider runs itself, unless the approval is a plain allow."""
 
-    kinds = sorted({tool.kind for tool in tools if tool.kind != "tool_search"})
-    if kinds and not _allows_provider_tools(adapter):
+    kinds = sorted({tool.kind for tool in _refused_provider_tools(adapter, tools)})
+    if kinds:
         raise KediExecutionError(
             f"The model provider runs {', '.join(kinds)} itself, so Kedi has no call to ask "
             "about; it needs `> approval: allow`"
         )
+
+
+def _leaves_by_owner(
+    adapter: PydanticAdapter[Any, Any],
+) -> list[tuple[str | None, AbstractCapability[Any]]]:
+    """The capabilities of the run with the wrapped object each belongs to; ``None`` stands for
+    the application itself."""
+
+    leaves: list[tuple[str | None, AbstractCapability[Any]]] = []
+    adapter.effective_root_capability.apply(lambda leaf: leaves.append((None, leaf)))
+    for native in adapter.active_profile.native_capabilities:
+        identity = native.identity
+        native.for_framework("pydantic").apply(
+            lambda leaf, identity=identity: leaves.append((identity, leaf))
+        )
+    return leaves
+
+
+def _native_approval(profile: AgentProfile, native: NativeCapability) -> ApprovalPolicy | None:
+    owner = capability_native_policy(profile, native.identity)
+    return profile.approval if owner is None or owner.approval is None else owner.approval
+
+
+def _replaces_itself(leaf: AbstractCapability[Any]) -> bool:
+    return type(leaf).for_run is not AbstractCapability.for_run
+
+
+def _adds_tools(leaf: AbstractCapability[Any]) -> bool:
+    """Whether a capability of the application puts tools of its own around the run's."""
+
+    package = type(leaf).__module__.partition(".")[0]
+    # Pydantic AI's own wrappers change or look up the run's tools and add none that act.
+    return type(leaf).get_wrapper_toolset not in _PASSES_ON and package not in {
+        "kedi",
+        "pydantic_ai",
+    }
+
+
+def _owners(
+    adapter: PydanticAdapter[Any, Any], ctx: RunContext[Any], capability_id: str | None
+) -> tuple[str | None, ...]:
+    """Who may have brought a tool: wrapped objects, or ``None`` for the application or Kedi."""
+
+    capability = None if capability_id is None else ctx.capabilities.get(capability_id)
+    if capability is None or type(capability).__module__.startswith("kedi."):
+        return (None,)
+    leaves = _leaves_by_owner(adapter)
+    # What a function made names the capability that holds the function.
+    for origin in (capability, getattr(capability, "source", None)):
+        if owners := [identity for identity, leaf in leaves if leaf is origin]:
+            return tuple(dict.fromkeys(owners))
+    # A capability may give the run a copy of itself, or something else altogether.
+    replaced = [(identity, leaf) for identity, leaf in leaves if _replaces_itself(leaf)]
+    copies = [
+        identity
+        for identity, leaf in replaced
+        if leaf.id == capability_id or type(leaf) is type(capability)
+    ]
+    return tuple(dict.fromkeys(copies or [None, *(identity for identity, _leaf in replaced)]))
+
+
+def native_policy(
+    adapter: PydanticAdapter[Any, Any], tool_def: ToolDefinition
+) -> CapabilityToolPolicy | None:
+    """The rule of the wrapped object a tool came from, or ``None`` for the call's own."""
+
+    owners = (tool_def.metadata or {}).get(NATIVE_CAPABILITY_KEY)
+    if owners is None:
+        # Added around the run's tools, where nothing says by whom.
+        owners = dict.fromkeys(
+            identity
+            for identity, leaf in _leaves_by_owner(adapter)
+            if _adds_tools(leaf) or (identity is not None and _replaces_itself(leaf))
+        )
+    return common_policy(adapter.active_profile, owners, tool_def.name)
 
 
 _PASSES_ON = (
@@ -199,11 +325,9 @@ def bring_tools(capabilities: Iterable[Any]) -> bool:
 
 
 def _brings_tools(capability: AbstractCapability[Any]) -> bool:
-    package = type(capability).__module__.partition(".")[0]
-    if package == "kedi":
+    if type(capability).__module__.startswith("kedi."):
         return False
-    # Pydantic AI's own wrappers change or look up the run's tools and add none that act.
-    if type(capability).get_wrapper_toolset not in _PASSES_ON and package != "pydantic_ai":
+    if _adds_tools(capability):
         return True
     toolset = capability.get_toolset()
     return toolset is not None and not (isinstance(toolset, FunctionToolset) and not toolset.tools)

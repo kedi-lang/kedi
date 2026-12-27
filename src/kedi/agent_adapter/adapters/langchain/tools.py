@@ -21,7 +21,8 @@ from kedi.agent_adapter.tools.errors import correctable_tool_error, terminal_too
 from kedi.agent_adapter.tools.execution import arguments_target_secret_file
 from kedi.agent_adapter.tools.specs import ToolSpec
 from kedi.agent_profile import AgentProfile
-from kedi.agent_profile.capabilities import capability_mcp_policy
+from kedi.agent_profile.capabilities import capability_mcp_policy, capability_native_policy
+from kedi.agent_profile.native import NATIVE_CAPABILITY_KEY
 from kedi.media import contains_media
 
 
@@ -59,11 +60,15 @@ def _langchain_tool_from_spec(tool: ToolSpec) -> Any:
 def _langchain_projection_tools(projection: CodeModeProjection) -> list[Any]:
     if not projection.enabled:
         return list(projection.tools)
-    return [_langchain_tool_from_spec(cast(ToolSpec, tool)) for tool in projection.tools]
+    return [
+        _langchain_tool_from_spec(tool) if isinstance(tool, ToolSpec) else tool
+        for tool in projection.tools
+    ]
 
 
 def _langchain_tool_parameters_schema(tool: Any) -> dict[str, Any]:
-    args_schema = getattr(tool, "args_schema", None)
+    # Without the arguments LangChain injects, which have no JSON schema and no place in a call.
+    args_schema = getattr(tool, "tool_call_schema", None) or getattr(tool, "args_schema", None)
     if isinstance(args_schema, Mapping):
         return dict(args_schema)
     model_json_schema = getattr(args_schema, "model_json_schema", None)
@@ -98,6 +103,7 @@ def _langchain_tool_spec_from_native(tool: Any, profile: AgentProfile | None = N
     invoke.__name__ = name
     description = getattr(tool, "description", None)
     metadata = getattr(tool, "metadata", None)
+    owner = metadata.get(NATIVE_CAPABILITY_KEY) if isinstance(metadata, Mapping) else None
     server_identity = metadata.get("kedi_mcp_server") if isinstance(metadata, Mapping) else None
     return ToolSpec(
         fn=invoke,
@@ -111,6 +117,8 @@ def _langchain_tool_spec_from_native(tool: Any, profile: AgentProfile | None = N
         capability_policy=(
             capability_mcp_policy(profile, server_identity)
             if profile is not None and isinstance(server_identity, str)
+            else capability_native_policy(profile, owner)
+            if profile is not None and isinstance(owner, str)
             else None
         ),
     )
