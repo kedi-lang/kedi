@@ -27,12 +27,12 @@ from pydantic_ai.tools import (
     ToolDenied,
 )
 from pydantic_ai.toolsets import AbstractToolset, FunctionToolset
-from pydantic_ai.toolsets.approval_required import ApprovalRequiredToolset
 
+from kedi.agent_adapter.adapters.pydantic.approval_gate import ApprovalGateToolset
 from kedi.agent_adapter.adapters.pydantic.compat import (
-    application_toolset_count,
     application_toolsets,
     build_base_toolset_list,
+    has_application_tools,
 )
 from kedi.agent_adapter.approvals.policy import (
     ApprovalDecision,
@@ -360,13 +360,13 @@ def _approval_required_toolset(
     *,
     adapter_shortname: str = "pydantic",
 ) -> Any:
-    if isinstance(toolset, ApprovalRequiredToolset):
+    if isinstance(toolset, ApprovalGateToolset):
         return toolset
     if not hasattr(toolset, "apply"):
         return toolset.approval_required()
     tool_specs = {tool.name: tool for tool in _kedi_tool_specs_from_toolsets((toolset,))}
     if not tool_specs:
-        return toolset.approval_required()
+        return ApprovalGateToolset(toolset)
 
     def requires_approval(
         ctx: RunContext[Any],
@@ -387,7 +387,7 @@ def _approval_required_toolset(
             return True
         return request.risk != "read_only"
 
-    return toolset.approval_required(requires_approval)
+    return ApprovalGateToolset(toolset, requires_approval)
 
 
 def _external_tool_risk(arguments: Mapping[str, Any]) -> ToolRisk:
@@ -397,7 +397,7 @@ def _external_tool_risk(arguments: Mapping[str, Any]) -> ToolRisk:
 def _add_nested_native_toolsets(
     self: PydanticAdapter[Any, Any], run_kwargs: dict[str, object]
 ) -> None:
-    if not self._has_native_approval_tools():
+    if not has_application_tools(self):
         return
     native_toolsets = [
         _approval_required_toolset(
@@ -421,20 +421,12 @@ def _build_toolset_list(
     *,
     ignore_overrides: bool = False,
 ) -> list[Any]:
-    """Require native approval for every application-provided Pydantic toolset."""
+    """Require native approval for every toolset of the application and its capabilities."""
 
     toolsets = build_base_toolset_list(self, cap_toolsets, ignore_overrides=ignore_overrides)
-    toolset_count = application_toolset_count(self, ignore_overrides=ignore_overrides)
     return [
-        (
-            _approval_required_toolset(
-                toolset,
-                adapter_shortname=self.shortname,
-            )
-            if index < toolset_count
-            else toolset
-        )
-        for index, toolset in enumerate(toolsets)
+        _approval_required_toolset(toolset, adapter_shortname=self.shortname)
+        for toolset in toolsets
     ]
 
 

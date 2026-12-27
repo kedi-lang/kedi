@@ -22,7 +22,6 @@ from uuid import uuid4
 
 import pytest
 from pydantic import BaseModel, EmailStr, FileUrl, HttpUrl, ValidationError
-from pydantic_ai.capabilities import HandleDeferredToolCalls
 from pydantic_ai.messages import (
     ModelRequest,
     ModelResponse,
@@ -516,7 +515,7 @@ def test_pydantic_adapter_isolates_nested_template_runs_inside_kedi_tools(
             )
             return SimpleNamespace(output=output_type(x="Konya"))
 
-    monkeypatch.setattr("kedi.agent_adapter.adapters.pydantic.run_config.Agent", FreshAgent)
+    monkeypatch.setattr("kedi.agent_adapter.adapters.pydantic.run_config.GatedAgent", FreshAgent)
 
     assert tool.fn(country="Turkey") == "Konya"
     capabilities = created_agents[0]["kwargs"].pop("capabilities")
@@ -3787,7 +3786,7 @@ def test_pydantic_adapter_invoke_uses_fresh_agent_inside_kedi_tool_call(
             assert kwargs["model"] == "openai-responses:gpt-4o"
             return SimpleNamespace(output="fresh raw")
 
-    monkeypatch.setattr("kedi.agent_adapter.adapters.pydantic.run_config.Agent", FreshAgent)
+    monkeypatch.setattr("kedi.agent_adapter.adapters.pydantic.run_config.GatedAgent", FreshAgent)
 
     with adapter.profile_override(AgentProfile(model="openai:gpt-4o", system="Profile system.")):
         with kedi_tool_call_context():
@@ -3973,27 +3972,21 @@ def test_pydantic_external_tool_approval_elevates_secret_paths(
 
 
 def test_pydantic_adapter_registers_deferred_approval_capability_for_approval_toolsets() -> None:
-    adapter = object.__new__(PydanticAdapter)
-    adapter.request_retries = 2
-    adapter._default_history_processor = None
-    adapter._tool_scope = ToolScope()
-    _set_profile_stack(adapter)
+    adapter = PydanticAdapter(TestModel())
     adapter.register_tool(ToolSpec(fn=lambda: "ok", name="read_status", risk="read_only"))
 
     run_kwargs = adapter._run_kwargs({}, tool_specs=adapter.scoped_tool_specs)
 
     assert isinstance(run_kwargs["toolsets"][0], ApprovalRequiredToolset)
     names = [type(capability).__name__ for capability in run_kwargs["capabilities"]]
-    assert len(names) == 8
+    assert len(names) == 9
     assert names[:4] == [
         "RequestRetryCapability",
         "ModelIdRetries",
         "AnthropicSystemPrompt",
         "MapAnswers",
     ]
-    assert any(
-        isinstance(capability, HandleDeferredToolCalls) for capability in run_kwargs["capabilities"]
-    )
+    assert {"_KediDeferredApprovalCapability", "ApprovalGate"} <= set(names)
     # Every run lowers tool media, inside or outside a Kedi scope.
     assert "_KediToolResultCapability" in names
     assert names[-1] == "_KediEmptyToolResultCapability"

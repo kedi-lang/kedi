@@ -17,7 +17,8 @@ from contextlib import asynccontextmanager
 from typing import TYPE_CHECKING, Any, cast, get_args
 
 if TYPE_CHECKING:
-    from pydantic_ai.realtime import RealtimeSession
+    from pydantic_ai.models import ModelRequestParameters
+    from pydantic_ai.realtime import RealtimeModel, RealtimeSession
     from pydantic_ai.usage import RunUsage
 
     from kedi.agent_adapter.request.media import MediaSummary
@@ -42,6 +43,22 @@ def is_realtime_model(name: str) -> bool:
     provider = _REALTIME_PROVIDERS.get(provider, provider)
     provider = "google" if provider == "google-cloud" else provider
     return f"{provider}:{model}" in get_args(KnownRealtimeModelName.__value__)
+
+
+def _refuse_provider_tools_at_connect(
+    adapter: PydanticAdapter[Any, Any], model: RealtimeModel
+) -> None:
+    """A session makes no model request, so its provider tools are checked as it connects."""
+
+    from .approval_gate import refuse_provider_tools
+
+    connect = model.connect
+
+    def checked(*, model_request_parameters: ModelRequestParameters, **options: Any) -> Any:
+        refuse_provider_tools(adapter, model_request_parameters.native_tools)
+        return connect(model_request_parameters=model_request_parameters, **options)
+
+    cast("Any", model).connect = checked
 
 
 @asynccontextmanager
@@ -89,6 +106,7 @@ async def open_realtime_session(
         for capability in cast("Any", run_kwargs.get("capabilities") or ())
         if not isinstance(capability, request_only)
     ]
+    _refuse_provider_tools_at_connect(adapter, model)
     usage = RunUsage()
     with (
         adapter._run_tool_spec_scope(tool_specs),

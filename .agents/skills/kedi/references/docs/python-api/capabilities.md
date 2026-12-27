@@ -137,5 +137,6 @@ required.
 
 Native Pydantic AI capability objects are not portable Kedi descriptors. The
 native `capabilities=` option passed through `kedi.configure` or `kedi.context`
-still belongs to Pydantic AI. `@kedi.query` does not gain a `capabilities=` option;
+still belongs to Pydantic AI, but [approval stays with
+Kedi](../agent-adapters/pydantic-ai.md#approvals-of-capabilities). `@kedi.query` does not gain a `capabilities=` option;
 use its existing `env` plus `> use:` for Kedi descriptors.

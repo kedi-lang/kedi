@@ -9,7 +9,7 @@ from typing import (
 from jsonschema.validators import validator_for
 from pydantic_ai.capabilities import (
     AbstractCapability,
-    HandleDeferredToolCalls,
+    CapabilityOrdering,
     OutputContext,
     ValidatedToolArgs,
     WrapRunHandler,
@@ -35,6 +35,8 @@ from pydantic_ai.messages import (
 )
 from pydantic_ai.models import ModelRequestContext
 from pydantic_ai.tools import (
+    DeferredToolRequests,
+    DeferredToolResults,
     RunContext,
     ToolDefinition,
 )
@@ -442,8 +444,19 @@ def agent_event_capabilities(resolver: AgentMessageResolver) -> list[AbstractCap
     return capabilities
 
 
-class _KediDeferredApprovalCapability(HandleDeferredToolCalls[Any]):
-    """Identify Kedi's approval capability so nested preparation can deduplicate it."""
+class _KediDeferredApprovalCapability(AbstractCapability[Any]):
+    """Answer every approval of the run, before a capability of the application can."""
+
+    def __init__(self, adapter: PydanticAdapter[Any, Any]) -> None:
+        self.adapter = adapter
+
+    def get_ordering(self) -> CapabilityOrdering:
+        return CapabilityOrdering(position="outermost", wraps=[AbstractCapability])
+
+    async def handle_deferred_tool_calls(
+        self, ctx: RunContext[Any], *, requests: DeferredToolRequests
+    ) -> DeferredToolResults | None:
+        return await self.adapter._handle_deferred_tool_calls(ctx, requests)
 
 
 class _KediExternalApprovalCapability(AbstractCapability[Any]):
