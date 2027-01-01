@@ -460,6 +460,8 @@ class _Hook(Protocol):
 
     def requested(self, future: Future[Any]) -> None: ...
 
+    def waits(self) -> AbstractContextManager[None]: ...
+
     def bodies(self, frames: tuple[KediTraceFrame, ...]) -> _Bodies | None: ...
 
 
@@ -963,6 +965,11 @@ def _requested(future: Future[Any]) -> None:
     """The running code made a request, which ``future`` ends with, and goes on."""
     if _hook is not None:
         _hook.requested(future)
+
+
+def _waits() -> AbstractContextManager[None]:
+    """Around a wait of the running code for an answer that has not come."""
+    return nullcontext() if _hook is None else _hook.waits()
 
 
 def _scopes() -> list[tuple[KediRuntime, dict[str, Any]]]:

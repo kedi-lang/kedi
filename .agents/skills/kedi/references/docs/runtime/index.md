@@ -49,6 +49,12 @@ available to later fragments. See
 [Interactive Execution](interactive-execution.md) for lifecycle, result,
 traceback, multiline-input, and terminal-command semantics.
 
+## Durable Runs
+
+`kedi file.kedi --durable` records each finished step in a journal on disk. A run
+that stopped continues from there: finished requests, tools, and Python are read
+back and not done again. See [Durable Runs](durable-runs.md).
+
 ## Caches and Artifacts
 
 The Python API has in-memory parse and optional response caches. AI-generated
@@ -84,6 +90,7 @@ controls, span hierarchy, and metric names.
 - [Execution and Dataflow](execution-and-dataflow.md)
 - [Concurrency](concurrency.md)
 - [Run Budgets](run-budgets.md)
+- [Durable Runs](durable-runs.md)
 - [Incremental Execution](interactive-execution.md)
 
 **Context Management**

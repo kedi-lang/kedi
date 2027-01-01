@@ -86,11 +86,14 @@ class KediPromise:
         What ``map`` was asked for by then is made first: the caller can change the value.
         """
         if not self._resolved:
+            from ._durability import _waits
             from .engine import waiting
 
+            pending = not self._future.done()
             with (
                 waiting(self._future, answer=self._key),
-                waiting_for_capture(self._key) if not self._future.done() else nullcontext(),
+                waiting_for_capture(self._key) if pending else nullcontext(),
+                _waits() if pending else nullcontext(),
             ):
                 self._value = self._result()  # blocks; re-raises a failed Future's exception
             for made in self._derived:

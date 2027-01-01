@@ -129,6 +129,9 @@ class Recorder:
     def requested(self, future: Any) -> None:
         self.events.append(("requested", future))
 
+    def waits(self) -> Any:
+        return nullcontext()
+
     def bodies(self, frames: Any) -> Any:
         self.events.append(("bodies", frames))
         return None
@@ -2288,6 +2291,32 @@ def test_a_request_is_told_where_it_is_made_with_the_future_it_ends_with() -> No
     finally:
         _durability._uninstall()
     assert [future.done() for future in looking.of("requested")] == [True, True]
+
+
+def test_a_wait_for_an_answer_that_has_not_come_is_told() -> None:
+    """Not one that is there, nor what Kedi waits for to end the program."""
+
+    class Looking(Recorder):
+        @contextmanager
+        def waits(self) -> Any:
+            self.events.append(("waits", "begins"))
+            asked.set()
+            yield
+            self.events.append(("waits", "ends"))
+
+    asked, looking = Event(), Looking()
+
+    def model(messages: Any, info: Any) -> ModelResponse:
+        assert asked.wait(30)
+        return ModelResponse(parts=[TextPart("hi")])
+
+    _durability._install(looking)
+    try:
+        source = "[a] << Name a fruit\n[b: str] = `a + a`\n[c: str] = `a + b`\n= <c>\n"
+        assert run(source, PydanticAdapter(FunctionModel(model)), agent=False) == "hihihi"
+    finally:
+        _durability._uninstall()
+    assert looking.of("waits") == ["begins", "ends"]
 
 
 def test_a_step_for_a_tool_of_a_harness_is_handed_over_as_part_of_its_turn() -> None:
