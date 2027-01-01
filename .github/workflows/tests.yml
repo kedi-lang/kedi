@@ -118,7 +118,7 @@ jobs:
           assert 'kedi_notebook/static/grammars/kedi/tree-sitter-kedi.wasm' in names"
 
   durable:
-    # kedi-durable comes from its repository (`tool.uv.sources`) until it is on PyPI.
+    # kedi-durable comes from its repository (`tool.uv.sources`).
     name: Durable run with kedi-durable
     runs-on: ubuntu-latest
     steps:

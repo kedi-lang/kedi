@@ -17,7 +17,7 @@ dependencies = [
     "python-dotenv>=1.2.4,<2",
     "pydantic-settings>=2.16.2,<2.17",
     "prompt-toolkit>=3.0.53,<3.1",
-    "pydantic-ai-slim[openai]>=2.84.0,<2.85",
+    "pydantic-ai-slim[openai]>=2.85.0,<2.86",
     "pydantic-monty==1.4.0",
     "jsonschema>=4.26,<5",
     "tree-sitter==0.26.0",
@@ -80,7 +80,7 @@ langchain = [
 ]
 langchain-aws = [
     "langchain==1.7.1",
-    "langchain-aws==1.10.4",
+    "langchain-aws==1.10.6",
 ]
 notebook = [
     "kedi-notebook>=0.1.8,<0.2",
@@ -98,7 +98,7 @@ terminal-bench = [
     "harbor[daytona]==0.25.0; python_version >= '3.12'",
 ]
 typesafe = [
-    "kedi-typesafe>=0.3.9,<0.4",
+    "kedi-typesafe>=0.3.10,<0.4",
 ]
 a2a = [
     "a2a-sdk[http-server]==1.3.0",
@@ -157,7 +157,8 @@ conflicts = [
 [tool.uv.sources]
 tree-sitter-kedi = { path = "tree-sitter-kedi", editable = true }
 kedi-notebook = { path = "notebook", editable = true }
-# Until kedi-durable is on PyPI, it comes from its repository.
+# A change to the durability hook needs the kedi-durable that goes with it, which is not on PyPI yet
+# then. Kedi's own package does not say this: it names only the released one.
 kedi-durable = { git = "https://github.com/kedi-lang/kedi-durable", branch = "main" }
 
 [tool.ruff]
@@ -215,18 +216,18 @@ dev = [
     "coverage==7.17.2",
     "dspy==3.4.1",
     "groq==1.7.0",
-    "kedi-decisions==0.1.10",
+    "kedi-decisions==0.1.11",
     "kedi-laya[pydantic,langchain]==0.1.2",
     "langchain==1.7.1",
     "langchain-anthropic==1.9.3",
-    "langchain-aws==1.10.4",
+    "langchain-aws==1.10.6",
     "langchain-google-genai==4.6.1",
     "langchain-mcp-adapters==0.3.2",
     "langchain-openai==1.8.11",
     "langchain-openrouter==0.3.1",
-    "kedi-typesafe[all]==0.3.9",
+    "kedi-typesafe[all]==0.3.10",
     "pre-commit==4.7.0",
-    "pydantic-ai==2.84.0",
+    "pydantic-ai==2.85.0",
     "pytest==9.2.0",
     "pytest-asyncio==1.4.1.post1",
     "pytest-cov==7.1.0",

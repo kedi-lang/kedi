@@ -1,12 +1,14 @@
 name: Durable runs
 
 # kedi-durable's own tests cut a run at every record and continue it. They run here when the hook
-# that Kedi hands it changes. (Its repository runs them on every system and every Python.)
+# that Kedi hands it changes, or a locked version, such as the framework whose requests are replayed.
+# (Its repository runs them on every system and every Python.)
 on:
   pull_request:
     branches: [ stable ]
     paths:
       - src/kedi/_durability.py
+      - uv.lock
       - .github/workflows/durable.yml
 
 jobs:

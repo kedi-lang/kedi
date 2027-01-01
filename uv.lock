@@ -2288,17 +2288,17 @@ requires-dist = [
     { name = "jsonschema", specifier = ">=4.26,<5" },
     { name = "kedi-durable", marker = "extra == 'durable'", git = "https://github.com/kedi-lang/kedi-durable?branch=main" },
     { name = "kedi-notebook", marker = "extra == 'notebook'", editable = "notebook" },
-    { name = "kedi-typesafe", marker = "extra == 'typesafe'", specifier = ">=0.3.9,<0.4" },
+    { name = "kedi-typesafe", marker = "extra == 'typesafe'", specifier = ">=0.3.10,<0.4" },
     { name = "langchain", marker = "extra == 'langchain'", specifier = "==1.7.1" },
     { name = "langchain", marker = "extra == 'langchain-aws'", specifier = "==1.7.1" },
-    { name = "langchain-aws", marker = "extra == 'langchain-aws'", specifier = "==1.10.4" },
+    { name = "langchain-aws", marker = "extra == 'langchain-aws'", specifier = "==1.10.6" },
     { name = "langchain-mcp-adapters", marker = "extra == 'langchain'", specifier = "==0.3.2" },
     { name = "langchain-openai", marker = "extra == 'langchain'", specifier = "==1.8.11" },
     { name = "langchain-openrouter", marker = "extra == 'langchain'", specifier = "==0.3.1" },
     { name = "packaging", specifier = ">=26.3,<27" },
     { name = "prompt-toolkit", specifier = ">=3.0.53,<3.1" },
     { name = "pydantic", specifier = ">=2.14.3,<2.15" },
-    { name = "pydantic-ai-slim", extras = ["openai"], specifier = ">=2.84.0,<2.85" },
+    { name = "pydantic-ai-slim", extras = ["openai"], specifier = ">=2.85.0,<2.86" },
     { name = "pydantic-monty", specifier = "==1.4.0" },
     { name = "pydantic-settings", specifier = ">=2.16.2,<2.17" },
     { name = "pygls", specifier = "==2.1.1" },
@@ -2324,18 +2324,18 @@ dev = [
     { name = "coverage", specifier = "==7.17.2" },
     { name = "dspy", specifier = "==3.4.1" },
     { name = "groq", specifier = "==1.7.0" },
-    { name = "kedi-decisions", specifier = "==0.1.10" },
+    { name = "kedi-decisions", specifier = "==0.1.11" },
     { name = "kedi-laya", extras = ["pydantic", "langchain"], specifier = "==0.1.2" },
-    { name = "kedi-typesafe", extras = ["all"], specifier = "==0.3.9" },
+    { name = "kedi-typesafe", extras = ["all"], specifier = "==0.3.10" },
     { name = "langchain", specifier = "==1.7.1" },
     { name = "langchain-anthropic", specifier = "==1.9.3" },
-    { name = "langchain-aws", specifier = "==1.10.4" },
+    { name = "langchain-aws", specifier = "==1.10.6" },
     { name = "langchain-google-genai", specifier = "==4.6.1" },
     { name = "langchain-mcp-adapters", specifier = "==0.3.2" },
     { name = "langchain-openai", specifier = "==1.8.11" },
     { name = "langchain-openrouter", specifier = "==0.3.1" },
     { name = "pre-commit", specifier = "==4.7.0" },
-    { name = "pydantic-ai", specifier = "==2.84.0" },
+    { name = "pydantic-ai", specifier = "==2.85.0" },
     { name = "pytest", specifier = "==9.2.0" },
     { name = "pytest-asyncio", specifier = "==1.4.1.post1" },
     { name = "pytest-cov", specifier = "==7.1.0" },
@@ -2347,15 +2347,15 @@ dev = [
 
 [[package]]
 name = "kedi-decisions"
-version = "0.1.10"
+version = "0.1.11"
 source = { registry = "https://pypi.org/simple" }
 dependencies = [
     { name = "jsonschema" },
     { name = "pydantic" },
 ]
-sdist = { url = "https://files.pythonhosted.org/packages/ce/54/980c92c64e9864e58ded43c3546b80e238e448362d3e051251a77bff31c6/kedi_decisions-0.1.10.tar.gz", hash = "sha256:41f5524d8adaeba60b592af888eb64933e554473d82a0196f054c85003b636a1", size = 313339, upload-time = "2026-12-27T16:54:58.887Z" }
+sdist = { url = "https://files.pythonhosted.org/packages/e6/cd/3094618ca2f7faf2920b255b83bfd5af05576a0d7ceb9121f12e661bf99e/kedi_decisions-0.1.11.tar.gz", hash = "sha256:69accdebf133f977fc0161f05e7ee85c05aa2db5a6fa634ae122bcd28274d159", size = 313343, upload-time = "2027-01-01T21:24:01.038Z" }
 wheels = [
-    { url = "https://files.pythonhosted.org/packages/3e/0a/cc3e185fbfcef42d26d72cdb911f0e9e1e6afc3c4bfc4a69f902e97ab47e/kedi_decisions-0.1.10-py3-none-any.whl", hash = "sha256:cae550c6580ad86615998e848ad9b6dd8fa0cd29cba4a4884911a6922bf6272f", size = 29197, upload-time = "2026-12-27T16:54:56.35Z" },
+    { url = "https://files.pythonhosted.org/packages/ee/a1/82b2030b26f1340cdbf4684554b23f561a19ea169a869885f99c467b37fb/kedi_decisions-0.1.11-py3-none-any.whl", hash = "sha256:f815af054c273fe92d7142f94285d462382751672acf2a06ccdc8edf44ff54a3", size = 29193, upload-time = "2027-01-01T21:23:50.898Z" },
 ]
 
 [package.optional-dependencies]
@@ -2369,7 +2369,7 @@ pydantic = [
 [[package]]
 name = "kedi-durable"
 version = "0.0.1"
-source = { git = "https://github.com/kedi-lang/kedi-durable?branch=main#65f8800f407106c1abfc77de17acbb5940929cd1" }
+source = { git = "https://github.com/kedi-lang/kedi-durable?branch=main#b2beb44e4933d2cd392e87f364d23e65612b7c82" }
 dependencies = [
     { name = "kedi" },
 ]
@@ -2426,16 +2426,16 @@ dev = [
 
 [[package]]
 name = "kedi-typesafe"
-version = "0.3.9"
+version = "0.3.10"
 source = { registry = "https://pypi.org/simple" }
 dependencies = [
     { name = "kedi-decisions" },
     { name = "pydantic-ai-slim", extra = ["typesafe"], marker = "extra == 'extra-4-kedi-typesafe' or extra == 'group-4-kedi-dev' or (extra != 'extra-4-kedi-codex-model' and extra != 'extra-4-kedi-terminal-bench') or (extra == 'extra-4-kedi-codex-model' and extra == 'extra-4-kedi-terminal-bench')" },
     { name = "typesafe-sdk" },
 ]
-sdist = { url = "https://files.pythonhosted.org/packages/ce/66/27f64aa30842796d8c6c8777353d83e118f39dfb9ffa3aa21e93672b0f34/kedi_typesafe-0.3.9.tar.gz", hash = "sha256:badb7bdbd700a0d6164a9d030e462de3b0b494b17f6cfa4b528ae2aecedbb46d", size = 53723, upload-time = "2026-12-27T16:54:59.775Z" }
+sdist = { url = "https://files.pythonhosted.org/packages/86/a5/2a63971274816612195db8abcb0043963a40764679b62b9269b22e9f99c3/kedi_typesafe-0.3.10.tar.gz", hash = "sha256:1731621e2de8a05b228081bf8fad43f244a2a759f7903e6ea4b092e05370dadb", size = 53715, upload-time = "2027-01-01T21:24:02.816Z" }
 wheels = [
-    { url = "https://files.pythonhosted.org/packages/6f/64/67b63b66110c4e62d0ab25743125d2ad357bb526df91f3a96f8afeb2e644/kedi_typesafe-0.3.9-py3-none-any.whl", hash = "sha256:a2e7d88eb2ee97b44f657ac177e5420894abc7b6c15f31153d4a400e9a8e1266", size = 24494, upload-time = "2026-12-27T16:54:57.379Z" },
+    { url = "https://files.pythonhosted.org/packages/6c/bc/75ef3c900a27a79ec7d36f35beeb653a64097dcfa530417f52b42e039287/kedi_typesafe-0.3.10-py3-none-any.whl", hash = "sha256:74c020392b185933e87fcc60839b1635b807ab31fce686a87681374f29033f27", size = 24503, upload-time = "2027-01-01T21:23:51.986Z" },
 ]
 
 [package.optional-dependencies]
@@ -2495,7 +2495,7 @@ wheels = [
 
 [[package]]
 name = "langchain-aws"
-version = "1.10.4"
+version = "1.10.6"
 source = { registry = "https://pypi.org/simple" }
 dependencies = [
     { name = "boto3" },
@@ -2503,14 +2503,14 @@ dependencies = [
     { name = "numpy" },
     { name = "pydantic" },
 ]
-sdist = { url = "https://files.pythonhosted.org/packages/2d/2a/7049f360e1efdb89bc18a2353f5c2e906ebe1c94b7cdff922bdfe714de9b/langchain_aws-1.10.4.tar.gz", hash = "sha256:884a89adc9bf63cee101ea21b97e27255a1ee378c9ddc82278426f7a04e08a40", size = 830367, upload-time = "2026-12-16T21:07:46.568Z" }
+sdist = { url = "https://files.pythonhosted.org/packages/66/dd/9e421ea65ecd5f39c21d2c32be6ffa16fedb285054299f5643ef603950a1/langchain_aws-1.10.6.tar.gz", hash = "sha256:ca070d137c3cffc1485c3937df9e1b8d7094cd276be1b1097113df2bff36501a", size = 832391, upload-time = "2026-12-29T23:32:24.341Z" }
 wheels = [
-    { url = "https://files.pythonhosted.org/packages/2d/d4/0e7aa26b2cc083dd1313a03518e91afd148652b0df46a1afb77a317e1010/langchain_aws-1.10.4-py3-none-any.whl", hash = "sha256:5ca9dd69367e5e1156521dfc530a4d2758f42e32b0318612f586adb668f690e7", size = 280386, upload-time = "2026-12-16T21:07:45.348Z" },
+    { url = "https://files.pythonhosted.org/packages/47/36/ef4e76b93630c8aec34400aac4d11bc563917d676f16e6db1aca2cc95708/langchain_aws-1.10.6-py3-none-any.whl", hash = "sha256:ee9f3419169d5f79a4842bf9545e1b6976641bad40456829660054a9a919b91d", size = 280943, upload-time = "2026-12-29T23:32:23.136Z" },
 ]
 
 [[package]]
 name = "langchain-core"
-version = "1.9.4"
+version = "1.9.8"
 source = { registry = "https://pypi.org/simple" }
 dependencies = [
     { name = "certifi" },
@@ -2526,9 +2526,9 @@ dependencies = [
     { name = "typing-extensions" },
     { name = "uuid-utils" },
 ]
-sdist = { url = "https://files.pythonhosted.org/packages/5c/1c/97345c3caa7cc4218ec2d9399570222bd0acb63336b91b0c6ed99e883ff1/langchain_core-1.9.4.tar.gz", hash = "sha256:024eab72cff607554e5e4ac87d06459c92124c60a17c0f6626a43258f36c3a29", size = 1039725, upload-time = "2026-12-10T21:01:23.757Z" }
+sdist = { url = "https://files.pythonhosted.org/packages/9a/f4/b5e2ff45a6e891f07a3d6ecc190eb5ca6734bc09d3c4755fdf3581fbbd61/langchain_core-1.9.8.tar.gz", hash = "sha256:2dbc5bd7a895a6d701fe2f8e000dc7c11427d92d33c59df7e1475389ea7a0867", size = 1100634, upload-time = "2026-12-29T02:03:50.805Z" }
 wheels = [
-    { url = "https://files.pythonhosted.org/packages/e1/c4/bfd725d6082c4b736d804933c0aae5fdd15fdf8bdbc347b228ddc4719180/langchain_core-1.9.4-py3-none-any.whl", hash = "sha256:15d69607b6f25561d4c2ff3655d7a83e236af228fefc45814f4301f930ab720b", size = 597262, upload-time = "2026-12-10T21:01:21.94Z" },
+    { url = "https://files.pythonhosted.org/packages/be/69/8db7e923dbb296cff5d16ff27c52fc524aff977a7b4a7ec0ee427be2253c/langchain_core-1.9.8-py3-none-any.whl", hash = "sha256:3185da87973748b3218a18e6c15333112f21c9d862bb0597c5d9ff6bc8e6997f", size = 598170, upload-time = "2026-12-29T02:03:48.939Z" },
 ]
 
 [[package]]
@@ -2616,7 +2616,7 @@ wheels = [
 
 [[package]]
 name = "langgraph"
-version = "1.3.3"
+version = "1.3.6"
 source = { registry = "https://pypi.org/simple" }
 dependencies = [
     { name = "langchain-core" },
@@ -2626,35 +2626,35 @@ dependencies = [
     { name = "pydantic" },
     { name = "xxhash" },
 ]
-sdist = { url = "https://files.pythonhosted.org/packages/69/76/c4a71101803e5e8921f8ba3645a03541cf0b7bbccf2018774f02322342ff/langgraph-1.3.3.tar.gz", hash = "sha256:971ad22dcb0c3e613ca58f1a1d63a1baa7661cec108ef23eb10b573e0ca5a978", size = 830129, upload-time = "2026-12-12T00:30:13.588Z" }
+sdist = { url = "https://files.pythonhosted.org/packages/c7/fd/8848ede49bf4ac61ab26aed865819c5a70dac7179f563fdb3ab6b6eb1458/langgraph-1.3.6.tar.gz", hash = "sha256:4e9efa2168ce3e9412f3f407c6c684d8a0356225a479a04f2359a41e377bb181", size = 832883, upload-time = "2026-12-22T18:54:28.046Z" }
 wheels = [
-    { url = "https://files.pythonhosted.org/packages/77/dd/fe72eec73d29c6fffb36c9b5d82540094362712cdb807c0d3a91dc7cda62/langgraph-1.3.3-py3-none-any.whl", hash = "sha256:33a43da1c942fa2bb8df911108fc879037663d181736f1ad2b417fb6c3f2cb94", size = 279323, upload-time = "2026-12-12T00:30:12.165Z" },
+    { url = "https://files.pythonhosted.org/packages/9f/99/5017f6757974ebedb130f564814ce21e8daf083279e1ead445b707519eff/langgraph-1.3.6-py3-none-any.whl", hash = "sha256:08916aa216b6da82669f1e4d733633ab32248398696c43eb60a0148c175b03d7", size = 280583, upload-time = "2026-12-22T18:54:26.54Z" },
 ]
 
 [[package]]
 name = "langgraph-checkpoint"
-version = "4.3.1"
+version = "4.4.2"
 source = { registry = "https://pypi.org/simple" }
 dependencies = [
     { name = "langchain-core" },
     { name = "ormsgpack" },
 ]
-sdist = { url = "https://files.pythonhosted.org/packages/f0/c4/f4107f50dd07169d08d95766cd69104231e694f44a1b25b68ad8b393712d/langgraph_checkpoint-4.3.1.tar.gz", hash = "sha256:625e7c78a72b33e7c47f7e87ca051060fb90aa66f5fd551c472c08376fb669cb", size = 182679, upload-time = "2026-10-26T19:57:31.416Z" }
+sdist = { url = "https://files.pythonhosted.org/packages/81/0f/822beb731e1f4cd5170aad0ef31aac9cfd9fa3fd1c3255e509bf7ba808da/langgraph_checkpoint-4.4.2.tar.gz", hash = "sha256:7d2ed8f29b3432cec5051bb6980ba0c317849abd00e720f1b3ef81ba5e8fd680", size = 169707, upload-time = "2026-12-22T18:39:47.707Z" }
 wheels = [
-    { url = "https://files.pythonhosted.org/packages/f3/40/4251d676b5c585d42175c901175d4bff56e22939625e18bcef781fc3e893/langgraph_checkpoint-4.3.1-py3-none-any.whl", hash = "sha256:215a826935c8db4d9676e79fd95943e5b3847d78604390898e1d98581cc594e5", size = 58093, upload-time = "2026-10-26T19:57:30.361Z" },
+    { url = "https://files.pythonhosted.org/packages/c8/38/0db79d7282d4b981ca1a90e485d47d5b76ea8a9e32e231f6968ac434f0b0/langgraph_checkpoint-4.4.2-py3-none-any.whl", hash = "sha256:fa1db23d1c4754875950dc8a9b26b8848ce85737011f29a187a5011e047b63c6", size = 62459, upload-time = "2026-12-22T18:39:46.651Z" },
 ]
 
 [[package]]
 name = "langgraph-prebuilt"
-version = "1.1.3"
+version = "1.2.0"
 source = { registry = "https://pypi.org/simple" }
 dependencies = [
     { name = "langchain-core" },
     { name = "langgraph-checkpoint" },
 ]
-sdist = { url = "https://files.pythonhosted.org/packages/b5/51/e44110cba9383391e5fd41ff3a5832712f988bb9152a95f6ccb8e7b89bba/langgraph_prebuilt-1.1.3.tar.gz", hash = "sha256:7ee72332e925000e3d24d2d491dd0ebb9d3a44dbffe650185943b730a832cf6d", size = 183612, upload-time = "2026-11-19T05:26:06.632Z" }
+sdist = { url = "https://files.pythonhosted.org/packages/33/27/92246f07cd718d2ab05f1b0bd618d47a20efd63b854690c04b4b175597c3/langgraph_prebuilt-1.2.0.tar.gz", hash = "sha256:be81b0cc2784ab3d67be52e3c1d63bcaceaff96d8545f67891b80ed4e90cf601", size = 165577, upload-time = "2026-12-18T16:06:38.096Z" }
 wheels = [
-    { url = "https://files.pythonhosted.org/packages/bc/f3/f1d3426c239dc7eca37e1e49586f7559cc224d3a12933e22e0070a4e8e13/langgraph_prebuilt-1.1.3-py3-none-any.whl", hash = "sha256:7b55eb1c2004348b73b9af9e2f81e5f3eda47dcf13d885ccb4195538426c55ce", size = 42512, upload-time = "2026-11-19T05:26:05.396Z" },
+    { url = "https://files.pythonhosted.org/packages/32/3b/5b2323d4d497e529795543cb840ccf2074ac59cc748b0d230a8d3187bade/langgraph_prebuilt-1.2.0-py3-none-any.whl", hash = "sha256:a79f2561fe4731c71b406a68be92d6379e8937a7946e3c4f19b146d58ba6179e", size = 42730, upload-time = "2026-12-18T16:06:36.843Z" },
 ]
 
 [[package]]
@@ -3850,19 +3850,19 @@ email = [
 
 [[package]]
 name = "pydantic-ai"
-version = "2.84.0"
+version = "2.85.0"
 source = { registry = "https://pypi.org/simple" }
 dependencies = [
     { name = "pydantic-ai-slim", extra = ["anthropic", "cli", "evals", "google", "logfire", "mcp", "openai", "web"], marker = "extra == 'group-4-kedi-dev' or (extra == 'extra-4-kedi-codex-model' and extra == 'extra-4-kedi-terminal-bench') or (extra == 'extra-4-kedi-codex-model' and extra == 'extra-4-kedi-typesafe') or (extra == 'extra-4-kedi-terminal-bench' and extra == 'extra-4-kedi-typesafe')" },
 ]
-sdist = { url = "https://files.pythonhosted.org/packages/2f/83/3f3efda64463a4df1dd37a55932830248902ab10a3a12e6d78459390d7f1/pydantic_ai-2.84.0.tar.gz", hash = "sha256:e853948352b76f4dae30b8a2f1c2ca94cf9d9a229069ad2322b92f5fb5fe1fe3", size = 34281, upload-time = "2026-12-23T00:23:59.852Z" }
+sdist = { url = "https://files.pythonhosted.org/packages/da/c8/3ecceed0a48448701bae91f699e8f9aa319608589f89caad167a52c10075/pydantic_ai-2.85.0.tar.gz", hash = "sha256:43f9ac56b865e0fb196b5fc881981dcdb78f7f438bd764e22ee27703d84a3f91", size = 34656, upload-time = "2026-12-28T17:33:33.329Z" }
 wheels = [
-    { url = "https://files.pythonhosted.org/packages/ce/0f/530e5a82be730999900b6fe2232ab92821c094871a1c5c41c18c889e18dc/pydantic_ai-2.84.0-py3-none-any.whl", hash = "sha256:fab00ac86701dab0befbad6821fb743a4b3c385946fea81469affeb8f757e373", size = 10896, upload-time = "2026-12-23T00:23:47.716Z" },
+    { url = "https://files.pythonhosted.org/packages/09/74/3d3985b5c8573730fdf9fe3485730c13e6d4eea2240e95457196d5638893/pydantic_ai-2.85.0-py3-none-any.whl", hash = "sha256:09b11e3352ddeada4589f7531e51a3e4a5cbe8192f56ce481c25db42fdce8ab3", size = 10907, upload-time = "2026-12-28T17:33:21.13Z" },
 ]
 
 [[package]]
 name = "pydantic-ai-slim"
-version = "2.84.0"
+version = "2.85.0"
 source = { registry = "https://pypi.org/simple" }
 dependencies = [
     { name = "anyio" },
@@ -3876,9 +3876,9 @@ dependencies = [
     { name = "truststore", marker = "sys_platform != 'emscripten'" },
     { name = "typing-inspection" },
 ]
-sdist = { url = "https://files.pythonhosted.org/packages/0f/dc/609ab0c41a2c33dd4698484410897d9412d82c063afb4a56b7c0f335da32/pydantic_ai_slim-2.84.0.tar.gz", hash = "sha256:4207244c0dd502b7119f932ce43035ce1b2dffbdf613f1332385fe74410ae8a7", size = 3796503, upload-time = "2026-12-23T00:24:05.567Z" }
+sdist = { url = "https://files.pythonhosted.org/packages/0a/f8/2504cdc38bc787ac19d429bd168034d590c402002a8af4c78fd7e1d725cd/pydantic_ai_slim-2.85.0.tar.gz", hash = "sha256:0e5d6321082aa17c92404c34187dbd286133859a0975a75670e9e07718057f49", size = 3875325, upload-time = "2026-12-28T17:33:38.178Z" }
 wheels = [
-    { url = "https://files.pythonhosted.org/packages/af/26/03c0e56cf06dc240b068f3acc3c03e047fb4a7cf7c6966b65454b678f02c/pydantic_ai_slim-2.84.0-py3-none-any.whl", hash = "sha256:5e5b06f30effe07c188737d3b11086a74d6a5b4c2c180a8392d0d6ba78c5cc93", size = 4342938, upload-time = "2026-12-23T00:23:54.051Z" },
+    { url = "https://files.pythonhosted.org/packages/15/20/88654a3f830f9fceee4e822d68018f740cf8bd41febeca2e7c294f3a957a/pydantic_ai_slim-2.85.0-py3-none-any.whl", hash = "sha256:b03de27f6aa1c9962ff20221fd23a10f8c4fbf6f71cd917f0441f38f30f5ca57", size = 4424667, upload-time = "2026-12-28T17:33:27.824Z" },
 ]
 
 [package.optional-dependencies]
@@ -4056,7 +4056,7 @@ wheels = [
 
 [[package]]
 name = "pydantic-evals"
-version = "2.84.0"
+version = "2.85.0"
 source = { registry = "https://pypi.org/simple" }
 dependencies = [
     { name = "anyio" },
@@ -4067,9 +4067,9 @@ dependencies = [
     { name = "pyyaml" },
     { name = "rich" },
 ]
-sdist = { url = "https://files.pythonhosted.org/packages/02/2a/03e7471c249809c9daff9923c04b57e5c6887a1430a11cfbd94ddced85e9/pydantic_evals-2.84.0.tar.gz", hash = "sha256:f98df2644f6bc1e39a23f8c6ebda9ba01285582472e239abaa62684e277847c3", size = 118595, upload-time = "2026-12-23T00:24:07.054Z" }
+sdist = { url = "https://files.pythonhosted.org/packages/44/18/7b572490a7249e305885a26af8d8aeaff0983f9fd28387d021004bb75dd1/pydantic_evals-2.85.0.tar.gz", hash = "sha256:dc62fd872d8083ab2e8154f6f7a990d4a13328588bfd3c7425d1f8042f9ce91e", size = 121532, upload-time = "2026-12-28T17:33:39.716Z" }
 wheels = [
-    { url = "https://files.pythonhosted.org/packages/22/64/271bd3575ea7453bb00cb3f0ab1932a98a1248fb370d6ff0eb320b075867/pydantic_evals-2.84.0-py3-none-any.whl", hash = "sha256:0a16d12f3b48ad891941f6d38913f93b739658b5f8e2c33be4816716522fab4a", size = 135181, upload-time = "2026-12-23T00:23:55.861Z" },
+    { url = "https://files.pythonhosted.org/packages/9f/f5/1ccd63cdd9d629a1620c81338f401ee5d6772876639b690550504f9d9b60/pydantic_evals-2.85.0-py3-none-any.whl", hash = "sha256:46b7f7a9bfde26266face9d73f41a1b1f2eb63c6dac1b10104e9181cd5fdeff9", size = 138251, upload-time = "2026-12-28T17:33:29.679Z" },
 ]
 
 [[package]]
@@ -4087,7 +4087,7 @@ wheels = [
 
 [[package]]
 name = "pydantic-graph"
-version = "2.84.0"
+version = "2.85.0"
 source = { registry = "https://pypi.org/simple" }
 dependencies = [
     { name = "anyio" },
@@ -4095,9 +4095,9 @@ dependencies = [
     { name = "pydantic" },
     { name = "typing-inspection" },
 ]
-sdist = { url = "https://files.pythonhosted.org/packages/75/0b/d41edea6fe2c00c2e3820384aba5b2c06fa8bf06ab3629650d5bfafaff4a/pydantic_graph-2.84.0.tar.gz", hash = "sha256:e4d833c4206e65aa948062d3ea739d22dd7002394133582c2fb24e1f928d02ca", size = 49826, upload-time = "2026-12-23T00:24:08.126Z" }
+sdist = { url = "https://files.pythonhosted.org/packages/0e/99/a25b3a26a8b7d98eab007c58f4c76315fe10629032182365338c65f8ff72/pydantic_graph-2.85.0.tar.gz", hash = "sha256:832a077f0726f984261374422c228412c1aa5ac8699cbdbc5ba7aed2c29339bd", size = 53563, upload-time = "2026-12-28T17:33:40.642Z" }
 wheels = [
-    { url = "https://files.pythonhosted.org/packages/dc/3d/77db38865822151c176d5619c188c6c683ad80f88befe042e9a3cd2b8e10/pydantic_graph-2.84.0-py3-none-any.whl", hash = "sha256:ed98271d58b0c881f45f18ce1981dc9f086db7a511cd18dccb1a0415f06f4e2d", size = 56959, upload-time = "2026-12-23T00:23:57.55Z" },
+    { url = "https://files.pythonhosted.org/packages/25/3d/2cf198400d067548e5e9ce8f02dfdf2c8403502c89d5ac82707650b7ff21/pydantic_graph-2.85.0-py3-none-any.whl", hash = "sha256:8382b0a6eab63171615039ab5a8a98f83ce795853ff89aac946c24a4332191ad", size = 60784, upload-time = "2026-12-28T17:33:31.175Z" },
 ]
 
 [[package]]
