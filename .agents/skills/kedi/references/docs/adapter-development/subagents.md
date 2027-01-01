@@ -105,7 +105,7 @@ sent; see [Continuations](#continuations).
 
 | Field | Type | What the adapter does with it |
 |---|---|---|
-| `profile` | `AgentProfile` | Apply it for the child's calls, as `profile_override` does: model, and any other field the adapter supports. |
+| `profile` | `AgentProfile` | Apply it for the child's calls, as `profile_override` does: model, and any other field the adapter supports. A child that names neither a model nor an agent arrives with its caller's. |
 | `tools` | `tuple[ToolSpec, ...]` | Replace the parent's tools with exactly these. They include the child's Kedi tools, its artifact and skill tools, and its own delegation tools when it has children. |
 | `instructions` | `str \| None` | Also passed to `invoke` / `produce_subagent` as `instructions`; send it as the system message. |
 | `approval_ceiling` | `tuple[ApprovalPolicy \| None, ...]` | Only for adapters with `supports_native_approvals`: apply every policy, in order, to native and Kedi tools. Otherwise Kedi has already applied them. |

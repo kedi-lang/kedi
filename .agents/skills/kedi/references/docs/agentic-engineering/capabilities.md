@@ -240,8 +240,8 @@ or invoke its capability-owned hooks. If the host already has other subagents,
 their shared controls remain available, with only those active targets exposed.
 
 Background work, waiting, continuation, and messaging keep the captured binding
-and ownership checks. The subagent's own model and instructions remain those of
-its profile. CodeMode catalogs and schema results obey the same target visibility
+and ownership checks. The subagent's instructions remain those of its profile, and
+so does its model when the profile names one. CodeMode catalogs and schema results obey the same target visibility
 and activation rules as native calls.
 
 Reset suppresses guidance throughout the nested contribution graph while retaining
