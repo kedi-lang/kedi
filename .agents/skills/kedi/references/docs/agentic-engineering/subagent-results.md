@@ -114,12 +114,12 @@ itself a schema reference.
   `final_result`. Adapter repair may occur within its configured limits, but
   exhausted validation fails the child run.
 
-Pydantic AI and LangChain children validate the complete JSON Schema inside the
+Pydantic AI, LangChain and Codex children validate the complete JSON Schema inside the
 model's output correction loop, including required fields, extra-property
 restrictions, and the 1,000-character `task_summary` limit. An invalid result is
 returned to the model as validation feedback. Repairs consume the same child's
 request/token budget and configured output retries (Pydantic AI's output retries,
-LangChain's `output_retries`; one by default); they do not restart the workflow
+`output_retries` of LangChain and Codex; one by default); they do not restart the workflow
 or completed siblings. When a native `> task` capture or the child profile's
 `> output:` uses a Python type, its Pydantic validators run in that same loop. A
 result is recorded as completed only after both checks pass. The native

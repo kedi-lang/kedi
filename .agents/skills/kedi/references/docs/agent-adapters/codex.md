@@ -100,6 +100,13 @@ Supported string formats are `date`, `date-time`, `duration`, `email`, and
 `time`. Other JSON Schema string formats fail before the turn; use a plain or
 `Annotated` string when semantic guidance is sufficient.
 
+An answer that does not validate, such as "3 November 2026" for a `date`, goes
+back with what is wrong with it, in another turn of the same thread. This happens
+at most `output_retries` times per call (one by default), counted together with
+the follow-up turns for missing fields. After that the call fails with the
+validation error. A child's answer is checked against its JSON Schema and its
+Python type in the same way.
+
 ## Subagent Lifecycle
 
 Codex supports foreground/background children. Dynamic tools, sandbox, cwd,

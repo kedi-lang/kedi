@@ -20,7 +20,6 @@ from pydantic_ai.models.function import AgentInfo, FunctionModel
 import kedi.agent_adapter.adapters.claude.messages as claude_messages
 import kedi.agent_adapter.adapters.codex.adapter as codex_adapter
 from kedi.agent_adapter import PydanticAdapter
-from kedi.agent_adapter.adapters.codex.app_server import CodexTurnResult
 from kedi.agent_adapter.output_schema import validate_answer
 from kedi.engine import SequentialEngine
 from kedi.lang import compile_program, parse_program
@@ -114,8 +113,8 @@ def test_the_claude_harness_reads_a_date_inside_a_type() -> None:
 
 
 def test_the_codex_harness_reads_a_date_inside_a_type() -> None:
-    result = CodexTurnResult(text='{"name":"Apollo","when":"2026-11-03"}', turn={})
+    answer = '{"name":"Apollo","when":"2026-11-03"}'
 
-    assert codex_adapter._parse_structured_result(result, Launch) == Launch(
+    assert codex_adapter._structured_answer(Launch, answer) == Launch(
         name="Apollo", when=date(2026, 11, 3)
     )
