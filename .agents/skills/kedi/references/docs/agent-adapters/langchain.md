@@ -57,6 +57,13 @@ reject enabled or uninspectable SDK retries rather than undercounting. Portable
 history is retained across models, while stale response IDs and incompatible
 server state are not reused; history-processor continuation resets remain active.
 
+The reasoning a model wrote (Claude's thinking, OpenAI's encrypted reasoning,
+Gemini's signatures) can be read only by its own provider. When the run moves to
+another model, that model gets the text, the tool calls and their results without
+it, and Kedi warns. A model that is asked again later gets its own reasoning back.
+A refusal, or a block of a provider's own tool, has no form another model could
+read, so the run stops with an error there.
+
 ## Model Settings
 
 The full list of supported `> settings:` keys comes from Kedi's

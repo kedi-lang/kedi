@@ -4,9 +4,11 @@ from __future__ import annotations
 
 import hashlib
 import json
-from collections.abc import Mapping
+import warnings
+from collections.abc import Iterable, Mapping
 from contextvars import ContextVar
 from dataclasses import dataclass, replace
+from itertools import takewhile
 from typing import Any
 from uuid import UUID
 
@@ -16,7 +18,6 @@ from langchain_core.language_models import BaseChatModel
 from langchain_core.messages import AIMessage, HumanMessage
 from langchain_core.outputs import ChatGenerationChunk, GenerationChunk
 
-from kedi.agent_adapter.compaction.langchain_codec import _langchain_has_signed_reasoning
 from kedi.agent_adapter.history.processing import HistoryProcessingError
 from kedi.agent_adapter.request.retry import transient_provider_error
 from kedi.agent_adapter.responses_session import model_responses_turn
@@ -26,10 +27,14 @@ _CONTINUATION = ("previous_response_id", "conversation", "conversation_id")
 _CACHE = ("prompt_cache_key", "prompt_cache_retention", "cache_control")
 # The provider's own form of a tool call in a message's content; `tool_calls` has the portable one.
 _TOOL_CALLS = {"tool_call", "tool_use", "function_call"}
+# What only the provider that wrote it can read: a model's reasoning, and the signature on a block.
+_REASONING = {"thinking", "redacted_thinking", "reasoning", "reasoning_content"}
+_SIGNATURES = ("signature", "thought_signature", "encrypted_content")
 
 
 @dataclass
 class _StreamProgress:
+    key: str
     started: bool = False
     reset_continuation: bool = False
 
@@ -80,34 +85,44 @@ class _StopFallback(BaseException):
         self.error = error
 
 
-def _model_key(model: Any) -> str:
-    identity = [
+def _identity(model: Any) -> list[str]:
+    return [
         type(model).__module__,
         type(model).__qualname__,
         *[
             str(getattr(model, name, None))
             for name in ("name", "model_name", "model", "model_id", "openai_api_base")
         ],
-        id(getattr(model, "root_async_client", None)),
     ]
+
+
+def _model_key(model: Any, before: Iterable[Any] = ()) -> str:
+    """Names ``model`` on the messages it writes. A conversation keeps them, so the name is the same
+    in the next call and in another process, where Kedi builds the model anew. ``before``: the
+    candidates asked first. One of them can be the same model under another account, which cannot
+    read this one's reasoning."""
+    identity = [*_identity(model), sum(_identity(other) == _identity(model) for other in before)]
     return hashlib.sha256(json.dumps(identity).encode()).hexdigest()
 
 
-def _without_cache(value: Any) -> Any:
+def _portable_value(value: Any) -> Any:
     if isinstance(value, dict):
         return {
-            key: _without_cache(item)
+            key: _portable_value(item)
             for key, item in value.items()
-            if key not in {*_CACHE, "cachePoint", "cache_point"}
+            if key not in {*_CACHE, "cachePoint", "cache_point", *_SIGNATURES}
         }
     if isinstance(value, list):
-        return [_without_cache(item) for item in value]
+        return [_portable_value(item) for item in value]
     return value
 
 
-def _portable_message(message: Any) -> Any:
-    if _langchain_has_signed_reasoning(message):
-        raise HistoryProcessingError("Model fallback cannot replay signed or encrypted history")
+def _portable_message(message: Any) -> Any | None:
+    """``message`` as every provider reads it, or None when it held nothing but reasoning."""
+
+    reasoned = any(
+        message.additional_kwargs.get(key) for key in ("reasoning", "reasoning_content", "thinking")
+    )
     content = message.content
     if isinstance(content, list):
         blocks = []
@@ -122,26 +137,30 @@ def _portable_message(message: Any) -> Any:
                 if not message.tool_calls:
                     raise HistoryProcessingError("Model fallback requires portable tool calls")
                 continue
-            if kind == "reasoning" and _is_empty(block):
+            if kind in _REASONING:
+                reasoned = reasoned or not _is_empty(block)
                 continue
             if kind not in {"text", "image", "image_url", "audio", "input_audio", "video", "file"}:
                 raise HistoryProcessingError(
                     f"Model fallback cannot replay provider-owned content block {kind!r}"
                 )
-            block = _without_cache(block)
+            block = _portable_value(block)
             block.pop("id", None)
             blocks.append(block)
         content = blocks
+    if message.additional_kwargs.get("refusal"):
+        raise HistoryProcessingError("Model fallback cannot replay a provider-owned refusal")
+    if reasoned:
+        warnings.warn(
+            "The run goes on with another model, without the reasoning of the one before it: only "
+            "the provider that wrote it can read it.",
+            stacklevel=2,
+        )
+        if not content and not message.tool_calls:
+            return None
     additional = {
         key: value for key, value in message.additional_kwargs.items() if key.startswith("kedi_")
     }
-    if any(
-        message.additional_kwargs.get(key)
-        for key in ("reasoning", "reasoning_content", "thinking", "refusal")
-    ):
-        raise HistoryProcessingError(
-            "Model fallback cannot replay provider-owned reasoning/refusal"
-        )
     metadata = {key: value for key, value in message.response_metadata.items() if key != "id"}
     return message.model_copy(
         update={"content": content, "additional_kwargs": additional, "response_metadata": metadata}
@@ -149,7 +168,7 @@ def _portable_message(message: Any) -> Any:
 
 
 def _is_empty(reasoning: Mapping[str, Any]) -> bool:
-    """A reasoning item of the Responses API that says nothing: it has an ID and no summary."""
+    """Reasoning that says nothing, such as an item of the Responses API without a summary."""
     return not any(
         value for key, value in reasoning.items() if key not in {"type", "id", "index", "status"}
     )
@@ -160,10 +179,13 @@ def _writer(message: Any) -> str | None:
     return message.response_metadata.get(_MODEL_KEY) if isinstance(message, AIMessage) else None
 
 
-def prepare_model_history(request: Any, *, switching: bool = False) -> Any:
+def prepare_model_history(request: Any, *, key: str | None = None, switching: bool = False) -> Any:
     """The full local history for a model that did not write all of it. The model's own messages
-    stay as they are; one of another model that has no portable form is an error."""
-    key = _model_key(request.model)
+    stay as they are. Those of another model leave its reasoning behind, and one with other content
+    that has no portable form is an error."""
+    if key is None:
+        asked = _STREAM.get()
+        key = _model_key(request.model) if asked is None else asked.key
     foreign = any(_writer(message) not in (None, key) for message in request.messages)
     if not switching and not foreign:
         return request
@@ -188,8 +210,10 @@ def prepare_model_history(request: Any, *, switching: bool = False) -> Any:
         model=model,
         model_settings=settings,
         messages=[
-            message if _writer(message) == key else _portable_message(message)
+            portable
             for message in request.messages
+            if (portable := message if _writer(message) == key else _portable_message(message))
+            is not None
         ],
         system_message=(
             _portable_message(request.system_message)
@@ -247,17 +271,20 @@ class LangChainModelFallbackMiddleware(ModelFallbackMiddleware):
     async def awrap_model_call(self, request: Any, handler: Any) -> Any:
         for model in self.models:
             _check_contract(request, model)
+        candidates = (request.model, *self.models)
         attempted: list[str] = []
         reset_continuation = False
 
         async def eligible(candidate: Any) -> Any:
             nonlocal reset_continuation
-            state = _StreamProgress(reset_continuation=reset_continuation)
+            before = takewhile(lambda model: model is not candidate.model, candidates)
+            key = _model_key(candidate.model, before)
+            state = _StreamProgress(key, reset_continuation=reset_continuation)
             switching = candidate.model is not request.model
             if switching and not state.reset_continuation:
                 _check_server_history(request)
             # A model that cannot take the history is passed over: another one may have written it.
-            candidate = prepare_model_history(candidate, switching=switching)
+            candidate = prepare_model_history(candidate, key=key, switching=switching)
             token = _STREAM.set(state)
             try:
                 callback = _ProgressHandler(state)
@@ -288,7 +315,6 @@ class LangChainModelFallbackMiddleware(ModelFallbackMiddleware):
             finally:
                 reset_continuation |= state.reset_continuation
                 _STREAM.reset(token)
-            key = _model_key(model)
             return replace(
                 response,
                 result=[
