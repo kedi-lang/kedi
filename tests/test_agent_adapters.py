@@ -4034,9 +4034,9 @@ def test_pydantic_adapter_registers_deferred_approval_capability_for_approval_to
     assert names[:5] == [
         "RequestRetryCapability",
         "ModelIdRetries",
-        "AnthropicSystemPrompt",
         "ClosedTool",
         "MapAnswers",
+        "AnthropicSystemPrompt",
     ]
     assert {"_KediDeferredApprovalCapability", "ApprovalGate"} <= set(names)
     # Every run lowers tool media, inside or outside a Kedi scope.

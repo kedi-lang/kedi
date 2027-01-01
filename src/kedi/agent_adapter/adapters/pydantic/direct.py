@@ -71,7 +71,7 @@ async def direct_request(
 
     from .compat import effective_model, model_from_id
     from .messages import _capture_typesafe_decision_evidence
-    from .system_prompt import under_instructions, without_thinking
+    from .system_prompt import made_under, replayed_under, without_thinking
 
     profile = adapter.active_profile
     model = effective_model(
@@ -101,9 +101,11 @@ async def direct_request(
         )
         or None,
     )
-    # An agent turn's thinking is not replayed under this request's instructions (#463).
-    history = under_instructions(history, request.instructions) or history
     settings = _settings(adapter, model, lane)
+    # An agent turn's thinking is not replayed under this request's instructions (#463) or with
+    # its answer tool (#514).
+    offered = _offered(model, [*history, request], settings, output)
+    history = replayed_under(history, made_under(request, model, *offered)) or history
     alternatives = profile.fallback_models
     models = [
         model,
@@ -184,14 +186,12 @@ async def _send(
 ) -> ModelResponse:
     """The request on ``model``: the primary, or a fallback that gets the request moved to it."""
 
-    from .closed_tool import with_closed_tool
     from .fallback import moved_request
 
     moved = moved_request(primary, model, settings, messages)
     if moved is not None:
         settings, messages = moved[0] or None, moved[1]
-    parameters = _parameters(model, output)
-    settings, parameters = with_closed_tool(model, messages, settings, parameters)
+    settings, parameters = _offered(model, messages, settings, output)
     return await _request(model, messages, settings, parameters, output.stream, instrument, primary)
 
 
@@ -214,6 +214,19 @@ def _settings(
     settings = pydantic_cache_settings(settings, model=model, conversation=lane) or settings
     # A direct request goes out under the system prompt an agent request of the conversation has.
     return dict(with_system_note(model, settings) or {}) or None
+
+
+def _offered(
+    model: Model,
+    messages: list[ModelMessage],
+    settings: Mapping[str, Any] | None,
+    output: DirectOutput,
+) -> tuple[Mapping[str, Any] | None, ModelRequestParameters]:
+    """The settings and parameters of a request for ``output``, with the tools it offers."""
+
+    from .closed_tool import with_closed_tool
+
+    return with_closed_tool(model, messages, settings, _parameters(model, output))
 
 
 def _parameters(model: Model, output: DirectOutput) -> ModelRequestParameters:

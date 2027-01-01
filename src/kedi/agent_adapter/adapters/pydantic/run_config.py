@@ -254,9 +254,10 @@ def _run_kwargs(
         ),
     )
     capabilities = _with_capability(capabilities, ModelIdRetries, ModelIdRetries)
-    capabilities = _with_capability(capabilities, AnthropicSystemPrompt, AnthropicSystemPrompt)
     capabilities = _with_capability(capabilities, ClosedTool, ClosedTool)
     capabilities = _with_capability(capabilities, MapAnswers, MapAnswers)
+    # After the two that settle which tools a request offers.
+    capabilities = _with_capability(capabilities, AnthropicSystemPrompt, AnthropicSystemPrompt)
     from .user_capabilities import deferred_run_capabilities
 
     deferred = deferred_run_capabilities(self, tool_specs)
