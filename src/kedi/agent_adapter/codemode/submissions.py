@@ -43,6 +43,8 @@ final message is not part of the result and may be empty.
 """
 
 _NOT_FOUND = object()
+# A history record shows a value up to this size where no artifact can hold a larger one.
+_RECORDED_BYTES = 1024
 _ARRAYS = (list, abc.Sequence, abc.MutableSequence)
 _SETS = (set, frozenset, abc.Set, abc.MutableSet)
 _MAPPINGS = (dict, abc.Mapping, abc.MutableMapping)
@@ -72,7 +74,7 @@ class SubmittedFields:
     The adapter's run submits from its event loop's worker threads while Kedi reads the
     result, so every state change holds a lock. ``on_accept(name, value)`` runs once per
     field, outside the lock, when the field is accepted. ``record(name, type_text, value,
-    artifact)``, given with ``> history: enabled``, builds how the conversation records an
+    artifact, sensitive)``, given with ``> history: enabled``, builds how the conversation records an
     accepted field (:func:`submission_record`). ``artifacts``, the scope's artifact manager when
     artifacts are enabled, lets code submit a field by an artifact's ``ref_id``.
     """
@@ -82,7 +84,8 @@ class SubmittedFields:
         fields: Mapping[str, Any],
         *,
         on_accept: Callable[[str, Any], None] | None = None,
-        record: Callable[[str, str, Any, dict[str, Any] | None], dict[str, Any]] | None = None,
+        record: Callable[[str, str, Any, dict[str, Any] | None, bool], dict[str, Any]]
+        | None = None,
         artifacts: Any = None,
     ) -> None:
         if not fields:
@@ -103,6 +106,8 @@ class SubmittedFields:
         self._unreported: list[str] = []
         self._artifacts = artifacts
         self._finalized = False
+        # Code called a `sensitive` tool: what it submits from here on is not shown in the history.
+        self.sensitive = False
         # With sandbox snapshots: the snapshot the last cell left, which a correction names.
         self.sandbox_snapshot: str | None = None
 
@@ -209,7 +214,7 @@ class SubmittedFields:
                 )
             active.set_attribute("kedi.codemode.submit.outcome", "accepted")
         if self._record is not None:
-            entry = self._record(name, field.type_text, validated, artifact)
+            entry = self._record(name, field.type_text, validated, artifact, self.sensitive)
             with self._lock:
                 self._records[name] = entry
                 self._unreported.append(name)
@@ -396,6 +401,7 @@ def submission_record(
     type_text: str,
     value: Any,
     artifact: dict[str, Any] | None = None,
+    sensitive: bool = False,
     *,
     manager: Any = None,
     policy: Any = None,
@@ -405,8 +411,9 @@ def submission_record(
     The record names the field, its type and size. A field submitted from an artifact keeps
     that reference. Otherwise the value follows the artifact policy: under the threshold it is
     recorded inline, above it as an artifact reference that a later turn reads with the artifact
-    tools. Without artifacts, or for media, the record holds no value. The capture itself always
-    holds the native value.
+    tools. Without artifacts the record holds a value of up to 1 KB. It holds none for media, or
+    once a ``sensitive`` tool gave the code its data. The capture itself always holds the native
+    value.
     """
 
     from kedi.media import contains_media
@@ -414,28 +421,41 @@ def submission_record(
     if contains_media(value):
         return {"field": name, "type": type_text, "size": "media"}
     jsonable = to_jsonable_python(value)
-    encoded = json.dumps(jsonable, ensure_ascii=False, separators=(",", ":"))
+    encoded = json.dumps(jsonable, ensure_ascii=False, separators=(",", ":")).encode()
     record: dict[str, Any] = {
         "field": name,
         "type": type_text,
-        "size": _size_text(jsonable, len(encoded.encode())),
+        "size": _size_text(jsonable, len(encoded)),
     }
     if artifact is not None:
-        return {**record, "artifact": artifact}
+        return {**record, "artifact": _reference(artifact)}
     if manager is None or policy is None or not policy.resolved().enabled:
-        return record
+        shown = not sensitive and len(encoded) <= _RECORDED_BYTES
+        return {**record, "value": jsonable} if shown else record
 
     from kedi.artifacts import ArtifactHandle
     from kedi.artifacts.errors import ArtifactError
 
     try:
-        stored = manager.artifactize(jsonable, policy=policy, source=f"output:{name}")
+        stored = manager.artifactize(
+            jsonable, policy=policy, source=f"output:{name}", sensitive=sensitive
+        )
     except ArtifactError as exc:
         # The field is accepted either way; the history then holds no copy of its value.
         return {**record, "artifact_error": str(exc)}
     if isinstance(stored, ArtifactHandle):
-        return {**record, "artifact": stored.as_ref().model_dump(mode="json")}
-    return {**record, "value": jsonable}
+        return {**record, "artifact": _reference(stored.as_ref().model_dump(mode="json"))}
+    return record if sensitive else {**record, "value": jsonable}
+
+
+def _reference(artifact: dict[str, Any]) -> dict[str, Any]:
+    """An artifact's reference, without the preview of its value when it is a ``sensitive`` one."""
+
+    return {
+        key: value
+        for key, value in artifact.items()
+        if key != "preview" or not artifact.get("sensitive")
+    }
 
 
 def _size_text(jsonable: Any, size_bytes: int) -> str:

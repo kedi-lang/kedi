@@ -269,7 +269,7 @@ def test_history_archive_preserves_prefix_tail_and_exact_source(tmp_path: Path) 
         updated[1].metadata["kedi_compaction_checkpoint"][8:]
     )
     assert manager.metadata(archive_ref)["sensitive"] is True
-    assert any(item.startswith("terminal: calls=") for item in checkpoint["completed_outcomes"])
+    assert any(item.startswith("terminal {") for item in checkpoint["completed_outcomes"])
     manager.close()
 
 

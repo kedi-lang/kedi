@@ -16,6 +16,7 @@ from kedi.artifacts import ArtifactError, ArtifactHandle, ArtifactManager, Artif
 from kedi.artifacts.tools import MEDIA_ARTIFACT_SOURCE
 
 from ..tools.scope import current_artifact_admission
+from .archived_calls import ArchivedCall, ToolScope, call_outcomes
 from .checkpoint import render_checkpoint
 from .codecs import (
     AdapterHistoryCodec,
@@ -70,10 +71,15 @@ class ArtifactHistoryProcessor(Generic[MessageT], ABC):
     """Archive old, completed tool exchanges without inventing a semantic summary."""
 
     def __init__(
-        self, codec: AdapterHistoryCodec, settings: HistoryArchiveSettings | None = None
+        self,
+        codec: AdapterHistoryCodec,
+        settings: HistoryArchiveSettings | None = None,
+        *,
+        tools: ToolScope = tuple,
     ) -> None:
         self.settings = settings or HistoryArchiveSettings()
         self.codec = codec
+        self.tools = tools
 
     def __call__(self, messages: list[MessageT]) -> list[MessageT]:
         snapshot = self.codec.inspect({self.codec.state_key: messages})
@@ -316,7 +322,7 @@ class ArtifactHistoryProcessor(Generic[MessageT], ABC):
         archive_ref: str,
         media: tuple[_StoredMedia, ...] = (),
     ) -> CompactionCheckpoint:
-        outcomes = self.tool_outcomes(selected)
+        outcomes = call_outcomes(self.tool_calls(selected), self.tools())
         inherited_refs = {
             ref
             for entry in snapshot.entries[window.range.start : window.range.end]
@@ -331,8 +337,9 @@ class ArtifactHistoryProcessor(Generic[MessageT], ABC):
             summary=(
                 "Older completed tool interactions were archived exactly. The original task, "
                 "retained recent messages, and current workspace remain authoritative. Do not "
-                "repeat completed work solely because details were archived; inspect the archive "
-                "only when exact prior evidence is needed."
+                "repeat completed work solely because details were archived: completed_outcomes "
+                "lists the calls, with long arguments cut. Inspect the archive only when exact "
+                "prior evidence is needed."
             ),
             source_tokens=window.source_tokens,
             checkpoint_tokens=1,
@@ -366,7 +373,7 @@ class ArtifactHistoryProcessor(Generic[MessageT], ABC):
     def with_provider_input_baseline(self, message: MessageT, baseline_tokens: int) -> MessageT: ...
 
     @abstractmethod
-    def tool_outcomes(self, messages: list[MessageT]) -> tuple[str, ...]: ...
+    def tool_calls(self, messages: list[MessageT]) -> list[ArchivedCall]: ...
 
 
 @dataclass(frozen=True, slots=True)

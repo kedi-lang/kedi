@@ -5,7 +5,7 @@ from dataclasses import replace
 from types import SimpleNamespace
 
 import pytest
-from langchain_core.messages import AIMessage, HumanMessage
+from langchain_core.messages import AIMessage, HumanMessage, ToolMessage
 from pydantic_ai.messages import (
     ModelRequest,
     ModelResponse,
@@ -19,6 +19,7 @@ from pydantic_ai.models.test import TestModel
 from pydantic_ai.usage import RequestUsage
 
 from kedi.agent_adapter.compaction import archive
+from kedi.agent_adapter.compaction.archived_calls import ArchivedCall
 from kedi.agent_adapter.compaction.langchain_archive import LangChainArtifactHistoryProcessor
 from kedi.agent_adapter.compaction.models import NativeHistoryEntryRef
 from kedi.agent_adapter.compaction.pydantic_archive import PydanticArtifactHistoryCapability
@@ -140,9 +141,8 @@ def test_native_archive_outcomes_and_invalid_usage():
             ]
         ),
     ]
-    assert processor.tool_outcomes(messages) == ("search: calls=1; completed=1, retried=1",)
-    assert processor.tool_outcomes([ModelRequest(parts=[])]) == ()
-    assert processor.tool_outcomes([object()]) == ()
+    assert processor.tool_calls(messages) == [ArchivedCall("search", {}, "completed")]
+    assert processor.tool_calls([ModelRequest(parts=[])]) == []
     for count in (0, True):
         assert (
             processor.provider_input_pressure(
@@ -161,12 +161,11 @@ def test_native_archive_outcomes_and_invalid_usage():
         )
         is None
     )
-    assert native.tool_outcomes(
-        [
-            HumanMessage(content="task"),
-            AIMessage(content="", tool_calls=[{"name": "search", "args": {}, "id": None}]),
-        ]
-    ) == ("search: calls=1; ",)
+    call = {"name": "search", "args": {"query": "x"}, "id": "c1"}
+    asked = [HumanMessage(content="task"), AIMessage(content="", tool_calls=[call])]
+    assert native.tool_calls(asked) == []
+    failed = ToolMessage("no", tool_call_id="c1", status="error")
+    assert native.tool_calls([*asked, failed]) == [ArchivedCall("search", {"query": "x"}, "failed")]
 
 
 def test_history_capability_allows_absent_model_settings():

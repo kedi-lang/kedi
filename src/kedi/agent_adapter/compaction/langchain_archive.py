@@ -2,7 +2,6 @@
 
 from __future__ import annotations
 
-from collections import Counter
 from typing import TYPE_CHECKING
 
 from .archive import (
@@ -11,15 +10,18 @@ from .archive import (
     HistoryArchiveSettings,
     ProviderInputPressure,
 )
+from .archived_calls import ArchivedCall, ToolScope
 from .langchain_codec import LangChainHistoryCodec
 
 if TYPE_CHECKING:
-    from langchain_core.messages import BaseMessage
+    from langchain_core.messages import BaseMessage, ToolCall
 
 
 class LangChainArtifactHistoryProcessor(ArtifactHistoryProcessor["BaseMessage"]):
-    def __init__(self, settings: HistoryArchiveSettings | None = None) -> None:
-        super().__init__(LangChainHistoryCodec(), settings)
+    def __init__(
+        self, settings: HistoryArchiveSettings | None = None, *, tools: ToolScope = tuple
+    ) -> None:
+        super().__init__(LangChainHistoryCodec(), settings, tools=tools)
 
     def serialize(self, messages: list[BaseMessage]) -> object:
         from langchain_core.messages import messages_to_dict
@@ -61,29 +63,16 @@ class LangChainArtifactHistoryProcessor(ArtifactHistoryProcessor["BaseMessage"])
             }
         )
 
-    def tool_outcomes(self, messages: list[BaseMessage]) -> tuple[str, ...]:
+    def tool_calls(self, messages: list[BaseMessage]) -> list[ArchivedCall]:
         from langchain_core.messages import AIMessage, ToolMessage
 
-        calls: Counter[str] = Counter()
-        results: Counter[tuple[str, str]] = Counter()
-        names: dict[str, str] = {}
+        calls: dict[str | None, ToolCall] = {}
+        ended: list[ArchivedCall] = []
         for message in messages:
             if isinstance(message, AIMessage):
-                for call in message.tool_calls:
-                    calls[call["name"]] += 1
-                    identifier = call.get("id")
-                    if identifier:
-                        names[identifier] = call["name"]
-            elif isinstance(message, ToolMessage):
-                name = message.name or names.get(message.tool_call_id, "unknown")
+                calls.update((call["id"], call) for call in message.tool_calls)
+            elif isinstance(message, ToolMessage) and message.tool_call_id in calls:
+                call = calls[message.tool_call_id]
                 status = "success" if message.status == "success" else "failed"
-                results[(name, status)] += 1
-        return tuple(
-            f"{name}: calls={calls[name]}; "
-            + ", ".join(
-                f"{status}={count}"
-                for (tool, status), count in sorted(results.items())
-                if tool == name
-            )
-            for name in sorted(calls)
-        )
+                ended.append(ArchivedCall(call["name"], call["args"], status))
+        return ended
