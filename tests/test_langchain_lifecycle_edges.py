@@ -79,14 +79,18 @@ def test_unscoped_middleware_preserves_requests_and_rotates_only_existing_keys(s
 
 
 @pytest.mark.parametrize(
-    "config,limits,explicit",
+    "config,limits,explicit,steps",
     [
-        ({"recursion_limit": 42}, None, None),
-        ({}, UsageLimits(request_limit=None), None),
-        ({}, None, 9),
+        ({"recursion_limit": 42}, None, None, 42),
+        # Nobody limits the requests, so the graph must not either.
+        ({}, UsageLimits(request_limit=None), None, 4_000_005),
+        ({}, None, None, 50 * 4 + 5),
+        ({}, None, 9, 9),
     ],
 )
-def test_native_run_recursion_configuration_is_preserved(config, limits, explicit, monkeypatch):
+def test_native_run_recursion_configuration_is_preserved(
+    config, limits, explicit, steps, monkeypatch
+):
     from contextlib import contextmanager
 
     @contextmanager
@@ -109,9 +113,7 @@ def test_native_run_recursion_configuration_is_preserved(config, limits, explici
     if explicit is not None:
         payload["recursion_limit"] = explicit
     asyncio.run(LangChainAdapter()._invoke_agent(Agent(), payload, emit_final=False))
-    assert seen[0].get("recursion_limit") == (
-        explicit if explicit is not None else config.get("recursion_limit")
-    )
+    assert seen[0]["recursion_limit"] == steps
     assert callbacks.handlers == []
     assert len(seen[0]["callbacks"].handlers) == 1
 

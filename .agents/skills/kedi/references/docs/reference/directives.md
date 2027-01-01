@@ -14,7 +14,7 @@
 | `> fallback:` | Supply an indented list of alternatives; ``> fallback: `[]` `` clears an inherited chain |
 | `> requires: capability` | Require one adapter capability before model I/O |
 | `> requires:` | Require an indented list of adapter capabilities |
-| `> budget:` | Set run ceilings: `request_limit` and `tool_attempt_limit` |
+| `> budget:` | Set run ceilings: `request_limit`, `tool_attempt_limit` and `input_token_limit` |
 | `> capability: name:` | Define an additive instruction/tool bundle |
 | `> defer:` | Inside a capability, opt into native on-demand activation |
 | `> effort: level` | Set `minimal`, `low`, `medium`, `high`, `xhigh`, or `max` |
@@ -89,7 +89,7 @@ retention and provenance. Compaction is history lifecycle
 policy, not a model setting. See
 [Caching and Conversation History](../runtime/caching.md).
 
-`> budget:` accepts `request_limit` and `tool_attempt_limit`. Each field is
+`> budget:` accepts `request_limit`, `tool_attempt_limit` and `input_token_limit`. Each field is
 optional, but at least one is required; values are nonnegative integers and
 `0` prohibits new operations of that kind. See
 [Run Budgets](../runtime/run-budgets.md).

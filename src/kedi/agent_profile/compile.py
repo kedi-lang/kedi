@@ -247,6 +247,7 @@ def _budget_entry_to_member(entry: ProfileBudgetEntry) -> ProfileBudgetMember:
     return ProfileBudgetMember(
         request_limit=entry.request_limit,
         tool_attempt_limit=entry.tool_attempt_limit,
+        input_token_limit=entry.input_token_limit,
         loc=entry.loc,
     )
 

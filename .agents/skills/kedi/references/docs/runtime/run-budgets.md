@@ -1,8 +1,8 @@
 # Run Budgets
 
 A run budget bounds managed work across one root invocation, its procedures,
-and its subagents. It is an execution ceiling, not an estimate of token usage
-or a provider billing limit.
+and its subagents: model requests, tool attempts and input tokens. It is an
+execution ceiling, not a provider billing limit.
 
 ## Declare a Shared Ceiling
 
@@ -27,7 +27,7 @@ scope, not a requirement that the model use tools. Supply a model and credential
 to run it. Add `request_limit` to cap generations too, after configuring the
 provider retry boundary described below.
 
-Both fields accept nonnegative integer literals. At least one field is required.
+The fields accept nonnegative integer literals. At least one field is required.
 Zero forbids the next operation in that
 dimension. Omitting a field leaves its inherited ceiling in force.
 
@@ -43,6 +43,7 @@ surface (`runtime.bind_agent`) are root invocations of that profile. Concurrent 
 | --- | --- | --- |
 | `request_limit` | Each managed generation attempt, including tool-loop turns, output repairs, and fallback model attempts | Parsing, deterministic code, and work rejected before admission |
 | `tool_attempt_limit` | Each entry into a managed tool body, including each selective retry | Argument validation, approval denial, and CodeMode discovery/control wrappers |
+| `input_token_limit` | The uncached input tokens that each answered request read | Cached input tokens, output tokens, failed requests |
 
 A `> budget:` that a block sets after some of its requests counts those requests
 too: with `request_limit: 1` below the first ask, a second ask is refused with
@@ -138,9 +139,40 @@ Kedi does not mutate a shared client's retry settings. If a provider's retry
 control is opaque or enabled, the finite request budget rejects it before
 generation rather than claiming a ceiling it cannot enforce.
 
+## Limit the Input Tokens
+
+`input_token_limit` bounds the input tokens that the requests read, without
+those the provider had cached:
+
+```kedi
+> budget:
+    input_token_limit: 500000
+```
+
+What a request reads is known once it was answered. So requests go out while
+tokens are left, and the one that crosses the limit is the last. A failed
+request counts nothing. Where a provider does not say how many tokens a request
+read, the next request is refused.
+
+## Ceilings Without a Budget
+
+A program without a `> budget:` has ceilings of Kedi's own. They stop a call
+that never ends, and each call has them for itself: a loop over a thousand rows
+makes a thousand requests.
+
+| Ceiling | Default | What replaces it |
+| --- | ---: | --- |
+| Model requests of one `<<` or `>>`, with those its tools make | 128 | `request_limit` |
+| Model requests of one run of an agent | 50 | `request_limit` |
+| Uncached input tokens of one `<<` or `>>`, with those its tools read | 1,000,000 | `input_token_limit` |
+
+A limit that is in force, higher or lower, stands in for the ceilings of its
+kind. To bound what a whole program may spend, write one at its top.
+
 ## Capabilities and Other Limits
 
-Adapters advertise `request_budget` and `tool_attempt_budget` separately.
+Adapters advertise `request_budget`, `tool_attempt_budget` and
+`input_token_budget` separately.
 Pydantic AI and LangChain support the managed boundaries; unsupported adapters
 or opaque provider tools reject an applicable finite limit. Arbitrary SDK calls
 inside embedded Python are outside this accounting boundary.

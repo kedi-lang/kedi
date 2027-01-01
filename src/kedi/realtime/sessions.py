@@ -904,7 +904,7 @@ def _report_usage(usage: Any, reported: Any) -> tuple[Any, Any]:
     """Report what ``usage`` gained since ``reported`` (a copy of it); return what it gained and
     a new copy."""
 
-    from kedi.agent_adapter.invocation import InvocationUsage, report_invocation
+    from kedi.agent_adapter.invocation import InvocationUsage, charge_answered, report_invocation
 
     previous = reported if reported is not None else type(usage)()
     gained = InvocationUsage(
@@ -916,6 +916,8 @@ def _report_usage(usage: Any, reported: Any) -> tuple[Any, Any]:
         output_tokens=usage.output_tokens - previous.output_tokens,
         total_tokens=usage.total_tokens - previous.total_tokens,
     )
+    if gained.requests:
+        charge_answered(gained)
     report_invocation(gained)
     return gained, copy.copy(usage)
 

@@ -12,6 +12,7 @@ from kedi.agent_adapter.registry import adapter_capabilities, known_adapter_shor
 from kedi.agent_adapter.tools.retry import ToolRetryPolicy
 from kedi.agent_profile.compile import profile_stmt_to_definition
 from kedi.agent_profile.evaluation import apply_profile_members
+from kedi.directive_values import BUDGET_REQUIREMENTS
 from kedi.lang.ast import (
     AdapterDirectiveStmt,
     AgentDirectiveStmt,
@@ -253,12 +254,9 @@ class _Analyzer:
             elif "artifacts" not in dict(state.configuration):
                 state = self._configuration(state, "artifacts", "True", origin)
         elif isinstance(item, BudgetDirectiveStmt) or kind == "budget":
-            if item.request_limit is not None:
-                state = _with_requirement(state, "request_budget", origin)
-            if item.tool_attempt_limit is not None:
-                state = _with_requirement(state, "tool_attempt_budget", origin)
-            for name in ("request_limit", "tool_attempt_limit"):
+            for name, requirement in BUDGET_REQUIREMENTS.items():
                 if getattr(item, name) is not None:
+                    state = _with_requirement(state, requirement, origin)
                     state = self._configuration(
                         state, f"budget.{name}", str(getattr(item, name)), origin
                     )

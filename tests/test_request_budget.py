@@ -173,8 +173,8 @@ def test_model_request_budget_rejects_request_and_cumulative_limits() -> None:
 @pytest.mark.parametrize(
     ("usage", "message"),
     [
-        (InvocationUsage(requests=2, input_tokens=10), "used 2 requests"),
-        (InvocationUsage(requests=1, input_tokens=4_101), "cumulative uncached input tokens"),
+        (InvocationUsage(requests=2, input_tokens=10), "2 model requests were made"),
+        (InvocationUsage(requests=1, input_tokens=4_101), "4101 uncached input tokens were read"),
     ],
 )
 def test_model_request_budget_reports_provider_side_overrun(

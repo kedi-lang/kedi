@@ -515,6 +515,7 @@ class RequiresDirectiveStmt(Stmt):
 class BudgetDirectiveStmt(Stmt):
     request_limit: int | None = None
     tool_attempt_limit: int | None = None
+    input_token_limit: int | None = None
 
 
 @dataclass
@@ -770,6 +771,7 @@ class ProfileRequiresEntry:
 class ProfileBudgetEntry:
     request_limit: int | None = None
     tool_attempt_limit: int | None = None
+    input_token_limit: int | None = None
     loc: Optional[Span] = field(default=None, repr=False, compare=False)
 
 

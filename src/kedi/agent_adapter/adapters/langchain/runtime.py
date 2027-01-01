@@ -33,7 +33,7 @@ from kedi.agent_adapter.history.processing import (
     HistoryProcessorRunner,
     rebase_history_cache_key,
 )
-from kedi.agent_adapter.invocation import InvocationUsage
+from kedi.agent_adapter.invocation import InvocationUsage, charge_answered
 from kedi.agent_adapter.output_schema import OutputCorrection
 from kedi.agent_adapter.subagents import SubagentConversationContext
 from kedi.agent_adapter.tools.dispatch import SequentialDispatchGate
@@ -584,8 +584,9 @@ def _record_model_response(
 ) -> None:
     from kedi.agent_adapter.adapters.langchain import _langchain_invocation_usage
 
+    usage = _langchain_invocation_usage({"messages": messages})
+    charge_answered(usage)
     if state is not None:
-        usage = _langchain_invocation_usage({"messages": messages})
         state.usage += usage
         if usage.input_tokens is None:
             _require_no_token_limits(state.limits)

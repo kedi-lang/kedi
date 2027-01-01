@@ -25,6 +25,7 @@ if TYPE_CHECKING:
         OutputContract,
         PromptDraft,
     )
+    from kedi.agent_adapter.request.budget import ModelRequestBudget
     from kedi.agent_adapter.tools.specs import ToolSpec
     from kedi.agent_profile import AgentProfile
     from kedi.core.runtime import KediRuntime
@@ -50,8 +51,10 @@ def _run_conversation_call(
                 payload["media"] = [asdict(item.summary) for item in prompt.media]
             checkpoint(self, "model_input", payload=payload)
         try:
-            with observation_only():
-                result = _execute_conversation_call(self, adapter, prompt, call, **kwargs)
+            with observation_only(), _call_budget(self) as budget:
+                result = _execute_conversation_call(
+                    self, adapter, prompt, call, budget=budget, **kwargs
+                )
         except KediExecutionError as exc:
             # Nested tool failures were observed inside the transaction. Stop
             # only after its lock and other request-owned resources are released.
@@ -62,12 +65,30 @@ def _run_conversation_call(
         return result
 
 
+@contextmanager
+def _call_budget(self: KediRuntime) -> Generator[ModelRequestBudget, None, None]:
+    """The ceilings that hold for this call. What its tools ask counts for it too."""
+    from kedi.agent_adapter.request.budget import ModelRequestBudget
+
+    around = self._request_budget.get()
+    if around is not None:
+        yield around
+        return
+    budget = ModelRequestBudget()
+    token = self._request_budget.set(budget)
+    try:
+        yield budget
+    finally:
+        self._request_budget.reset(token)
+
+
 def _execute_conversation_call(
     self: KediRuntime,
     adapter: Any,
     prompt: PromptDraft,
     call: Callable[[AgentRunRequest], Any],
     *,
+    budget: ModelRequestBudget,
     instructions: Sequence[InstructionPart] = (),
     tools: Sequence[ToolSpec] = (),
     profile: AgentProfile,
@@ -92,7 +113,6 @@ def _execute_conversation_call(
         RunRequestAssembler,
         media_summaries,
     )
-    from kedi.agent_adapter.request.budget import ModelRequestBudget
     from kedi.agent_adapter.request.protocol import request_protocol
     from kedi.core.request_execution import execute_request
 
@@ -103,7 +123,7 @@ def _execute_conversation_call(
         call=call,
         profile=profile,
         tools=tools,
-        budget=self._request_budget.get() or ModelRequestBudget(),
+        budget=budget,
         artifacts=self.artifacts,
         source_frame=frames[-1] if frames else None,
         checkpoint_event=partial(checkpoint, self),

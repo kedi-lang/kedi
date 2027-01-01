@@ -46,6 +46,7 @@ from kedi.agent_adapter.prefix_cache import has_response_cache_settings, pydanti
 from kedi.agent_adapter.request import (
     current_agent_run_request,
 )
+from kedi.agent_adapter.request.agent_limits import agent_call_limits
 from kedi.agent_adapter.request.context import run_sandbox_snapshots
 from kedi.agent_adapter.tools.specs import ToolSpec
 from kedi.agent_profile import normalize_codemode_settings
@@ -376,9 +377,9 @@ def _run_kwargs(
 def _apply_default_usage_limits(
     self: PydanticAdapter[Any, Any], run_kwargs: dict[str, object]
 ) -> None:
-    default_limits = getattr(self, "_default_usage_limits", None)
-    if "usage_limits" not in run_kwargs and default_limits is not None:
-        run_kwargs["usage_limits"] = default_limits
+    if run_kwargs.get("usage_limits") is None:
+        default = getattr(self, "_default_usage_limits", None)
+        run_kwargs["usage_limits"] = agent_call_limits() if default is None else default
 
 
 def _with_telemetry_capability(

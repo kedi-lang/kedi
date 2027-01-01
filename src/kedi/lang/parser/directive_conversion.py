@@ -7,6 +7,7 @@ from tree_sitter import Node
 
 from kedi.artifacts import ARTIFACT_POLICY_INPUT_FIELDS, ArtifactPolicy, ArtifactPolicyError
 from kedi.directive_values import (
+    BUDGET_REQUIREMENTS,
     CODEMODE_SETTING_FIELDS,
     DIRECTIVE_RULES,
     FIELD_RULES,
@@ -470,7 +471,7 @@ def _walk_budget_directive(self: _Walker, node: Node) -> BudgetDirectiveStmt:
             value_node = _field(child, "value")
             assert name_node is not None and value_node is not None
             name = _identifier_name(self.source, name_node)
-            if name not in {"request_limit", "tool_attempt_limit"}:
+            if name not in BUDGET_REQUIREMENTS:
                 self._error(name_node, f"Unknown budget field {name!r}", code="K-BUDGET-FIELD")
             elif name in values:
                 self._error(name_node, f"Duplicate budget field {name!r}", code="K-BUDGET-DUP")

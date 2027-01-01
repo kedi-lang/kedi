@@ -49,7 +49,7 @@ async def speak_streamed(
     from kedi.agent_adapter.events import agent_event_run
     from kedi.agent_adapter.invocation import InvocationUsage, report_invocation
     from kedi.realtime.streams import audio_delta_sink, publish_speech
-    from kedi.run_budget import admit_run_operation
+    from kedi.run_budget import admit_run_operation, charge_input_tokens
 
     method = getattr(model, SPEECH_STREAM_METHOD, None)
     if not callable(method):
@@ -68,7 +68,9 @@ async def speak_streamed(
             method(prompt, instructions=instructions, settings=settings),
         )
         try:
-            return await publish_speech(chunks, sink, run.run_id)
+            speech = await publish_speech(chunks, sink, run.run_id)
+            charge_input_tokens(None)  # a speech stream reports no tokens
+            return speech
         finally:
             try:
                 await chunks.aclose()

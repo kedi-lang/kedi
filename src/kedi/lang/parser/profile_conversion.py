@@ -386,6 +386,7 @@ def _walk_profile_body(
                     ProfileBudgetEntry(
                         request_limit=budget_stmt.request_limit,
                         tool_attempt_limit=budget_stmt.tool_attempt_limit,
+                        input_token_limit=budget_stmt.input_token_limit,
                         loc=self._span(child),
                     )
                 )
