@@ -7,10 +7,12 @@ from contextlib import AbstractContextManager, contextmanager
 from contextvars import ContextVar, copy_context
 from copy import deepcopy
 from dataclasses import dataclass, field, replace
+from functools import partial
 from hashlib import sha256
 from typing import Any, Awaitable, Callable, Generator, Mapping, Sequence, cast
 
-from pydantic import TypeAdapter
+from jsonschema.validators import validator_for
+from pydantic import TypeAdapter, ValidationError
 
 from kedi.agent_adapter.adapters.codex.app_server import (
     CodexAppServerClient,
@@ -57,11 +59,21 @@ from kedi.agent_adapter.hooks import (
 )
 from kedi.agent_adapter.invocation import InvocationUsage, invocation_observer, report_invocation
 from kedi.agent_adapter.meta import AdapterCapabilities, AgentAdapterKind, HookCapabilities
-from kedi.agent_adapter.output_schema import build_output_model, validate_answer
+from kedi.agent_adapter.output_schema import (
+    OutputCorrection,
+    build_output_model,
+    validate_answer,
+)
 from kedi.agent_adapter.request import take_prompt_media
 from kedi.agent_adapter.request.context import run_sandbox_snapshots
+from kedi.agent_adapter.request.prompts import output_correction
 from kedi.agent_adapter.run_ending import RUN_ENDING_ERRORS, ends_run
-from kedi.agent_adapter.subagents import SubagentConversationContext, SubagentExecutionRequest
+from kedi.agent_adapter.subagents import (
+    SubagentConversationContext,
+    SubagentExecutionRequest,
+    SubagentOutputState,
+    accept_subagent_output,
+)
 from kedi.agent_adapter.subagents.attempts import DelegationFailurePolicy, delegation_scope
 from kedi.agent_adapter.subagents.limits import SubagentUsageLimits
 from kedi.agent_adapter.tools.execution import (
@@ -121,7 +133,8 @@ class _CodexRun:
     native_approval_handler: ServerApprovalHandler
     timeout: float
     thread: _CodexThread
-    output_type: type[Any] | None = None
+    # The value of the turn's final message, or an error: for a run with an output schema.
+    read: Callable[[str], Any] | None = None
     codemode_bridge: CodeModeToolSpecBridge | None = None
     submissions: SubmittedFields | None = None
     # Errors that end the run, out of a tool, an approval or a CodeMode cell: the App Server
@@ -134,6 +147,22 @@ class _CodexRun:
         return bool(self.fatal_errors) or (
             self.submissions is not None and self.submissions.finalized
         )
+
+    def value(self, result: CodexTurnResult) -> Any:
+        assert self.read is not None
+        return self.read(result.text)
+
+    def invalid(self, answer: str) -> str | None:
+        """What is wrong with the answer, for the model to correct it."""
+
+        assert self.read is not None
+        try:
+            self.read(answer)
+        except OutputCorrection as error:
+            return str(error)
+        except (ValidationError, CodexAppServerProtocolError) as error:
+            return output_correction(error.__cause__ or error)
+        return None
 
     def raise_fatal(self) -> None:
         if self.fatal_errors:
@@ -243,6 +272,10 @@ class CodexAdapter(HookRegistrationMixin):
             f"kedi_codex_conversation_{id(self)}",
             default=None,
         )
+        self._subagent_output_state_var: ContextVar[SubagentOutputState | None] = ContextVar(
+            f"kedi_codex_subagent_output_state_{id(self)}",
+            default=None,
+        )
 
     def tool_scope(self, tools: Sequence[Any] = ()) -> AbstractContextManager[None]:
         return self._tool_scope.tool_scope(tools)
@@ -273,7 +306,7 @@ class CodexAdapter(HookRegistrationMixin):
     ) -> OutputDataT:
         run = self._prepare_run(template, output_schema, output_type, kwargs)
         result = await self._run_async(run, emit_final=False)
-        return _parse_structured_result(result, cast(type[Any], run.output_type))
+        return cast(OutputDataT, run.value(result))
 
     @hooked_agent_run("prompt")
     async def invoke(self, *, prompt: str, **kwargs: Any) -> str:
@@ -289,15 +322,18 @@ class CodexAdapter(HookRegistrationMixin):
         output_schema: dict[str, Any],
         **kwargs: Any,
     ) -> Mapping[str, Any]:
+        validator = validator_for(output_schema)(output_schema)
+        output_state = self._subagent_output_state_var.get()
         run = self._prepare_turn(
             template,
             kwargs,
             output_schema=_codex_json_schema(output_schema),
-            output_type=None,
+            read=lambda answer: accept_subagent_output(
+                _json_object(answer), validator, output_state
+            ),
         )
         result = await self._run_async(run, emit_final=False)
-        value = _json_object_result(result)
-        return value
+        return cast(Mapping[str, Any], run.value(result))
 
     @hooked_agent_run("template")
     def produce_sync(
@@ -320,7 +356,7 @@ class CodexAdapter(HookRegistrationMixin):
             )
         run = self._prepare_run(template, output_schema, output_type, kwargs)
         result = self._run_sync(run, emit_final=False)
-        return _parse_structured_result(result, cast(type[Any], run.output_type))
+        return cast(OutputDataT, run.value(result))
 
     @hooked_agent_run("prompt")
     def invoke_sync(self, *, prompt: str, **kwargs: Any) -> str:
@@ -377,6 +413,7 @@ class CodexAdapter(HookRegistrationMixin):
     @contextmanager
     def subagent_scope(self, request: SubagentExecutionRequest) -> Generator[None, None, None]:
         token = self._conversation_var.set(request.conversation)
+        output_token = self._subagent_output_state_var.set(request.output_state)
         with (
             self.tool_scope(request.tools),
             self.profile_override(request.profile),
@@ -385,6 +422,7 @@ class CodexAdapter(HookRegistrationMixin):
             try:
                 yield
             finally:
+                self._subagent_output_state_var.reset(output_token)
                 self._conversation_var.reset(token)
 
     @staticmethod
@@ -406,12 +444,7 @@ class CodexAdapter(HookRegistrationMixin):
                 conversation = self._conversation_var.get()
                 tool_context = copy_context()
                 approval_context = copy_context()
-                submissions = run.submissions
-                # Missing submitted fields, then tools the call requires (`@` captures).
-                corrections = turn_corrections(
-                    submissions, retries=self._output_retries, tools=self.scoped_tools
-                )
-                follow_up = None if corrections is None else corrections.next
+                follow_up = self._follow_up(run)
                 if conversation is None:
                     result = await self._client.run_stateless_turn(
                         thread_params=run.thread_params,
@@ -423,7 +456,7 @@ class CodexAdapter(HookRegistrationMixin):
                         approval_context=approval_context,
                         event_resolver=resolver,
                         follow_up=follow_up,
-                        final_message_optional=submissions is not None,
+                        final_message_optional=run.submissions is not None,
                         finish_when=run.finishes,
                         raise_fatal=run.raise_fatal,
                     )
@@ -440,7 +473,7 @@ class CodexAdapter(HookRegistrationMixin):
                         approval_context=approval_context,
                         event_resolver=resolver,
                         follow_up=follow_up,
-                        final_message_optional=submissions is not None,
+                        final_message_optional=run.submissions is not None,
                         finish_when=run.finishes,
                         raise_fatal=run.raise_fatal,
                     )
@@ -466,6 +499,18 @@ class CodexAdapter(HookRegistrationMixin):
         finally:
             if run.codemode_bridge is not None:
                 await run.codemode_bridge.close()
+
+    def _follow_up(self, run: _CodexRun) -> Callable[[str], str | None] | None:
+        """What a turn that ended is followed by: missing submitted fields, then tools the call
+        requires (`@` captures), then an answer that does not validate."""
+
+        corrections = turn_corrections(
+            run.submissions,
+            retries=self._output_retries,
+            tools=self.scoped_tools,
+            invalid=None if run.read is None else run.invalid,
+        )
+        return None if corrections is None else corrections.next
 
     @contextmanager
     def _turn_with_media(self, run: _CodexRun) -> Generator[_CodexRun, None, None]:
@@ -498,11 +543,7 @@ class CodexAdapter(HookRegistrationMixin):
             conversation = self._conversation_var.get()
             tool_context = copy_context()
             approval_context = copy_context()
-            # Tools the call requires (`@` captures) get a follow-up turn when they are missing.
-            corrections = turn_corrections(
-                run.submissions, retries=self._output_retries, tools=self.scoped_tools
-            )
-            follow_up = None if corrections is None else corrections.next
+            follow_up = self._follow_up(run)
             if conversation is None:
                 with run_stop() as stop:
                     result = self._client.run_stateless_turn_sync(
@@ -560,7 +601,7 @@ class CodexAdapter(HookRegistrationMixin):
             template,
             kwargs,
             output_schema=_output_json_schema(resolved_output_type),
-            output_type=resolved_output_type,
+            read=partial(_structured_answer, resolved_output_type),
         )
 
     def _prepare_invoke(
@@ -569,9 +610,7 @@ class CodexAdapter(HookRegistrationMixin):
         kwargs: Mapping[str, Any],
         submissions: SubmittedFields | None = None,
     ) -> _CodexRun:
-        return self._prepare_turn(
-            prompt, kwargs, output_schema=None, output_type=None, submissions=submissions
-        )
+        return self._prepare_turn(prompt, kwargs, output_schema=None, submissions=submissions)
 
     def _prepare_turn(
         self,
@@ -579,7 +618,7 @@ class CodexAdapter(HookRegistrationMixin):
         kwargs: Mapping[str, Any],
         *,
         output_schema: dict[str, Any] | None,
-        output_type: type[Any] | None,
+        read: Callable[[str], Any] | None = None,
         submissions: SubmittedFields | None = None,
     ) -> _CodexRun:
         profile = self.active_profile
@@ -709,7 +748,7 @@ class CodexAdapter(HookRegistrationMixin):
             ),
             timeout=float(timeout),
             thread=thread,
-            output_type=output_type,
+            read=read,
             codemode_bridge=codemode_bridge,
             submissions=submissions,
             fatal_errors=fatal_errors,
@@ -822,13 +861,17 @@ def _output_json_schema(output_type: Any) -> dict[str, Any]:
     return _codex_json_schema(schema)
 
 
-def _parse_structured_result(result: CodexTurnResult, output_type: Any) -> Any:
+def _json_answer(answer: str) -> Any:
     try:
-        value = json.loads(result.text)
+        return json.loads(answer)
     except json.JSONDecodeError as exc:
         raise CodexAppServerProtocolError(
-            f"Codex returned invalid structured output: {result.text}"
+            f"Codex returned invalid structured output: {answer}"
         ) from exc
+
+
+def _structured_answer(output_type: Any, answer: str) -> Any:
+    value = _json_answer(answer)
     adapter = TypeAdapter(output_type)
     if adapter.json_schema().get("type") != "object":
         if not isinstance(value, Mapping) or "response" not in value:
@@ -842,13 +885,8 @@ def _parse_structured_result(result: CodexTurnResult, output_type: Any) -> Any:
     return validate_answer(adapter, value, context=media_validation_context())
 
 
-def _json_object_result(result: CodexTurnResult) -> Mapping[str, Any]:
-    try:
-        value = json.loads(result.text)
-    except json.JSONDecodeError as exc:
-        raise CodexAppServerProtocolError(
-            f"Codex returned invalid structured output: {result.text}"
-        ) from exc
+def _json_object(answer: str) -> Mapping[str, Any]:
+    value = _json_answer(answer)
     if not isinstance(value, Mapping):
         raise CodexAppServerProtocolError("Codex subagent structured output must be an object.")
     return value

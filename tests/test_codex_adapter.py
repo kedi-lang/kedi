@@ -595,9 +595,9 @@ def test_codex_subagent_result_and_usage_validation() -> None:
         CodexAdapter(subagent_failure_policy=cast(Any, "invalid"))
 
     with pytest.raises(CodexAppServerProtocolError, match="invalid structured output"):
-        codex_adapter_module._json_object_result(CodexTurnResult(text="not-json", turn={}))
+        codex_adapter_module._json_object("not-json")
     with pytest.raises(CodexAppServerProtocolError, match="must be an object"):
-        codex_adapter_module._json_object_result(CodexTurnResult(text="[]", turn={}))
+        codex_adapter_module._json_object("[]")
 
     usage = codex_adapter_module._codex_invocation_usage(
         CodexTurnResult(
@@ -1262,10 +1262,24 @@ def test_codex_adapter_protocol_failures(
     error_type: type[BaseException],
     message: str,
 ) -> None:
-    adapter, _ = _adapter(tmp_path)
+    adapter, _ = _adapter(tmp_path, output_retries=0)
     with pytest.raises(error_type, match=message):
         adapter.produce_sync(prompt, output_type=Answer)
     adapter.close()
+
+
+@pytest.mark.parametrize("prompt", ["invalid-output", "no-message"])
+def test_codex_asks_once_more_for_an_answer_that_is_not_json(tmp_path: Path, prompt: str) -> None:
+    adapter, log_path = _adapter(tmp_path)
+    assert isinstance(adapter.produce_sync(prompt, output_type=Answer), Answer)
+    adapter.close()
+
+    first, second = _method(_messages(log_path), "turn/start")
+    assert second["params"]["threadId"] == first["params"]["threadId"]
+    assert second["params"]["outputSchema"] == first["params"]["outputSchema"]
+    [correction] = second["params"]["input"]
+    assert correction["text"].startswith("The structured output does not match")
+    assert "Expecting value" in correction["text"]
 
 
 def test_codex_adapter_timeout_interrupts_turn(tmp_path: Path) -> None:
@@ -1398,24 +1412,10 @@ def test_codex_tool_schema_validation_and_result_helpers() -> None:
         match=r"does not support JSON Schema format 'regex' at properties\.matcher",
     ):
         codex_adapter_module._output_json_schema(UnsupportedFormattedOutput)
-    assert (
-        codex_adapter_module._parse_structured_result(
-            CodexTurnResult(text='{"response":"plain"}', turn={}), str
-        )
-        == "plain"
-    )
-    assert (
-        codex_adapter_module._parse_structured_result(
-            CodexTurnResult(text='{"response":true}', turn={}),
-            documented_bool,
-        )
-        is True
-    )
+    assert codex_adapter_module._structured_answer(str, '{"response":"plain"}') == "plain"
+    assert codex_adapter_module._structured_answer(documented_bool, '{"response":true}') is True
     with pytest.raises(CodexAppServerProtocolError, match="'response' field"):
-        codex_adapter_module._parse_structured_result(
-            CodexTurnResult(text='{"value":true}', turn={}),
-            bool,
-        )
+        codex_adapter_module._structured_answer(bool, '{"value":true}')
     assert (
         codex_adapter_module._dynamic_tool_spec(ToolSpec(fn=unannotated, name="unannotated"))[
             "inputSchema"

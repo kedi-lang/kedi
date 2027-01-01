@@ -484,7 +484,7 @@ def test_codex_follow_up_turns_continue_the_same_thread_and_sandbox(tmp_path: Pa
             tools={"execute_code": bridge.execute_code},
             tool_context=copy_context(),
             turn_timeout=5,
-            follow_up=lambda: next(follow_ups, None),
+            follow_up=lambda answer: next(follow_ups, None),
             final_message_optional=True,
         )
     finally:
@@ -533,7 +533,7 @@ class _CodexClient:
         for script in self.scripts:
             await kwargs["tools"]["execute_code"](code=script)
             follow_up = kwargs["follow_up"]
-            correction = None if follow_up is None else follow_up()
+            correction = None if follow_up is None else follow_up("")
             if correction is None:
                 break
             self.corrections.append(correction)
@@ -674,7 +674,7 @@ def test_codex_client_ends_the_turn_after_the_finalize_cell(tmp_path: Path) -> N
             tools={"execute_code": bridge.execute_code},
             tool_context=copy_context(),
             turn_timeout=5,
-            follow_up=lambda: "never sent",
+            follow_up=lambda answer: "never sent",
             final_message_optional=True,
             finish_when=lambda: fields.finalized,
         )

@@ -552,11 +552,11 @@ def test_codex_follows_up_until_the_captured_tool_returned() -> None:
         corrections: list[str] = []
 
         def run_stateless_turn_sync(self, **kwargs: Any) -> CodexTurnResult:
-            self.corrections.append(kwargs["follow_up"]())
+            self.corrections.append(kwargs["follow_up"](""))
             result = kwargs["tools"]["get_time"](city="Van")
             if inspect.isawaitable(result):
                 asyncio.run(result)
-            assert kwargs["follow_up"]() is None
+            assert kwargs["follow_up"]("") is None
             return CodexTurnResult(text="done", turn={})
 
         def close(self) -> None:
@@ -823,9 +823,9 @@ def test_codex_in_codemode_follows_up_until_code_called_the_tool() -> None:
         corrections: list[str] = []
 
         async def run_stateless_turn(self, **kwargs: Any) -> CodexTurnResult:
-            self.corrections.append(kwargs["follow_up"]())
+            self.corrections.append(kwargs["follow_up"](""))
             await kwargs["tools"]["execute_code"](code=CODE)
-            assert kwargs["follow_up"]() is None
+            assert kwargs["follow_up"]("") is None
             return CodexTurnResult(text="done", turn={})
 
         def close(self) -> None:

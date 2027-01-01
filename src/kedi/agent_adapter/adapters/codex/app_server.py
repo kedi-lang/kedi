@@ -191,7 +191,7 @@ class CodexAppServerClient:
         approval_handler: ServerApprovalHandler | None = None,
         approval_context: Context | None = None,
         event_resolver: AgentMessageResolver | None = None,
-        follow_up: Callable[[], str | None] | None = None,
+        follow_up: Callable[[str], str | None] | None = None,
         final_message_optional: bool = False,
         finish_when: Callable[[], bool] | None = None,
         raise_fatal: Callable[[], None] | None = None,
@@ -229,7 +229,7 @@ class CodexAppServerClient:
         approval_handler: ServerApprovalHandler | None = None,
         approval_context: Context | None = None,
         event_resolver: AgentMessageResolver | None = None,
-        follow_up: Callable[[], str | None] | None = None,
+        follow_up: Callable[[str], str | None] | None = None,
         final_message_optional: bool = False,
         finish_when: Callable[[], bool] | None = None,
         raise_fatal: Callable[[], None] | None = None,
@@ -269,7 +269,7 @@ class CodexAppServerClient:
         await_result: AwaitResult | None = None,
         event_resolver: AgentMessageResolver | None = None,
         stop_event: StopSignal | None = None,
-        follow_up: Callable[[], str | None] | None = None,
+        follow_up: Callable[[str], str | None] | None = None,
         final_message_optional: bool = False,
         finish_when: Callable[[], bool] | None = None,
         raise_fatal: Callable[[], None] | None = None,
@@ -308,7 +308,7 @@ class CodexAppServerClient:
         await_result: AwaitResult | None = None,
         event_resolver: AgentMessageResolver | None = None,
         stop_event: StopSignal | None = None,
-        follow_up: Callable[[], str | None] | None = None,
+        follow_up: Callable[[str], str | None] | None = None,
         final_message_optional: bool = False,
         finish_when: Callable[[], bool] | None = None,
         raise_fatal: Callable[[], None] | None = None,
@@ -349,12 +349,13 @@ class CodexAppServerClient:
         await_result: AwaitResult | None,
         event_resolver: AgentMessageResolver | None,
         stop_event: StopSignal | None,
-        follow_up: Callable[[], str | None] | None = None,
+        follow_up: Callable[[str], str | None] | None = None,
         final_message_optional: bool = False,
         finish_when: Callable[[], bool] | None = None,
         raise_fatal: Callable[[], None] | None = None,
     ) -> CodexTurnResult:
-        """Run one turn, then each follow-up turn ``follow_up()`` asks for on the same thread.
+        """Run one turn, then each follow-up turn ``follow_up(answer)`` asks for on the same
+        thread.
 
         The turn runs on the thread ``thread_id``, with ``fork`` on a fork of it that takes the
         settings of ``thread_params``, and without an id on a new thread.
@@ -503,7 +504,9 @@ class CodexAppServerClient:
                     model_requests += state.model_requests
                     tool_calls += state.tool_calls
                 any_compacted = any_compacted or compacted
-                follow_up_text = None if interrupted or follow_up is None else follow_up()
+                final_message = _final_turn_message(messages)
+                answer = "" if final_message is None else final_message.text
+                follow_up_text = None if interrupted or follow_up is None else follow_up(answer)
                 if follow_up_text is None:
                     break
                 input_params = {
@@ -514,7 +517,6 @@ class CodexAppServerClient:
                 raise asyncio.CancelledError
             if raise_fatal is not None:
                 raise_fatal()
-            final_message = _final_turn_message(messages)
             if final_message is None and not interrupted and not final_message_optional:
                 raise CodexAppServerProtocolError(
                     "Codex turn completed without a final agent message."
@@ -527,7 +529,7 @@ class CodexAppServerClient:
                 with self._state_lock:
                     self._retained_threads[resolved_thread_id] = None
             return CodexTurnResult(
-                text=final_message.text if final_message is not None else "",
+                text=answer,
                 turn=completed_turn,
                 thread_id=resolved_thread_id,
                 compacted=any_compacted,
