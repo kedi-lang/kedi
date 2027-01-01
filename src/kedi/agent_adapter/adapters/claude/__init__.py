@@ -58,7 +58,7 @@ if TYPE_CHECKING:
         _claude_invocation_usage as _claude_invocation_usage,
     )
     from .messages import (
-        _claude_non_retryable_system_error as _claude_non_retryable_system_error,
+        _claude_terminal_error as _claude_terminal_error,
     )
     from .messages import (
         _claude_text_response as _claude_text_response,
@@ -134,7 +134,7 @@ _EXPORTS = {
     "_claude_assistant_text": ("messages", "_claude_assistant_text"),
     "_claude_has_tool_use": ("messages", "_claude_has_tool_use"),
     "_is_result_message": ("messages", "_is_result_message"),
-    "_claude_non_retryable_system_error": ("messages", "_claude_non_retryable_system_error"),
+    "_claude_terminal_error": ("messages", "_claude_terminal_error"),
     "_claude_invocation_usage": ("messages", "_claude_invocation_usage"),
     "_usage_int": ("messages", "_usage_int"),
     "_claude_sdk": ("tools", "_claude_sdk"),

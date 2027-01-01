@@ -17,6 +17,11 @@ credentials before running Kedi; `ANTHROPIC_API_KEY` is the common
 non-interactive path. Authentication and other non-retryable 4xx SDK events
 fail immediately with actionable context; transient retry events may continue.
 
+A login made with Claude Code's `/login` works. A login or an endpoint that is
+written in Claude Code's settings file (`apiKeyHelper`, `env`) works when the
+program names that file's source; see
+[What Claude Code Reads](#what-claude-code-reads).
+
 ## Model and Effort
 
 ```kedi
@@ -49,8 +54,35 @@ that preset rather than replacing it, preserving coding/file-tool behavior.
 ```
 
 Other supported settings are `allowed_tools`, `disallowed_tools`, `env`,
-`fallback_model`, `max_budget_usd`, `max_turns`, `permission_mode`, and
-`tools`.
+`fallback_model`, `max_budget_usd`, `max_turns`, `permission_mode`,
+`setting_sources`, and `tools`.
+
+## What Claude Code Reads
+
+On its own, Claude Code reads files of the machine it runs on and adds them to
+what the model sees. In a Kedi program it does not: a run holds what the program
+says, so it behaves the same in your checkout, on a colleague's machine and on a
+server. Name what the program needs in `> settings:`:
+
+| What | Turned on with |
+| --- | --- |
+| Your own `~/.claude/`: settings with their hooks, plugins and logins, `CLAUDE.md`, rules, skills and agents; your MCP servers | ``setting_sources: `["user"]` `` |
+| The project's `.claude/`, its `CLAUDE.md` or `AGENTS.md`, and its `.mcp.json` | ``setting_sources: `["project"]` `` |
+| `.claude/settings.local.json` and `CLAUDE.local.md` | ``setting_sources: `["local"]` `` |
+| The memory Claude Code keeps of the directory | ``env: `{"CLAUDE_CODE_DISABLE_AUTO_MEMORY": "0"}` `` |
+| The connectors of the claude.ai account it is logged in with | ``env: `{"ENABLE_CLAUDEAI_MCP_SERVERS": "true"}` `` |
+
+```kedi
+> agent: claude
+> settings:
+    setting_sources: `["project"]`
+```
+
+Settings that an organization manages apply in either case. In Python, pass the
+same names to the adapter: `ClaudeAdapter(setting_sources=["project"])`.
+
+Kedi 0.2.8 and earlier left all of this on. A program that relied on
+`CLAUDE.md`, or on a login in the settings file, has to name its source now.
 
 ## Permission Mode
 

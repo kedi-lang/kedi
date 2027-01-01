@@ -324,6 +324,7 @@ FIELD_RULES: dict[str, dict[str, ValueRule]] = {
                 "config",
                 "allowed_tools",
                 "disallowed_tools",
+                "setting_sources",
                 "tools",
             )
         },
@@ -488,6 +489,7 @@ CLAUDE_AGENT_SETTING_KEYS: Final[frozenset[str]] = frozenset(
         "max_budget_usd",
         "max_turns",
         "permission_mode",
+        "setting_sources",
         "tools",
     }
 )
