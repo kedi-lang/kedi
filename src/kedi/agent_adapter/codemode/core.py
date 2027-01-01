@@ -576,6 +576,9 @@ class CodeModeSession:
                     except asyncio.CancelledError:
                         nested.ended = "cut"
                         raise
+                    finally:
+                        if handoff.sensitive and self.submissions is not None:
+                            self.submissions.sensitive = True
             nested.ended = "ran"
             try:
                 # Media stay with the request; the code receives their placeholders.

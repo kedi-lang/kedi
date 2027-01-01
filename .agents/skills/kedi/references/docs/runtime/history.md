@@ -342,8 +342,11 @@ from the first changed message on, the open tool turn included, and drops a
 reply left empty.
 
 Use `history_archive=` for the existing exact archival of long tool loops; it
-drops the Anthropic thinking after its checkpoint in the same way. Combining it
-with this callback does not allow the callback to remove the resulting
+drops the Anthropic thinking after its checkpoint in the same way. The checkpoint
+names each archived call with its shortened arguments and how it ended, such as
+`read_text_file {"path":"notes.md"}: calls=1; success=1`, so the model does not
+make it again. Arguments of a [`sensitive`](../agentic-engineering/tools-and-use.md)
+tool are left out. Combining the archive with this callback does not allow the callback to remove the resulting
 checkpoints.
 
 Kedi clones the callback input and accepted result. Before transport it rejects

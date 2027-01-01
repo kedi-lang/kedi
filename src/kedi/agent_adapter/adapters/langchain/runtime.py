@@ -32,6 +32,7 @@ from kedi.agent_adapter.adapters.langchain.structured import (
 )
 from kedi.agent_adapter.codemode.submissions import MissingOutputCorrections
 from kedi.agent_adapter.compaction.archive import HistoryArchiveSettings, cache_epoch_key
+from kedi.agent_adapter.compaction.archived_calls import ToolScope
 from kedi.agent_adapter.compaction.langchain_archive import LangChainArtifactHistoryProcessor
 from kedi.agent_adapter.conversation import AdapterConversationContext
 from kedi.agent_adapter.history.processing import (
@@ -119,6 +120,7 @@ class LangChainRunMiddleware(AgentMiddleware):
         *,
         archive: HistoryArchiveSettings | None,
         tool_retries: int,
+        scoped_tools: ToolScope = tuple,
         history_processor: HistoryProcessorRunner[Any] | None = None,
         model_id: str | None = None,
         conversation: AdapterConversationContext | SubagentConversationContext | None = None,
@@ -126,7 +128,11 @@ class LangChainRunMiddleware(AgentMiddleware):
     ) -> None:
         # The run asks again for a missing output.
         self.corrected = corrected
-        self.archiver = LangChainArtifactHistoryProcessor(archive) if archive is not None else None
+        self.archiver = (
+            LangChainArtifactHistoryProcessor(archive, tools=scoped_tools)
+            if archive is not None
+            else None
+        )
         self.tool_retries = tool_retries
         self.history_processor = history_processor
         self.model_id = model_id

@@ -133,7 +133,10 @@ def test_a_projection_without_codemode_refuses_submissions() -> None:
     ],
 )
 def test_a_record_names_the_field_type_and_size(value: Any, size: str) -> None:
-    assert submission_record("f", "T", value) == {"field": "f", "type": "T", "size": size}
+    record = {"field": "f", "type": "T", "size": size}
+    assert submission_record("f", "T", value) == {**record, "value": value}
+    # A value that came from a `sensitive` tool is not shown.
+    assert submission_record("f", "T", value, sensitive=True) == record
 
 
 def test_a_media_value_is_recorded_without_a_copy() -> None:
@@ -292,7 +295,7 @@ def test_with_history_a_large_field_is_recorded_as_an_artifact_reference() -> No
     )
 
 
-def test_with_artifacts_disabled_a_record_holds_no_value() -> None:
+def test_with_artifacts_disabled_a_record_holds_a_short_value() -> None:
     seen: list[Any] = []
     source = "> history: enabled\n> artifacts:\n    enabled: false\n" + ROWS_SOURCE
 
@@ -300,8 +303,43 @@ def test_with_artifacts_disabled_a_record_holds_no_value() -> None:
     assert _run(source, adapter, conversation_state=ConversationState()) == (400, 7)
     assert _cells(seen[-1])[0]["submitted"] == [
         {"field": "rows", "type": "list[int]", "size": "400 items"},
-        {"field": "n", "type": "int", "size": "1 byte"},
+        {"field": "n", "type": "int", "size": "1 byte", "value": 7},
     ]
+
+
+@pytest.mark.parametrize("threshold", ["enabled: false", "threshold: 4kb"])
+@pytest.mark.parametrize("risk", ["sensitive", "read_only"])
+def test_a_field_submitted_after_a_sensitive_call_does_not_show_its_value(
+    risk: str, threshold: str
+) -> None:
+    seen: list[Any] = []
+    code = (
+        "pin = await read_pin()\nawait submit_output_field('pin', pin)\n"
+        "await submit_output_field('pages', [pin] * 400)"
+    )
+    source = f"""> history: enabled
+> artifacts:
+    {threshold}
+@read_pin() -> str:
+  > tool:
+      risk: {risk}
+  = pin-4711
+> approval: allow
+> codemode:
+    preload_tools: read_pin
+    submit_outputs: enabled
+> use: read_pin
+>> Read [pin: str] and [pages: list[str]].
+= `len(pages)`
+"""
+    state = ConversationState()
+    assert _run(source, PydanticAdapter(_submitting(code, seen)), conversation_state=state) == 400
+    pin, pages = _cells(seen[-1])[0]["submitted"]
+    shown = risk == "read_only"
+    assert ("value" in pin) is shown and ("pin-4711" in json.dumps([pin, pages])) is shown
+    assert pages["size"] == "400 items"
+    if "artifact" in pages:
+        assert pages["artifact"]["sensitive"] is not shown
 
 
 # ------------------------------------------------------------------ LangChain
@@ -721,9 +759,11 @@ class _Artifacts:
 def test_a_field_is_bound_to_an_artifact_without_reading_it_in_the_sandbox() -> None:
     records: list[Any] = []
 
-    def record(name: str, type_text: str, value: Any, artifact: Any) -> dict[str, Any]:
+    def record(
+        name: str, type_text: str, value: Any, artifact: Any, sensitive: bool
+    ) -> dict[str, Any]:
         records.append(artifact)
-        return submission_record(name, type_text, value, artifact)
+        return submission_record(name, type_text, value, artifact, sensitive)
 
     fields = SubmittedFields(
         {"rows": list[int]}, record=record, artifacts=_Artifacts({"artifact_7": [1, 2, 3]})

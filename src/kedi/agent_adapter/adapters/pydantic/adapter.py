@@ -440,7 +440,9 @@ class PydanticAdapter(HookRegistrationMixin, Agent[AgentDepsT, OutputDataT]):
             kwargs["capabilities"] = _with_capability(
                 kwargs.get("capabilities"),
                 PydanticArtifactHistoryCapability,
-                lambda: PydanticArtifactHistoryCapability(history_archive),
+                lambda: PydanticArtifactHistoryCapability(
+                    history_archive, tools=lambda: self.scoped_tool_specs
+                ),
             )
         kwargs["capabilities"] = _with_capability(
             kwargs.get("capabilities"),

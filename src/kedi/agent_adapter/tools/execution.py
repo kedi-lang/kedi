@@ -21,7 +21,7 @@ from ..approvals.policy import (
     resolve_tool_approval,
     resolve_tool_approval_async,
 )
-from .records import current_tool_call_tracker
+from .records import current_tool_call_tracker, note_sensitive_call
 from .scope import (
     RequiredToolCalls,
     _defer_artifact_admission,
@@ -623,13 +623,9 @@ def _approval_request_for_canonical_arguments(
     reason: str | None = None,
     tool_reason_enabled: bool = False,
 ) -> ApprovalRequest:
-    static_risk = _validated_risk(tool.risk, tool.name)
-    resolved_risk = (
-        _validated_risk(tool.risk_resolver(arguments), tool.name)
-        if tool.risk_resolver is not None
-        else static_risk
-    )
-    risk = max((static_risk, resolved_risk), key=_RISK_ORDER.__getitem__)
+    risk = tool_call_risk(tool, arguments)
+    if risk == "sensitive":
+        note_sensitive_call()
     return ApprovalRequest.create(
         tool_name=tool.name,
         arguments=arguments,
@@ -640,6 +636,16 @@ def _approval_request_for_canonical_arguments(
         reason=reason,
         tool_reason_enabled=tool_reason_enabled,
     )
+
+
+def tool_call_risk(tool: ToolSpec, arguments: Mapping[str, Any]) -> ToolRisk:
+    """The risk of one call: the tool's own, or a higher one its arguments bring."""
+
+    risk = _validated_risk(tool.risk, tool.name)
+    if tool.risk_resolver is None:
+        return risk
+    resolved = _validated_risk(tool.risk_resolver(arguments), tool.name)
+    return max((risk, resolved), key=_RISK_ORDER.__getitem__)
 
 
 def arguments_after_approval(
