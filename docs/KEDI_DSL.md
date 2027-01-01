@@ -3380,11 +3380,17 @@ This language rename does not change the Python `system=` configuration API.
   tools remain part of the agent behavior. Non-interactive Claude runs default
   to `permission_mode: acceptEdits`, allowing those built-in file tools to
   complete; set `permission_mode` explicitly to override it. Set `tools`
-  explicitly if you want a narrower Claude tool surface. Codex exposes its
-  harness tools through its own `sandbox`, `approval_policy`, and `cwd`
-  settings; its default sandbox is `workspace-write` so read/write harness tools
-  are eligible unless narrowed by settings. Unknown setting names are parser/LSP
-  errors.
+  explicitly if you want a narrower Claude tool surface. Claude Code reads
+  nothing of its own unless the program names it. Its settings files (with their
+  hooks, plugins, MCP servers and logins), skills, agents, `CLAUDE.md` and
+  `AGENTS.md` come with ``setting_sources: `["user", "project", "local"]` ``, or
+  the ones of these you want; its memory of the directory comes with
+  ``env: `{"CLAUDE_CODE_DISABLE_AUTO_MEMORY": "0"}` ``, and the connectors of a
+  claude.ai account with ``env: `{"ENABLE_CLAUDEAI_MCP_SERVERS": "true"}` ``.
+  Codex exposes its harness tools through its own `sandbox`, `approval_policy`,
+  and `cwd` settings; its default sandbox is `workspace-write` so read/write
+  harness tools are eligible unless narrowed by settings. Unknown setting names
+  are parser/LSP errors.
 
   Accepted setting names per adapter (from `kedi.agent_profile.settings`):
 
@@ -3393,7 +3399,7 @@ This language rename does not change the Python `system=` configuration API.
   | Kedi (every adapter) | `context_limit`, `early_fields`, `media_limit`, `realtime`, `request_retries`, `tool_reason`, `voice` |
   | Pydantic AI | `decision_boolean_threshold`, `decision_tool_call_threshold`, `extra_body`, `extra_headers`, `frequency_penalty`, `logit_bias`, `max_tokens`, `parallel_tool_calls`, `presence_penalty`, `response_cache`, `response_cache_ttl`, `seed`, `service_tier`, `stop_sequences`, `store`, `temperature`, `thinking`, `timeout`, `tool_choice`, `top_p` |
   | LangChain | `api_key`, `base_url`, `callbacks`, `configurable_fields`, `configurable_prefix`, `decision_boolean_threshold`, `decision_tool_call_threshold`, `disable_streaming`, `extra_body`, `extra_headers`, `frequency_penalty`, `logit_bias`, `max_retries`, `max_tokens`, `metadata`, `model_kwargs`, `organization`, `parallel_tool_calls`, `presence_penalty`, `rate_limiter`, `reasoning`, `reasoning_effort`, `response_cache`, `response_cache_ttl`, `seed`, `stop`, `stop_sequences`, `store`, `stream_usage`, `streaming`, `tags`, `temperature`, `timeout`, `tool_choice`, `top_p` |
-  | Claude | `allowed_tools`, `cwd`, `disallowed_tools`, `env`, `fallback_model`, `max_budget_usd`, `max_turns`, `permission_mode`, `tools` |
+  | Claude | `allowed_tools`, `cwd`, `disallowed_tools`, `env`, `fallback_model`, `max_budget_usd`, `max_turns`, `permission_mode`, `setting_sources`, `tools` |
   | Codex | `approval_policy`, `config`, `cwd`, `model_provider`, `personality`, `sandbox`, `service_tier`, `summary`, `timeout` |
   | ACP | `cwd`, `env`, `timeout` |
 
@@ -3624,8 +3630,9 @@ This language rename does not change the Python `system=` configuration API.
     size, and the value under the artifact policy. A value under the artifact
     threshold is inline (`value`); a larger one is an artifact reference
     (`artifact`) that a later turn reads with the artifact tools; with
-    artifacts disabled the entry has no value. The conversation's stored turn
-    holds the same entries. Only these copies are artifacts: the capture holds
+    artifacts disabled the entry holds a value of up to 1 KB, and only the type
+    and size of a larger one. After a call to a `sensitive` tool an entry never
+    shows its value. The conversation's stored turn holds the same entries. Only these copies are artifacts: the capture holds
     the native value. Without history, the cell result is unchanged.
 
   Plain text calls (`[reply] << ...`) are unchanged. A `Stream[...]`, speech or
@@ -3810,7 +3817,9 @@ delivered output is never replayed or combined with another model's stream.
 
 Model changes preserve portable history and completed tool results, not stale
 provider-specific response IDs, server conversation IDs, or incompatible cache
-settings. History-processor continuation resets remain in effect. Incompatible
+settings. A model's reasoning stays with the provider that wrote it: on LangChain the next
+model goes on without it, and Kedi warns. The model that wrote it still gets it back when its
+turn comes again. History-processor continuation resets remain in effect. Incompatible
 server-owned state, output/tool/media contracts, or explicit model settings must
 fail rather than silently degrade requirements. Selection is invocation-local
 and does not change concurrent calls' primary models. See
@@ -5384,7 +5393,10 @@ langchain_adapter = LangChainAdapter(
 ```
 
 This stores old, completed tool exchanges exactly and retains a bounded checkpoint
-with their artifact reference. It is not a semantic summarizer and does not add a
+with their artifact reference. The checkpoint names each archived call with how it
+ended, so the model does not make it again: arguments are shortened to 240
+characters, the newest 40 distinct calls keep them, and those of a `sensitive`
+call are left out. It is not a semantic summarizer and does not add a
 DSL compaction mode. User instructions, unresolved tool lifecycles, earlier
 checkpoints and the recent tail remain intact. Missing/disabled artifact storage
 or storage/quota errors leave history unchanged. Configure an appropriate retention

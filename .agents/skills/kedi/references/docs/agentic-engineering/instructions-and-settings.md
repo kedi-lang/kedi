@@ -167,8 +167,10 @@ request budgets; Kedi does not mutate user SDK clients to do so.
 ACP accepts `cwd`, `env`, and `timeout`. Codex accepts fields including `cwd`,
 `sandbox`, `approval_policy`, `config`, `model_provider`, `service_tier`, and
 `timeout`. Claude accepts fields including `cwd`, `env`, `tools`,
-`allowed_tools`, `disallowed_tools`, `permission_mode`, `max_turns`, and
-`max_budget_usd`.
+`allowed_tools`, `disallowed_tools`, `permission_mode`, `max_turns`,
+`max_budget_usd`, and `setting_sources`, which names the settings files and
+project instructions that Claude Code
+[may read](../agent-adapters/claude.md#what-claude-code-reads).
 
 ```kedi
 > agent: acp:
@@ -245,6 +247,7 @@ directive-value registry (`src/kedi/directive_values.py`) where one exists.
 | `sandbox` | Filesystem sandbox policy: `read-only`, `workspace-write`, `danger-full-access` | Codex |
 | `seed` | Integer value | Pydantic AI, LangChain |
 | `service_tier` | Provider service tier: `auto`, `default`, `flex`, `priority` | Pydantic AI, Codex |
+| `setting_sources` | Backtick Python list or mapping | Claude |
 | `stop` | No DSL value rule; validated by the selected adapter | LangChain |
 | `stop_sequences` | Backtick Python list or mapping | Pydantic AI, LangChain |
 | `store` | Boolean: `true`/`false` | Pydantic AI, LangChain |

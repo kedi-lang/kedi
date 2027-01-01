@@ -1,6 +1,5 @@
 from __future__ import annotations
 
-from collections import Counter
 from dataclasses import replace
 from typing import Any, cast
 
@@ -10,7 +9,6 @@ from pydantic_ai.messages import (
     BaseToolReturnPart,
     ModelMessage,
     ModelMessagesTypeAdapter,
-    ModelRequest,
     ModelResponse,
     ToolReturnPart,
 )
@@ -31,12 +29,15 @@ from .archive import (
 from .archive import (
     ProviderInputPressure as _ProviderInputPressure,
 )
+from .archived_calls import ArchivedCall, ToolScope
 from .pydantic_codec import PydanticHistoryCodec
 
 
 class PydanticArtifactHistoryProcessor(ArtifactHistoryProcessor[ModelMessage]):
-    def __init__(self, settings: PydanticHistoryArchiveSettings | None = None) -> None:
-        super().__init__(PydanticHistoryCodec(), settings)
+    def __init__(
+        self, settings: PydanticHistoryArchiveSettings | None = None, *, tools: ToolScope = tuple
+    ) -> None:
+        super().__init__(PydanticHistoryCodec(), settings, tools=tools)
 
     def serialize(self, messages: list[ModelMessage]) -> object:
         return ModelMessagesTypeAdapter.dump_python(messages, mode="json")
@@ -51,15 +52,17 @@ class PydanticArtifactHistoryProcessor(ArtifactHistoryProcessor[ModelMessage]):
     ) -> ModelMessage:
         return _with_provider_input_baseline(message, baseline_tokens)
 
-    def tool_outcomes(self, messages: list[ModelMessage]) -> tuple[str, ...]:
-        return _tool_outcomes(messages)
+    def tool_calls(self, messages: list[ModelMessage]) -> list[ArchivedCall]:
+        return _tool_calls(messages)
 
 
 class PydanticArtifactHistoryCapability(ProcessHistory[Any]):
     """Pydantic history hook plus a stable prompt-cache epoch per checkpoint."""
 
-    def __init__(self, settings: PydanticHistoryArchiveSettings | None = None) -> None:
-        self.archiver = PydanticArtifactHistoryProcessor(settings)
+    def __init__(
+        self, settings: PydanticHistoryArchiveSettings | None = None, *, tools: ToolScope = tuple
+    ) -> None:
+        self.archiver = PydanticArtifactHistoryProcessor(settings, tools=tools)
         super().__init__(processor=self.archiver)
 
     async def before_model_request(
@@ -86,30 +89,18 @@ class PydanticArtifactHistoryCapability(ProcessHistory[Any]):
         return None
 
 
-def _tool_outcomes(messages: list[ModelMessage]) -> tuple[str, ...]:
-    calls: Counter[str] = Counter()
-    results: Counter[tuple[str, str]] = Counter()
+def _tool_calls(messages: list[ModelMessage]) -> list[ArchivedCall]:
+    calls: dict[str, BaseToolCallPart] = {}
+    ended: list[ArchivedCall] = []
     for message in messages:
-        if isinstance(message, ModelResponse):
-            calls.update(
-                part.tool_name for part in message.parts if isinstance(part, BaseToolCallPart)
-            )
-        elif isinstance(message, ModelRequest):
-            for part in message.parts:
-                if isinstance(part, ToolReturnPart):
-                    results[(part.tool_name, part.outcome)] += 1
-                elif isinstance(part, BaseToolReturnPart) and part.tool_name is not None:
-                    results[(part.tool_name, "completed")] += 1
-    summaries: list[str] = []
-    for tool_name in sorted(calls):
-        statuses = ", ".join(
-            f"{status}={count}"
-            for (name, status), count in sorted(results.items())
-            if name == tool_name
-        )
-        suffix = f"; {statuses}" if statuses else ""
-        summaries.append(f"{tool_name}: calls={calls[tool_name]}{suffix}")
-    return tuple(summaries)
+        for part in message.parts:
+            if isinstance(part, BaseToolCallPart):
+                calls[part.tool_call_id] = part
+            elif isinstance(part, BaseToolReturnPart) and part.tool_call_id in calls:
+                call = calls[part.tool_call_id]
+                status = part.outcome if isinstance(part, ToolReturnPart) else "completed"
+                ended.append(ArchivedCall(call.tool_name, call.args_as_dict(), status))
+    return ended
 
 
 def _latest_checkpoint_id(messages: list[ModelMessage]) -> str | None:

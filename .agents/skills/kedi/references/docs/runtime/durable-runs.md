@@ -127,9 +127,10 @@ the journal, so a cut turn follows `--interrupted-tools` too. An A2A task that i
 followed does not: nothing is sent twice. A message to an A2A agent that failed
 before the agent named a task counts as cut, since the agent may have it.
 
-These rules are tested with scripted agents. A cut turn of an ACP agent, an A2A
-agent and a JSON-RPC bridge was also continued live. Codex and Claude were last
-tried live on an earlier state of this code.
+These rules are tested with scripted agents. A cut turn of Codex, an ACP agent,
+an A2A agent and a JSON-RPC bridge was also continued with a local endpoint in the
+model's place. Real models, and Claude Code itself, were last tried on an earlier
+state of this code.
 
 ## When Something Changed
 

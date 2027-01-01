@@ -441,7 +441,9 @@ await finalize()
   fields its cell submitted under `submitted`: name, type, size, and the value
   under the [artifact policy](#artifact-boundary). A value under the threshold
   is inline, a larger one is an `ArtifactRef` that later turns read with the
-  artifact tools, and with artifacts disabled the entry holds no value. The
+  artifact tools. With artifacts disabled the entry holds a value of up to
+  1 KB, and only the type and size of a larger one. Once the code has called a
+  [`sensitive`](tools-and-use.md) tool, an entry never shows its value. The
   capture itself always holds the native value.
 
 Plain text calls are unchanged, and a `Stream[...]`, speech or image capture in

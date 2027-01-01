@@ -316,7 +316,17 @@ def _is_result_message(sdk: Any, message: Any) -> bool:
     return hasattr(message, "structured_output") or hasattr(message, "is_error")
 
 
-def _claude_non_retryable_system_error(sdk: Any, message: Any) -> str | None:
+def _claude_terminal_error(sdk: Any, message: Any, sources: Sequence[str]) -> str | None:
+    """Why the session ends with ``message``: no login, or an answer the API will not change."""
+
+    assistant = getattr(sdk, "AssistantMessage", None)
+    if assistant is not None and isinstance(message, assistant):
+        if getattr(message, "error", None) != "authentication_failed":
+            return None
+        return (
+            f"Claude authentication failed: {_claude_assistant_text(sdk, message)}; log in with "
+            f"Claude Code or set ANTHROPIC_API_KEY{_login_in_a_settings_file(sources)}"
+        )
     system_message = getattr(sdk, "SystemMessage", None)
     if (
         system_message is None
@@ -331,10 +341,21 @@ def _claude_non_retryable_system_error(sdk: Any, message: Any) -> str | None:
     detail = f": {error}" if isinstance(error, str) and error else ""
     if status in {401, 403}:
         return (
-            f"Claude authentication failed (HTTP {status}){detail}; "
-            "check ANTHROPIC_API_KEY and Claude endpoint settings"
+            f"Claude authentication failed (HTTP {status}){detail}; check ANTHROPIC_API_KEY and "
+            f"Claude endpoint settings{_login_in_a_settings_file(sources)}"
         )
     return f"Claude request failed with non-retryable HTTP {status}{detail}"
+
+
+def _login_in_a_settings_file(sources: Sequence[str]) -> str:
+    """A login or an endpoint can stand in Claude Code's settings, which a run reads when asked."""
+
+    if sources:
+        return ""
+    return (
+        ". Kedi does not read Claude Code's settings files: for a login or an endpoint in "
+        '~/.claude/settings.json, add setting_sources: `["user"]` to > settings:'
+    )
 
 
 def _claude_session_state(result: Any, options: Any, *, compacted: bool) -> dict[str, Any]:

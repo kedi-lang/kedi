@@ -164,6 +164,8 @@ Model changes preserve portable history and tool results, not incompatible
 response IDs, server conversation IDs, or cache settings. History-processor
 continuation resets stay in effect. Incompatible required server state or
 output/tool/media/settings contracts fail instead of being silently discarded.
+On LangChain, a model's signed or encrypted reasoning does not move to the next
+model: the run goes on without it, and Kedi warns.
 One invocation's selection does not change another's primary.
 
 For Python constructor and SDK retry controls, see

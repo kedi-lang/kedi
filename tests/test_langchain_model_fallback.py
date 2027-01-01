@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import asyncio
+import warnings
 from typing import Any
 
 import pytest
@@ -24,6 +25,7 @@ from kedi.agent_adapter.execution import RunDeadlineExceeded
 from kedi.agent_adapter.history.processing import HistoryProcessingError
 from kedi.agent_adapter.invocation import observe_invocations
 from kedi.agent_profile import AgentProfile
+from kedi.lang import compile_program, parse_program
 from kedi.run_budget import RunBudget, RunBudgetExceeded, run_budget_scope
 from tests.test_langchain_branch_parity import ScriptedModel, tool_spec
 
@@ -207,27 +209,27 @@ async def test_completed_business_tool_is_not_replayed_after_fallback():
 
 @pytest.mark.asyncio
 @pytest.mark.parametrize(
-    ("written", "asked"),
+    ("written", "warned"),
     [
         (
             [
                 {"type": "reasoning", "id": "rs_1", "summary": []},
                 {"type": "function_call", "name": "terminal", "call_id": "call-1"},
             ],
-            ["primary", "backup", "primary", "backup"],
+            False,
         ),
-        # The primary cannot take another model's signed reasoning, so it is not asked again.
+        # The primary goes on without the other model's signed reasoning.
         (
             [
                 {"type": "thinking", "thinking": "private", "signature": "signed"},
                 {"type": "tool_use", "name": "terminal", "id": "call-1", "input": {"step": 7}},
             ],
-            ["primary", "backup", "backup"],
+            True,
         ),
     ],
     ids=["responses", "signed-reasoning"],
 )
-async def test_the_fallback_model_goes_on_with_what_it_wrote(written, asked):
+async def test_the_fallback_model_goes_on_with_what_it_wrote(written, warned):
     calls = []
     call = {"name": "terminal", "args": {"step": 7}, "id": "call-1"}
     primary = candidate("primary", [http_error(), http_error()], calls)
@@ -237,11 +239,17 @@ async def test_the_fallback_model_goes_on_with_what_it_wrote(written, asked):
         calls,
     )
     adapter = LangChainAdapter(primary, fallback_models=[backup], request_retries=0)
-    with adapter.tool_scope([tool_spec(lambda step: "recorded")]):
+    with (
+        adapter.tool_scope([tool_spec(lambda step: "recorded")]),
+        warnings.catch_warnings(record=True) as caught,
+    ):
+        warnings.simplefilter("always")
         assert await adapter.invoke(prompt="Record once") == "done"
-    assert [name for name, _ in calls] == asked
-    answers = [m.content for m in calls[-1][1] if isinstance(m, AIMessage)]
-    assert answers == [written]
+    assert [name for name, _ in calls] == ["primary", "backup", "primary", "backup"]
+    answers = [[m for m in sent if isinstance(m, AIMessage)] for _, sent in calls[2:]]
+    assert [[m.content for m in sent] for sent in answers] == [[[]], [written]]
+    assert [m.tool_calls[0]["args"] for sent in answers for m in sent] == [{"step": 7}] * 2
+    assert any("without the reasoning" in str(w.message) for w in caught) is warned
 
 
 @pytest.mark.asyncio
@@ -264,9 +272,15 @@ async def test_the_fallback_model_corrects_its_own_reply():
         ],
         request_retries=0,
     )
-    result = await adapter.produce(template="Where? [city]", output_schema={"city": str})
+    with pytest.warns(UserWarning, match="without the reasoning"):
+        result = await adapter.produce(template="Where? [city]", output_schema={"city": str})
     assert result.city == "Istanbul"
-    assert [name for name, _ in calls] == ["primary", "backup", "backup"]
+    assert [name for name, _ in calls] == ["primary", "backup", "primary", "backup"]
+    # The cut-off reply held nothing but reasoning: the primary does not see an empty message.
+    assert [[m.content for m in sent if isinstance(m, AIMessage)] for _, sent in calls[2:]] == [
+        [],
+        [cut_off.content],
+    ]
 
 
 @pytest.mark.asyncio
@@ -387,15 +401,33 @@ def test_server_only_continuation_cannot_silently_lose_context(
         prepare_model_history(request, switching=True)
 
 
-def test_signed_reasoning_cannot_be_replayed_to_another_model():
-    model = candidate("backup", [], [])
+@pytest.mark.parametrize(
+    "reasoning",
+    [
+        {"type": "thinking", "thinking": "private", "signature": "signed"},
+        {"type": "redacted_thinking", "data": "sealed"},
+        {"type": "reasoning", "id": "rs_1", "summary": [], "encrypted_content": "sealed"},
+        {"type": "reasoning_content", "reasoning_content": {"text": "private"}},
+        {"reasoning_content": "private"},
+    ],
+    ids=["claude", "claude-redacted", "openai", "bedrock", "open-models"],
+)
+def test_another_model_goes_on_without_the_reasoning(reasoning):
+    written = {"type": "text", "text": "Berlin", "extras": {"signature": "signed"}}
+    block = [reasoning] if "type" in reasoning else []
     previous = AIMessage(
-        content=[{"type": "thinking", "thinking": "private", "signature": "signed"}],
+        content=[*block, written],
+        additional_kwargs={} if block else reasoning,
         response_metadata={"kedi_fallback_model": "other"},
     )
-    request = ModelRequest(model=model, messages=[previous], model_settings={})
-    with pytest.raises(HistoryProcessingError):
-        prepare_model_history(request)
+    request = ModelRequest(
+        model=candidate("backup", [], []), messages=[previous], model_settings={}
+    )
+    with pytest.warns(UserWarning, match="without the reasoning of the one before it"):
+        prepared = prepare_model_history(request)
+    assert prepared.messages[0].content == [{"type": "text", "text": "Berlin", "extras": {}}]
+    assert prepared.messages[0].additional_kwargs == {}
+    assert previous.content == [*block, written]
 
 
 @pytest.mark.asyncio
@@ -539,7 +571,7 @@ def test_a_reasoning_item_without_a_summary_has_nothing_to_replay():
     assert prepared.messages[0].content == [{"type": "text", "text": "done"}]
 
 
-@pytest.mark.parametrize("kind", ["reasoning", "computer_use", "unknown-provider-block"])
+@pytest.mark.parametrize("kind", ["computer_use", "unknown-provider-block"])
 def test_nonportable_content_blocks_fail_instead_of_disappearing(kind):
     request = ModelRequest(
         model=candidate("backup", [], []),
@@ -550,14 +582,13 @@ def test_nonportable_content_blocks_fail_instead_of_disappearing(kind):
         prepare_model_history(request, switching=True)
 
 
-@pytest.mark.parametrize("key", ["reasoning", "reasoning_content", "thinking", "refusal"])
-def test_provider_reasoning_and_refusals_are_not_silently_discarded(key):
+def test_a_refusal_is_not_silently_discarded():
     request = ModelRequest(
         model=candidate("backup", [], []),
-        messages=[AIMessage(content="", additional_kwargs={key: "private"})],
+        messages=[AIMessage(content="", additional_kwargs={"refusal": "No."})],
         model_settings={},
     )
-    with pytest.raises(HistoryProcessingError, match="reasoning/refusal"):
+    with pytest.raises(HistoryProcessingError, match="refusal"):
         prepare_model_history(request, switching=True)
 
 
@@ -569,7 +600,7 @@ def test_provider_reasoning_and_refusals_are_not_silently_discarded(key):
 async def test_stream_events_only_mark_visible_content(event, started):
     from uuid import uuid4
 
-    state = _StreamProgress()
+    state = _StreamProgress("key")
     callback = _ProgressHandler(state)
     await callback.on_llm_new_token("", run_id=uuid4())
     assert state.started is False
@@ -584,7 +615,7 @@ async def test_tool_call_stream_chunks_prevent_replay_without_text_tokens():
     from langchain_core.messages import AIMessageChunk
     from langchain_core.outputs import ChatGenerationChunk
 
-    state = _StreamProgress()
+    state = _StreamProgress("key")
     await _ProgressHandler(state).on_llm_new_token(
         "",
         run_id=uuid4(),
@@ -693,3 +724,50 @@ async def test_candidate_without_native_tool_binding_is_rejected():
         await LangChainModelFallbackMiddleware(
             NoTools(responses=[], outcomes=[], ledger=[])
         ).awrap_model_call(request, handler)
+
+
+def test_a_later_call_of_the_conversation_keeps_the_models_own_reasoning(monkeypatch):
+    """Kedi builds the model of a model ID again for every call, and a saved conversation goes on
+    in another process. A fallback that never ran must not cost the model its reasoning."""
+    from langchain_openai import ChatOpenAI
+
+    thought = {"type": "reasoning", "id": "rs_1", "summary": [], "encrypted_content": "private"}
+    models, sent = [], []
+
+    async def answer(self, messages, *args, **kwargs):
+        models.append(self)
+        sent.append([m.content for m in messages if isinstance(m, AIMessage)])
+        content = [thought, {"type": "text", "text": "ok"}]
+        return ChatResult(generations=[ChatGeneration(message=AIMessage(content=content))])
+
+    monkeypatch.setenv("OPENAI_API_KEY", "test")
+    monkeypatch.setattr(ChatOpenAI, "_agenerate", answer)
+    source = (
+        "> history: enabled\n> model: openai/gpt-6.1\n> fallback: openai/gpt-6-luna\n"
+        "[a] << one\n[b] << two\n= <a> <b>\n"
+    )
+    with warnings.catch_warnings():
+        warnings.filterwarnings("error", message=".*without the reasoning")
+        assert (
+            compile_program(parse_program(source), agent=LangChainAdapter()).run_main() == "ok ok"
+        )
+    assert models[0].root_async_client is not models[1].root_async_client
+    assert sent[0] == [] and sent[1][0][0] == thought
+
+
+@pytest.mark.asyncio
+async def test_the_same_model_under_another_account_does_not_get_the_reasoning():
+    calls = []
+    thought = {"type": "reasoning", "summary": [], "encrypted_content": "private"}
+    tool_call = {"name": "record", "args": {"step": 7}, "id": "call-1"}
+    first = AIMessage(content=[thought], tool_calls=[tool_call])
+    primary = candidate("same", [first, http_error()], calls)
+    backup = candidate("same", [AIMessage(content="done")], calls)
+    adapter = LangChainAdapter(primary, fallback_models=[backup], request_retries=0)
+    with (
+        adapter.tool_scope([tool_spec(lambda step: "recorded")]),
+        pytest.warns(UserWarning, match="without the reasoning"),
+    ):
+        assert await adapter.invoke(prompt="Record once") == "done"
+    answers = [[m.content for m in sent if isinstance(m, AIMessage)] for _, sent in calls]
+    assert answers == [[], [[thought]], [[]]]

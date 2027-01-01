@@ -97,6 +97,7 @@ class ToolResultHandoff:
     def __init__(self) -> None:
         self.tracker: ToolCallTracker | None = None
         self.observer: Callable[[BaseException, ToolCallRecord], Awaitable[None]] | None = None
+        self.sensitive = False  # a `sensitive` tool ran in this call
 
     async def fail(self, error: BaseException, stage: FailureStage) -> None:
         if self.tracker is None:
@@ -128,6 +129,14 @@ def defer_tool_handoff(handoff: ToolResultHandoff) -> Generator[None, None, None
         yield
     finally:
         _handoff.reset(token)
+
+
+def note_sensitive_call() -> None:
+    """Tell the code that made this call, if code did, that the call is a ``sensitive`` one."""
+
+    handoff = _handoff.get()
+    if handoff is not None:
+        handoff.sensitive = True
 
 
 def register_tool_handoff(

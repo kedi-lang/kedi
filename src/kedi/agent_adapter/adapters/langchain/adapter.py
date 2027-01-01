@@ -1393,6 +1393,7 @@ class LangChainAdapter(HookRegistrationMixin):
             LangChainTextStreamMiddleware(),
             LangChainRunMiddleware(
                 archive=self._history_archive,
+                scoped_tools=lambda: self.scoped_tool_specs,
                 history_processor=self._history_processor_runner,
                 model_id=_history_processor_model_id(model),
                 tool_retries=self._tool_retries,

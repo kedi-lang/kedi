@@ -1796,6 +1796,22 @@ def test_a_claude_turn_with_another_tool_or_hook_is_another_turn(
     assert "watch" in hooked["hooks"]["pre_tool_use"][0]
 
 
+def test_a_claude_turn_that_reads_other_settings_is_another_turn(
+    hook: Recorder, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Which files and which environment Claude Code reads decide what it answers."""
+    from kedi.agent_adapter.adapters.claude import ClaudeAdapter
+    from tests.test_agent_adapters import _install_fake_claude_sdk
+
+    _install_fake_claude_sdk(monkeypatch)
+    for settings in ("", "setting_sources: `['project']`", "env: `{'LEVEL': 'high'}`", "cwd: /"):
+        source = f"> settings:\n    {settings}\n" if settings else ""
+        program = parse_program(f"{source}[x] << Go.\n")
+        compile_program(program, agent=ClaudeAdapter(model="claude")).run_main()
+    sessions = [turn.subject["session"] for turn in hook.of("turn")]
+    assert len(sessions) == 4 and all(sessions.count(session) == 1 for session in sessions)
+
+
 @pytest.mark.parametrize("compacts", [True, False])
 def test_a_replayed_claude_turn_still_says_that_it_compacted(
     hook: Recorder, monkeypatch: pytest.MonkeyPatch, compacts: bool

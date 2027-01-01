@@ -16,10 +16,10 @@ from kedi.agent_adapter.adapters.claude.messages import (
     _claude_final_text,
     _claude_instructions,
     _claude_invocation_usage,
-    _claude_non_retryable_system_error,
     _claude_session_cost_before,
     _claude_session_place,
     _claude_session_state,
+    _claude_terminal_error,
     _is_result_message,
     _observe_claude_message,
     _output_json_schema,
@@ -95,6 +95,13 @@ CLAUDE_CODE_TOOLS_PRESET: Mapping[str, str] = {
 
 
 CLAUDE_CODE_PERMISSION_MODE = "acceptEdits"
+
+# What Claude Code adds to a run by itself and no setting source covers: the memory it keeps of
+# the directory, and the connectors of the claude.ai account it is logged in with.
+CLAUDE_CODE_OWN_CONTEXT_OFF: Mapping[str, str] = {
+    "CLAUDE_CODE_DISABLE_AUTO_MEMORY": "1",
+    "ENABLE_CLAUDEAI_MCP_SERVERS": "false",
+}
 
 # The tool Claude Code answers a structured request with: Kedi asked for it, so no approval
 # policy stands between the model and its answer.
@@ -337,9 +344,11 @@ class ClaudeAdapter(HookRegistrationMixin):
                 def observe_message(message: Message) -> None:
                     nonlocal result, compacted, message_index
                     check_hooks()
-                    system_error = _claude_non_retryable_system_error(sdk, message)
-                    if system_error is not None:
-                        raise RuntimeError(system_error)
+                    terminal_error = _claude_terminal_error(
+                        sdk, message, options.setting_sources or ()
+                    )
+                    if terminal_error is not None:
+                        raise RuntimeError(terminal_error)
                     if resolver is not None:
                         message_index = _observe_claude_message(
                             sdk,
@@ -546,6 +555,13 @@ class ClaudeAdapter(HookRegistrationMixin):
             validate_claude_native_compaction(compaction)
         options_kwargs.setdefault("tools", dict(CLAUDE_CODE_TOOLS_PRESET))
         options_kwargs.setdefault("permission_mode", CLAUDE_CODE_PERMISSION_MODE)
+        # A run holds what its program says. Claude Code's settings files bring instructions, hooks,
+        # plugins and servers of their own, so a program names the sources it wants.
+        options_kwargs.setdefault("setting_sources", [])
+        options_kwargs["env"] = {
+            **CLAUDE_CODE_OWN_CONTEXT_OFF,
+            **dict(options_kwargs.get("env") or {}),
+        }
         model = self._model_for_run()
         if model is not None:
             options_kwargs["model"] = model
