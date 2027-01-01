@@ -3071,6 +3071,42 @@ def test_claude_adapter_fails_fast_on_non_retryable_api_retry(
         asyncio.run(ClaudeAdapter(model="claude").invoke(prompt="hello"))
 
 
+def test_claude_reads_only_what_the_program_names(monkeypatch: pytest.MonkeyPatch) -> None:
+    events = _install_fake_claude_sdk(monkeypatch)
+    source = """
+> approval: allow
+[x] << Hello.
+> settings:
+    setting_sources: `["project"]`
+    env: `{"CLAUDE_CODE_DISABLE_AUTO_MEMORY": "0", "REGION": "eu"}`
+[y] << Hello again.
+"""
+    compile_program(parse_program(source), agent=ClaudeAdapter("claude")).run_main()
+
+    own = {"CLAUDE_CODE_DISABLE_AUTO_MEMORY": "1", "ENABLE_CLAUDEAI_MCP_SERVERS": "false"}
+    assert [(options["setting_sources"], options["env"]) for options in events["options"]] == [
+        ([], own),
+        (["project"], {**own, "CLAUDE_CODE_DISABLE_AUTO_MEMORY": "0", "REGION": "eu"}),
+    ]
+
+
+@pytest.mark.parametrize("sources", [None, ["user"]], ids=["no-source", "user"])
+def test_claude_says_where_a_missing_login_can_be(
+    monkeypatch: pytest.MonkeyPatch, sources: list[str] | None
+) -> None:
+    events = _install_fake_claude_sdk(monkeypatch)
+    sdk = sys.modules["claude_agent_sdk"]
+    message = sdk.AssistantMessage([sdk.TextBlock("Not logged in · Please run /login")])
+    message.error = "authentication_failed"
+    events["prefix_message"] = message
+    adapter = ClaudeAdapter("claude", **({"setting_sources": sources} if sources else {}))
+
+    with pytest.raises(RuntimeError, match="Not logged in") as caught:
+        asyncio.run(adapter.invoke(prompt="hello"))
+    hint = 'setting_sources: `["user"]`'
+    assert (hint in str(caught.value)) is (sources is None)
+
+
 def test_claude_adapter_allows_transient_api_retry_events(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:

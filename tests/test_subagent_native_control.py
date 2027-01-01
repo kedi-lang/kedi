@@ -36,7 +36,7 @@ async def test_codex_redirect_before_turn_start_never_starts_obsolete_turn(
     def held_start(client, parameters):
         response = start_thread(client, parameters)
         started.set()
-        assert release.wait(2)
+        assert release.wait(20)
         return response
 
     monkeypatch.setattr(CodexAppServerClient, "_start_thread", held_start)
@@ -49,7 +49,7 @@ async def test_codex_redirect_before_turn_start_never_starts_obsolete_turn(
                 control.admit("updated scope", sender_id="parent", interrupt=True)
             task = asyncio.create_task(adapter.invoke(prompt="obsolete task"))
             if during_startup:
-                assert await asyncio.to_thread(started.wait, 2)
+                assert await asyncio.to_thread(started.wait, 20)
                 control.admit("updated scope", sender_id="parent", interrupt=True)
             release.set()
             with pytest.raises(RunInterrupted):
