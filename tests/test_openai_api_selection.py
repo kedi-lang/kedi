@@ -16,7 +16,6 @@ from langchain_anthropic import ChatAnthropic
 from openai import AsyncOpenAI
 from pydantic_ai.models import infer_model
 from pydantic_ai.models.openai import OpenAIChatModel, OpenAIResponsesModel
-from pydantic_ai.providers.openai import OpenAIProvider
 from pydantic_ai.realtime.openai import OpenAIRealtimeModel
 
 from kedi.agent_adapter.adapters import LangChainAdapter, PydanticAdapter
@@ -210,6 +209,7 @@ def _two_turns(
     base_url: str = OPENAI,
     turns: str = TEXT_TURNS,
     result: str = "answer 2",
+    mode: str = "agent",
 ) -> list[tuple[str, dict[str, Any]]]:
     """The URL and body of each request of a two-turn agent conversation; nothing is sent."""
 
@@ -223,27 +223,44 @@ def _two_turns(
 
     transport = httpx.MockTransport(handle)
     client = httpx.AsyncClient(transport=transport)
-    adapter: Any
-    if backend == "langchain":
-        adapter = LangChainAdapter(
-            model,
-            model_settings={"base_url": base_url},
-            http_client=httpx.Client(transport=transport),
-            http_async_client=client,
+    build = AsyncOpenAI.__init__
+    with pytest.MonkeyPatch.context() as patch:
+        # The client Pydantic AI builds for an ID sends nothing either.
+        patch.setattr(
+            AsyncOpenAI,
+            "__init__",
+            lambda sdk, **given: build(sdk, **{**given, "http_client": client}),
         )
-    else:
-        sdk = AsyncOpenAI(base_url=base_url, http_client=client, max_retries=0)
-        adapter = PydanticAdapter(
-            OpenAIResponsesModel("gpt-6-luna", provider=OpenAIProvider(openai_client=sdk))
+        adapter: Any = PydanticAdapter(model)
+        if backend == "langchain":
+            adapter = LangChainAdapter(
+                model,
+                model_settings={"base_url": base_url},
+                http_client=httpx.Client(transport=transport),
+                http_async_client=client,
+            )
+        runtime = compile_program(
+            parse_program(f"> history: enabled\n{settings}{turns}"), **{mode: adapter}
         )
-    runtime = compile_program(
-        parse_program(f"> history: enabled\n{settings}{turns}"), agent=adapter
-    )
-    try:
-        assert runtime.run_main() == result
-    finally:
-        runtime.artifacts.close()
+        try:
+            assert runtime.run_main() == result
+        finally:
+            runtime.artifacts.close()
     return seen
+
+
+UNSTORED = "> settings:\n  store: false\n"
+
+
+@pytest.mark.parametrize("backend", ["pydantic", "langchain"])
+@pytest.mark.parametrize("mode", ["agent", "adapter"])
+def test_storage_is_openais_default_unless_the_program_says(backend: str, mode: str) -> None:
+    for _url, body in _two_turns(backend, mode=mode):
+        assert "store" not in body
+    for store in (True, False):
+        settings = f"> settings:\n  store: {str(store).lower()}\n"
+        for _url, body in _two_turns(backend, mode=mode, settings=settings):
+            assert body["store"] is store
 
 
 def test_langchain_sends_an_openai_id_to_the_responses_api() -> None:
@@ -255,7 +272,7 @@ def test_langchain_sends_an_openai_id_to_the_responses_api() -> None:
 
 @pytest.mark.parametrize("backend", ["pydantic", "langchain"])
 def test_store_false_keeps_a_conversation_off_openais_storage(backend: str) -> None:
-    [first, second] = _two_turns(backend, settings="> settings:\n  store: false\n")
+    [first, second] = _two_turns(backend, settings=UNSTORED)
     assert first[1]["store"] is second[1]["store"] is False
     # Nothing is stored to continue from: the turn sends the history itself, and no item
     # that only the storage could resolve.
@@ -264,6 +281,15 @@ def test_store_false_keeps_a_conversation_off_openais_storage(backend: str) -> N
     assert "One." in history and "answer 1" in history
     for item in second[1]["input"]:
         assert item.get("type") != "reasoning" or item["encrypted_content"] == "sealed"
+    # The model still reads its own reasoning.
+    assert "reasoning" in [item.get("type") for item in second[1]["input"]]
+
+
+@pytest.mark.parametrize("backend", ["pydantic", "langchain"])
+def test_a_model_without_reasoning_is_not_asked_for_it(backend: str) -> None:
+    [first, _second] = _two_turns(backend, model="openai/gpt-4o", settings=UNSTORED)
+    assert first[1]["store"] is False
+    assert not first[1].get("include")
 
 
 @pytest.mark.parametrize("backend", ["pydantic", "langchain"])
@@ -272,7 +298,7 @@ def test_a_typed_turn_leaves_no_call_without_its_output(backend: str, store: boo
     # OpenAI refuses such a request, whether the call is in the input or in the stored response.
     [_, second] = _two_turns(
         backend,
-        settings="" if store else "> settings:\n  store: false\n",
+        settings=f"> settings:\n  store: {str(store).lower()}\n",
         turns=">> The code is [code: str].\n>> The code is now [code: str].\n= <code>\n",
         result="X2",
     )

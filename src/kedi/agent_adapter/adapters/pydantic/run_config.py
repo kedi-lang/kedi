@@ -17,6 +17,11 @@ from pydantic_ai.tools import (
     RunContext,
 )
 
+from kedi.agent_adapter.adapters.pydantic.approval_gate import (
+    ApprovalGate,
+    GatedAgent,
+    bring_tools,
+)
 from kedi.agent_adapter.adapters.pydantic.capabilities import (
     _KediEmptyToolResultCapability,
     _KediRequiredToolCapability,
@@ -181,6 +186,10 @@ def _run_kwargs(
             run_kwargs["model_settings"] = cache_settings
     toolsets = self._toolsets_for_run()
     caller_toolsets = _toolset_sequence(run_kwargs.get("toolsets"))
+    run_capabilities = [
+        *_capability_list(run_kwargs.get("capabilities")),
+        *(native.for_framework("pydantic") for native in self.active_profile.native_capabilities),
+    ]
     budget = current_run_budget()
     assert_run_budget_supported(
         self,
@@ -190,7 +199,7 @@ def _run_kwargs(
         or bool(
             budget is not None
             and budget.has_limit("tool_attempt")
-            and self._has_native_approval_tools()
+            and (self._has_native_approval_tools() or bring_tools(run_capabilities))
         ),
     )
     if caller_toolsets or toolsets:
@@ -204,7 +213,7 @@ def _run_kwargs(
             ),
             *(toolsets or ()),
         ]
-    capabilities = run_kwargs.get("capabilities")
+    capabilities = run_capabilities
     from kedi.agent_adapter.request.retry import request_retry_limit
 
     from .fallback import RequestFallbackCapability
@@ -330,14 +339,12 @@ def _run_kwargs(
             _OutputGuardCorrection,
             lambda: _OutputGuardCorrection(guards.output, submissions),
         )
-    if approval_resolution == "kedi" and (
-        caller_toolsets or toolsets is not None or deferred or self._has_native_approval_tools()
-    ):
+    # Always there: a capability can bring its tools once the run has started.
+    if approval_resolution == "kedi":
         capabilities = self._with_deferred_approval_capability(capabilities)
-    elif approval_resolution == "external" and (
-        caller_toolsets or toolsets is not None or deferred or self._has_native_approval_tools()
-    ):
+    else:
         capabilities = self._with_external_approval_capability(capabilities)
+    capabilities = _with_capability(capabilities, ApprovalGate, lambda: ApprovalGate(self))
     capabilities = _with_capability(
         capabilities, _KediEmptyToolResultCapability, _KediEmptyToolResultCapability
     )
@@ -412,17 +419,20 @@ def _with_telemetry_capability(
     return capabilities
 
 
+def _capability_list(existing: object | None) -> list[Any]:
+    if existing is None:
+        return []
+    if not isinstance(existing, (list, tuple)):
+        raise TypeError("Pydantic AI capabilities must be a list or tuple.")
+    return list(existing)
+
+
 def _with_capability(
     existing: object | None,
     capability_type: type[Any],
     factory: Callable[[], Any],
 ) -> list[Any]:
-    if existing is None:
-        capabilities: list[Any] = []
-    elif isinstance(existing, (list, tuple)):
-        capabilities = list(existing)
-    else:
-        raise TypeError("Pydantic AI capabilities must be a list or tuple.")
+    capabilities = _capability_list(existing)
     if not any(isinstance(capability, capability_type) for capability in capabilities):
         capabilities.append(factory())
     return capabilities
@@ -467,4 +477,4 @@ def _agent_for_produce(self: PydanticAdapter[Any, Any]) -> Agent[Any, Any]:
         if name not in {"tools", "toolsets"}
     }
     # The adapter's own model, not another one from its ID: that would keep the SDK's retries.
-    return Agent(self.model, **init_kwargs)
+    return GatedAgent(self.model, **init_kwargs)

@@ -5,6 +5,7 @@ from dataclasses import replace
 from time import monotonic
 from typing import (
     Any,
+    Collection,
     Mapping,
     Sequence,
 )
@@ -61,8 +62,8 @@ def _langchain_approval_middleware(
     profile: AgentProfile,
     tools: Sequence[ToolSpec],
     approval_ceiling: Sequence[ApprovalPolicy | None] = (),
-    approval_enabled: bool = True,
     tool_reason: bool = False,
+    control_tools: Collection[str] = (),
 ) -> Any:
     """Bridge Kedi hook and approval semantics into LangChain's tool lifecycle."""
 
@@ -89,7 +90,14 @@ def _langchain_approval_middleware(
                     "LangChain emitted an incomplete tool call.",
                 )
 
-            tool = known_tools.get(tool_name, _langchain_external_tool_spec(tool_name))
+            tool = known_tools.get(tool_name)
+            if tool is None:
+                tool = _langchain_external_tool_spec(tool_name)
+                if getattr(request, "tool", None) is not None:
+                    from .native import added_tool_policy
+
+                    policy = added_tool_policy(profile, tool_name)
+                    tool = replace(tool, capability_policy=policy)
             call_id = str(tool_call_id or new_tool_call_id())
             origin = _langchain_hook_origin(tool, getattr(request, "tool", None))
             try:
@@ -104,7 +112,8 @@ def _langchain_approval_middleware(
                     origin=origin,
                     native_tool_name=tool_name,
                 )
-                if approval_enabled:
+                # Kedi asks about the calls a CodeMode program makes, one by one.
+                if tool_name not in control_tools:
                     policies = tuple(approval_ceiling)
                     local_policy = tool_approval_policy(tool, profile.approval, final_arguments)
                     if local_policy is not None or not policies:

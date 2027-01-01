@@ -126,6 +126,10 @@ class KediPromise:
 
     # -- safe, non-resolving introspection ---------------------------------------------
 
+    def is_resolved(self) -> bool:
+        """Whether ``resolve()`` returns at once, without waiting for anything."""
+        return self._resolved
+
     def __repr__(self) -> str:
         # NEVER resolves and NEVER raises — safe for logging / debuggers / error rendering.
         state = "resolved" if self._resolved else "pending"

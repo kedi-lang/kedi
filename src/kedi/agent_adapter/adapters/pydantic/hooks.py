@@ -35,8 +35,8 @@ from pydantic_ai.tools import (
     ToolDefinition,
 )
 
+from kedi.agent_adapter.adapters.pydantic.approval_gate import names_another_tool
 from kedi.agent_adapter.adapters.pydantic.capabilities import (
-    _KediDeferredApprovalCapability,
     _KediExternalApprovalCapability,
     _KediRequiredToolCapability,
     _KediTelemetryCapability,
@@ -86,7 +86,6 @@ class _KediHookCapability(AbstractCapability[Any]):
         return CapabilityOrdering(
             wraps=(
                 PydanticCodeModeCapability,
-                _KediDeferredApprovalCapability,
                 _KediExternalApprovalCapability,
                 _KediRequiredToolCapability,
                 _KediToolResultCapability,
@@ -102,6 +101,8 @@ class _KediHookCapability(AbstractCapability[Any]):
         tool_def: ToolDefinition,
         args: ValidatedToolArgs,
     ) -> ValidatedToolArgs:
+        if names_another_tool(ctx, call):
+            return args
         if ctx.tool_call_approved:
             tool, origin = self.adapter._hook_tool_for_call(call.tool_name, tool_def)
             self.adapter._remember_hook_tool(call.tool_call_id, tool, origin)
@@ -138,7 +139,8 @@ class _KediHookCapability(AbstractCapability[Any]):
         args: ValidatedToolArgs,
         handler: WrapToolExecuteHandler,
     ) -> Any:
-        del ctx
+        if names_another_tool(ctx, call):
+            return await handler(args)
         self.adapter._remember_hook_started(call.tool_call_id)
         try:
             with track_tool_call(call.tool_call_id) as tracker:
@@ -242,7 +244,8 @@ class _KediHookCapability(AbstractCapability[Any]):
         args: ValidatedToolArgs,
         result: Any,
     ) -> Any:
-        del ctx
+        if names_another_tool(ctx, call):
+            return result
         tool, origin = self.adapter._hook_tool_for_call_id(
             call.tool_call_id,
             self.adapter._hook_tool_for_call(call.tool_name, tool_def),
@@ -303,8 +306,9 @@ class _KediHookCapability(AbstractCapability[Any]):
         args: ValidatedToolArgs,
         error: Exception,
     ) -> Any:
-        del ctx
-        if isinstance(error, (ApprovalRequired, HookDeniedError, ToolApprovalDenied)):
+        if names_another_tool(ctx, call) or isinstance(
+            error, (ApprovalRequired, HookDeniedError, ToolApprovalDenied)
+        ):
             raise error
         await self._dispatch_failure(
             call=call,
@@ -336,6 +340,12 @@ def _hook_tool_for_call(
             tool, capability_policy=capability_mcp_policy(self.active_profile, server_identity)
         )
         origin = "mcp"
+    elif self.active_profile.native_capabilities:
+        from dataclasses import replace
+
+        from .approval_gate import native_policy
+
+        tool = replace(tool, capability_policy=native_policy(self, tool_def))
     return tool, origin
 
 

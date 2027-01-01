@@ -10,6 +10,7 @@ from typing import Any
 from kedi.agent_adapter.models import (
     OpenAIApi,
     is_openai_endpoint,
+    keeps_encrypted_reasoning,
     openai_api,
     without_sdk_retries,
 )
@@ -18,6 +19,7 @@ from kedi.agent_adapter.prefix_cache import openai_base_url
 from .structured import as_earlier_claude, with_native_output
 
 _PARALLEL = "parallel_tool_calls"
+_ENCRYPTED_REASONING = "reasoning.encrypted_content"
 
 _OPENAI_APIS: Mapping[str, OpenAIApi] = {"openai-chat": "chat", "openai-responses": "responses"}
 
@@ -51,7 +53,7 @@ def chat_model_from_id(model_id: str, settings: Mapping[str, Any]) -> Any:
     if "store" in settings and stores_answers(chat):
         chat = chat.model_copy(update={"store": settings["store"]})
     if type(chat).__name__ == "ChatOpenAI":
-        chat = _on_openai_api(chat, api)
+        chat = _keeping_reasoning(_on_openai_api(chat, api))
     # Kedi built this model, so its request retries own the model's retries
     # (docs/MODEL_REQUEST_RETRIES.md); a `max_retries` setting keeps the SDK's own.
     return chat if "max_retries" in settings else without_sdk_retries(chat)
@@ -75,6 +77,18 @@ def stores_answers(chat: Any) -> bool:
     """Whether the ``store`` setting is this model's: OpenAI's and those with its API. Another
     provider refuses a request that names it."""
     return "store" in (getattr(type(chat), "model_fields", None) or {})
+
+
+def _keeping_reasoning(chat: Any) -> Any:
+    """With ``store: false`` OpenAI keeps nothing, so a model's reasoning has to come back to it
+    encrypted. Pydantic AI asks for that by itself."""
+
+    if chat.use_responses_api is not True or chat.store is not False:
+        return chat
+    include: list[str] = list(chat.include or ())
+    if keeps_encrypted_reasoning(chat.model_name) and _ENCRYPTED_REASONING not in include:
+        include.append(_ENCRYPTED_REASONING)
+    return chat.model_copy(update={"include": include or None})
 
 
 def _on_openai_api(chat: Any, api: OpenAIApi | None) -> Any:

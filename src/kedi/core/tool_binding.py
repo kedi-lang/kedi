@@ -283,6 +283,7 @@ def _agent_instruction_parts(self: KediRuntime, profile: Any, adapter: Any) -> t
     if (
         getattr(profile, "tools", ())
         or profile.mcp_servers
+        or profile.native_capabilities
         or (skills is not None and skills.enabled)
     ):
         from kedi.agent_adapter.request.prompts import GROUNDING_INSTRUCTION

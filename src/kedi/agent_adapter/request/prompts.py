@@ -18,8 +18,9 @@ def _template_fill_instruction(fill: str, give: str) -> str:
         "complete requested value, without duplicating surrounding template text or adding "
         f"commentary. For 'The capital is [city].', {give} city='Paris', not 'The capital is "
         "Paris.'. Keep punctuation, delimiters, multiword names, and full sentences when they "
-        "belong to that value. Escaped brackets are literal text; brackets inside type "
-        "declarations are not additional fields. Keep related fields consistent."
+        "belong to that value. A list holds one item for each thing it names. Escaped brackets "
+        "are literal text; brackets inside type declarations are not additional fields. Keep "
+        "related fields consistent."
     )
 
 

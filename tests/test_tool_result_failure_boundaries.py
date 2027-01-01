@@ -2,12 +2,14 @@ from __future__ import annotations
 
 import asyncio
 from dataclasses import dataclass, replace
-from typing import Any
+from types import SimpleNamespace
+from typing import Any, cast
 
 import pytest
 from langchain_core.messages import ToolMessage
 
 from kedi.agent_adapter.adapters.langchain.middleware import _langchain_approval_middleware
+from kedi.agent_adapter.approvals.policy import ApprovalPolicy
 from kedi.agent_adapter.hooks import (
     AdapterHookSnapshot,
     HookDispatcher,
@@ -181,9 +183,8 @@ def test_async_body_errors_keep_execution_failure_record() -> None:
         assert raised.value.tool_call.execution_state == "raised"
 
         middleware = _langchain_approval_middleware(
-            profile=AgentProfile.empty(),
+            profile=AgentProfile(approval=ApprovalPolicy.allow()),
             tools=(ToolSpec(name="body", fn=wrapped),),
-            approval_enabled=False,
         )
 
         async def handler(request: Request) -> None:
@@ -232,7 +233,7 @@ def test_pydantic_post_hook_errors_preserve_available_records(
     ):
         asyncio.run(
             capability.after_tool_execute(
-                None,
+                cast(Any, SimpleNamespace(tool_manager=None)),
                 call=ToolCallPart("body", {}, tool_call_id="one"),
                 tool_def=ToolDefinition(name="body"),
                 args={},
@@ -549,7 +550,8 @@ def test_langchain_result_boundary_failures_do_not_become_body_retries(
     )
     tool = ToolSpec(name="body", fn=fn)
     middleware = _langchain_approval_middleware(
-        profile=AgentProfile.empty(), tools=(tool,), approval_enabled=False
+        profile=AgentProfile(approval=ApprovalPolicy.allow()),
+        tools=(tool,),
     )
     failures = []
 

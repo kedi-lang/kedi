@@ -119,6 +119,11 @@ _left_job: contextvars.ContextVar[_Job | None] = contextvars.ContextVar(
 """The job this code was started in and does not belong to: see :func:`leave_job`."""
 
 
+def running_job() -> Future | None:
+    """The job this code runs in; none on the program's main line."""
+    return _running_job.get()
+
+
 def leave_job() -> None:
     """What runs in this context from now on goes on by itself, a subagent or a live session: the
     job it was started in can end before it."""

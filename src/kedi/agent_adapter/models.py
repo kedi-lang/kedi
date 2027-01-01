@@ -337,6 +337,15 @@ def openai_api(model_name: str, base_url: object) -> OpenAIApi:
     return "chat" if chat_audio or profile.get("openai_chat_supports_web_search") else "responses"
 
 
+def keeps_encrypted_reasoning(model_name: str) -> bool:
+    """Whether OpenAI gives this model's reasoning encrypted; it refuses to for the others."""
+
+    from pydantic_ai.models import infer_model_profile
+
+    profile = cast("Mapping[str, Any]", infer_model_profile(f"openai:{model_name}"))
+    return bool(profile.get("openai_supports_encrypted_reasoning_content"))
+
+
 def pydantic_model_id(model_id: str) -> str:
     """The Pydantic AI ID of a model ID, which names OpenAI's API: ``openai-responses:gpt-6-luna``."""
 

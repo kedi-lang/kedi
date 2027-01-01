@@ -14,6 +14,7 @@ from pydantic_ai.models.wrapper import WrapperModel
 from pydantic_ai.settings import ModelSettings
 
 from kedi import _durability
+from kedi.agent_adapter.adapters.pydantic.approval_gate import names_another_tool
 from kedi.agent_adapter.tools.specs import ToolSpec
 
 
@@ -81,6 +82,8 @@ class KediDurabilityCapability(AbstractCapability[Any]):
     async def wrap_tool_execute(
         self, ctx: Any, *, call: Any, tool_def: Any, args: Any, handler: Any
     ) -> Any:
+        if names_another_tool(ctx, call):
+            return await handler(args)  # the tool it names has a call of its own
         spec = self.spec_of(tool_def.name)
         tool_call = _durability._ToolCall(
             "pydantic",

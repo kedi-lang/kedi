@@ -15,6 +15,8 @@ import pytest
 from langchain_core.language_models import BaseChatModel
 from langchain_core.messages import AIMessage, HumanMessage, ToolMessage
 from langchain_core.outputs import ChatGeneration, ChatResult
+from pydantic_ai import FunctionToolset
+from pydantic_ai.capabilities import Toolset
 from pydantic_ai.messages import ModelResponse, TextPart, ToolCallPart
 from pydantic_ai.models.function import FunctionModel
 
@@ -221,6 +223,28 @@ def test_agent_mode_requests_and_tool_calls_pass_the_hook(hook: Recorder, framew
     assert inspect.unwrap(call.fn) is inspect.unwrap(lookup)
     started, finished = hook.events[0], hook.events[-1]
     assert started[0] == "started" and finished[0] == "finished" and finished[2] is None
+
+
+def test_a_tool_that_only_names_another_one_does_not_pass_the_hook(hook: Recorder) -> None:
+    # Pydantic AI offers the tools of a less trusted capability through one tool that names them.
+    def model(messages: Any, info: Any) -> ModelResponse:
+        if any(p.part_kind == "tool-return" for m in messages for p in m.parts):
+            return ModelResponse(parts=[TextPart("sent")])
+        [gate] = [tool for tool in info.function_tools if tool.name.startswith("call_")]
+        args = {"tool_name": "send", "args_json": '{"to": "bob"}'}
+        return ModelResponse(parts=[ToolCallPart(gate.name, args)])
+
+    def send(to: str) -> str:
+        return f"sent to {to}"
+
+    capability = Toolset(FunctionToolset([send]), id="less").with_authority("user")
+    adapter = PydanticAdapter(FunctionModel(model), capabilities=[capability])
+    source = "> approval: allow\n[a] << Tell bob\n= <a>\n"
+    assert run(source, adapter, agent=True) == "sent"
+    calls = hook.of("tool")  # it asks for its approval, and then runs
+    assert [(call.name, call.args, call.settled) for call in calls] == [
+        ("send", {"to": "bob"}, settled) for settled in (False, True)
+    ]
 
 
 @pytest.mark.parametrize("framework", ["pydantic", "langchain"])

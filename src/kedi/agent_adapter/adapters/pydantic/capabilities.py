@@ -9,7 +9,7 @@ from typing import (
 from jsonschema.validators import validator_for
 from pydantic_ai.capabilities import (
     AbstractCapability,
-    HandleDeferredToolCalls,
+    CapabilityOrdering,
     OutputContext,
     ValidatedToolArgs,
     WrapRunHandler,
@@ -35,10 +35,13 @@ from pydantic_ai.messages import (
 )
 from pydantic_ai.models import ModelRequestContext
 from pydantic_ai.tools import (
+    DeferredToolRequests,
+    DeferredToolResults,
     RunContext,
     ToolDefinition,
 )
 
+from kedi.agent_adapter.adapters.pydantic.approval_gate import names_another_tool
 from kedi.agent_adapter.adapters.pydantic.media import tool_result_content
 from kedi.agent_adapter.adapters.pydantic.tools import (
     KEDI_APPROVAL_METADATA_KEY,
@@ -227,8 +230,9 @@ class _KediToolResultCapability(AbstractCapability[Any]):
         result: Any,
     ) -> Any:
         del args
-        if results_go_to_code():
-            # A nested CodeMode call: the code receives placeholders at its boundary.
+        if results_go_to_code() or names_another_tool(ctx, call):
+            # A nested CodeMode call: the code receives placeholders at its boundary. A call that
+            # only named another tool: that one's result was admitted.
             return result
         lowered = lower_tool_media(
             result,
@@ -442,8 +446,19 @@ def agent_event_capabilities(resolver: AgentMessageResolver) -> list[AbstractCap
     return capabilities
 
 
-class _KediDeferredApprovalCapability(HandleDeferredToolCalls[Any]):
-    """Identify Kedi's approval capability so nested preparation can deduplicate it."""
+class _KediDeferredApprovalCapability(AbstractCapability[Any]):
+    """Answer every approval of the run, before a capability of the application can."""
+
+    def __init__(self, adapter: PydanticAdapter[Any, Any]) -> None:
+        self.adapter = adapter
+
+    def get_ordering(self) -> CapabilityOrdering:
+        return CapabilityOrdering(position="outermost", wraps=[AbstractCapability])
+
+    async def handle_deferred_tool_calls(
+        self, ctx: RunContext[Any], *, requests: DeferredToolRequests
+    ) -> DeferredToolResults | None:
+        return await self.adapter._handle_deferred_tool_calls(ctx, requests)
 
 
 class _KediExternalApprovalCapability(AbstractCapability[Any]):
@@ -461,10 +476,11 @@ class _KediExternalApprovalCapability(AbstractCapability[Any]):
         args: ValidatedToolArgs,
         handler: WrapToolExecuteHandler,
     ) -> Any:
-        del ctx
         try:
             return await handler(args)
         except ApprovalRequired as exc:
+            if names_another_tool(ctx, call):
+                raise
             tool, _origin = self.adapter._hook_tool_for_call_id(
                 call.tool_call_id,
                 self.adapter._hook_tool_for_call(call.tool_name, tool_def),

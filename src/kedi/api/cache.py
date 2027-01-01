@@ -342,6 +342,11 @@ def _profile_identity(profile: AgentProfile) -> tuple[Any, ...]:
             (name, _object_identity(spec)) for name, spec in sorted(profile.tool_bindings.items())
         ),
         tuple(_stable_repr(server) for server in profile.mcp_servers),
+        tuple(
+            _object_identity(value)
+            for native in profile.native_capabilities
+            for value in native.objects.values()
+        ),
         _approval_identity(profile.approval),
         _hooks_identity(profile.hooks),
         _hooks_identity(profile._hook_enforcement),

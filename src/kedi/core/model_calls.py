@@ -179,7 +179,9 @@ def _may_name_media(
 
     takes = any(type_holds_media(output_type) for output_type in output_types)
     return (takes or tools_take_media(tools)) and (
-        bool(attachments) or tools_may_return_media(tools) or bool(profile.mcp_servers)
+        bool(attachments)
+        or tools_may_return_media(tools)
+        or bool(profile.mcp_servers or profile.native_capabilities)
     )
 
 

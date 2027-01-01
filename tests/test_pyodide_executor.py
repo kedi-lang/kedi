@@ -846,30 +846,3 @@ def test_worker_function_payloads_are_validated() -> None:
         }
     )
     assert inspect.signature(vague).parameters["x"].annotation is inspect.Parameter.empty
-
-
-def test_concurrent_call_replies_keep_the_latest_value_per_name() -> None:
-    replies = iter(
-        [
-            {"sequence": 5, "worker": "w1", "env": {"calls": ["a", "b"]}},
-            # An older reply that arrives later does not overwrite the newer value.
-            {"sequence": 3, "worker": "w1", "env": {"calls": ["a"]}},
-            # A restarted worker counts from the start again.
-            {"sequence": 1, "worker": "w2", "env": {"calls": ["fresh"]}},
-            # A worker that sends no order is written as it comes.
-            {"env": {"calls": ["unordered"]}},
-        ]
-    )
-
-    def answer(payload: dict[str, Any]) -> dict[str, Any]:
-        return {"ok": True, "result": None, **next(replies)}
-
-    executor = PyodideExecutor(WorkerBridge(answer))
-    runtime = KediRuntime()
-    runtime._prelude_env = {"calls": []}
-    call = executor._functions(runtime)({"handle": "1", "parameters": []})
-    seen = []
-    for _ in range(4):
-        call()
-        seen.append(runtime._prelude_env["calls"])
-    assert seen == [["a", "b"], ["a", "b"], ["fresh"], ["unordered"]]

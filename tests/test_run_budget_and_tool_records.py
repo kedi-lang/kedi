@@ -18,6 +18,7 @@ import kedi
 from kedi.agent_adapter.adapters.langchain import LangChainAdapter
 from kedi.agent_adapter.adapters.langchain.middleware import _langchain_approval_middleware
 from kedi.agent_adapter.adapters.pydantic import PydanticAdapter
+from kedi.agent_adapter.approvals.policy import ApprovalPolicy
 from kedi.agent_adapter.hooks import (
     AdapterHookSnapshot,
     HookDispatcher,
@@ -492,7 +493,8 @@ def test_langchain_result_error_after_body_return_is_not_model_feedback() -> Non
     wrapped = with_body_retry(body, ToolRetryPolicy(retries=2), isolate_arguments=False)
     tool = python_callable_tool_spec("echo", wrapped)
     middleware = _langchain_approval_middleware(
-        profile=AgentProfile.empty(), tools=(tool,), approval_enabled=False
+        profile=AgentProfile(approval=ApprovalPolicy.allow()),
+        tools=(tool,),
     )
     dispatcher = HookDispatcher(
         HookDispatcherSnapshot.compose(

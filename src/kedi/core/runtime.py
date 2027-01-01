@@ -632,12 +632,14 @@ class KediRuntime:
         from kedi.agent_adapter.telemetry import adapter_shortname
         from kedi.agent_profile import MODEL_SETTING_KEYS, AgentProfileOverrideUnsupported
         from kedi.agent_profile.compaction import CompactionSettingsError
+        from kedi.agent_profile.native import check_native_capabilities
 
         validate_adapter_requirements(
             adapter=adapter,
             requirements=profile.requirements,
             origins=dict(profile.requirement_origins),
         )
+        check_native_capabilities(profile, adapter)
         if profile.fallback_models:
             validate_adapter_requirements(adapter=adapter, requirements=("model_fallback",))
 

@@ -48,6 +48,11 @@ OpenAI stores what the Responses API answers by default. Turn that off with
     store: false
 ```
 
+Kedi then sends the conversation itself, with the model's reasoning encrypted.
+On Pydantic AI, an image the model drew in an earlier turn is left out: OpenAI
+finds it only in its storage. To go on with it, put the image in the template,
+as in `Add a hat to <picture>.`
+
 To choose the API yourself, name it as the provider:
 
 | Model ID | API |

@@ -157,7 +157,7 @@ def test_every_profile_field_has_an_explicit_persistence_policy() -> None:
         "_hook_enforcement": "hook_enforcement",
         "_guard_enforcement": "guard_enforcement",
     }
-    rejected = {"tool_bindings", "subagent_bindings"}
+    rejected = {"tool_bindings", "subagent_bindings", "native_capabilities"}
     assert {
         field.name
         for field in fields(AgentProfile)
