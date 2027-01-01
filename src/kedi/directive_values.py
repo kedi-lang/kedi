@@ -250,7 +250,11 @@ FIELD_RULES: dict[str, dict[str, ValueRule]] = {
     },
     "auth": {"scheme": ValueRule("A2A authentication scheme", ("basic", "bearer", "api_key"))},
     "tool": {"risk": ValueRule("Tool side-effect risk", ("read_only", "mutating", "sensitive"))},
-    "budget": {"request_limit": NONNEGATIVE_INT, "tool_attempt_limit": NONNEGATIVE_INT},
+    "budget": {
+        "request_limit": NONNEGATIVE_INT,
+        "tool_attempt_limit": NONNEGATIVE_INT,
+        "input_token_limit": NONNEGATIVE_INT,
+    },
     "settings": {
         "tool_reason": ACTIVATION,
         "early_fields": ACTIVATION,
@@ -601,6 +605,7 @@ AdapterCapability = Literal[
     "sessions",
     "request_budget",
     "tool_attempt_budget",
+    "input_token_budget",
     "token_usage",
     "media_input",
     "image_output",
@@ -609,6 +614,13 @@ AdapterCapability = Literal[
     "native_tool_calling",
     "hooks",
 ]
+
+# The fields of `> budget:`, each with what an adapter must do to keep it.
+BUDGET_REQUIREMENTS: Mapping[str, AdapterCapability] = {
+    "request_limit": "request_budget",
+    "tool_attempt_limit": "tool_attempt_budget",
+    "input_token_limit": "input_token_budget",
+}
 
 
 def adapter_capability_names() -> frozenset[str]:

@@ -182,6 +182,7 @@ class AdapterCapabilities:
     supports_sessions: bool | None = None
     supports_request_budget: bool | None = None
     supports_tool_attempt_budget: bool | None = None
+    supports_input_token_budget: bool | None = None
     supports_token_usage: bool | None = None
     supports_media_input: bool | None = None
     supports_image_output: bool | None = None
@@ -240,6 +241,7 @@ class AdapterCapabilities:
             "sessions": self.supports_sessions,
             "request_budget": self.supports_request_budget,
             "tool_attempt_budget": self.supports_tool_attempt_budget,
+            "input_token_budget": self.supports_input_token_budget,
             "token_usage": self.supports_token_usage,
             "media_input": self.supports_media_input,
             "image_output": self.supports_image_output,

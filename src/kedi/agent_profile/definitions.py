@@ -126,6 +126,7 @@ class ProfileBudgetMember(ProfileMember):
     kind: Literal["budget"] = "budget"
     request_limit: int | None = None
     tool_attempt_limit: int | None = None
+    input_token_limit: int | None = None
 
 
 @dataclass(frozen=True, kw_only=True)

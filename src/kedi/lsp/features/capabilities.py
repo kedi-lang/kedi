@@ -16,6 +16,7 @@ from kedi.agent_adapter.registry import (
     known_adapter_shortnames,
     selection_error,
 )
+from kedi.directive_values import BUDGET_REQUIREMENTS
 from kedi.lang.ast import (
     AdapterDirectiveStmt,
     AgentDirectiveStmt,
@@ -748,15 +749,12 @@ def _budget_capability_diagnostics(
     if loc is None:
         return []
     diagnostics: list[lsp.Diagnostic] = []
-    for field, capability in (
-        ("request_limit", "request_budget"),
-        ("tool_attempt_limit", "tool_attempt_budget"),
-    ):
+    for field, capability in BUDGET_REQUIREMENTS.items():
         if getattr(directive, field) is not None:
             diagnostics.extend(
                 _unsupported_capability_diagnostics(
                     state,
-                    cast(AdapterCapability, capability),
+                    capability,
                     [loc],
                     f"{field} run budget",
                     severity=lsp.DiagnosticSeverity.Error,

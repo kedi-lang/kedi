@@ -31,7 +31,7 @@ from kedi.agent_adapter.direct import (
     send_with_fallback,
     written_answer,
 )
-from kedi.agent_adapter.invocation import InvocationUsage, report_invocation
+from kedi.agent_adapter.invocation import InvocationUsage, charge_answered, report_invocation
 from kedi.agent_adapter.request.retry import request_retry_limit
 from kedi.run_budget import admit_run_operation, assert_no_hidden_model_retries
 
@@ -277,6 +277,7 @@ async def _request(
         )
         raise
     usage = response.usage
+    charge_answered(usage)
     report_invocation(
         InvocationUsage(
             requests=1,

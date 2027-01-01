@@ -5,6 +5,7 @@ from contextlib import contextmanager
 from contextvars import ContextVar
 from dataclasses import dataclass
 from decimal import Decimal
+from typing import Any
 
 
 @dataclass(frozen=True, slots=True)
@@ -104,6 +105,16 @@ def count_invocations(budget: object, counter: InvocationObserver) -> Generator[
 
 def invocation_observer() -> InvocationObserver | None:
     return _INVOCATION_OBSERVER.get()
+
+
+def charge_answered(usage: Any) -> None:
+    """Count what an answered request read against the run's budget. A backend that measures
+    nothing says so, or says zero. (A failed request read nothing that is known.)"""
+    from kedi.run_budget import charge_input_tokens
+
+    untold = getattr(usage, "unmeasured_requests", 0) or not usage.input_tokens
+    read = None if untold else max(0, usage.input_tokens - (usage.cache_read_tokens or 0))
+    charge_input_tokens(read)
 
 
 def report_invocation(usage: InvocationUsage) -> None:

@@ -7,6 +7,7 @@ from lsprotocol import types as lsp
 
 from kedi.agent_profile import CODEMODE_SETTING_FIELDS
 from kedi.agent_profile.capabilities import CAPABILITY_DIRECTIVES
+from kedi.directive_values import BUDGET_REQUIREMENTS
 from kedi.lang.ast import (
     AwaitStmt,
     CloseStmt,
@@ -200,7 +201,7 @@ def compute_completion(
                 detail="Run budget ceiling",
                 sort_text=f"0-{name}",
             )
-            for name in ("request_limit", "tool_attempt_limit")
+            for name in BUDGET_REQUIREMENTS
         ]
     if field_prefix and _inside_directive_block(source, pos, "tool"):
         return [

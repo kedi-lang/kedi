@@ -841,6 +841,7 @@ def eval_budget_directive(
         run_budget=RunBudget(
             request_limit=stmt.request_limit,
             tool_attempt_limit=stmt.tool_attempt_limit,
+            input_token_limit=stmt.input_token_limit,
         )
     )
 
@@ -958,6 +959,7 @@ def _member_to_patch(
             run_budget=RunBudget(
                 request_limit=member.request_limit,
                 tool_attempt_limit=member.tool_attempt_limit,
+                input_token_limit=member.input_token_limit,
             )
         )
     if member.kind == "system":

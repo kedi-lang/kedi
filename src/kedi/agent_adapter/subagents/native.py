@@ -412,7 +412,6 @@ class SubagentScope:
         self._owns_lifetime = False
         self._active = False
         self._invocation_token: Any = None
-        self._request_budget_token: Any = None
         self._run_budget_scope: Any = None
 
     async def __aenter__(self) -> SubagentScope:
@@ -424,13 +423,11 @@ class SubagentScope:
         self._owner = owner
         self._owns_lifetime = existing is None
         if self._owns_lifetime:
-            from kedi.agent_adapter.request.budget import ModelRequestBudget
             from kedi.run_budget import run_budget_scope
 
             self._run_budget_scope = run_budget_scope(self.runtime.run_budget)
             self._run_budget_scope.__enter__()
             self._invocation_token = self.runtime._invocation_id.set(object())
-            self._request_budget_token = self.runtime._request_budget.set(ModelRequestBudget())
         self._token = self.runtime._native_subagent_owner.set(self._owner)
         self._active = True
         return self
@@ -469,9 +466,6 @@ class SubagentScope:
                     raise cleanup_error
         finally:
             self.runtime._native_subagent_owner.reset(self._token)
-            if self._request_budget_token is not None:
-                self.runtime._request_budget.reset(self._request_budget_token)
-                self._request_budget_token = None
             if self._invocation_token is not None:
                 self.runtime._invocation_id.reset(self._invocation_token)
                 self._invocation_token = None
