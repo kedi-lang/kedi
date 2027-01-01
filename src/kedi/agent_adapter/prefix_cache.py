@@ -362,7 +362,7 @@ def langchain_cache_settings(
     if (
         policy.continuation
         and not server_conversation
-        and not _langchain_response_storage_disabled(result, model)
+        and not response_storage_disabled(result, model)
         and not _durability._resumable()
     ):
         result.setdefault("use_previous_response_id", True)
@@ -483,7 +483,7 @@ def _pydantic_response_storage_disabled(
     return configured.get("openai_store") is False
 
 
-def _langchain_response_storage_disabled(
+def response_storage_disabled(
     result: Mapping[str, Any],
     model: str | object,
 ) -> bool:

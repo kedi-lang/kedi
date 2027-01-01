@@ -1732,7 +1732,9 @@ def test_a_claude_query_is_a_turn_and_its_kedi_tools_go_to_the_hook(
         yield sdk.ResultMessage(result=found["content"][0]["text"])
 
     setattr(sdk, "query", query)
-    adapter = ClaudeAdapter(model="claude")
+    adapter = ClaudeAdapter(
+        model="claude", mcp_servers={"docs": {"type": "http", "url": "http://docs"}}
+    )
     adapter.register_tool(
         ToolSpec(
             fn=lambda query: f"found {query}",
@@ -1750,7 +1752,13 @@ def test_a_claude_query_is_a_turn_and_its_kedi_tools_go_to_the_hook(
         [(_, turn, record)] = [event for event in hook.events if event[0] == "turn"]
         assert turn.adapter == "claude" and turn.unrecorded is None and turn.keeps
         assert turn.subject["prompt"] == "find the docs" and turn.subject["media"] == []
-        assert turn.subject["output"] is None and len(turn.subject["session"]) == 64
+        session = turn.subject["session"]
+        assert turn.subject["output"] is None
+        assert session["model"] == "claude" and session["allowed_tools"] == ["mcp__kedi__lookup"]
+        assert turn.subject["servers"] == {"docs": {"type": "http", "url": "http://docs"}}
+        [(name, _, schema, _, risk)] = turn.subject["tools"]
+        assert (name, schema["required"], risk) == ("lookup", ["query"], "mutating")
+        assert turn.subject["hooks"] == {}
         [(_, call)] = [event for event in hook.events if event[0] == "harness_tool"]
         assert (call.adapter, call.tool, call.arguments) == ("claude", "lookup", {"query": "docs"})
 
@@ -1761,6 +1769,79 @@ def test_a_claude_query_is_a_turn_and_its_kedi_tools_go_to_the_hook(
         _durability._install(Replaying())
         assert adapter.invoke_sync(prompt="find the docs") == "found docs"
         assert asked == ["find the docs"] and len(events["options"]) == 2
+    finally:
+        _durability._runtimes.pop()
+
+
+def test_a_claude_turn_with_another_tool_or_hook_is_another_turn(
+    hook: Recorder, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """A tool of the same name with other arguments must not replay what the first one did."""
+    from kedi.agent_adapter.adapters.claude import ClaudeAdapter
+    from tests.test_agent_adapters import _install_fake_claude_sdk
+
+    _install_fake_claude_sdk(monkeypatch)
+
+    def watch(event: Any) -> None: ...
+
+    for day, handlers in (("str", []), ("int", []), ("int", [watch])):
+        adapter = ClaudeAdapter(model="claude")
+        for handler in handlers:
+            adapter.on("pre_tool_use")(handler)
+        source = f"@look(day: {day}) -> str:\n  = sunny\n> use: look\n[x] << Go.\n"
+        compile_program(parse_program(source), agent=adapter).run_main()
+    text, number, hooked = [turn.subject for turn in hook.of("turn")]
+    assert text["tools"] != number["tools"] and number["tools"] == hooked["tools"]
+    assert not any(number["hooks"].values())
+    assert "watch" in hooked["hooks"]["pre_tool_use"][0]
+
+
+@pytest.mark.parametrize("compacts", [True, False])
+def test_a_replayed_claude_turn_still_says_that_it_compacted(
+    hook: Recorder, monkeypatch: pytest.MonkeyPatch, compacts: bool
+) -> None:
+    """A session that was compacted may have lost its instructions, so the next turn gives them
+    again, also when this turn is replayed from its record."""
+    import sys
+    from types import SimpleNamespace
+
+    from kedi.agent_adapter.adapters.claude import ClaudeAdapter
+    from kedi.agent_adapter.conversation import (
+        SESSION_INSTRUCTIONS,
+        AdapterConversationContext,
+        session_instructions,
+    )
+    from tests.test_agent_adapters import _install_fake_claude_sdk
+
+    _install_fake_claude_sdk(monkeypatch)
+    sdk = sys.modules["claude_agent_sdk"]
+
+    async def query(*, prompt: str, options: Any) -> Any:
+        if compacts:
+            yield sdk.SystemMessage(subtype="compact_boundary", data={})
+        yield sdk.ResultMessage(result="done")
+
+    setattr(sdk, "query", query)
+    adapter = ClaudeAdapter(model="claude")
+
+    def told() -> Any:
+        conversation = AdapterConversationContext()
+        with adapter.conversation_scope(conversation):
+            assert adapter.invoke_sync(prompt="go", instructions="Be brief.") == "done"
+        return conversation.result_state[SESSION_INSTRUCTIONS]
+
+    _durability._runtimes.append(SimpleNamespace(current_trace_frames=lambda: ()))  # type: ignore[arg-type]
+    try:
+        expected = None if compacts else session_instructions("Be brief.")
+        assert told() == expected
+        [record] = [event[2] for event in hook.events if event[0] == "turn"]
+
+        class Replaying(Recorder):
+            async def harness_turn(self, turn: _durability._Turn, run: Any) -> Any:
+                return record
+
+        _durability._install(Replaying())
+        assert told() == expected
     finally:
         _durability._runtimes.pop()
 
@@ -2382,7 +2463,9 @@ def test_a_step_for_a_tool_of_a_harness_is_handed_over_as_part_of_its_turn() -> 
         _durability._uninstall()
 
 
-def _interrupted_second_turn(tmp_path: Any, turns: Any) -> tuple[Any, list[Any], bool]:
+def _interrupted_second_turn(
+    tmp_path: Any, turns: Any, source: str = CONVERSATION
+) -> tuple[Any, list[Any], bool]:
     """The conversation's first turn replays; an earlier attempt started its second and never
     finished it. ``turns`` is what Codex's thread holds, newest first. Returns the answer, what
     the app server was sent, and whether the resumed turn said the thread keeps the attempt."""
@@ -2392,7 +2475,7 @@ def _interrupted_second_turn(tmp_path: Any, turns: Any) -> tuple[Any, list[Any],
     _durability._install(recorder)
     first, _ = _fake_codex(tmp_path, "first")
     try:
-        compile_program(parse_program(CONVERSATION), agent=first).run_main()
+        compile_program(parse_program(source), agent=first).run_main()
     finally:
         _durability._uninstall()
         first.close()
@@ -2411,7 +2494,7 @@ def _interrupted_second_turn(tmp_path: Any, turns: Any) -> tuple[Any, list[Any],
     _durability._install(Resumed())
     second, log = _fake_codex(tmp_path, "second", turns)
     try:
-        answer = compile_program(parse_program(CONVERSATION), agent=second).run_main()
+        answer = compile_program(parse_program(source), agent=second).run_main()
         sent = [json.loads(line) for line in log.read_text().splitlines()]
         return answer, sent, kept[0]
     finally:
@@ -2472,6 +2555,31 @@ def test_an_interrupted_codex_turn_that_never_reached_its_thread_is_sent_as_writ
     assert not kept
 
 
+def test_an_interrupted_codex_turn_on_a_fork_is_sent_as_written(tmp_path: Any) -> None:
+    """Another effort sends the turn to a fork, and the cut attempt's fork is not known."""
+    source = CONVERSATION.replace("[b]", "> effort: high\n[b]")
+    _, messages, kept = _interrupted_second_turn(tmp_path, [RECORDED_FIRST], source)
+    [start] = [m for m in messages if m.get("method") == "turn/start"]
+    assert start["params"]["input"] == [{"type": "text", "text": "second"}]
+    assert [m["params"]["threadId"] for m in messages if m.get("method") == "thread/fork"] == [
+        "thread-1"
+    ]
+    assert not kept
+
+
+def test_an_invalid_answer_that_was_never_recorded_goes_back_to_codex(tmp_path: Any) -> None:
+    done = {
+        "id": "turn-9",
+        "status": "completed",
+        "items": [{"type": "agentMessage", "text": "3 November"}],
+    }
+    source = CONVERSATION.replace("[b] << second", ">> second [answer: str]").replace("<b>", "ok")
+    answer, messages, kept = _interrupted_second_turn(tmp_path, [done, RECORDED_FIRST], source)
+    [start] = [m for m in messages if m.get("method") == "turn/start"]
+    assert "does not match the required schema" in start["params"]["input"][0]["text"]
+    assert answer.endswith("| ok") and kept
+
+
 def test_a_codex_turn_finished_but_never_recorded_is_taken_from_its_thread(tmp_path: Any) -> None:
     done = {
         "id": "turn-9",
@@ -2517,6 +2625,45 @@ def test_an_interrupted_async_codex_turn_without_a_thread_is_sent_as_written(tmp
         _durability._runtimes.pop()
         _durability._uninstall()
         adapter.close()
+
+
+def test_an_async_codex_turn_finished_but_never_recorded_is_taken_from_its_thread(
+    tmp_path: Any,
+) -> None:
+    import json
+    from types import SimpleNamespace
+
+    from kedi.agent_adapter.conversation import AdapterConversationContext
+
+    class Resumed(Recorder):
+        async def harness_turn(self, turn: _durability._Turn, send: Any) -> Any:
+            return await send(True)
+
+    def ask(adapter: Any, prompt: str, conversation: AdapterConversationContext) -> Any:
+        try:
+            with adapter.conversation_scope(conversation):
+                return asyncio.run(adapter.invoke(prompt=prompt))
+        finally:
+            adapter.close()
+
+    done = {
+        "id": "turn-9",
+        "status": "completed",
+        "items": [{"type": "agentMessage", "text": "kept"}],
+    }
+    first = AdapterConversationContext()
+    ask(_fake_codex(tmp_path, "first")[0], "first", first)
+    _durability._install(Resumed())
+    _durability._runtimes.append(SimpleNamespace(current_trace_frames=lambda: ()))  # type: ignore[arg-type]
+    adapter, log = _fake_codex(tmp_path, "second", [done, RECORDED_FIRST])
+    try:
+        later = AdapterConversationContext(resume_state=first.result_state)
+        assert ask(adapter, "second", later) == "kept"
+    finally:
+        _durability._runtimes.pop()
+        _durability._uninstall()
+    sent = [json.loads(line).get("method") for line in log.read_text().splitlines()]
+    assert "thread/turns/list" in sent and "turn/start" not in sent
 
 
 class Stopping(Recorder):

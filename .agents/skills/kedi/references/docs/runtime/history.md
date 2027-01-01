@@ -53,17 +53,49 @@ cleanup ownership, and cache-epoch effect commit atomically. Parallel calls
 sharing one conversation run these complete transactions in source order;
 separate conversation sessions remain independent.
 
-History is partitioned by concrete adapter and compatible model, settings, MCP,
-and tool-contract lane. Each lane keeps its native or portable message sequence,
-tool lifecycle, and stable cache identity. Changing an incompatible input starts
-a fresh native continuation rather than replaying the previous checkpoint.
-So a `> use:` or `> mcp:` in the middle of a conversation starts a new one, and
-the model does not see the turns before it: attach the tools before the first
-turn.
-Kedi does not translate private provider messages between frameworks, and tool
-calls/results remain native causal messages rather than being flattened into a
-user prompt. Artifact release and expiry do not delete or reorder existing
-messages, so a cached prefix remains append-only within its cache epoch.
+## What a Conversation Goes On Through
+
+Tools (`> use:`, `> mcp:`), `> effort:`, `> settings:` and `> instructions:` can
+change from call to call, and each call still knows the calls before it:
+
+```kedi
+> history: enabled
+
+@stock(item: str) -> str:
+  = 12 left
+
+[plan] << We sell lamps and desks. Which of the two should we look at first?
+
+> use: stock
+> effort: high
+[answer] << Check the stock of the one you chose.
+
+= <answer>
+```
+
+A conversation belongs to an agent and a model, and to where the model runs
+(`base_url`, `api_key`, `organization`, `model_provider`). Kedi carries no
+messages from one to another. The first call on another model or agent knows
+nothing of the conversation, and Kedi warns about it. A call that comes back to
+the first one knows that one's own calls, and is warned about too.
+
+What the agents do with a change:
+
+| | Tools | Instructions | Effort and settings |
+|---|---|---|---|
+| Pydantic AI, LangChain | sent with the next request | sent with the next request | sent with the next request |
+| Claude Code | given to the resumed session | in front of the request | given to the resumed session; another `cwd` starts over, with a warning |
+| Codex | start over, with a warning; in code mode the conversation goes on | in front of the request | sent with the turn, or to a fork of the thread |
+
+Anthropic binds a model's reasoning to the tools and the instructions it was made
+with. When one of them changes, Kedi leaves the earlier reasoning out and keeps
+the rest of the conversation.
+
+Each agent keeps its native or portable message sequence, tool lifecycle, and
+stable cache identity. Tool calls and results remain native causal messages rather
+than being flattened into a user prompt. Artifact release and expiry do not delete
+or reorder existing messages, so a cached prefix remains append-only within its
+cache epoch.
 
 ## User-Defined History Processing
 
@@ -190,14 +222,15 @@ total retained group count may exceed `n`. No summary model is called and no
 token-budget fit is promised. Normal edit validation still applies.
 
 Protected groups do not count toward `n`. For example, if the newest completed
-cycle contains provider-required reasoning (signed OpenAI Responses, Gemini or
-Bedrock Converse reasoning), `keep_recent_groups(1)` retains it and the newest
-unprotected completed cycle. Anthropic thinking does not protect its cycle. In
-the running cycle, each finished tool exchange is a group of its own and counts
-toward `n`. Retention can therefore differ
-between providers even for similar visible text. Inspect `group.protected` and
-`group.protected_reasons` when building a more selective policy; do not remove
-opaque replay data to force a smaller history.
+cycle contains provider-required reasoning (signed Gemini or Bedrock Converse
+reasoning), `keep_recent_groups(1)` retains it and the newest unprotected
+completed cycle. Anthropic thinking and OpenAI's encrypted reasoning do not
+protect a completed cycle. In the running cycle, each finished tool exchange is
+a group of its own and counts toward `n`, unless it carries OpenAI's encrypted
+reasoning, which protects it until the cycle is complete. Retention can
+therefore differ between providers even for similar visible text. Inspect
+`group.protected` and `group.protected_reasons` when building a more selective
+policy; do not remove opaque replay data to force a smaller history.
 
 Each `group.origins` is a tuple of frozen `HistoryOrigin` records:
 
@@ -296,15 +329,17 @@ Use `group.closed`, `group.protected`, and `group.protected_reasons` to decide
 what is editable. Retained groups may be reordered within the same protected
 boundaries, but their internal message order must remain intact. Keep the last
 request message exactly, and preserve system messages, checkpoints, unfinished
-work, and provider-required records. Signed reasoning from OpenAI Responses,
-Gemini or Bedrock Converse can therefore protect its entire group.
+work, and provider-required records. Signed reasoning from Gemini or Bedrock
+Converse can therefore protect its entire group.
 
-Anthropic thinking does not protect its group: a finished group whose replies
-carry it may be removed whole, but the callback can neither edit such a reply
-nor add one. In LangChain this covers ChatAnthropic replies, which name their
-provider. Anthropic binds each thinking block to every message before it, so
-after an accepted edit Kedi drops the Anthropic thinking from the first changed
-message on, the open tool turn included, and drops a reply left empty.
+Anthropic thinking and OpenAI's encrypted reasoning do not protect a finished
+group: it may be removed whole, but the callback can neither edit a reply that
+carries them nor add one. In LangChain this covers ChatAnthropic and ChatOpenAI
+replies, which name their provider. OpenAI's reasoning still protects the tool
+exchanges of the running cycle. Anthropic binds each thinking block to every
+message before it, so after an accepted edit Kedi drops the Anthropic thinking
+from the first changed message on, the open tool turn included, and drops a
+reply left empty.
 
 Use `history_archive=` for the existing exact archival of long tool loops; it
 drops the Anthropic thinking after its checkpoint in the same way. Combining it

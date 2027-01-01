@@ -20,10 +20,16 @@ from pydantic_ai import UsageLimits
 from pydantic_ai.exceptions import UnexpectedModelBehavior
 from pydantic_ai.usage import RunUsage
 
-from kedi.agent_adapter.adapters.langchain.chat_model import tool_call_settings
-from kedi.agent_adapter.adapters.langchain.messages import _langchain_message_text
+from kedi.agent_adapter.adapters.langchain.chat_model import closed_tool, tool_call_settings
+from kedi.agent_adapter.adapters.langchain.messages import (
+    _langchain_message_text,
+    without_response_id,
+)
 from kedi.agent_adapter.adapters.langchain.request_retry import retain_retry_continuation_reset
-from kedi.agent_adapter.adapters.langchain.structured import agent_output_strategy
+from kedi.agent_adapter.adapters.langchain.structured import (
+    agent_output_strategy,
+    native_structured_output,
+)
 from kedi.agent_adapter.codemode.submissions import MissingOutputCorrections
 from kedi.agent_adapter.compaction.archive import HistoryArchiveSettings, cache_epoch_key
 from kedi.agent_adapter.compaction.langchain_archive import LangChainArtifactHistoryProcessor
@@ -35,6 +41,7 @@ from kedi.agent_adapter.history.processing import (
 )
 from kedi.agent_adapter.invocation import InvocationUsage, charge_answered
 from kedi.agent_adapter.output_schema import OutputCorrection
+from kedi.agent_adapter.prefix_cache import response_storage_disabled
 from kedi.agent_adapter.subagents import SubagentConversationContext
 from kedi.agent_adapter.tools.dispatch import SequentialDispatchGate
 from kedi.agent_adapter.tools.errors import TerminalToolFailure
@@ -241,9 +248,16 @@ class LangChainRunMiddleware(AgentMiddleware):
             changed = True
             if request.tools or isinstance(response_format, ToolStrategy):
                 settings.update(tool_settings)
+        tools = request.tools
+        if not tools and (
+            response_format is None
+            or (not isinstance(response_format, ToolStrategy) and native_structured_output(model))
+        ):
+            model, tools = closed_tool(model, request.messages)
+            changed = changed or bool(tools)
         if changed or response_format is not request.response_format:
             request = request.override(
-                model=model, model_settings=settings, response_format=response_format
+                model=model, model_settings=settings, response_format=response_format, tools=tools
             )
         assert_no_hidden_model_retries(model)
         admit_run_operation("request")
@@ -266,6 +280,11 @@ class LangChainRunMiddleware(AgentMiddleware):
             # An unparsable response still used tokens, and may be truncated rather than wrong.
             _record_model_response(state, [exc.ai_message])
             raise
+        if response_storage_disabled({}, model):
+            # OpenAI did not keep the response, so no later request can continue from it.
+            response = replace(
+                response, result=[without_response_id(message) for message in response.result]
+            )
         messages = getattr(response, "result", ())
         _record_model_response(
             state, messages, checked=not (self.corrected and _cut_off_without_call(messages))

@@ -226,6 +226,31 @@ def test_the_bridge_calls_kedi_tools_of_its_own_run(adapters: list) -> None:
     assert run(source, adapter) == 'Where? -> {"ok": true, "result": "Ankara"}'
 
 
+def test_the_bridge_hears_of_a_python_functions_parameters(adapters: list) -> None:
+    def book(city: str, nights: int = 1) -> str:
+        """Book a room."""
+        return f"{city} for {nights}"
+
+    with RecordingEndpoint() as endpoint:
+        endpoint.script = Script(
+            final="done", text=True, tool="book", arguments={"city": "Oslo", "nights": 2}
+        )
+        adapter = JsonRpcAdapter(reference_bridge_command(f"{endpoint.base_url}/v1"))
+        adapters.append(adapter)
+        source = "> approval: allow\n> use: book\n[reply] << Book Oslo.\n= <reply>\n"
+        assert run(source, adapter, book=book) == "done"
+        first, second = endpoint.take()
+    (told,) = [
+        tool["function"]["parameters"]
+        for tool in first.body["tools"]
+        if tool["function"]["name"] == "book"
+    ]
+    assert told["properties"]["city"]["type"] == "string"
+    assert told["properties"]["nights"] == {"default": 1, "title": "Nights", "type": "integer"}
+    assert told["required"] == ["city"]
+    assert tool_results(second) == [{"ok": True, "result": "Oslo for 2"}]
+
+
 def test_bridge_requests_kedi_cannot_serve_get_typed_errors(adapters: list) -> None:
     adapter = peer("callbacks")
     adapters.append(adapter)

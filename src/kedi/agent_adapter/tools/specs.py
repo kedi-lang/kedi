@@ -92,6 +92,17 @@ def tool_parameters_schema(tool: ToolSpec) -> dict[str, Any]:
     return model.model_json_schema()
 
 
+def told_parameters(tool: ToolSpec) -> dict[str, Any] | None:
+    """What a request says of a tool's arguments, for a backend that Kedi calls the tool for.
+    ``None`` where no JSON Schema can: variadic parameters, a type such as a lock or a callable."""
+    from pydantic.errors import PydanticUserError
+
+    try:
+        return tool_parameters_schema(tool)
+    except (TypeError, PydanticUserError):
+        return None
+
+
 def tool_capability_policy(
     tool: ToolSpec, arguments: Mapping[str, Any]
 ) -> CapabilityToolPolicy | None:

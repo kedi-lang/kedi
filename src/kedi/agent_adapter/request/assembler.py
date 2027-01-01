@@ -8,7 +8,7 @@ from typing import TYPE_CHECKING, Any, Iterable
 from uuid import uuid4
 
 from ..tools.scope import required_alone
-from ..tools.specs import ToolSpec
+from ..tools.specs import ToolSpec, told_parameters
 
 if TYPE_CHECKING:
     from ...agent_profile import AgentProfile
@@ -84,25 +84,36 @@ class RunRequestAssembler:
         )
 
 
+_ENDPOINT_SETTINGS = ("api_key", "base_url", "model_provider", "organization")
+"""The settings that say where a model runs, and for whom: under another, it is another model."""
+
+
 def conversation_lane_identity(
     adapter: object,
     profile: object,
     tools: Iterable[ToolSpec],
 ) -> str:
-    """Fingerprint continuation inputs without exposing their values in the lane name."""
+    """Fingerprint what a conversation runs on, without exposing the values in the lane name.
+
+    The part before the slash is the agent and the model: under another, a call does not know the
+    turns before it. The part after it is the tools, which may change as a conversation goes on.
+    """
 
     from ..telemetry import adapter_shortname
 
     default_model = getattr(adapter, "default_model", None)
     model = default_model() if callable(default_model) else None
-    payload = {
+    shortname = adapter_shortname(adapter)
+    settings = getattr(profile, "settings", {})
+    runs_on = {
         "adapter": f"{type(adapter).__module__}.{type(adapter).__qualname__}",
-        "shortname": adapter_shortname(adapter),
-        "default_model": model,
-        "model": getattr(profile, "model", None),
-        "fallback_models": getattr(profile, "fallback_models", None),
-        "effort": getattr(profile, "effort", None),
-        "settings": dict(getattr(profile, "settings", {})),
+        "shortname": shortname,
+        "model": getattr(profile, "model", None) or model,
+        "endpoint": {name: settings[name] for name in _ENDPOINT_SETTINGS if name in settings},
+        "agent_command": getattr(profile, "agent_command", None),
+        "a2a": getattr(getattr(profile, "a2a_connection", None), "endpoint", None),
+    }
+    offered = {
         "mcp": [_mcp_definition_payload(server) for server in getattr(profile, "mcp_servers", ())],
         # Agent mode's artifact tools are not the program's: a lane mixes direct and agent
         # turns (#172).
@@ -112,15 +123,14 @@ def conversation_lane_identity(
             if (tool.metadata or {}).get("kedi_tool_kind") != "artifact_management"
         ],
     }
+    return f"{shortname}:{_digest(runs_on)}/{_digest(offered)}"
+
+
+def _digest(payload: object) -> str:
     material = json.dumps(
-        payload,
-        default=repr,
-        ensure_ascii=True,
-        separators=(",", ":"),
-        sort_keys=True,
-    ).encode()
-    digest = sha256(material).hexdigest()[:24]
-    return f"{payload['shortname']}:{digest}"
+        payload, default=repr, ensure_ascii=True, separators=(",", ":"), sort_keys=True
+    )
+    return sha256(material.encode()).hexdigest()[:24]
 
 
 def tool_definition(tool: ToolSpec) -> ToolDefinition:
@@ -129,7 +139,7 @@ def tool_definition(tool: ToolSpec) -> ToolDefinition:
     return ToolDefinition(
         name=tool.name,
         description=tool.description,
-        input_schema=tool.json_schema,
+        input_schema=told_parameters(tool),
         output_schema=tool.return_schema,
         risk=tool.risk,
         # A tool that is only a choice of `@a | @b` captures is not required on its own; Kedi

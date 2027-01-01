@@ -321,8 +321,8 @@ class SubmittedFields:
 class MissingOutputCorrections:
     """Corrections for turns that end with required work missing, like Pydantic AI's output
     retries: output fields code has not submitted, then tools that must return first (an
-    agent-mode `@` capture's tool). At most ``retries``; after that the run ends and Kedi fails
-    the call."""
+    agent-mode `@` capture's tool), then what ``invalid`` says is wrong with the answer. At most
+    ``retries``; after that the run ends and Kedi fails the call."""
 
     def __init__(
         self,
@@ -330,14 +330,17 @@ class MissingOutputCorrections:
         *,
         retries: int,
         required: RequiredToolCalls | None = None,
+        invalid: Callable[[str], str | None] | None = None,
     ) -> None:
         self.submissions = submissions
         self.required = required
+        self.invalid = invalid
         self.retries = retries
         self.sent = 0
 
-    def next(self) -> str | None:
-        """The correction to send after a turn ended, or ``None`` to let the run end."""
+    def next(self, answer: str = "") -> str | None:
+        """The correction to send after a turn ended with ``answer``, or ``None`` to let the run
+        end."""
 
         if self.sent >= self.retries:
             return None
@@ -345,23 +348,32 @@ class MissingOutputCorrections:
             text: str | None = self.submissions.missing_message()
         else:
             text = None if self.required is None else self.required.correction()
+            if text is None and self.invalid is not None:
+                text = self.invalid(answer)
         if text is not None:
             self.sent += 1
         return text
 
 
 def turn_corrections(
-    submissions: SubmittedFields | None, *, retries: int, tools: Sequence[ToolSpec]
+    submissions: SubmittedFields | None,
+    *,
+    retries: int,
+    tools: Sequence[ToolSpec],
+    invalid: Callable[[str], str | None] | None = None,
 ) -> MissingOutputCorrections | None:
-    """The corrections a run's turn needs: for submitted fields, and for the tools the current
-    call requires when the run registered them (``tools``), or ``None`` when it has neither."""
+    """The corrections a run's turn needs: for submitted fields, for the tools the current call
+    requires when the run registered them (``tools``), and for an ``invalid`` answer, or ``None``
+    when it has none of them."""
 
     from ..tools.scope import required_tool_calls_for
 
     required = required_tool_calls_for(tools)
-    if submissions is None and required is None:
+    if submissions is None and required is None and invalid is None:
         return None
-    return MissingOutputCorrections(submissions, retries=retries, required=required)
+    return MissingOutputCorrections(
+        submissions, retries=retries, required=required, invalid=invalid
+    )
 
 
 def request_submissions() -> SubmittedFields | None:

@@ -30,6 +30,10 @@ Supply a model through the CLI or Python embedding. The parent sees
 The main program actually invokes the coordinator, but the model still chooses
 whether to use its tool; configuration alone is not proof of delegation.
 
+Here `investigator` names an agent, so it runs on that agent's default model. A
+child that names neither `> model:` nor `> agent:` runs on its caller's; see
+[the child's model](subagent-limits.md#the-childs-model).
+
 Forward profile references are valid. Unknown children and cycles are rejected.
 For a graph A -> B -> C, A may call B but cannot call C unless A also lists C
 directly. The first block comment in each profile supplies its description.
@@ -37,7 +41,7 @@ directly. The first block comment in each profile supplies its description.
 An eager [capability](capabilities.md) can contribute an existing child binding
 through `> subagent:`. Its approval and hooks apply only to calls targeting that
 bound child, not every child behind the shared `delegate_task` tool. The child's
-own model and instructions remain independent. Deferred child bindings are not
+own instructions remain independent, and so does a model it names. Deferred child bindings are not
 supported in the initial capability implementation.
 
 ## Choose an Orchestration Mode

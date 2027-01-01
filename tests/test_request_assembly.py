@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import asyncio
+from collections.abc import Callable
 from dataclasses import replace
 from types import MappingProxyType
 from typing import Any, cast
@@ -30,6 +31,8 @@ from kedi.agent_adapter.request import (
     lower_request_sync,
     request_diagnostics,
 )
+from kedi.agent_adapter.request.assembler import tool_definition
+from kedi.agent_adapter.tools.conversion import python_callable_tool_spec
 from kedi.agent_adapter.tools.specs import ToolSpec
 from kedi.agent_profile import AgentProfile
 from kedi.agent_profile.capabilities import CapabilityToolPolicy
@@ -472,9 +475,9 @@ def test_async_turns_follow_reserved_source_order() -> None:
 
 def test_lane_identity_isolates_native_continuation() -> None:
     state = ConversationState(session_id="lanes")
-    with state.adapter_turn("pydantic", lane_identity="pydantic:model-a") as first:
+    with state.adapter_turn("pydantic", lane_identity="pydantic:model-a/tools") as first:
         first.result_state["message"] = "a"
-    with state.adapter_turn("pydantic", lane_identity="pydantic:model-b") as second:
+    with state.adapter_turn("pydantic", lane_identity="pydantic:model-b/tools") as second:
         assert second.resume_state == {}
         assert second.cache_key != first.cache_key
     state.close()
@@ -716,3 +719,16 @@ def test_lowering_uses_existing_adapter_surfaces_for_each_output_contract() -> N
     invalid = replace(no_instructions, output=cast(Any, object()))
     with pytest.raises(TypeError, match="Unsupported Kedi output contract"):
         lower_request_sync(adapter, invalid)
+
+
+def test_a_tool_whose_parameters_have_no_json_schema_says_so() -> None:
+    def anything(**values: int) -> str:
+        return str(values)
+
+    def calls(back: Callable[[int], int]) -> str:
+        return str(back(1))
+
+    for function in (anything, calls):
+        definition = tool_definition(python_callable_tool_spec(function.__name__, function))
+        assert definition.input_schema is None
+        assert definition.parameters == {"type": "object"}

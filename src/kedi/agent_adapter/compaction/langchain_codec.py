@@ -181,6 +181,7 @@ class LangChainHistoryCodec:
             unknown=unknown,
             provider_required=_langchain_has_signed_reasoning(message),
             bound_reasoning=_langchain_has_bound_reasoning(message),
+            sealed_reasoning=_contains_provider_replay_data(_openai_reasoning(message)),
             searchable_text=encoded.decode("utf-8", errors="replace"),
             origins=(
                 tuple(
@@ -378,7 +379,25 @@ def _langchain_has_bound_reasoning(message: object) -> bool:
     )
 
 
+def _openai_reasoning(message: object) -> list[object]:
+    """The reasoning blocks of an OpenAI Responses reply, as ChatOpenAI keeps them."""
+    response = getattr(message, "response_metadata", {})
+    content = getattr(message, "content", None)
+    if not (
+        isinstance(response, Mapping)
+        and response.get("model_provider") == "openai"
+        and isinstance(content, list)
+    ):
+        return []
+    return [
+        block
+        for block in cast("list[object]", content)
+        if isinstance(block, Mapping) and block.get("type") == "reasoning"
+    ]
+
+
 def _langchain_has_signed_reasoning(message: object) -> bool:
+    """Signed data that pins its message: all but the reasoning that leaves with its turn."""
     additional = getattr(message, "additional_kwargs", {})
     response = getattr(message, "response_metadata", {})
     if _contains_provider_replay_data(additional) or _contains_provider_replay_data(response):
@@ -390,6 +409,8 @@ def _langchain_has_signed_reasoning(message: object) -> bool:
             for block in cast("list[object]", content)
             if not (isinstance(block, Mapping) and block.get("type") in _ANTHROPIC_REASONING)
         ]
+    elif sealed := _openai_reasoning(message):
+        content = [block for block in cast("list[object]", content) if block not in sealed]
     return _contains_provider_replay_data(content)
 
 

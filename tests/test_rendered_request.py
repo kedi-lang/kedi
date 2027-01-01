@@ -167,7 +167,8 @@ def test_protocol_text_is_versioned() -> None:
         'To finish: {"action": "final", "data": <a value matching the output schema>}.\n'
         "<Tools>\n"
         '<Tool name="pick">\n<Description>Pick one.</Description>\n'
-        '<InputSchema>{"type": "object"}</InputSchema>\n</Tool>\n'
+        '<InputSchema>{"properties": {}, "title": "_pick_ToolInput", "type": "object"}'
+        "</InputSchema>\n</Tool>\n"
         "</Tools>\n"
         "</ToolProtocol>"
     )

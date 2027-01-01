@@ -288,26 +288,86 @@ def test_codex_native_compaction_keeps_thread_and_rotates_cache_epoch(
     adapter.close()
 
 
-def test_codex_history_restarts_thread_after_profile_configuration_changes(
+def _codex_turn(adapter: CodexAdapter, conversation: ConversationState, **profile: Any) -> None:
+    with (
+        adapter.profile_override(AgentProfile(history=True, **profile)),
+        conversation.adapter_turn("codex") as turn,
+        adapter.conversation_scope(turn),
+    ):
+        adapter.invoke_sync(prompt="hello")
+
+
+def test_codex_history_goes_on_under_other_instructions(tmp_path: Path) -> None:
+    adapter, log_path = _adapter(tmp_path, model="gpt-base")
+    conversation = ConversationState(session_id="codex-instructions-change")
+
+    for system in ("First system", "Second system"):
+        _codex_turn(adapter, conversation, system=system)
+
+    messages = _messages(log_path)
+    assert len(_method(messages, "thread/start")) == len(_method(messages, "thread/resume")) == 1
+    first, second = (turn["params"]["input"][0]["text"] for turn in _method(messages, "turn/start"))
+    assert first == "hello"
+    assert "Second system" in second and second.endswith("hello")
+    assert conversation.cache_epoch == 0
+    conversation.close()
+    adapter.close()
+
+
+def test_codex_settings_change_forks_the_thread_and_closing_deletes_every_one(
     tmp_path: Path,
 ) -> None:
     adapter, log_path = _adapter(tmp_path, model="gpt-base")
-    conversation = ConversationState(session_id="codex-profile-change")
+    conversation = ConversationState(session_id="codex-settings-change")
 
-    for system in ("First system", "Second system"):
-        with adapter.profile_override(AgentProfile(history=True, system=system)):
-            with conversation.adapter_turn("codex") as turn:
-                with adapter.conversation_scope(turn):
-                    adapter.invoke_sync(prompt="hello")
+    _codex_turn(adapter, conversation)
+    _codex_turn(adapter, conversation, settings={"sandbox": "read-only", "service_tier": "fast"})
+    _codex_turn(adapter, conversation, settings={"sandbox": "read-only", "service_tier": "fast"})
+    _codex_turn(adapter, conversation)
 
     messages = _messages(log_path)
-    assert len(_method(messages, "thread/start")) == 2
-    assert _method(messages, "thread/resume") == []
-    assert len(_method(messages, "thread/delete")) == 1
-    assert conversation.cache_epoch == 1
+    assert len(_method(messages, "thread/start")) == 1
+    forked, back = (fork["params"] for fork in _method(messages, "thread/fork"))
+    assert (forked["threadId"], forked["sandbox"], forked["serviceTier"]) == (
+        "thread-1",
+        "read-only",
+        "fast",
+    )
+    assert forked["excludeTurns"] is True and "serviceName" not in forked
+    assert back["threadId"] == "thread-2" and "serviceTier" not in back
+    assert [turn["params"]["threadId"] for turn in _method(messages, "turn/start")] == [
+        "thread-1",
+        "thread-2",
+        "thread-2",
+        "thread-3",
+    ]
+    assert _method(messages, "thread/delete") == []
 
     conversation.close()
-    assert len(_method(_messages(log_path), "thread/delete")) == 2
+    deleted = [m["params"]["threadId"] for m in _method(_messages(log_path), "thread/delete")]
+    assert deleted == ["thread-3", "thread-2", "thread-1"]
+    adapter.close()
+    assert len(_method(_messages(log_path), "thread/delete")) == 3
+
+
+def test_codex_deletes_the_fork_of_a_turn_that_failed(tmp_path: Path) -> None:
+    adapter, log_path = _adapter(tmp_path, model="gpt-base")
+    conversation = ConversationState(session_id="codex-failed-fork")
+    _codex_turn(adapter, conversation)
+
+    with (
+        adapter.profile_override(AgentProfile(history=True, settings={"sandbox": "read-only"})),
+        pytest.raises(CodexAppServerError),
+        conversation.adapter_turn("codex") as turn,
+        adapter.conversation_scope(turn),
+    ):
+        adapter.invoke_sync(prompt="failed-turn")
+    deleted = [m["params"]["threadId"] for m in _method(_messages(log_path), "thread/delete")]
+    assert deleted == ["thread-2"]
+
+    _codex_turn(adapter, conversation)
+    assert _method(_messages(log_path), "turn/start")[-1]["params"]["threadId"] == "thread-1"
+    conversation.close()
     adapter.close()
 
 
@@ -535,9 +595,9 @@ def test_codex_subagent_result_and_usage_validation() -> None:
         CodexAdapter(subagent_failure_policy=cast(Any, "invalid"))
 
     with pytest.raises(CodexAppServerProtocolError, match="invalid structured output"):
-        codex_adapter_module._json_object_result(CodexTurnResult(text="not-json", turn={}))
+        codex_adapter_module._json_object("not-json")
     with pytest.raises(CodexAppServerProtocolError, match="must be an object"):
-        codex_adapter_module._json_object_result(CodexTurnResult(text="[]", turn={}))
+        codex_adapter_module._json_object("[]")
 
     usage = codex_adapter_module._codex_invocation_usage(
         CodexTurnResult(
@@ -1202,10 +1262,24 @@ def test_codex_adapter_protocol_failures(
     error_type: type[BaseException],
     message: str,
 ) -> None:
-    adapter, _ = _adapter(tmp_path)
+    adapter, _ = _adapter(tmp_path, output_retries=0)
     with pytest.raises(error_type, match=message):
         adapter.produce_sync(prompt, output_type=Answer)
     adapter.close()
+
+
+@pytest.mark.parametrize("prompt", ["invalid-output", "no-message"])
+def test_codex_asks_once_more_for_an_answer_that_is_not_json(tmp_path: Path, prompt: str) -> None:
+    adapter, log_path = _adapter(tmp_path)
+    assert isinstance(adapter.produce_sync(prompt, output_type=Answer), Answer)
+    adapter.close()
+
+    first, second = _method(_messages(log_path), "turn/start")
+    assert second["params"]["threadId"] == first["params"]["threadId"]
+    assert second["params"]["outputSchema"] == first["params"]["outputSchema"]
+    [correction] = second["params"]["input"]
+    assert correction["text"].startswith("The structured output does not match")
+    assert "Expecting value" in correction["text"]
 
 
 def test_codex_adapter_timeout_interrupts_turn(tmp_path: Path) -> None:
@@ -1338,24 +1412,10 @@ def test_codex_tool_schema_validation_and_result_helpers() -> None:
         match=r"does not support JSON Schema format 'regex' at properties\.matcher",
     ):
         codex_adapter_module._output_json_schema(UnsupportedFormattedOutput)
-    assert (
-        codex_adapter_module._parse_structured_result(
-            CodexTurnResult(text='{"response":"plain"}', turn={}), str
-        )
-        == "plain"
-    )
-    assert (
-        codex_adapter_module._parse_structured_result(
-            CodexTurnResult(text='{"response":true}', turn={}),
-            documented_bool,
-        )
-        is True
-    )
+    assert codex_adapter_module._structured_answer(str, '{"response":"plain"}') == "plain"
+    assert codex_adapter_module._structured_answer(documented_bool, '{"response":true}') is True
     with pytest.raises(CodexAppServerProtocolError, match="'response' field"):
-        codex_adapter_module._parse_structured_result(
-            CodexTurnResult(text='{"value":true}', turn={}),
-            bool,
-        )
+        codex_adapter_module._structured_answer(bool, '{"value":true}')
     assert (
         codex_adapter_module._dynamic_tool_spec(ToolSpec(fn=unannotated, name="unannotated"))[
             "inputSchema"

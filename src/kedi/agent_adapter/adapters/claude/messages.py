@@ -1,68 +1,61 @@
 from __future__ import annotations
 
 import json
-from dataclasses import asdict, is_dataclass, replace
+from dataclasses import asdict, replace
 from decimal import Decimal
 from hashlib import sha256
+from pathlib import Path
 from typing import Any, Mapping, Sequence, cast
 from uuid import NAMESPACE_URL, uuid5
 
 from pydantic import BaseModel, TypeAdapter
 
 from kedi.agent_adapter.codemode.tool_specs import append_codemode_instructions
+from kedi.agent_adapter.conversation import SESSION_INSTRUCTIONS, session_instructions
 from kedi.agent_adapter.events import AgentMessageResolver
 from kedi.agent_adapter.hooks import HOOK_EVENT_NAMES, current_hook_dispatcher, handler_identity
 from kedi.agent_adapter.invocation import InvocationUsage
 from kedi.agent_adapter.output_schema import validate_answer
 from kedi.agent_adapter.tools.specs import ToolSpec
-from kedi.agent_profile import CodeModeSettings
+from kedi.agent_profile.settings import CLAUDE_AGENT_SETTING_KEYS
 
 
-def _claude_session_fingerprint(
-    options: Mapping[str, Any],
-    *,
-    tools: Sequence[ToolSpec],
-    codemode_settings: CodeModeSettings | None = None,
-    hook_identities: Mapping[str, Sequence[str]] | None = None,
-) -> str:
-    payload = {
-        "options": dict(options),
-        "tools": [
-            {
-                "name": tool.name,
-                "description": tool.description,
-                "json_schema": tool.json_schema,
-                "return_schema": tool.return_schema,
-                "metadata": tool.metadata,
-                "risk": tool.risk,
-                "artifact_result": tool.artifact_result,
-                "sequential": tool.sequential,
-            }
-            for tool in tools
-        ],
-        "codemode": codemode_settings,
-        "kedi_hooks": hook_identities or {},
-    }
-    encoded = json.dumps(
-        payload,
-        ensure_ascii=False,
-        sort_keys=True,
-        separators=(",", ":"),
-        default=_claude_fingerprint_default,
-    ).encode("utf-8")
-    return sha256(encoded).hexdigest()
+def _claude_session_place(options: Mapping[str, Any]) -> str:
+    """Where Claude Code keeps the session of a run with ``options``: by the run's directory, under
+    its configuration directory."""
+
+    environment = options.get("env") or {}
+    place = [str(options.get("cwd") or Path.cwd()), environment.get("CLAUDE_CONFIG_DIR")]
+    return sha256(json.dumps(place).encode()).hexdigest()
 
 
 def _turn_subject(
-    prompt: str, attachments: Sequence[Any], session_fingerprint: str, options: Any
+    prompt: str, attachments: Sequence[Any], options: Any, tools: Sequence[ToolSpec]
 ) -> dict[str, Any]:
     """What names one query as a durable run's turn (#119): what is asked (media by its
-    summary, which holds no bytes), of a session set up how, for which output. The session's id
-    is not part of it: every attempt has a session of its own."""
+    summary, which holds no bytes), of a session set up how, with which tools and hooks, for
+    which output. The session's id is not part of it: every attempt has a session of its own."""
+    settings = ("model", "effort", "system_prompt", *sorted(CLAUDE_AGENT_SETTING_KEYS))
+    dispatcher = current_hook_dispatcher()
     return {
         "prompt": prompt,
         "media": [asdict(attachment.summary) for attachment in attachments],
-        "session": session_fingerprint,
+        "session": {name: getattr(options, name, None) for name in settings},
+        "servers": {
+            name: server
+            for name, server in (getattr(options, "mcp_servers", None) or {}).items()
+            if name != "kedi"  # Kedi's own tools, which are named below
+        },
+        "tools": [
+            (tool.name, tool.description, tool.json_schema, tool.return_schema, tool.risk)
+            for tool in tools
+        ],
+        "hooks": {
+            event: [handler_identity(handler) for handler in dispatcher.handlers_for(event)]
+            for event in HOOK_EVENT_NAMES
+        }
+        if dispatcher is not None
+        else {},
         "output": getattr(options, "output_format", None),
     }
 
@@ -139,26 +132,10 @@ def _last_kept_entry(entries: Sequence[Any]) -> str | None:
     return None
 
 
-def _active_claude_hook_identities() -> dict[str, tuple[str, ...]]:
-    dispatcher = current_hook_dispatcher()
-    if dispatcher is None:
-        return {}
-    return {
-        event: tuple(handler_identity(handler) for handler in dispatcher.handlers_for(event))
-        for event in HOOK_EVENT_NAMES
-        if dispatcher.handlers_for(event)
-    }
+def _claude_instructions(system_prompt: str | Mapping[str, Any]) -> str | None:
+    """What the program says in ``system_prompt``: all of it, or what it adds to the preset."""
 
-
-def _claude_fingerprint_default(value: Any) -> Any:
-    if is_dataclass(value) and not isinstance(value, type):
-        return asdict(value)
-    if callable(value):
-        return {
-            "callable": f"{getattr(value, '__module__', '')}."
-            f"{getattr(value, '__qualname__', type(value).__qualname__)}"
-        }
-    return {"type": f"{type(value).__module__}.{type(value).__qualname__}"}
+    return system_prompt if isinstance(system_prompt, str) else system_prompt.get("append")
 
 
 def _set_claude_system_prompt(
@@ -360,12 +337,15 @@ def _claude_non_retryable_system_error(sdk: Any, message: Any) -> str | None:
     return f"Claude request failed with non-retryable HTTP {status}{detail}"
 
 
-def _claude_session_state(result: Any, fingerprint: str) -> dict[str, Any]:
+def _claude_session_state(result: Any, options: Any, *, compacted: bool) -> dict[str, Any]:
     """What a conversation keeps of the session a turn ran in, with its cost so far."""
 
     return {
         "claude_session_id": result.session_id,
-        "claude_session_fingerprint": fingerprint,
+        "claude_session_place": _claude_session_place({"cwd": options.cwd, "env": options.env}),
+        SESSION_INSTRUCTIONS: session_instructions(
+            _claude_instructions(options.system_prompt), compacted=compacted
+        ),
         "claude_session_cost": getattr(result, "total_cost_usd", None),
     }
 

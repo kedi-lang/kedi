@@ -198,7 +198,7 @@ async def test_real_claude_sdk_delivers_input_and_drains_interrupt_with_shared_t
             assert receipt.message_id in control.delivered
         if through_adapter:
             assert conversation.result_state["claude_session_id"] == "retained-session"
-            assert "claude_session_fingerprint" in conversation.result_state
+            assert "claude_session_place" in conversation.result_state
         else:
             assert len(observed) == 2
             assert isinstance(observed[0], AssistantMessage)

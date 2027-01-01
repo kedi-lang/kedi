@@ -340,7 +340,7 @@ def test_lane_fingerprint_failure_does_not_reserve_a_history_turn() -> None:
         history=True,
         model=None,
         effort=None,
-        settings={1: "integer", "1": "string"},
+        settings={"base_url": {1: "integer", "1": "string"}},
         mcp_servers=(),
     )
 
@@ -689,11 +689,11 @@ def test_pydantic_prefix_cache_defaults_preserve_explicit_settings() -> None:
 
 
 def test_langchain_storage_disable_detection_covers_run_and_model_flags() -> None:
-    assert prefix_cache_module._langchain_response_storage_disabled(
+    assert prefix_cache_module.response_storage_disabled(
         {"store": False},
         "openai:gpt-test",
     )
-    assert prefix_cache_module._langchain_response_storage_disabled(
+    assert prefix_cache_module.response_storage_disabled(
         {},
         SimpleNamespace(store=False),
     )

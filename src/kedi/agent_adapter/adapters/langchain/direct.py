@@ -17,6 +17,8 @@ import json
 from functools import partial
 from typing import TYPE_CHECKING, Any, cast
 
+from kedi.agent_adapter.compaction.codecs import drop_bound_reasoning
+from kedi.agent_adapter.compaction.langchain_codec import LangChainHistoryCodec
 from kedi.agent_adapter.direct import (
     OUTPUT_NAME,
     DirectAnswerError,
@@ -34,6 +36,7 @@ from kedi.agent_adapter.invocation import InvocationUsage, charge_answered, repo
 from kedi.agent_adapter.request.retry import request_retry_limit
 from kedi.run_budget import admit_run_operation, assert_no_hidden_model_retries
 
+from .chat_model import closed_tool
 from .messages import _langchain_invocation_usage
 from .structured import (
     asks_through_a_tool,
@@ -73,9 +76,14 @@ async def direct_request(
     messages: list[Any] = adapter._messages_for_prompt(content, model=model, system=system)
     current = messages[-1]
     history = messages[:-1]
+    if any(getattr(message, "tool_calls", None) for message in history):
+        # Thinking is bound to the tools of its request, and a typed call offers its own.
+        history, _ = drop_bound_reasoning(
+            LangChainHistoryCodec().without_bound_reasoning, history, 0
+        )
     if isinstance(system, str):
         system = SystemMessage(content=system)
-    sent = [system, *messages] if system is not None else list(messages)
+    sent = [*([] if system is None else [system]), *history, current]
     profile = adapter.active_profile
     asked = adapter._hook_model()
     alternatives = profile.fallback_models
@@ -92,7 +100,7 @@ async def direct_request(
         ),
     )
     candidates = [
-        (candidate, candidate if output.text else _structured(candidate, output))
+        (candidate, _asked(candidate, output, history))
         # The program's tools are not bound here, so a setting for them is not sent either.
         for candidate, _ in map(tool_call_settings, models)
     ]
@@ -149,9 +157,23 @@ async def direct_request(
     return bound
 
 
-def _structured(chat: Any, output: DirectOutput) -> Any:
+def _asked(chat: Any, output: DirectOutput, history: list[Any]) -> Any:
+    """``chat`` asked for ``output`` after ``history``."""
+
+    closed, tools = closed_tool(chat, history)
+    if not tools:
+        return chat if output.text else _structured(chat, output)
+    # A tool has to be defined: the output tool, or the one that is not to be called.
+    return closed.bind_tools(tools) if output.text else _offered_tool(chat, _output_schema(output))
+
+
+def _output_schema(output: DirectOutput) -> dict[str, Any]:
     # The title names the output tool, which LangChain's parser reads the answer from.
-    schema = {**dict(output.json_schema or {}), "title": OUTPUT_NAME}
+    return {**dict(output.json_schema or {}), "title": OUTPUT_NAME}
+
+
+def _structured(chat: Any, output: DirectOutput) -> Any:
+    schema = _output_schema(output)
     if asks_through_a_tool(chat):
         return chat.with_structured_output(schema, method="function_calling", include_raw=True)
     if native_structured_output(chat) and native_output_keeps(chat, schema):

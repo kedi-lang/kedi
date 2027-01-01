@@ -149,6 +149,10 @@ for raw_line in sys.stdin:
         turns = json.loads(os.getenv("KEDI_CODEX_FAKE_TURNS", "[]"))
         send({"id": request_id, "result": {"data": turns}})
         continue
+    if method == "thread/fork":
+        thread_count += 1
+        send({"id": request_id, "result": {"thread": {"id": f"thread-{thread_count}"}}})
+        continue
     if method == "thread/resume":
         send(
             {

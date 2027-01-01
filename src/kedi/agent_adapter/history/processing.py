@@ -643,6 +643,7 @@ def _validate_new_entries(
             or entry.closes_lifecycle_ids
             or entry.provider_required
             or entry.bound_reasoning
+            or entry.sealed_reasoning
             or not entry.complete
         ):
             raise HistoryProcessingValidationError(

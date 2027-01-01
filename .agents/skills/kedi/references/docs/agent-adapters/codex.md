@@ -68,8 +68,10 @@ this does not mean the Codex installation itself has no MCP configuration.
 `> codemode: enabled` publishes only `search_tools`, `get_tool_schema`, and
 `execute_code` as App Server dynamic tools. Kedi procedures and Python tools
 move behind the run-scoped catalog, while Codex's native filesystem, shell, and
-search tools remain available as harness controls. CodeMode settings and the
-catalog participate in thread reuse identity.
+search tools remain available as harness controls. A thread keeps the tools it
+started with. In CodeMode these are the three above, so a conversation
+(`> history: enabled`) goes on when the program's own tools change; outside it,
+changed tools start the conversation over, with a warning.
 
 Nested calls use Kedi inline approval exactly once. CodeMode does not add MCP
 support to this adapter; Kedi MCP declarations still fail explicitly.
@@ -97,6 +99,13 @@ JSON, and validates Pydantic models. Object schemas are closed with
 Supported string formats are `date`, `date-time`, `duration`, `email`, and
 `time`. Other JSON Schema string formats fail before the turn; use a plain or
 `Annotated` string when semantic guidance is sufficient.
+
+An answer that does not validate, such as "3 November 2026" for a `date`, goes
+back with what is wrong with it, in another turn of the same thread. This happens
+at most `output_retries` times per call (one by default), counted together with
+the follow-up turns for missing fields. After that the call fails with the
+validation error. A child's answer is checked against its JSON Schema and its
+Python type in the same way.
 
 ## Subagent Lifecycle
 

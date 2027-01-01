@@ -323,7 +323,9 @@ class SubagentCoordinator:
         conversation_id = conversation_id or run_id
         owner_profile_name = parent_profile.name
         try:
-            evaluated_profile = evaluated_profile or self._deps.evaluate_profile(definition)
+            evaluated_profile = (
+                evaluated_profile or self._deps.evaluate_profile(definition)
+            ).called_by(parent_profile)
             child_adapter = self._deps.resolve_adapter(evaluated_profile)
             self._activate_conversation(
                 conversation_id=conversation_id,

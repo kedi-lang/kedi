@@ -48,12 +48,6 @@ if TYPE_CHECKING:
         _codex_sandbox_value as _codex_sandbox_value,
     )
     from .adapter import (
-        _codex_thread_cleanup as _codex_thread_cleanup,
-    )
-    from .adapter import (
-        _codex_thread_fingerprint as _codex_thread_fingerprint,
-    )
-    from .adapter import (
         _CodexRun as _CodexRun,
     )
     from .adapter import (
@@ -66,13 +60,7 @@ if TYPE_CHECKING:
         _is_read_only_command_action as _is_read_only_command_action,
     )
     from .adapter import (
-        _json_object_result as _json_object_result,
-    )
-    from .adapter import (
         _output_json_schema as _output_json_schema,
-    )
-    from .adapter import (
-        _parse_structured_result as _parse_structured_result,
     )
     from .adapter import (
         _usage_int as _usage_int,
@@ -86,8 +74,6 @@ _EXPORTS = {
     "CodexAdapter": ("adapter", "CodexAdapter"),
     "_dynamic_tool_spec": ("adapter", "_dynamic_tool_spec"),
     "_output_json_schema": ("adapter", "_output_json_schema"),
-    "_parse_structured_result": ("adapter", "_parse_structured_result"),
-    "_json_object_result": ("adapter", "_json_object_result"),
     "_codex_native_approval_handler": ("adapter", "_codex_native_approval_handler"),
     "_codex_invocation_usage": ("adapter", "_codex_invocation_usage"),
     "_usage_int": ("adapter", "_usage_int"),
@@ -97,8 +83,6 @@ _EXPORTS = {
     "_is_read_only_command_action": ("adapter", "_is_read_only_command_action"),
     "_codex_native_approval_response": ("adapter", "_codex_native_approval_response"),
     "_copy_setting": ("adapter", "_copy_setting"),
-    "_codex_thread_fingerprint": ("adapter", "_codex_thread_fingerprint"),
-    "_codex_thread_cleanup": ("adapter", "_codex_thread_cleanup"),
     "_codex_json_schema": ("adapter", "_codex_json_schema"),
     "_codex_sandbox_value": ("adapter", "_codex_sandbox_value"),
 }

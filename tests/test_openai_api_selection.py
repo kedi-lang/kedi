@@ -201,7 +201,7 @@ def _chat_reply(index: int) -> dict[str, Any]:
 TEXT_TURNS = "[a] << One.\n[b] << Two.\n= <b>\n"
 
 
-def _two_turns(
+def _conversation(
     backend: str,
     *,
     model: str = "openai/gpt-6-luna",
@@ -210,8 +210,9 @@ def _two_turns(
     turns: str = TEXT_TURNS,
     result: str = "answer 2",
     mode: str = "agent",
+    **options: Any,
 ) -> list[tuple[str, dict[str, Any]]]:
-    """The URL and body of each request of a two-turn agent conversation; nothing is sent."""
+    """The URL and body of each request of an agent's conversation; nothing is sent."""
 
     seen: list[tuple[str, dict[str, Any]]] = []
 
@@ -231,13 +232,14 @@ def _two_turns(
             "__init__",
             lambda sdk, **given: build(sdk, **{**given, "http_client": client}),
         )
-        adapter: Any = PydanticAdapter(model)
+        adapter: Any = PydanticAdapter(model, **options)
         if backend == "langchain":
             adapter = LangChainAdapter(
                 model,
                 model_settings={"base_url": base_url},
                 http_client=httpx.Client(transport=transport),
                 http_async_client=client,
+                **options,
             )
         runtime = compile_program(
             parse_program(f"> history: enabled\n{settings}{turns}"), **{mode: adapter}
@@ -255,16 +257,16 @@ UNSTORED = "> settings:\n  store: false\n"
 @pytest.mark.parametrize("backend", ["pydantic", "langchain"])
 @pytest.mark.parametrize("mode", ["agent", "adapter"])
 def test_storage_is_openais_default_unless_the_program_says(backend: str, mode: str) -> None:
-    for _url, body in _two_turns(backend, mode=mode):
+    for _url, body in _conversation(backend, mode=mode):
         assert "store" not in body
     for store in (True, False):
         settings = f"> settings:\n  store: {str(store).lower()}\n"
-        for _url, body in _two_turns(backend, mode=mode, settings=settings):
+        for _url, body in _conversation(backend, mode=mode, settings=settings):
             assert body["store"] is store
 
 
 def test_langchain_sends_an_openai_id_to_the_responses_api() -> None:
-    [first, second] = _two_turns("langchain")
+    [first, second] = _conversation("langchain")
     assert first[0] == second[0] == f"{OPENAI}/responses"
     # OpenAI stored the first answer, so the second turn continues from it.
     assert second[1]["previous_response_id"] == "resp_1"
@@ -272,7 +274,7 @@ def test_langchain_sends_an_openai_id_to_the_responses_api() -> None:
 
 @pytest.mark.parametrize("backend", ["pydantic", "langchain"])
 def test_store_false_keeps_a_conversation_off_openais_storage(backend: str) -> None:
-    [first, second] = _two_turns(backend, settings=UNSTORED)
+    [first, second] = _conversation(backend, settings=UNSTORED)
     assert first[1]["store"] is second[1]["store"] is False
     # Nothing is stored to continue from: the turn sends the history itself, and no item
     # that only the storage could resolve.
@@ -286,8 +288,54 @@ def test_store_false_keeps_a_conversation_off_openais_storage(backend: str) -> N
 
 
 @pytest.mark.parametrize("backend", ["pydantic", "langchain"])
+def test_a_conversation_goes_on_when_store_changes(backend: str) -> None:
+    unstored = "  > settings:\n    store: false\n"
+    turns = f"""@one() -> str:
+{unstored}  [x] << One.
+  = <x>
+@two() -> str:
+  [x] << Two.
+  [y] << Three.
+  = <y>
+@four() -> str:
+{unstored}  [x] << Four.
+  = <x>
+[a] = `one()`
+[b] = `two()`
+= <`four()`>
+"""
+    bodies = [body for _, body in _conversation(backend, turns=turns, result="answer 4")]
+
+    assert [body.get("store") for body in bodies] == [False, None, None, False]
+    # OpenAI can continue only from a response it kept: the second, in the third request.
+    kept = "resp_2" if backend == "langchain" else None
+    assert [body.get("previous_response_id") for body in bodies] == [None, None, kept, None]
+    assert all(said in json.dumps(bodies[1]["input"]) for said in ("One.", "answer 1"))
+    assert all(said in json.dumps(bodies[3]["input"]) for said in ("One.", "answer 2", "Three."))
+
+
+@pytest.mark.filterwarnings("ignore:History processing can change earlier messages")
+@pytest.mark.parametrize("backend", ["pydantic", "langchain"])
+@pytest.mark.parametrize("settings", ["", UNSTORED], ids=["stored", "unstored"])
+def test_a_finished_turn_leaves_the_history_with_its_reasoning(backend: str, settings: str) -> None:
+    requests = _conversation(
+        backend,
+        settings=settings,
+        turns="".join(f"[a{n}] << Question {n}.\n" for n in range(1, 6)) + "= <a5>\n",
+        result="answer 5",
+        history_processor=lambda ctx: ctx.keep_recent_groups(1),
+    )
+    last = requests[-1][1]
+    sent = json.dumps(last["input"])
+    assert [n for n in range(1, 6) if f"Question {n}." in sent] == [4, 5]
+    assert [n for n in range(1, 6) if f"answer {n}" in sent] == [4]
+    assert [item["id"] for item in last["input"] if item.get("type") == "reasoning"] == ["rs_4"]
+    assert "previous_response_id" not in last
+
+
+@pytest.mark.parametrize("backend", ["pydantic", "langchain"])
 def test_a_model_without_reasoning_is_not_asked_for_it(backend: str) -> None:
-    [first, _second] = _two_turns(backend, model="openai/gpt-4o", settings=UNSTORED)
+    [first, _second] = _conversation(backend, model="openai/gpt-4o", settings=UNSTORED)
     assert first[1]["store"] is False
     assert not first[1].get("include")
 
@@ -296,7 +344,7 @@ def test_a_model_without_reasoning_is_not_asked_for_it(backend: str) -> None:
 @pytest.mark.parametrize("store", [True, False])
 def test_a_typed_turn_leaves_no_call_without_its_output(backend: str, store: bool) -> None:
     # OpenAI refuses such a request, whether the call is in the input or in the stored response.
-    [_, second] = _two_turns(
+    [_, second] = _conversation(
         backend,
         settings=f"> settings:\n  store: {str(store).lower()}\n",
         turns=">> The code is [code: str].\n>> The code is now [code: str].\n= <code>\n",
@@ -326,13 +374,13 @@ def test_store_is_left_out_for_another_provider(
 
 
 def test_a_conversation_on_another_server_stays_on_chat_completions() -> None:
-    [first, second] = _two_turns("langchain", model="openai/llama-4", base_url=LOCAL)
+    [first, second] = _conversation("langchain", model="openai/llama-4", base_url=LOCAL)
     assert first[0] == second[0] == f"{LOCAL}/chat/completions"
     assert "prompt_cache_key" not in second[1]
 
 
 def test_a_conversation_on_a_named_chat_completions_model_does_not_continue_from_storage() -> None:
-    [first, second] = _two_turns("langchain", model="openai-chat/gpt-6-luna")
+    [first, second] = _conversation("langchain", model="openai-chat/gpt-6-luna")
     assert first[0] == second[0] == f"{OPENAI}/chat/completions"
     assert second[1]["prompt_cache_key"] == first[1]["prompt_cache_key"]
     assert "previous_response_id" not in second[1]

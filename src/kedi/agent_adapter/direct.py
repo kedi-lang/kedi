@@ -38,6 +38,10 @@ TOOL_CALLS_KEY = "kedi_tool_calls"
 # Where a non-object value sits in the output object.
 WRAPPED_KEY = "response"
 OUTPUT_NAME = "final_result"
+# Claude's APIs refuse a request whose messages have tool calls, such as those of an agent's turns
+# of the same conversation, and that defines no tools. A direct request then defines this one.
+NO_TOOL_NAME = "no_tool"
+NO_TOOL_DESCRIPTION = "Not available: this request takes no tool calls."
 
 T = TypeVar("T")
 

@@ -12,6 +12,9 @@ change the system prompt between requests:
 - The instructions differ: a typed turn carries Kedi's template instructions and a text turn
   does not, and a procedure may have its own. The thinking made under other instructions is
   dropped, as after a history edit, and the conversation keeps it dropped.
+
+A block is bound to the request's tools as well. The thinking made with other tools is dropped
+where a turn takes the conversation up (:func:`without_thinking`).
 """
 
 from __future__ import annotations
@@ -48,11 +51,17 @@ def under_instructions(
     )
     if sent == instructions:
         return None
-    kept, indices = drop_bound_reasoning(PydanticHistoryCodec().without_bound_reasoning, history, 0)
+    kept = without_thinking(history)
     unchanged = len(kept) == len(history) and all(
-        message is history[index] for message, index in zip(kept, indices, strict=True)
+        message is earlier for message, earlier in zip(kept, history, strict=True)
     )
     return None if unchanged else kept
+
+
+def without_thinking(history: Sequence[ModelMessage]) -> list[ModelMessage]:
+    """``history`` without the thinking bound to what its requests carried."""
+
+    return drop_bound_reasoning(PydanticHistoryCodec().without_bound_reasoning, history, 0)[0]
 
 
 def with_system_note(model: Any, settings: Mapping[str, Any] | None) -> Mapping[str, Any] | None:

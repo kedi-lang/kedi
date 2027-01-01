@@ -227,7 +227,8 @@ def test_structured_turns_leave_the_history_one_after_another(adapter_name):
 )
 def test_plain_reasoning_field_ids_are_not_opaque_replay_items(part, required):
     snapshot = PydanticHistoryMessageCodec().inspect([ModelResponse(parts=[part])])
-    assert snapshot.entries[0].provider_required == required
+    entry = snapshot.entries[0]
+    assert (entry.provider_required or entry.sealed_reasoning) == required
 
 
 def test_mixed_user_and_tool_result_tail_is_not_marked_complete():

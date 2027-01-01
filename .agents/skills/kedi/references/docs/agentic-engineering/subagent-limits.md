@@ -73,8 +73,8 @@ invocations sharing the runtime, not just within one parent's prompt.
 
 ## Isolated Child Configuration
 
-A child uses its own model, instructions, tools, MCP, skills, settings, and
-direct-child list. It does not inherit the parent's conversation or local
+A child uses its own instructions, tools, MCP, skills, and direct-child list.
+It does not inherit the parent's conversation or local
 variables. Put required data in the task or expose a deliberate read tool in
 the child profile. Only directly declared children are callable; forward
 references work, but unknown children and cyclic graphs fail.
@@ -82,6 +82,36 @@ references work, but unknown children and cyclic graphs fail.
 This is agent-context isolation, not a Python security sandbox. Tools still
 execute trusted host code and may share resources explicitly provided by the
 embedding application.
+
+### The Child's Model
+
+A child that names neither `> model:` nor `> agent:` runs where its caller runs:
+on the same model and agent, with the caller's `> effort:`, `> settings:` and
+`> fallback:`. What the child names of these is its own:
+
+```kedi
+> model: anthropic/claude-sonnet-5-6
+> effort: high
+
+> profile: reader:
+    > instructions: Read the change and list what it touches.
+    > effort: low
+
+> profile: reviewer:
+    > subagent: reader
+
+> use: reviewer
+[review] << Ask the reader what the change touches, then review it.
+= <review>
+```
+
+`reader` runs on `anthropic/claude-sonnet-5-6` with low effort.
+
+- A child that names a model or an agent takes nothing from its caller. With
+  only `> agent:`, it runs on that agent's default model.
+- `tool_choice` stays with the caller, since it is about the caller's own tools.
+- An A2A agent runs on a model of its own, which a program cannot pass on. Its
+  child runs on the program's default model unless it names one.
 
 ## Host Safety Ceilings
 

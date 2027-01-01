@@ -1107,8 +1107,10 @@ class LangChainAdapter(HookRegistrationMixin):
         # Anthropic binds a thinking block to the system prompt it was made under, and Claude
         # Sonnet 5.6 and Opus 5.6 refuse one replayed under another (#463): a typed turn after
         # a text turn, a procedure with its own instructions. The conversation keeps the
-        # digest of the system message of its last request.
-        if conversation.resume_state.get("langchain_instruction_digest") != instruction_digest(
+        # digest of the system message of its last request. A block is bound to the tools too.
+        if (
+            isinstance(conversation, AdapterConversationContext) and conversation.tools_changed
+        ) or conversation.resume_state.get("langchain_instruction_digest") != instruction_digest(
             system
         ):
             history, _ = drop_bound_reasoning(

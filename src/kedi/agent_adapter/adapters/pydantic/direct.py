@@ -15,6 +15,7 @@ exchange.
 from __future__ import annotations
 
 from collections.abc import Awaitable, Mapping
+from dataclasses import replace
 from functools import partial
 from typing import TYPE_CHECKING, Any, cast
 
@@ -70,7 +71,7 @@ async def direct_request(
 
     from .compat import effective_model, model_from_id
     from .messages import _capture_typesafe_decision_evidence
-    from .system_prompt import under_instructions
+    from .system_prompt import under_instructions, without_thinking
 
     profile = adapter.active_profile
     model = effective_model(
@@ -83,6 +84,8 @@ async def direct_request(
         history = list(
             ModelMessagesTypeAdapter.validate_python(lane.resume_state["pydantic_messages"])
         )
+        if lane.tools_changed:
+            history = without_thinking(history)
     run_kwargs: dict[str, object] = {"message_history": history} if history else {}
     content = await adapter._user_prompt(adapter, prompt, run_kwargs, conversation)
     own_instructions, system_prompts = adapter.direct_prompts()
@@ -181,14 +184,15 @@ async def _send(
 ) -> ModelResponse:
     """The request on ``model``: the primary, or a fallback that gets the request moved to it."""
 
+    from .closed_tool import with_closed_tool
     from .fallback import moved_request
 
     moved = moved_request(primary, model, settings, messages)
     if moved is not None:
         settings, messages = moved[0] or None, moved[1]
-    return await _request(
-        model, messages, settings, _parameters(model, output), output.stream, instrument, primary
-    )
+    parameters = _parameters(model, output)
+    settings, parameters = with_closed_tool(model, messages, settings, parameters)
+    return await _request(model, messages, settings, parameters, output.stream, instrument, primary)
 
 
 def _settings(
@@ -416,8 +420,6 @@ def _record(
     response: ModelResponse,
 ) -> None:
     """Keep the prompt and the answer's text in the conversation, as one plain exchange."""
-
-    from dataclasses import replace
 
     from pydantic_ai.messages import ModelMessagesTypeAdapter, TextPart
 

@@ -49,13 +49,7 @@ if TYPE_CHECKING:
         CLAUDE_CODE_SYSTEM_PROMPT_PRESET as CLAUDE_CODE_SYSTEM_PROMPT_PRESET,
     )
     from .messages import (
-        _active_claude_hook_identities as _active_claude_hook_identities,
-    )
-    from .messages import (
         _claude_assistant_text as _claude_assistant_text,
-    )
-    from .messages import (
-        _claude_fingerprint_default as _claude_fingerprint_default,
     )
     from .messages import (
         _claude_has_tool_use as _claude_has_tool_use,
@@ -65,9 +59,6 @@ if TYPE_CHECKING:
     )
     from .messages import (
         _claude_non_retryable_system_error as _claude_non_retryable_system_error,
-    )
-    from .messages import (
-        _claude_session_fingerprint as _claude_session_fingerprint,
     )
     from .messages import (
         _claude_text_response as _claude_text_response,
@@ -135,9 +126,6 @@ _EXPORTS = {
     "_CLAUDE_READ_ONLY_TOOLS": ("tools", "_CLAUDE_READ_ONLY_TOOLS"),
     "_CLAUDE_KEDI_MCP_TOOL_PREFIX": ("tools", "_CLAUDE_KEDI_MCP_TOOL_PREFIX"),
     "ClaudeAdapter": ("adapter", "ClaudeAdapter"),
-    "_claude_session_fingerprint": ("messages", "_claude_session_fingerprint"),
-    "_active_claude_hook_identities": ("messages", "_active_claude_hook_identities"),
-    "_claude_fingerprint_default": ("messages", "_claude_fingerprint_default"),
     "_set_claude_system_prompt": ("messages", "_set_claude_system_prompt"),
     "_output_json_schema": ("messages", "_output_json_schema"),
     "_structured_output_value": ("messages", "_structured_output_value"),

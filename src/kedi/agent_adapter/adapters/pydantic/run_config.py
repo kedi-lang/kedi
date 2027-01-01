@@ -217,6 +217,7 @@ def _run_kwargs(
     capabilities = run_capabilities
     from kedi.agent_adapter.request.retry import request_retry_limit
 
+    from .closed_tool import ClosedTool
     from .fallback import RequestFallbackCapability
     from .model_ids import ModelIdRetries
     from .request_retry import RequestRetryCapability
@@ -254,6 +255,7 @@ def _run_kwargs(
     )
     capabilities = _with_capability(capabilities, ModelIdRetries, ModelIdRetries)
     capabilities = _with_capability(capabilities, AnthropicSystemPrompt, AnthropicSystemPrompt)
+    capabilities = _with_capability(capabilities, ClosedTool, ClosedTool)
     capabilities = _with_capability(capabilities, MapAnswers, MapAnswers)
     from .user_capabilities import deferred_run_capabilities
 
