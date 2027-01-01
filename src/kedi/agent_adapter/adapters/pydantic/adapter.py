@@ -441,7 +441,7 @@ class PydanticAdapter(HookRegistrationMixin, Agent[AgentDepsT, OutputDataT]):
                 kwargs.get("capabilities"),
                 PydanticArtifactHistoryCapability,
                 lambda: PydanticArtifactHistoryCapability(
-                    history_archive, tools=lambda: self.scoped_tool_specs
+                    history_archive, tools=self._active_tool_specs
                 ),
             )
         kwargs["capabilities"] = _with_capability(
@@ -1108,11 +1108,7 @@ class PydanticAdapter(HookRegistrationMixin, Agent[AgentDepsT, OutputDataT]):
 
     @contextmanager
     def _required_tool_call_scope(self) -> Generator[None, None, None]:
-        tool_specs = self._run_tool_specs_var.get()
-        with required_tool_call_scope(
-            self.scoped_tool_specs if tool_specs is None else tool_specs,
-            inherit=True,
-        ):
+        with required_tool_call_scope(self._active_tool_specs(), inherit=True):
             yield
 
     @contextmanager
@@ -1196,6 +1192,11 @@ class PydanticAdapter(HookRegistrationMixin, Agent[AgentDepsT, OutputDataT]):
     def _tool_specs_for_run(self, run_kwargs: Mapping[str, Any]) -> tuple[ToolSpec, ...]:
         return _tools._tool_specs_for_run(self, run_kwargs)
 
+    def _active_tool_specs(self) -> tuple[ToolSpec, ...]:
+        """The Kedi tools in scope, and in a run also those that only this run was given."""
+        specs = self._run_tool_specs_var.get()
+        return self.scoped_tool_specs if specs is None else specs
+
     def _with_deferred_approval_capability(self, existing: object | None) -> list[Any]:
         return _with_capability(
             existing,
@@ -1211,11 +1212,7 @@ class PydanticAdapter(HookRegistrationMixin, Agent[AgentDepsT, OutputDataT]):
         )
 
     def _tool_spec_for_call(self, tool_name: str) -> ToolSpec:
-        active_tool_specs = self._run_tool_specs_var.get()
-        known_tools = {
-            tool.name: tool
-            for tool in (self.scoped_tool_specs if active_tool_specs is None else active_tool_specs)
-        }
+        known_tools = {tool.name: tool for tool in self._active_tool_specs()}
         return known_tools.get(tool_name, _external_tool_spec(tool_name))
 
     def _hook_tool_for_call(

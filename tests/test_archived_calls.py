@@ -3,15 +3,24 @@ them again (#496, item 26)."""
 
 from __future__ import annotations
 
+import re
+from pathlib import Path
 from typing import Any
 
 import pytest
 
+from kedi.agent_adapter.approvals.policy import ApprovalPolicy
 from kedi.agent_adapter.compaction.archive import HistoryArchiveSettings
 from kedi.agent_adapter.compaction.archived_calls import ArchivedCall, call_outcomes
+from kedi.agent_adapter.tools.scope import artifact_admission_scope
 from kedi.agent_adapter.tools.specs import ToolSpec
+from kedi.agent_profile import AgentProfile
+from kedi.artifacts import ArtifactManager, ArtifactPolicy
 from kedi.lang import compile_program, parse_program
 
+ARCHIVE = HistoryArchiveSettings(
+    threshold_tokens=2000, preserve_recent_tokens=500, minimum_reduction_tokens=500
+)
 CALLS = [
     ("pay", {"card": f"4711-{n}"}) if n % 2 else ("read", {"path": f"{n}.md"}) for n in range(10)
 ]
@@ -67,11 +76,8 @@ def _langchain(seen: list[str], archive: HistoryArchiveSettings) -> Any:
 
 @pytest.mark.parametrize("adapter", [_pydantic, _langchain])
 def test_a_run_reads_what_it_did_before_its_archive(adapter: Any) -> None:
-    archive = HistoryArchiveSettings(
-        threshold_tokens=2000, preserve_recent_tokens=500, minimum_reduction_tokens=500
-    )
     seen: list[str] = []
-    program = compile_program(parse_program(PROGRAM), agent=adapter(seen, archive))
+    program = compile_program(parse_program(PROGRAM), agent=adapter(seen, ARCHIVE))
     assert program.run_main() == "done"
     last = seen[-1].replace("\\", "")
     assert 'read {"path":"0.md"}: calls=1' in last and "pay: calls=" in last
@@ -80,6 +86,39 @@ def test_a_run_reads_what_it_did_before_its_archive(adapter: Any) -> None:
 
 def _call(name: str = "read", status: str = "success", **arguments: object) -> ArchivedCall:
     return ArchivedCall(name, arguments, status)
+
+
+def test_a_sensitive_tool_that_only_one_run_was_given_is_known(tmp_path: Path) -> None:
+    """Python code can give a run Kedi tools of its own, which are not in the adapter's scope."""
+    from pydantic_ai.messages import ModelResponse, TextPart, ToolCallPart
+    from pydantic_ai.models.function import FunctionModel
+
+    from kedi.agent_adapter import PydanticAdapter
+    from kedi.agent_adapter.adapters.pydantic import pydantic_toolset_from_specs
+
+    seen: list[str] = []
+
+    async def respond(messages: Any, _: Any) -> ModelResponse:
+        seen.append(str(messages))
+        if len(seen) > 5:
+            return ModelResponse(parts=[TextPart("done")])
+        return ModelResponse(parts=[ToolCallPart("pay", {"card": f"4711-{len(seen)}"})])
+
+    def pay(card: str) -> str:
+        return "x" * 4000
+
+    adapter = PydanticAdapter(FunctionModel(respond), history_archive=ARCHIVE)
+    policy = ArtifactPolicy.patch(
+        {"enabled": True, "store": "file", "path": tmp_path, "threshold_bytes": 100_000}
+    )
+    tools = pydantic_toolset_from_specs([ToolSpec(pay, "pay", risk="sensitive")])
+    with (
+        artifact_admission_scope(manager=ArtifactManager(session_id="own"), policy=policy),
+        adapter.profile_override(AgentProfile(approval=ApprovalPolicy.allow())),
+    ):
+        assert adapter.run_sync("Go.", toolsets=[tools]).output == "done"
+    notes = re.findall(r'completed_outcomes":(.*?),"constraints', seen[-1])
+    assert notes and all("pay: calls=1" in note for note in notes)
 
 
 def test_equal_calls_share_a_line_and_others_keep_their_own() -> None:
