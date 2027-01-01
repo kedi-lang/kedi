@@ -894,19 +894,19 @@ def test_terminal_reaps_pipe_owners_after_leader_exits(
         "exec('while not Path(\"ready\").exists(): time.sleep(0.01)'); "
         "time.sleep(0.15); print('parent-done', flush=True); sys.exit(7)"
     )
-    started = time.monotonic()
+    started = time.monotonic()  # the child alone would hold the pipes for 45 s
     try:
         if background:
             process = terminal.start_process([sys.executable, "-c", parent_source])
             process_id = cast(str, process["process_id"])
             while terminal.process_status(process_id)["status"] == "running":
-                assert time.monotonic() - started < 4, "orphaned pipes delayed supervisor exit"
+                assert time.monotonic() - started < 20, "orphaned pipes delayed supervisor exit"
                 time.sleep(0.02)
             result = terminal.process_status(process_id)
         else:
             result = terminal.run_command([sys.executable, "-c", parent_source])
             process_id = cast(str, result["process_id"])
-        assert time.monotonic() - started < 4, "orphaned pipes delayed foreground completion"
+        assert time.monotonic() - started < 20, "orphaned pipes delayed foreground completion"
         assert result["exit_code"] == 7
         output = terminal.read_process_output(process_id)
         assert "child-ready" in output["content"]

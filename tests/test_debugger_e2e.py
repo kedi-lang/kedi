@@ -137,7 +137,8 @@ def test_real_dap_worker_steps_inspects_and_preserves_raw_stdout(client, tmp_pat
     step_seq = client.send("next", threadId=lane)
     assert client.response(step_seq)["success"]
     client.event("stopped")
-    step_messages = client.history[start:]
+    # What the program prints comes when it comes.
+    step_messages = [m for m in client.history[start:] if m.get("event") != "output"]
     assert step_messages[0].get("request_seq") == step_seq
     assert [message.get("event") for message in step_messages[1:]] == [
         "continued",
@@ -150,7 +151,8 @@ def test_real_dap_worker_steps_inspects_and_preserves_raw_stdout(client, tmp_pat
     continue_seq = client.send("continue", threadId=lane)
     assert client.response(continue_seq)["success"]
     client.event("terminated")
-    assert client.history[start].get("request_seq") == continue_seq
+    after = [m for m in client.history[start:] if m.get("event") != "output"]
+    assert after[0].get("request_seq") == continue_seq
     client.wait_for_output("The value is 41.", "raw-output", "42")
     assert len([m for m in client.history if m.get("event") == "terminated"]) == 1
 
