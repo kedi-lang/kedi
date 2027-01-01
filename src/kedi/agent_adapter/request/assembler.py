@@ -8,7 +8,7 @@ from typing import TYPE_CHECKING, Any, Iterable
 from uuid import uuid4
 
 from ..tools.scope import required_alone
-from ..tools.specs import ToolSpec
+from ..tools.specs import ToolSpec, told_parameters
 
 if TYPE_CHECKING:
     from ...agent_profile import AgentProfile
@@ -129,7 +129,7 @@ def tool_definition(tool: ToolSpec) -> ToolDefinition:
     return ToolDefinition(
         name=tool.name,
         description=tool.description,
-        input_schema=tool.json_schema,
+        input_schema=told_parameters(tool),
         output_schema=tool.return_schema,
         risk=tool.risk,
         # A tool that is only a choice of `@a | @b` captures is not required on its own; Kedi

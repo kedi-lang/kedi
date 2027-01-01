@@ -54,7 +54,7 @@ from ..run_ending import RUN_ENDING_ERRORS
 from ..tools.execution import with_approval
 from ..tools.media import refuse_tool_media
 from ..tools.scope import ToolScope, required_correction, required_groups
-from ..tools.specs import ToolSpec, tool_approval_policy
+from ..tools.specs import ToolSpec, told_parameters, tool_approval_policy
 
 
 class BrowserModelBridge(Protocol):
@@ -104,7 +104,7 @@ class _RuntimeTool:
 
     @property
     def input_schema(self) -> dict[str, Any]:
-        return self.spec.json_schema or {"type": "object", "properties": {}}
+        return told_parameters(self.spec) or {"type": "object", "properties": {}}
 
     @property
     def return_schema(self) -> dict[str, Any] | None:
