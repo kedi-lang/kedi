@@ -3,7 +3,7 @@ from __future__ import annotations
 from collections.abc import Mapping, Sequence
 from dataclasses import replace
 from datetime import datetime, timezone
-from typing import TYPE_CHECKING, Any, cast
+from typing import TYPE_CHECKING, Any, TypeGuard, cast
 
 from .checkpoint import render_checkpoint
 from .codecs import (
@@ -26,10 +26,12 @@ from .models import (
 )
 
 if TYPE_CHECKING:
-    from pydantic_ai.messages import ModelMessage, ModelRequest, ModelResponse
+    from pydantic_ai.messages import ModelMessage, ModelRequest, ModelResponse, ThinkingPart
 
 # OpenAIChatModel assigns these field names as IDs to ordinary, unsigned text.
 # They are not provider-owned Responses reasoning item IDs.
+# Providers whose signed reasoning may leave the history with the whole turn it belongs to.
+_TURN_REASONING_PROVIDERS = frozenset({"anthropic", "openai"})
 _CHAT_THINKING_FIELD_IDS = frozenset({"reasoning", "reasoning_content", "content"})
 
 
@@ -197,20 +199,16 @@ class PydanticHistoryCodec:
                     for part in message.parts
                 )
                 or any(
-                    isinstance(part, ThinkingPart)
-                    and not _is_bound_reasoning(part)
-                    and bool(
-                        part.signature
-                        or part.provider_details
-                        or (part.id and part.id not in _CHAT_THINKING_FIELD_IDS)
-                    )
+                    _is_signed_reasoning(part) and not _leaves_with_its_turn(part)
                     for part in message.parts
                 )
-                or _contains_provider_replay_data(
-                    _without_bound_reasoning_parts(canonical) if bound_reasoning else canonical
-                )
+                or _contains_provider_replay_data(_without_turn_reasoning(canonical))
             ),
             bound_reasoning=bound_reasoning,
+            sealed_reasoning=any(
+                _is_signed_reasoning(part) and part.provider_name == "openai"
+                for part in message.parts
+            ),
             searchable_text=encoded.decode("utf-8", errors="replace"),
             origins=tuple(
                 HistoryOrigin(
@@ -346,15 +344,29 @@ def _is_bound_reasoning(part: object) -> bool:
     return isinstance(part, ThinkingPart) and part.provider_name == "anthropic"
 
 
-def _without_bound_reasoning_parts(canonical: Mapping[str, Any]) -> dict[str, Any]:
-    parts = canonical.get("parts", ())
+def _is_signed_reasoning(part: object) -> TypeGuard[ThinkingPart]:
+    from pydantic_ai.messages import ThinkingPart
+
+    return isinstance(part, ThinkingPart) and bool(
+        part.signature
+        or part.provider_details
+        or (part.id and part.id not in _CHAT_THINKING_FIELD_IDS)
+    )
+
+
+def _leaves_with_its_turn(part: ThinkingPart) -> bool:
+    return part.provider_name in _TURN_REASONING_PROVIDERS
+
+
+def _without_turn_reasoning(canonical: Mapping[str, Any]) -> dict[str, Any]:
     return {
         **canonical,
         "parts": [
             part
-            for part in parts
+            for part in canonical.get("parts", ())
             if not (
-                part.get("part_kind") == "thinking" and part.get("provider_name") == "anthropic"
+                part.get("part_kind") == "thinking"
+                and part.get("provider_name") in _TURN_REASONING_PROVIDERS
             )
         ],
     }
