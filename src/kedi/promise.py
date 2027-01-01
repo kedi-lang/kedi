@@ -22,6 +22,7 @@ from concurrent.futures import Future
 from contextlib import nullcontext, suppress
 from typing import Any, Callable, NoReturn, Sequence, TypeVar
 
+from .caught_errors import given_to_python
 from .debugging import waiting_for_capture
 
 _T = TypeVar("_T")
@@ -260,7 +261,8 @@ def _once(make: Callable[[], _T]) -> Callable[[], _T]:
 def force(value: Any) -> Any:
     """Resolve a :class:`KediPromise` to its concrete value; pass everything else through."""
     if isinstance(value, KediPromise):
-        return value.resolve()
+        with given_to_python():
+            return value.resolve()
     return value
 
 
