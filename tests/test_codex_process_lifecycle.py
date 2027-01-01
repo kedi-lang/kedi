@@ -24,7 +24,7 @@ def test_close_marks_closed_before_rpc_without_blocking_the_reader_lock(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
     client = CodexAppServerClient(("unused",))
-    client._retained_threads.update(("one", "two"))
+    client._retained_threads.update(dict.fromkeys(("one", "two")))
     monkeypatch.setattr(client, "_is_healthy", lambda: True)
     deleted = []
 
@@ -49,7 +49,8 @@ def test_close_marks_closed_before_rpc_without_blocking_the_reader_lock(
     monkeypatch.setattr(client, "_request_raw", request)
     try:
         client.close()
-        assert set(deleted) == {"one", "two"}
+        # Codex refuses to delete a thread that a later one was forked from.
+        assert deleted == ["two", "one"]
         assert not client._retained_threads
         with pytest.raises(CodexAppServerDisconnected, match="closed"):
             client.request("thread/start", {})
@@ -78,7 +79,7 @@ def test_close_uses_one_total_budget_for_retained_thread_deletion(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
     client = CodexAppServerClient(("unused",))
-    client._retained_threads.update(("one", "two", "three"))
+    client._retained_threads.update(dict.fromkeys(("one", "two", "three")))
     clock = iter((0.0, 0.5, 2.1))
     timeouts = []
 

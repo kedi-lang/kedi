@@ -15,6 +15,7 @@ from dataclasses import dataclass
 from datetime import date, datetime, time, timedelta
 from decimal import Decimal
 from importlib import import_module
+from pathlib import Path
 from re import Pattern
 from types import ModuleType, SimpleNamespace
 from typing import Annotated, Any, cast
@@ -2365,8 +2366,11 @@ def _install_fake_claude_sdk(monkeypatch: pytest.MonkeyPatch) -> dict[str, Any]:
     }
 
     class FakeClaudeAgentOptions:
+        resume = cwd = system_prompt = None
+        env: dict[str, str] = {}
+
         def __init__(self, **kwargs: Any) -> None:
-            self.kwargs = kwargs
+            vars(self).update(kwargs, kwargs=kwargs)
             events["options"].append(kwargs)
 
     class FakeHookMatcher:
@@ -2931,7 +2935,7 @@ def test_claude_stream_helpers_handle_message_boundaries(
 
 
 def test_claude_subagent_continuation_resumes_captured_session(
-    monkeypatch: pytest.MonkeyPatch,
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path
 ) -> None:
     events = _install_fake_claude_sdk(monkeypatch)
     adapter = ClaudeAdapter(model="claude")
@@ -2949,7 +2953,7 @@ def test_claude_subagent_continuation_resumes_captured_session(
     ):
         assert asyncio.run(adapter.invoke(prompt="first")) == "plain claude text"
     assert conversation.result_state["claude_session_id"] == "claude-session"
-    assert isinstance(conversation.result_state["claude_session_fingerprint"], str)
+    assert isinstance(conversation.result_state["claude_session_place"], str)
 
     follow_up = SubagentConversationContext(
         conversation_id="conversation",
@@ -2970,8 +2974,25 @@ def test_claude_subagent_continuation_resumes_captured_session(
     assert "resume" not in events["options"][0]
     assert events["options"][1]["resume"] == "claude-session"
 
+    monkeypatch.chdir(tmp_path)
+    with (
+        adapter.subagent_scope(
+            SubagentExecutionRequest(
+                profile=AgentProfile(name="worker"),
+                tools=(),
+                instructions=None,
+                approval_ceiling=(),
+                usage_limits=SubagentUsageLimits(),
+                conversation=follow_up,
+            )
+        ),
+        pytest.warns(UserWarning, match="keeps a session in the directory"),
+    ):
+        asyncio.run(adapter.invoke(prompt="third"))
+    assert "resume" not in events["options"][2]
 
-def test_claude_history_restarts_native_session_when_profile_changes(
+
+def test_claude_history_keeps_its_native_session_when_the_profile_changes(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
     events = _install_fake_claude_sdk(monkeypatch)
@@ -3012,8 +3033,8 @@ def test_claude_history_restarts_native_session_when_profile_changes(
 
     assert "resume" not in events["options"][0]
     assert events["options"][1]["resume"] == "claude-session"
-    assert "resume" not in events["options"][2]
-    assert changed.cache_prefix_changed is True
+    assert events["options"][2]["resume"] == "claude-session"
+    assert changed.cache_prefix_changed is False
 
 
 def test_claude_native_compaction_rejects_unavailable_exact_threshold(
@@ -3034,19 +3055,6 @@ def test_claude_native_compaction_rejects_unavailable_exact_threshold(
         pytest.raises(CompactionSettingsError, match="does not expose an exact"),
     ):
         asyncio.run(adapter.invoke(prompt="hello"))
-
-
-def test_claude_session_fingerprint_serializes_dataclasses_and_opaque_values() -> None:
-    @dataclass(frozen=True)
-    class CustomSetting:
-        value: str
-
-    assert claude_messages_module._claude_fingerprint_default(CustomSetting("value")) == {
-        "value": "value"
-    }
-    assert claude_messages_module._claude_fingerprint_default(object()) == {
-        "type": "builtins.object"
-    }
 
 
 def test_claude_adapter_fails_fast_on_non_retryable_api_retry(
@@ -3986,11 +3994,12 @@ def test_pydantic_adapter_registers_deferred_approval_capability_for_approval_to
 
     assert isinstance(run_kwargs["toolsets"][0], ApprovalRequiredToolset)
     names = [type(capability).__name__ for capability in run_kwargs["capabilities"]]
-    assert len(names) == 9
-    assert names[:4] == [
+    assert len(names) == 10
+    assert names[:5] == [
         "RequestRetryCapability",
         "ModelIdRetries",
         "AnthropicSystemPrompt",
+        "ClosedTool",
         "MapAnswers",
     ]
     assert {"_KediDeferredApprovalCapability", "ApprovalGate"} <= set(names)

@@ -288,26 +288,86 @@ def test_codex_native_compaction_keeps_thread_and_rotates_cache_epoch(
     adapter.close()
 
 
-def test_codex_history_restarts_thread_after_profile_configuration_changes(
+def _codex_turn(adapter: CodexAdapter, conversation: ConversationState, **profile: Any) -> None:
+    with (
+        adapter.profile_override(AgentProfile(history=True, **profile)),
+        conversation.adapter_turn("codex") as turn,
+        adapter.conversation_scope(turn),
+    ):
+        adapter.invoke_sync(prompt="hello")
+
+
+def test_codex_history_goes_on_under_other_instructions(tmp_path: Path) -> None:
+    adapter, log_path = _adapter(tmp_path, model="gpt-base")
+    conversation = ConversationState(session_id="codex-instructions-change")
+
+    for system in ("First system", "Second system"):
+        _codex_turn(adapter, conversation, system=system)
+
+    messages = _messages(log_path)
+    assert len(_method(messages, "thread/start")) == len(_method(messages, "thread/resume")) == 1
+    first, second = (turn["params"]["input"][0]["text"] for turn in _method(messages, "turn/start"))
+    assert first == "hello"
+    assert "Second system" in second and second.endswith("hello")
+    assert conversation.cache_epoch == 0
+    conversation.close()
+    adapter.close()
+
+
+def test_codex_settings_change_forks_the_thread_and_closing_deletes_every_one(
     tmp_path: Path,
 ) -> None:
     adapter, log_path = _adapter(tmp_path, model="gpt-base")
-    conversation = ConversationState(session_id="codex-profile-change")
+    conversation = ConversationState(session_id="codex-settings-change")
 
-    for system in ("First system", "Second system"):
-        with adapter.profile_override(AgentProfile(history=True, system=system)):
-            with conversation.adapter_turn("codex") as turn:
-                with adapter.conversation_scope(turn):
-                    adapter.invoke_sync(prompt="hello")
+    _codex_turn(adapter, conversation)
+    _codex_turn(adapter, conversation, settings={"sandbox": "read-only", "service_tier": "fast"})
+    _codex_turn(adapter, conversation, settings={"sandbox": "read-only", "service_tier": "fast"})
+    _codex_turn(adapter, conversation)
 
     messages = _messages(log_path)
-    assert len(_method(messages, "thread/start")) == 2
-    assert _method(messages, "thread/resume") == []
-    assert len(_method(messages, "thread/delete")) == 1
-    assert conversation.cache_epoch == 1
+    assert len(_method(messages, "thread/start")) == 1
+    forked, back = (fork["params"] for fork in _method(messages, "thread/fork"))
+    assert (forked["threadId"], forked["sandbox"], forked["serviceTier"]) == (
+        "thread-1",
+        "read-only",
+        "fast",
+    )
+    assert forked["excludeTurns"] is True and "serviceName" not in forked
+    assert back["threadId"] == "thread-2" and "serviceTier" not in back
+    assert [turn["params"]["threadId"] for turn in _method(messages, "turn/start")] == [
+        "thread-1",
+        "thread-2",
+        "thread-2",
+        "thread-3",
+    ]
+    assert _method(messages, "thread/delete") == []
 
     conversation.close()
-    assert len(_method(_messages(log_path), "thread/delete")) == 2
+    deleted = [m["params"]["threadId"] for m in _method(_messages(log_path), "thread/delete")]
+    assert deleted == ["thread-3", "thread-2", "thread-1"]
+    adapter.close()
+    assert len(_method(_messages(log_path), "thread/delete")) == 3
+
+
+def test_codex_deletes_the_fork_of_a_turn_that_failed(tmp_path: Path) -> None:
+    adapter, log_path = _adapter(tmp_path, model="gpt-base")
+    conversation = ConversationState(session_id="codex-failed-fork")
+    _codex_turn(adapter, conversation)
+
+    with (
+        adapter.profile_override(AgentProfile(history=True, settings={"sandbox": "read-only"})),
+        pytest.raises(CodexAppServerError),
+        conversation.adapter_turn("codex") as turn,
+        adapter.conversation_scope(turn),
+    ):
+        adapter.invoke_sync(prompt="failed-turn")
+    deleted = [m["params"]["threadId"] for m in _method(_messages(log_path), "thread/delete")]
+    assert deleted == ["thread-2"]
+
+    _codex_turn(adapter, conversation)
+    assert _method(_messages(log_path), "turn/start")[-1]["params"]["threadId"] == "thread-1"
+    conversation.close()
     adapter.close()
 
 

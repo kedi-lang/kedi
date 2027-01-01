@@ -15,6 +15,8 @@ from kedi.agent_adapter.conversation import AdapterConversationContext
 from kedi.agent_adapter.subagents import SubagentConversationContext
 from kedi.decisions import capture_decision_evidence
 
+from .system_prompt import without_thinking
+
 
 def _capture_conversation_messages(
     conversation: AdapterConversationContext | SubagentConversationContext | None,
@@ -78,9 +80,12 @@ def _apply_conversation_history(
         return
     from pydantic_ai.messages import ModelMessagesTypeAdapter
 
-    run_kwargs["message_history"] = ModelMessagesTypeAdapter.validate_python(
+    history = ModelMessagesTypeAdapter.validate_python(
         conversation.resume_state["pydantic_messages"]
     )
+    if isinstance(conversation, AdapterConversationContext) and conversation.tools_changed:
+        history = without_thinking(history)
+    run_kwargs["message_history"] = history
 
 
 def _capture_typesafe_decision_evidence(result: Any) -> None:

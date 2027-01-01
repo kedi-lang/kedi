@@ -14,7 +14,6 @@ from kedi import HookDeniedError, HookExecutionError, InteractiveSession
 from kedi.a2a.runtime import prepare_a2a_program
 from kedi.agent_adapter import AdapterCapabilities
 from kedi.agent_adapter.adapters import PydanticAdapter
-from kedi.agent_adapter.adapters.claude.messages import _active_claude_hook_identities
 from kedi.agent_adapter.hooks import (
     HookDispatcher,
     HookDispatcherSnapshot,
@@ -419,19 +418,6 @@ def test_a_session_with_guards_is_not_saved(tmp_path: Path) -> None:
 
     with pytest.raises(Exception, match="profile.guards are not restorable"):
         persistence._decode_guards({"user_prompt_submit": []})
-
-
-def test_claude_session_identity_includes_its_guards() -> None:
-    runtime = compile_program(
-        parse_program(JUDGE), adapter=PydanticAdapter(FunctionModel(_Model()))
-    )
-    runtime.run_main()
-    snapshot = HookDispatcherSnapshot.compose(
-        None, None, guards=GuardSettings(user_prompt_submit=(runtime._globals_env["no_pii"],))
-    )
-    with bind_hook_dispatcher(HookDispatcher(snapshot)):
-        assert _active_claude_hook_identities() == {"user_prompt_submit": ("kedi.guards.no_pii",)}
-    asyncio.run(runtime.aclose())
 
 
 @pytest.mark.parametrize("clean", [True, False])

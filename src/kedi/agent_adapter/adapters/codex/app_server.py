@@ -43,6 +43,18 @@ _NATIVE_APPROVAL_METHODS = frozenset(
         "item/permissions/requestApproval",
     }
 )
+_FORK_SETTINGS = frozenset(
+    {
+        "approvalPolicy",
+        "config",
+        "cwd",
+        "ephemeral",
+        "model",
+        "modelProvider",
+        "sandbox",
+        "serviceTier",
+    }
+)
 _TOOL_ITEM_TYPES = frozenset(
     {
         "commandExecution",
@@ -153,7 +165,7 @@ class CodexAppServerClient:
         self._thread_approvals: dict[str, _ApprovalBinding] = {}
         self._thread_event_resolvers: dict[str, AgentMessageResolver] = {}
         self._thread_finish: dict[str, Callable[[], bool]] = {}
-        self._retained_threads: set[str] = set()
+        self._retained_threads: dict[str, None] = {}
         self._stderr_tail: deque[str] = deque(maxlen=40)
         self._next_request_id = 1
         self._initialized = False
@@ -208,6 +220,7 @@ class CodexAppServerClient:
         self,
         *,
         thread_id: str | None,
+        fork: bool = False,
         thread_params: JsonObject,
         turn_params: JsonObject,
         tools: Mapping[str, Callable[..., Any]],
@@ -225,6 +238,7 @@ class CodexAppServerClient:
         return await run_cancellable_turn(
             lambda stop: self.run_conversation_turn_sync(
                 thread_id=thread_id,
+                fork=fork,
                 thread_params=thread_params,
                 turn_params=turn_params,
                 tools=tools,
@@ -283,6 +297,7 @@ class CodexAppServerClient:
         self,
         *,
         thread_id: str | None,
+        fork: bool = False,
         thread_params: JsonObject,
         turn_params: JsonObject,
         tools: Mapping[str, Callable[..., Any]],
@@ -300,6 +315,7 @@ class CodexAppServerClient:
     ) -> CodexTurnResult:
         return self._run_turn_sync(
             thread_id=thread_id,
+            fork=fork,
             retain_thread=True,
             thread_params=thread_params,
             turn_params=turn_params,
@@ -321,6 +337,7 @@ class CodexAppServerClient:
         self,
         *,
         thread_id: str | None,
+        fork: bool = False,
         retain_thread: bool,
         thread_params: JsonObject,
         turn_params: JsonObject,
@@ -339,6 +356,8 @@ class CodexAppServerClient:
     ) -> CodexTurnResult:
         """Run one turn, then each follow-up turn ``follow_up()`` asks for on the same thread.
 
+        The turn runs on the thread ``thread_id``, with ``fork`` on a fork of it that takes the
+        settings of ``thread_params``, and without an id on a new thread.
         ``final_message_optional``: the turn's result does not need a final message.
         ``finish_when()``, asked after each tool call's result is sent, ends the turn there
         (``submit_outputs``: ``finalize()`` returned True), with no follow-up.
@@ -349,10 +368,12 @@ class CodexAppServerClient:
         control = current_live_input()
         revision = current_live_revision(control) if control is not None else 0
         ensure_turn_current(control, revision, stop_event)
-        created_thread = thread_id is None
+        created_thread = thread_id is None or fork
         thread_response = (
             self._start_thread(thread_params)
             if thread_id is None
+            else self._fork_thread(thread_id, thread_params)
+            if fork
             else self._resume_thread(thread_id)
         )
         thread = _required_object(thread_response, "thread")
@@ -504,7 +525,7 @@ class CodexAppServerClient:
             completed_turn = {**completed_turn, "toolCalls": tool_calls}
             if retain_thread:
                 with self._state_lock:
-                    self._retained_threads.add(resolved_thread_id)
+                    self._retained_threads[resolved_thread_id] = None
             return CodexTurnResult(
                 text=final_message.text if final_message is not None else "",
                 turn=completed_turn,
@@ -538,7 +559,7 @@ class CodexAppServerClient:
     def delete_thread(self, thread_id: str) -> None:
         self.request("thread/delete", {"threadId": thread_id})
         with self._state_lock:
-            self._retained_threads.discard(thread_id)
+            self._retained_threads.pop(thread_id, None)
 
     def request(
         self,
@@ -556,7 +577,8 @@ class CodexAppServerClient:
                 return
             self._closed = True
             with self._state_lock:
-                retained_threads = tuple(self._retained_threads)
+                # The newest first: Codex keeps a thread while a fork of it exists.
+                retained_threads = tuple(reversed(self._retained_threads))
                 self._retained_threads.clear()
         deadline = time.monotonic() + 2
         for thread_id in retained_threads:
@@ -605,22 +627,28 @@ class CodexAppServerClient:
             raise CodexAppServerDisconnected("Codex App Server client is closed.")
 
     def _start_thread(self, params: JsonObject) -> JsonObject:
-        try:
-            return self.request("thread/start", params)
-        except CodexAppServerDisconnected:
-            # Thread creation has no user-visible side effects, so one reconnect is safe.
-            with self._start_lock:
-                self._stop_process()
-            return self.request("thread/start", params)
+        return self._open_thread("thread/start", params)
 
     def _resume_thread(self, thread_id: str) -> JsonObject:
-        params = {"threadId": thread_id, "excludeTurns": True}
+        return self._open_thread("thread/resume", {"threadId": thread_id, "excludeTurns": True})
+
+    def _fork_thread(self, thread_id: str, thread_params: JsonObject) -> JsonObject:
+        """A copy of the thread with the settings of ``thread_params``. Its tools and developer
+        instructions stay those of the thread."""
+
+        settings = {key: value for key, value in thread_params.items() if key in _FORK_SETTINGS}
+        return self._open_thread(
+            "thread/fork", {**settings, "threadId": thread_id, "excludeTurns": True}
+        )
+
+    def _open_thread(self, method: str, params: JsonObject) -> JsonObject:
         try:
-            return self.request("thread/resume", params)
+            return self.request(method, params)
         except CodexAppServerDisconnected:
+            # This has no user-visible side effects, so one reconnect is safe.
             with self._start_lock:
                 self._stop_process()
-            return self.request("thread/resume", params)
+            return self.request(method, params)
 
     def _ensure_started(self) -> None:
         if self._closed:

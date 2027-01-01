@@ -3,10 +3,11 @@
 from __future__ import annotations
 
 import warnings
-from collections.abc import Mapping
+from collections.abc import Mapping, Sequence
 from inspect import signature
 from typing import Any
 
+from kedi.agent_adapter.direct import NO_TOOL_DESCRIPTION, NO_TOOL_NAME
 from kedi.agent_adapter.models import (
     OpenAIApi,
     is_openai_endpoint,
@@ -16,6 +17,7 @@ from kedi.agent_adapter.models import (
 )
 from kedi.agent_adapter.prefix_cache import openai_base_url
 
+from .media import langchain_media_provider
 from .structured import as_earlier_claude, with_native_output
 
 _PARALLEL = "parallel_tool_calls"
@@ -71,6 +73,28 @@ def tool_call_settings(chat: Any) -> tuple[Any, dict[str, Any]]:
         return chat, {}
     others = {key: value for key, value in given.items() if key != _PARALLEL}
     return chat.model_copy(update={"model_kwargs": others}), {_PARALLEL: given[_PARALLEL]}
+
+
+def closed_tool(chat: Any, messages: Sequence[Any]) -> tuple[Any, list[dict[str, Any]]]:
+    """``chat`` and the tool to bind for a request that offers none.
+
+    Claude's APIs refuse tool calls in the messages of a request without tools, so it gets one
+    that is not to be called. Another model, and messages without calls, get no tool."""
+
+    provider = langchain_media_provider(chat)
+    if provider not in {"anthropic", "bedrock"} or not any(
+        getattr(message, "tool_calls", None) for message in messages
+    ):
+        return chat, []
+    if provider == "anthropic":  # Bedrock Converse has no way to say that none may be called.
+        kwargs = {**chat.model_kwargs, "tool_choice": {"type": "none"}}
+        chat = chat.model_copy(update={"model_kwargs": kwargs})
+    tool = {
+        "name": NO_TOOL_NAME,
+        "description": NO_TOOL_DESCRIPTION,
+        "input_schema": {"type": "object", "properties": {}},
+    }
+    return chat, [tool]
 
 
 def stores_answers(chat: Any) -> bool:

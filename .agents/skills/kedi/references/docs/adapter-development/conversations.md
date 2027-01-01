@@ -55,17 +55,28 @@ The adapter reads `resume_state` at the start of the call and writes
 | `session_id`, `turn_sequence` | the conversation and the turn number |
 | `cache_key`, `cache_epoch` | pass `cache_key` to provider prompt caching; it changes when the epoch does |
 | `cache_prefix_changed` | set to `True` when this turn rewrote earlier history (for example native compaction); Kedi then rotates the cache epoch |
+| `tools_changed` | the turn before this one offered other tools |
 | `cleanup` | a callable that releases a live resource kept across turns, such as a remote session; Kedi calls it when the state is replaced or the conversation closes |
 | `require_explicit_completion()`, `mark_completed()` | for backends that report completion asynchronously: call the first at the start and the second when the backend confirms the turn, and Kedi commits only then |
 
 ### Lanes
 
 Kedi keys the adapter's state by a lane: a fingerprint of the adapter class
-and shortname, its default model, and the profile's model, fallback models,
-effort, settings, MCP servers, and tool definitions. When any of them changes
-between turns, the new turn gets an empty `resume_state`: native history
-recorded for one model and tool set is not replayed into another. The
-portable turns are still recorded and persisted by Kedi.
+and shortname, the model, and where the model runs (the settings `base_url`,
+`api_key`, `organization` and `model_provider`). When any of them changes between
+turns, the new turn gets an empty `resume_state` and Kedi warns the program:
+native history recorded for one model is not replayed into another. The portable
+turns are still recorded and persisted by Kedi.
+
+Within a lane, a turn can come with other tools, MCP servers, effort, settings,
+instructions and fallback models than the one before it. Use what the current
+turn gives. Two things to look at:
+
+- A backend that fixes something when its session starts cannot take the change.
+  Keep a digest of it in `result_state`, and start a new session when it differs.
+- A provider may bind a part of the history to the request it was made with, as
+  Anthropic does with reasoning. `tools_changed` says that the tools are not
+  those of the turn before; leave the bound parts out then.
 
 ### What to Store
 

@@ -12,12 +12,12 @@ from kedi.agent_adapter.adapters.claude.hooks import (
 )
 from kedi.agent_adapter.adapters.claude.media import claude_prompt
 from kedi.agent_adapter.adapters.claude.messages import (
-    _active_claude_hook_identities,
     _claude_final_text,
+    _claude_instructions,
     _claude_invocation_usage,
     _claude_non_retryable_system_error,
     _claude_session_cost_before,
-    _claude_session_fingerprint,
+    _claude_session_place,
     _claude_session_state,
     _is_result_message,
     _observe_claude_message,
@@ -46,7 +46,11 @@ from kedi.agent_adapter.codemode.tool_specs import (
     codemode_projection,
 )
 from kedi.agent_adapter.compaction.native_settings import validate_claude_native_compaction
-from kedi.agent_adapter.conversation import AdapterConversationContext
+from kedi.agent_adapter.conversation import (
+    AdapterConversationContext,
+    prompt_in_session,
+    warn_session_starts_anew,
+)
 from kedi.agent_adapter.events import agent_event_run
 from kedi.agent_adapter.hooks import HookHandler, HookRegistrationMixin, hooked_agent_run
 from kedi.agent_adapter.invocation import invocation_observer, report_invocation
@@ -290,15 +294,10 @@ class ClaudeAdapter(HookRegistrationMixin):
             # The session keeps one system prompt: how to submit comes with the request.
             prompt = f"{SUBMIT_INSTRUCTIONS}\n\n{prompt}"
         # The first native run in the request takes its attachments; nested runs get none.
-        sdk_prompt = claude_prompt(
-            prompt,
-            take_prompt_media(),
-            model=self._model_for_run(),
-            media_limit=media_limit_bytes(self.active_profile.settings),
-        )
+        attachments = take_prompt_media()
         async with AsyncExitStack() as stack:
             projection, codemode_settings = await self._projected_tools_for_run(stack, submissions)
-            options, session_fingerprint = self._options_for_run(
+            options = self._options_for_run(
                 sdk,
                 output_type=output_type,
                 output_schema=output_schema,
@@ -309,7 +308,19 @@ class ClaudeAdapter(HookRegistrationMixin):
                 codemode_preloaded_tools=projection.preloaded_tools,
                 submissions=submissions,
             )
+            conversation = self._conversation_var.get()
+            if conversation is not None and options.resume is not None:
+                prompt = prompt_in_session(
+                    conversation.resume_state, prompt, _claude_instructions(options.system_prompt)
+                )
+            sdk_prompt = claude_prompt(
+                prompt,
+                attachments,
+                model=self._model_for_run(),
+                media_limit=media_limit_bytes(self.active_profile.settings),
+            )
             result: ResultMessage | None = None
+            compacted = False
             message_index = 0
             with (
                 delegation_scope(self._subagent_failure_policy),
@@ -321,7 +332,7 @@ class ClaudeAdapter(HookRegistrationMixin):
                     options = replace(options, include_partial_messages=True)
 
                 def observe_message(message: Message) -> None:
-                    nonlocal result, message_index
+                    nonlocal result, compacted, message_index
                     check_hooks()
                     system_error = _claude_non_retryable_system_error(sdk, message)
                     if system_error is not None:
@@ -333,13 +344,14 @@ class ClaudeAdapter(HookRegistrationMixin):
                             resolver,
                             message_index,
                         )
+                    if getattr(message, "subtype", None) == "compact_boundary":
+                        compacted = True
                     if _is_result_message(sdk, message):
                         result = cast("ResultMessage", message)
-                        conversation = self._conversation_var.get()
                         cost_before = _claude_session_cost_before(conversation, result)
                         if conversation is not None:
                             conversation.result_state.update(
-                                _claude_session_state(result, session_fingerprint)
+                                _claude_session_state(result, options, compacted=compacted)
                             )
                         if invocation_observer() is not None:
                             report_invocation(
@@ -366,10 +378,9 @@ class ClaudeAdapter(HookRegistrationMixin):
                     raise RuntimeError(
                         str(getattr(result, "result", "Claude Agent SDK run failed."))
                     )
-                conversation = self._conversation_var.get()
                 if conversation is not None:
                     conversation.result_state.update(
-                        _claude_session_state(result, session_fingerprint)
+                        _claude_session_state(result, options, compacted=compacted)
                     )
                     if isinstance(conversation, AdapterConversationContext):
                         conversation.mark_completed()
@@ -480,7 +491,7 @@ class ClaudeAdapter(HookRegistrationMixin):
         codemode_settings: CodeModeSettings | None = None,
         codemode_preloaded_tools: Sequence[Mapping[str, Any]] = (),
         submissions: SubmittedFields | None = None,
-    ) -> tuple[Any, str]:
+    ) -> Any:
         run_tools = tuple(self.scoped_tools if tools is None else tools)
         codemode_enabled = codemode_settings is not None and codemode_settings.enabled
         options_kwargs = {
@@ -529,25 +540,18 @@ class ClaudeAdapter(HookRegistrationMixin):
                 options_kwargs["allowed_tools"] = [*existing_allowed, *allowed_tools]
             else:
                 options_kwargs["allowed_tools"] = allowed_tools
-        session_fingerprint = _claude_session_fingerprint(
-            options_kwargs,
-            tools=run_tools,
-            codemode_settings=codemode_settings,
-            hook_identities=_active_claude_hook_identities(),
-        )
         conversation = self._conversation_var.get()
-        if conversation is not None:
-            session_id = conversation.resume_state.get("claude_session_id")
-            previous_fingerprint = conversation.resume_state.get("claude_session_fingerprint")
-            if isinstance(session_id, str) and previous_fingerprint in {
-                None,
-                session_fingerprint,
-            }:
-                options_kwargs.setdefault("resume", session_id)
-            elif isinstance(session_id, str) and isinstance(
-                conversation, AdapterConversationContext
-            ):
-                conversation.cache_prefix_changed = True
+        if conversation is not None and "claude_session_id" in conversation.resume_state:
+            state = conversation.resume_state
+            # Tools, settings, effort and hooks are given to each run, also of a resumed session.
+            if state.get("claude_session_place") in {None, _claude_session_place(options_kwargs)}:
+                options_kwargs.setdefault("resume", state["claude_session_id"])
+            else:
+                warn_session_starts_anew(
+                    "Claude Code keeps a session in the directory it runs in, which changed."
+                )
+                if isinstance(conversation, AdapterConversationContext):
+                    conversation.cache_prefix_changed = True
         if output_schema is not None:
             options_kwargs["output_format"] = {
                 "type": "json_schema",
@@ -583,7 +587,7 @@ class ClaudeAdapter(HookRegistrationMixin):
                 cell_tool=f"{_CLAUDE_KEDI_MCP_TOOL_PREFIX}execute_code",
             )
         options_cls = getattr(sdk, "ClaudeAgentOptions")
-        return options_cls(**options_kwargs), session_fingerprint
+        return options_cls(**options_kwargs)
 
     def _mcp_servers_for_run(
         self,

@@ -39,7 +39,13 @@ from kedi.agent_adapter.codemode.tool_specs import (
     approval_policies,
 )
 from kedi.agent_adapter.compaction.native_settings import codex_thread_params_with_native_compaction
-from kedi.agent_adapter.conversation import AdapterConversationContext
+from kedi.agent_adapter.conversation import (
+    SESSION_INSTRUCTIONS,
+    AdapterConversationContext,
+    prompt_in_session,
+    session_instructions,
+    warn_session_starts_anew,
+)
 from kedi.agent_adapter.events import agent_event_run
 from kedi.agent_adapter.execution import run_stop
 from kedi.agent_adapter.hooks import (
@@ -96,13 +102,25 @@ CODEX_SUPPORTED_STRING_FORMATS = frozenset(
 
 
 @dataclass(frozen=True)
+class _CodexThread:
+    """The thread a run's turn goes to, with digests of its tools and its settings."""
+
+    tools: str
+    settings: str
+    id: str | None
+    """The conversation's thread, or ``None`` for a new one."""
+    fork: bool
+    """The turn goes to a fork of the thread: that one takes the run's settings."""
+
+
+@dataclass(frozen=True)
 class _CodexRun:
     thread_params: dict[str, Any]
     turn_params: dict[str, Any]
     tools: dict[str, Any]
     native_approval_handler: ServerApprovalHandler
     timeout: float
-    thread_fingerprint: str
+    thread: _CodexThread
     output_type: type[Any] | None = None
     codemode_bridge: CodeModeToolSpecBridge | None = None
     submissions: SubmittedFields | None = None
@@ -410,9 +428,9 @@ class CodexAdapter(HookRegistrationMixin):
                         raise_fatal=run.raise_fatal,
                     )
                 else:
-                    thread_id = self._conversation_thread_id(conversation, run)
                     result = await self._client.run_conversation_turn(
-                        thread_id=thread_id,
+                        thread_id=run.thread.id,
+                        fork=run.thread.fork,
                         thread_params=run.thread_params,
                         turn_params=run.turn_params,
                         tools=run.tools,
@@ -426,7 +444,7 @@ class CodexAdapter(HookRegistrationMixin):
                         finish_when=run.finishes,
                         raise_fatal=run.raise_fatal,
                     )
-                    self._commit_conversation_turn(conversation, run, result, thread_id)
+                    self._commit_conversation_turn(conversation, run, result)
                 if invocation_observer() is not None:
                     report_invocation(_codex_invocation_usage(result))
                 from kedi.agent_adapter.subagents.control import (
@@ -502,10 +520,10 @@ class CodexAdapter(HookRegistrationMixin):
                         raise_fatal=run.raise_fatal,
                     )
             else:
-                thread_id = self._conversation_thread_id(conversation, run)
                 with run_stop() as stop:
                     result = self._client.run_conversation_turn_sync(
-                        thread_id=thread_id,
+                        thread_id=run.thread.id,
+                        fork=run.thread.fork,
                         thread_params=run.thread_params,
                         turn_params=run.turn_params,
                         tools=run.tools,
@@ -519,7 +537,7 @@ class CodexAdapter(HookRegistrationMixin):
                         finish_when=run.finishes,
                         raise_fatal=run.raise_fatal,
                     )
-                self._commit_conversation_turn(conversation, run, result, thread_id)
+                self._commit_conversation_turn(conversation, run, result)
             if invocation_observer() is not None:
                 report_invocation(_codex_invocation_usage(result))
             if resolver is not None:
@@ -665,14 +683,20 @@ class CodexAdapter(HookRegistrationMixin):
                 settings=profile.compaction,
             )
 
-        turn_params: dict[str, Any] = {
-            "input": [{"type": "text", "text": prompt}],
-        }
+        turn_params: dict[str, Any] = {}
         if output_schema is not None:
             turn_params["outputSchema"] = output_schema
         if profile.effort is not None:
             turn_params["effort"] = pydantic_effort_value(profile.effort)
         _copy_setting(settings, "summary", turn_params, "summary")
+        thread = self._thread_for_run(thread_params, turn_params)
+        if thread.fork:
+            # A fork takes every setting of a thread but this one.
+            _copy_setting(settings, "personality", turn_params, "personality")
+        conversation = self._conversation_var.get()
+        if conversation is not None and thread.id is not None:
+            prompt = prompt_in_session(conversation.resume_state, prompt, system)
+        turn_params["input"] = [{"type": "text", "text": prompt}]
         timeout = settings.get("timeout", self._turn_timeout)
         if not isinstance(timeout, (int, float)) or isinstance(timeout, bool) or timeout <= 0:
             raise ValueError("Codex timeout must be a positive number.")
@@ -684,35 +708,46 @@ class CodexAdapter(HookRegistrationMixin):
                 _codex_native_approval_handler(policies), fatal_errors
             ),
             timeout=float(timeout),
-            thread_fingerprint=_codex_thread_fingerprint(
-                thread_params,
-                extra=codemode_settings,
-            ),
+            thread=thread,
             output_type=output_type,
             codemode_bridge=codemode_bridge,
             submissions=submissions,
             fatal_errors=fatal_errors,
         )
 
-    def _conversation_thread_id(
-        self,
-        conversation: AdapterConversationContext | SubagentConversationContext,
-        run: _CodexRun,
-    ) -> str | None:
-        thread_id = conversation.resume_state.get("codex_thread_id")
-        fingerprint = conversation.resume_state.get("codex_thread_fingerprint")
-        if isinstance(thread_id, str) and fingerprint == run.thread_fingerprint:
-            return thread_id
-        if isinstance(thread_id, str) and isinstance(conversation, AdapterConversationContext):
-            conversation.cache_prefix_changed = True
-        return None
+    def _thread_for_run(
+        self, thread_params: Mapping[str, Any], turn_params: Mapping[str, Any]
+    ) -> _CodexThread:
+        tools = _codex_digest(thread_params.get("dynamicTools"))
+        not_settings = {"ephemeral", "dynamicTools", "developerInstructions"}
+        settings = _codex_digest(
+            (
+                {name: value for name, value in thread_params.items() if name not in not_settings},
+                # A turn's own settings stay for the turns after it. One that no longer gives them
+                # goes to a fork, which has them as they were.
+                sorted(turn_params.keys() & {"effort", "summary"}),
+            )
+        )
+        conversation = self._conversation_var.get()
+        state = {} if conversation is None else conversation.resume_state
+        thread_id = state.get("codex_thread_id")
+        if thread_id is not None and state.get("codex_thread_tools") != tools:
+            warn_session_starts_anew(
+                "Codex fixes the tools of a thread when it starts, and the program's tools changed."
+            )
+            thread_id = None
+        return _CodexThread(
+            tools=tools,
+            settings=settings,
+            id=thread_id,
+            fork=thread_id is not None and state.get("codex_thread_settings") != settings,
+        )
 
     def _commit_conversation_turn(
         self,
         conversation: AdapterConversationContext | SubagentConversationContext,
         run: _CodexRun,
         result: CodexTurnResult,
-        resumed_thread_id: str | None,
     ) -> None:
         if not result.thread_id:
             raise CodexAppServerProtocolError(
@@ -721,21 +756,23 @@ class CodexAdapter(HookRegistrationMixin):
         conversation.result_state.update(
             {
                 "codex_thread_id": result.thread_id,
-                "codex_thread_fingerprint": run.thread_fingerprint,
+                "codex_thread_tools": run.thread.tools,
+                "codex_thread_settings": run.thread.settings,
+                SESSION_INSTRUCTIONS: session_instructions(
+                    run.thread_params.get("developerInstructions"), compacted=result.compacted
+                ),
             }
         )
-        if (
-            isinstance(conversation, AdapterConversationContext)
-            and resumed_thread_id != result.thread_id
-        ):
-            conversation.cache_prefix_changed = resumed_thread_id is not None or bool(
-                conversation.resume_state
-            )
-            conversation.cleanup = _codex_thread_cleanup(self._client, result.thread_id)
-        if isinstance(conversation, AdapterConversationContext) and result.compacted:
+        if not isinstance(conversation, AdapterConversationContext):
+            return
+        if run.thread.fork and isinstance(conversation.cleanup, _CodexThreadCleanup):
+            conversation.cleanup.threads.append(result.thread_id)
+        elif run.thread.id != result.thread_id:
+            conversation.cache_prefix_changed = bool(conversation.resume_state)
+            conversation.cleanup = _CodexThreadCleanup(self._client, [result.thread_id])
+        if result.compacted:
             conversation.cache_prefix_changed = True
-        if isinstance(conversation, AdapterConversationContext):
-            conversation.mark_completed()
+        conversation.mark_completed()
 
     def _approval_policies(
         self,
@@ -990,31 +1027,24 @@ def _copy_setting(
         target[destination] = settings[source]
 
 
-def _codex_thread_fingerprint(
-    thread_params: Mapping[str, Any],
-    *,
-    extra: object = None,
-) -> str:
-    thread_payload = {key: value for key, value in thread_params.items() if key != "ephemeral"}
-    payload = thread_payload if extra is None else {"thread": thread_payload, "extra": extra}
+def _codex_digest(value: object) -> str:
     encoded = json.dumps(
-        payload,
-        ensure_ascii=False,
-        sort_keys=True,
-        separators=(",", ":"),
-        default=str,
-    ).encode("utf-8")
-    return sha256(encoded).hexdigest()
+        value, ensure_ascii=False, sort_keys=True, separators=(",", ":"), default=str
+    )
+    return sha256(encoded.encode()).hexdigest()
 
 
-def _codex_thread_cleanup(
-    client: CodexAppServerClient,
-    thread_id: str,
-) -> Callable[[], None]:
-    def cleanup() -> None:
-        client.delete_thread(thread_id)
+@dataclass(frozen=True)
+class _CodexThreadCleanup:
+    """Delete a conversation's threads: its first one, then each fork of the one before it."""
 
-    return cleanup
+    client: CodexAppServerClient
+    threads: list[str]
+
+    def __call__(self) -> None:
+        # Codex keeps a thread while a fork of it exists.
+        for thread_id in reversed(self.threads):
+            self.client.delete_thread(thread_id)
 
 
 def _codex_json_schema(schema: Mapping[str, Any]) -> dict[str, Any]:
