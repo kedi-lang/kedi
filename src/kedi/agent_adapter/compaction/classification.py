@@ -29,6 +29,7 @@ def _unit_for_entry(entry: NativeHistoryEntryRef) -> HistoryUnit:
         checkpoint=entry.checkpoint,
         unknown=entry.unknown,
         provider_required=entry.provider_required,
+        sealed_reasoning=entry.sealed_reasoning,
         response_complete=entry.response_complete,
         origins=entry.origins,
     )
@@ -108,6 +109,8 @@ def _build_group(
         or "checkpoint" in kinds
         or any(unit.response_complete for unit in units)
     )
+    answered = complete and not unresolved and not orphaned_results
+    finished_turn = answered and not exchange and has_user and has_terminal_response
     reasons: list[str] = []
     if "system" in kinds:
         reasons.append("immutable-prefix")
@@ -115,7 +118,9 @@ def _build_group(
         reasons.append("existing-checkpoint")
     if any(unit.unknown for unit in units):
         reasons.append("unknown-entry")
-    if any(unit.provider_required for unit in units):
+    if any(unit.provider_required for unit in units) or (
+        not finished_turn and any(unit.sealed_reasoning for unit in units)
+    ):
         reasons.append("provider-required")
     if not complete:
         reasons.append("incomplete-entry")
@@ -125,7 +130,7 @@ def _build_group(
         reasons.append("orphan-lifecycle-result")
     if exchange:
         # A tool exchange of an unfinished cycle: closed once every call it makes is answered.
-        is_closed = complete and not unresolved and not orphaned_results and bool(opened)
+        is_closed = answered and bool(opened)
         if not opened:
             reasons.append("incomplete-exchange")
     else:
@@ -133,13 +138,7 @@ def _build_group(
             reasons.append("missing-user-cycle")
         if has_user and not has_terminal_response:
             reasons.append("incomplete-response-cycle")
-        is_closed = (
-            complete
-            and not unresolved
-            and not orphaned_results
-            and has_user
-            and has_terminal_response
-        )
+        is_closed = finished_turn
     return HistoryUnitGroup(
         group_id=f"group_{index}_{units[0].entry_start}_{units[-1].entry_end}",
         unit_ids=tuple(unit.unit_id for unit in units),

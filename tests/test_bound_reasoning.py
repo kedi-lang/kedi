@@ -57,6 +57,20 @@ def _claude(content: list[Any], **fields: Any) -> AIMessage:
     return AIMessage(content, response_metadata={"model_provider": "anthropic"}, **fields)
 
 
+def _lc_sealed(text: str) -> dict[str, Any]:
+    return {"type": "reasoning", "id": f"rs_{text}", "summary": [], "encrypted_content": "sealed"}
+
+
+def _gpt(content: list[Any]) -> AIMessage:
+    """A ChatOpenAI reply from the Responses API."""
+    return AIMessage(content, response_metadata={"model_provider": "openai"})
+
+
+def _reasoning_kinds(entry: Any) -> list[str]:
+    kinds = ("provider_required", "bound_reasoning", "sealed_reasoning")
+    return [kind for kind in kinds if getattr(entry, kind)]
+
+
 def _pydantic_kinds(messages: list[Any]) -> list[str]:
     return [",".join(part.part_kind for part in message.parts) for message in messages]
 
@@ -230,9 +244,14 @@ def test_a_finished_langchain_turn_with_anthropic_reasoning_leaves_whole():
 
 
 @pytest.mark.parametrize(
-    ("provider", "pinned"), [("anthropic", False), ("openai", True), ("bedrock", True)]
+    ("provider", "kind"),
+    [
+        ("anthropic", "bound_reasoning"),
+        ("openai", "sealed_reasoning"),
+        ("bedrock", "provider_required"),
+    ],
 )
-def test_only_anthropic_reasoning_leaves_its_turn_unpinned(provider: str, pinned: bool):
+def test_whose_reasoning_leaves_a_finished_turn_unpinned(provider: str, kind: str):
     history = [
         ModelRequest(parts=[UserPromptPart("One.")]),
         ModelResponse(parts=[_thinking("one", provider), TextPart("1")]),
@@ -240,17 +259,18 @@ def test_only_anthropic_reasoning_leaves_its_turn_unpinned(provider: str, pinned
     ]
     snapshot = classify_snapshot(PydanticHistoryCodec().inspect({"pydantic_messages": history}))
 
-    reply = snapshot.entries[1]
-    assert (reply.provider_required, reply.bound_reasoning) == (pinned, not pinned)
-    assert snapshot.groups[0].protected is pinned
+    assert _reasoning_kinds(snapshot.entries[1]) == [kind]
+    assert snapshot.groups[0].protected is (kind == "provider_required")
 
 
 @pytest.mark.parametrize(
-    ("message", "pinned"),
+    ("message", "kind"),
     [
-        (_claude([_lc_thinking("one"), {"type": "text", "text": "1"}]), False),
-        # Without its provider, a thinking block may come from a model whose rules are unknown.
-        (AIMessage([_lc_thinking("one"), {"type": "text", "text": "1"}]), True),
+        (_claude([_lc_thinking("one"), {"type": "text", "text": "1"}]), "bound_reasoning"),
+        (_gpt([_lc_sealed("one"), {"type": "text", "text": "1"}]), "sealed_reasoning"),
+        # Without its provider, a block may come from a model whose rules are unknown.
+        (AIMessage([_lc_thinking("one"), {"type": "text", "text": "1"}]), "provider_required"),
+        (AIMessage([_lc_sealed("one"), {"type": "text", "text": "1"}]), "provider_required"),
         (
             AIMessage(
                 [
@@ -261,25 +281,42 @@ def test_only_anthropic_reasoning_leaves_its_turn_unpinned(provider: str, pinned
                 ],
                 response_metadata={"model_provider": "bedrock_converse"},
             ),
-            True,
+            "provider_required",
         ),
     ],
 )
-def test_only_chat_anthropic_reasoning_leaves_its_turn_unpinned(message: AIMessage, pinned: bool):
+def test_whose_langchain_reasoning_leaves_a_finished_turn_unpinned(message: AIMessage, kind: str):
     history = [HumanMessage("One."), message, HumanMessage("Two.")]
     snapshot = classify_snapshot(LangChainHistoryCodec().inspect({"langchain_messages": history}))
 
-    reply = snapshot.entries[1]
-    assert (reply.provider_required, reply.bound_reasoning) == (pinned, not pinned)
-    assert snapshot.groups[0].protected is pinned
+    assert _reasoning_kinds(snapshot.entries[1]) == [kind]
+    assert snapshot.groups[0].protected is (kind == "provider_required")
 
 
-def test_a_processor_cannot_split_or_forge_anthropic_reasoning():
+def test_openai_reasoning_pins_the_open_turn():
+    """Its tool exchanges stay until the turn is finished: OpenAI reads them as one."""
+    call = ToolCallPart("read", {}, tool_call_id="c")
     history = [
         ModelRequest(parts=[UserPromptPart("One.")]),
-        ModelResponse(parts=[_thinking("call"), ToolCallPart("read", {}, tool_call_id="c")]),
+        ModelResponse(parts=[_thinking("one", "openai"), call]),
         ModelRequest(parts=[ToolReturnPart("read", "ok", tool_call_id="c")]),
-        ModelResponse(parts=[_thinking("one"), TextPart("1")]),
+    ]
+    snapshot = classify_snapshot(PydanticHistoryCodec().inspect({"pydantic_messages": history}))
+    exchange = snapshot.groups[1]
+    assert exchange.closed
+    assert exchange.protected_reasons == ("provider-required",)
+
+
+@pytest.mark.parametrize("provider", ["anthropic", "openai"])
+def test_a_processor_cannot_split_or_forge_a_turns_reasoning(provider: str):
+    def thinking(text: str) -> ThinkingPart:
+        return _thinking(text, provider)
+
+    history = [
+        ModelRequest(parts=[UserPromptPart("One.")]),
+        ModelResponse(parts=[thinking("call"), ToolCallPart("read", {}, tool_call_id="c")]),
+        ModelRequest(parts=[ToolReturnPart("read", "ok", tool_call_id="c")]),
+        ModelResponse(parts=[thinking("one"), TextPart("1")]),
         ModelRequest(parts=[UserPromptPart("Two.")]),
     ]
 
@@ -288,13 +325,12 @@ def test_a_processor_cannot_split_or_forge_anthropic_reasoning():
         return [ctx.messages[0], replace(call, parts=call.parts[1:]), *ctx.messages[2:]]
 
     def forge_reasoning(ctx: Any) -> Any:
-        forged = ModelResponse(parts=[_thinking("forged"), TextPart("Earlier: one.")])
+        forged = ModelResponse(parts=[thinking("forged"), TextPart("Earlier: one.")])
         return [ModelRequest(parts=[UserPromptPart("Summary.")]), forged, ctx.messages[-1]]
 
     for processor, refusal in (
         (keep_the_call_without_its_reasoning, "split atomic history group"),
-        # Only `bound_reasoning` refuses this reply: it is complete text, opens no tool call, and
-        # Anthropic thinking no longer makes it provider-required.
+        # Only its reasoning refuses this reply: it is complete text and opens no tool call.
         (forge_reasoning, "may add only complete text/reasoning summary messages"),
     ):
         runner = HistoryProcessorRunner(processor, PydanticHistoryMessageCodec())
