@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import asyncio
 import inspect
 import json
 import os
@@ -14,6 +15,7 @@ from typing import Any, Awaitable, Callable, Generator, Mapping, Sequence, cast
 from jsonschema.validators import validator_for
 from pydantic import TypeAdapter, ValidationError
 
+from kedi import _durability
 from kedi.agent_adapter.adapters.codex.app_server import (
     CodexAppServerClient,
     CodexAppServerProtocolError,
@@ -444,9 +446,13 @@ class CodexAdapter(HookRegistrationMixin):
                 conversation = self._conversation_var.get()
                 tool_context = copy_context()
                 approval_context = copy_context()
+                notes = _durability._turn_notes_in(tool_context, approval_context)
                 follow_up = self._follow_up(run)
                 if conversation is None:
-                    result = await self._client.run_stateless_turn(
+                    result = await self._turn(
+                        run,
+                        notes,
+                        self._client.run_stateless_turn,
                         thread_params=run.thread_params,
                         turn_params=run.turn_params,
                         tools=run.tools,
@@ -461,7 +467,10 @@ class CodexAdapter(HookRegistrationMixin):
                         raise_fatal=run.raise_fatal,
                     )
                 else:
-                    result = await self._client.run_conversation_turn(
+                    result = await self._turn(
+                        run,
+                        notes,
+                        self._client.run_conversation_turn,
                         thread_id=run.thread.id,
                         fork=run.thread.fork,
                         thread_params=run.thread_params,
@@ -476,6 +485,7 @@ class CodexAdapter(HookRegistrationMixin):
                         final_message_optional=run.submissions is not None,
                         finish_when=run.finishes,
                         raise_fatal=run.raise_fatal,
+                        keep_unfinished=notes is not None,
                     )
                     self._commit_conversation_turn(conversation, run, result)
                 if invocation_observer() is not None:
@@ -499,6 +509,119 @@ class CodexAdapter(HookRegistrationMixin):
         finally:
             if run.codemode_bridge is not None:
                 await run.codemode_bridge.close()
+
+    async def _turn(
+        self,
+        run: _CodexRun,
+        notes: Any,
+        send: Callable[..., Awaitable[CodexTurnResult]],
+        **request: Any,
+    ) -> CodexTurnResult:
+        """One Codex turn; in a durable run, a unit (#119): its result is recorded, and on resume
+        replayed, the thread it ran on included."""
+
+        request["stop_event"] = getattr(notes, "stopped", None)
+
+        async def resume() -> CodexTurnResult:
+            continued, notes.kept = await asyncio.to_thread(
+                self._continued_request, run, request, notes.earlier
+            )
+            # The thread may hold the turn's result already; otherwise the turn is sent.
+            if not isinstance(continued, CodexTurnResult):
+                continued = await send(**continued)
+            return _after_a_cut_attempt(continued, notes)
+
+        return await _durability._harness_turn(
+            self.shortname,
+            self._turn_subject(run, request),
+            notes,
+            lambda: send(**request),
+            unrecorded="code mode" if run.codemode_bridge is not None else None,
+            resume=resume,
+            call=lambda name, arguments, _: request["tools"][name](**arguments),
+            keeps=True,
+        )
+
+    def _turn_sync(
+        self,
+        run: _CodexRun,
+        notes: Any,
+        send: Callable[..., CodexTurnResult],
+        **request: Any,
+    ) -> CodexTurnResult:
+        """The synchronous counterpart of :meth:`_turn`."""
+
+        def resume() -> CodexTurnResult:
+            continued, notes.kept = self._continued_request(run, request, notes.earlier)
+            if not isinstance(continued, CodexTurnResult):
+                continued = send(**continued)
+            return _after_a_cut_attempt(continued, notes)
+
+        def call(name: str, arguments: dict[str, Any], _: str | None) -> Any:
+            from kedi.agent_adapter.execution import run_sync
+
+            value = request["tools"][name](**arguments)
+            return run_sync(value) if inspect.isawaitable(value) else value
+
+        with run_stop(getattr(notes, "stopped", None)) as request["stop_event"]:
+            return _durability._harness_turn_sync(
+                self.shortname,
+                self._turn_subject(run, request),
+                notes,
+                lambda: send(**request),
+                unrecorded="code mode" if run.codemode_bridge is not None else None,
+                resume=resume,
+                call=call,
+                keeps=True,
+            )
+
+    def _continued_request(
+        self,
+        run: _CodexRun,
+        request: Mapping[str, Any],
+        earlier: Sequence[_durability._EarlierCall],
+    ) -> tuple[CodexTurnResult | dict[str, Any], bool]:
+        """A durable run resumes a turn an earlier attempt started and never finished (#119).
+        On a conversation's thread, what that attempt left there decides how: nothing, so the
+        turn is sent as written; an unfinished turn, so Codex is asked to continue it, keeping the
+        steps it finished; a finished turn whose result was never recorded, so that is the
+        result, or is sent back when it does not validate. A turn on a new thread or a fork is
+        sent as written: the attempt's thread is unknown. With the request or result, whether the
+        thread keeps what the attempt did."""
+        thread_id = request.get("thread_id")
+        conversation = self._conversation_var.get()
+        after = None if conversation is None else conversation.resume_state.get("codex_turn_id")
+        if thread_id is None or after is None:
+            return dict(request), False
+        turns = self._client.thread_turns(thread_id)
+        ids = [turn.get("id") for turn in turns]
+        if after not in ids:
+            raise CodexAppServerProtocolError(
+                f"Codex thread {thread_id} no longer holds the last turn this run recorded "
+                f"({after}); the run cannot tell how its interrupted turn ended."
+            )
+        newer = turns[: ids.index(after)]
+        if not newer:
+            return dict(request), False
+        latest = newer[0]
+        if latest.get("status") == "completed":
+            finished = _finished_turn(latest, thread_id)
+            asks_again = self._output_retries > 0 and run.read is not None
+            message = run.invalid(finished.text) if asks_again else None
+            if message is None:
+                return finished, True
+        else:
+            message = _continue_message(earlier)
+        turn_params = {**request["turn_params"], "input": [{"type": "text", "text": message}]}
+        return {**request, "turn_params": turn_params}, True
+
+    def _turn_subject(self, run: _CodexRun, request: Mapping[str, Any]) -> dict[str, Any]:
+        return {
+            "thread": request.get("thread_id") is not None,
+            "thread_params": run.thread_params,
+            "turn_params": run.turn_params,
+            "tools": sorted(tool.name for tool in self.scoped_tools),
+        }
 
     def _follow_up(self, run: _CodexRun) -> Callable[[str], str | None] | None:
         """What a turn that ended is followed by: missing submitted fields, then tools the call
@@ -543,41 +666,45 @@ class CodexAdapter(HookRegistrationMixin):
             conversation = self._conversation_var.get()
             tool_context = copy_context()
             approval_context = copy_context()
+            notes = _durability._turn_notes_in(tool_context, approval_context)
             follow_up = self._follow_up(run)
             if conversation is None:
-                with run_stop() as stop:
-                    result = self._client.run_stateless_turn_sync(
-                        thread_params=run.thread_params,
-                        turn_params=run.turn_params,
-                        tools=run.tools,
-                        tool_context=tool_context,
-                        turn_timeout=run.timeout,
-                        approval_handler=run.native_approval_handler,
-                        approval_context=approval_context,
-                        event_resolver=resolver,
-                        stop_event=stop,
-                        follow_up=follow_up,
-                        finish_when=run.finishes,
-                        raise_fatal=run.raise_fatal,
-                    )
+                result = self._turn_sync(
+                    run,
+                    notes,
+                    self._client.run_stateless_turn_sync,
+                    thread_params=run.thread_params,
+                    turn_params=run.turn_params,
+                    tools=run.tools,
+                    tool_context=tool_context,
+                    turn_timeout=run.timeout,
+                    approval_handler=run.native_approval_handler,
+                    approval_context=approval_context,
+                    event_resolver=resolver,
+                    follow_up=follow_up,
+                    finish_when=run.finishes,
+                    raise_fatal=run.raise_fatal,
+                )
             else:
-                with run_stop() as stop:
-                    result = self._client.run_conversation_turn_sync(
-                        thread_id=run.thread.id,
-                        fork=run.thread.fork,
-                        thread_params=run.thread_params,
-                        turn_params=run.turn_params,
-                        tools=run.tools,
-                        tool_context=tool_context,
-                        turn_timeout=run.timeout,
-                        approval_handler=run.native_approval_handler,
-                        approval_context=approval_context,
-                        event_resolver=resolver,
-                        stop_event=stop,
-                        follow_up=follow_up,
-                        finish_when=run.finishes,
-                        raise_fatal=run.raise_fatal,
-                    )
+                result = self._turn_sync(
+                    run,
+                    notes,
+                    self._client.run_conversation_turn_sync,
+                    thread_id=run.thread.id,
+                    fork=run.thread.fork,
+                    thread_params=run.thread_params,
+                    turn_params=run.turn_params,
+                    tools=run.tools,
+                    tool_context=tool_context,
+                    turn_timeout=run.timeout,
+                    approval_handler=run.native_approval_handler,
+                    approval_context=approval_context,
+                    event_resolver=resolver,
+                    follow_up=follow_up,
+                    finish_when=run.finishes,
+                    raise_fatal=run.raise_fatal,
+                    keep_unfinished=notes is not None,
+                )
                 self._commit_conversation_turn(conversation, run, result)
             if invocation_observer() is not None:
                 report_invocation(_codex_invocation_usage(result))
@@ -686,8 +813,10 @@ class CodexAdapter(HookRegistrationMixin):
                 with_hook_lifecycle(tool, adapter_shortname=self.shortname)
                 for tool in projected_tools
             )
+        # In a durable run each call a turn makes is the hook's (#119).
         tools = {
-            tool.name: _keeping_fatal(tool.fn, fatal_errors, tool=tool) for tool in projected_tools
+            tool.name: _keeping_fatal(_durability._turn_tool(tool).fn, fatal_errors, tool=tool)
+            for tool in projected_tools
         }
         dynamic_tools = [_dynamic_tool_spec(tool) for tool in projected_tools]
 
@@ -795,6 +924,7 @@ class CodexAdapter(HookRegistrationMixin):
         conversation.result_state.update(
             {
                 "codex_thread_id": result.thread_id,
+                "codex_turn_id": result.turn.get("id"),
                 "codex_thread_tools": run.thread.tools,
                 "codex_thread_settings": run.thread.settings,
                 SESSION_INSTRUCTIONS: session_instructions(
@@ -1070,6 +1200,60 @@ def _codex_digest(value: object) -> str:
         value, ensure_ascii=False, sort_keys=True, separators=(",", ":"), default=str
     )
     return sha256(encoded.encode()).hexdigest()
+
+
+_CONTINUE = (
+    "Your previous attempt at this request was interrupted before it finished. Continue from "
+    "where you left off, without repeating steps that already finished, and give your final "
+    "answer."
+)
+
+_EARLIER = (
+    "These tool calls of that attempt are on record, in order. You may not have seen what they "
+    "returned."
+)
+_EARLIER_LENGTH = 100_000
+"""How much of what they returned the message repeats, in characters."""
+
+
+def _continue_message(earlier: Sequence[_durability._EarlierCall]) -> str:
+    """What Codex is asked when it goes on with a turn. Of calls it made from one script, its
+    model reads nothing when the script is cut, also not of those that finished: it then gave up,
+    or made them again (seen live). So the message says what they returned."""
+    room, said = _EARLIER_LENGTH, []
+    for call in reversed(earlier):  # the last ones are those it most likely did not read
+        if call.outcome == "cut":
+            said.append(f"{call.call} was interrupted. Make it again if you still need it.")
+            continue
+        how = "finished. What it returned" if call.outcome == "returned" else "failed. Its error"
+        if call.said is None or len(call.said) > room:
+            said.append(f"{call.call} {how} cannot be repeated here.")
+        else:
+            room -= len(call.said)
+            said.append(f"{call.call} {how}:\n{call.said}")
+    listed = [f"{number}. {line}" for number, line in enumerate(reversed(said), 1)]
+    return "\n\n".join([_CONTINUE, *([_EARLIER, *listed] if listed else [])])
+
+
+def _finished_turn(turn: Mapping[str, Any], thread_id: str) -> CodexTurnResult:
+    """A turn Codex finished but the run never recorded, as the turn's result."""
+    messages = [
+        item
+        for item in turn.get("items") or ()
+        if isinstance(item, Mapping) and item.get("type") == "agentMessage"
+    ]
+    if not messages or not isinstance(messages[-1].get("text"), str):
+        raise CodexAppServerProtocolError(
+            f"Codex finished turn {turn.get('id')} of thread {thread_id}, but the run never "
+            "recorded it and the thread does not hold its answer."
+        )
+    return CodexTurnResult(text=messages[-1]["text"], turn=dict(turn), thread_id=thread_id)
+
+
+def _after_a_cut_attempt(result: CodexTurnResult, notes: Any) -> CodexTurnResult:
+    """The result of a turn that went on with an earlier attempt: whether that one compacted the
+    thread is not known, so the next turn is told its instructions again."""
+    return replace(result, compacted=result.compacted or notes.kept)
 
 
 @dataclass(frozen=True)

@@ -2,6 +2,7 @@ from __future__ import annotations
 
 from contextlib import nullcontext
 from dataclasses import dataclass
+from functools import partial
 from typing import (
     TYPE_CHECKING,
     Annotated,
@@ -18,6 +19,7 @@ from typing import (
 
 from pydantic import BaseModel, TypeAdapter
 
+from kedi import _durability
 from kedi.errors import KediTraceFrame
 from kedi.promise import KediPromise, force
 from kedi.telemetry import capture_enabled
@@ -135,14 +137,15 @@ def _evaluate_expression(
         # Defer: a promise input becomes a dependency edge; the prompt is built (in the
         # produce job) only after it resolves, with the same text as the sequential path.
         if isinstance(value, KediPromise):
-            return value.map(lambda item, key=expr.key: substitution_text(item, key)), None
+            show = _durability._as_it_comes(partial(substitution_text, subject=expr.key))
+            return value.map(show), None
         return substitution_text(value, expr.key), None
     if isinstance(expr, ReferenceExpr):
         if expr.key is None:
             return expr.reference, None
         value = self._lookup_value(expr.key, env)
         if isinstance(value, KediPromise):
-            return value.map(lambda item, key=expr.key: binding_reference(key, item)), None
+            return value.map(_durability._as_it_comes(partial(binding_reference, expr.key))), None
         return binding_reference(expr.key, value), None
     if isinstance(expr, CallExpr):
         from kedi.lang.compiler.environment import substitution_text
@@ -170,9 +173,8 @@ def binding_reference(key: str, value: Any) -> Any:
     from kedi.lang.compiler.environment import native_value
     from kedi.media import reference
 
-    return reference(
-        value if isinstance(value, ArtifactHandle) else native_value(value), binding=key
-    )
+    value = value if isinstance(value, ArtifactHandle) else native_value(value)
+    return _durability._shown(value, f"<{key}>", lambda: reference(value, binding=key))
 
 
 def _evaluate_value(self: KediRuntime, value: Any, env: ValueEnv) -> Any:

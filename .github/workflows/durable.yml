@@ -1,0 +1,46 @@
+name: Durable runs
+
+# kedi-durable's own tests cut a run at every record and continue it. They run here when the hook
+# that Kedi hands it changes. (Its repository runs them on every system and every Python.)
+on:
+  pull_request:
+    branches: [ stable ]
+    paths:
+      - src/kedi/_durability.py
+      - .github/workflows/durable.yml
+
+jobs:
+  cut-and-continue:
+    name: Cut runs and continue them
+    runs-on: ubuntu-latest
+    timeout-minutes: 60
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
+        with:
+          submodules: recursive
+
+      - name: Install uv
+        uses: astral-sh/setup-uv@94527f2e458b27549849d47d273a16bec83a01e9 # v7
+        with:
+          version: "0.11.21"
+
+      - name: Set up Python
+        uses: actions/setup-python@ece7cb06caefa5fff74198d8649806c4678c61a1 # v6
+        with:
+          python-version: "3.12"
+
+      - name: Install Kedi with kedi-durable
+        run: uv sync --locked --dev --extra durable --python 3.12
+
+      - name: Check out that kedi-durable with its tests
+        run: |
+          commit=$(sed -n 's|.*kedi-lang/kedi-durable[^#]*#\([0-9a-f]*\)".*|\1|p' uv.lock | head -1)
+          git clone --quiet https://github.com/kedi-lang/kedi-durable "$RUNNER_TEMP/kedi-durable"
+          git -C "$RUNNER_TEMP/kedi-durable" checkout --quiet "$commit"
+
+      - name: Run its tests
+        run: |
+          python="$PWD/.venv/bin/python"
+          cd "$RUNNER_TEMP/kedi-durable"
+          "$python" -m pytest -q -n auto -p no:asyncio -p no:cov

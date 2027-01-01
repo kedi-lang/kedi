@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import json
+import math
 import secrets
 import time
 from collections import defaultdict
@@ -12,6 +13,7 @@ from pathlib import Path
 from threading import RLock
 from typing import Any, Generator, Iterator, Literal
 
+from kedi import _durability
 from kedi.artifacts import telemetry
 from kedi.artifacts.cleanup import cleanup_service
 from kedi.artifacts.errors import (
@@ -70,6 +72,79 @@ class ArtifactManager:
         self._last_cleanup = 0.0
         self._cleanup_interval_seconds = 60.0
         self._closed = False
+        self._placed = False
+        self._lifetime: Literal["default", "keep"] | float | None = None
+        if session_id is None:
+            place = _durability._placed_artifacts(self)
+            if place is not None:
+                self._place(place)
+
+    def _place(self, place: _durability._ArtifactPlace) -> None:
+        """Keep this inventory where a durable run placed it (#119): on disk, under the session
+        the run names, in the state the run recorded last."""
+
+        self.session_id = place.session_id
+        self._durable_root = place.root.expanduser().resolve()
+        self._placed = True
+        self._lifetime = place.lifetime
+        if place.checkpoint is None:
+            # Files of an attempt that died before a record named them.
+            if (self._durable_root / self.session_id).is_dir():
+                FileArtifactStore(self._durable_root).delete_session(self.session_id)
+            return
+        self.history = ArtifactHistory.from_checkpoint(place.checkpoint["history"])
+        self._restore_records(place.checkpoint["records"])
+        if place.lifetime != "default":
+            try:
+                self._relive(place.checkpoint["records"], place.lifetime)
+            except BaseException:
+                self.close()
+                raise
+
+    def _relive(self, values: list[Any], lifetime: Literal["keep"] | float) -> None:
+        """Give the artifacts the run recorded active the lifetime it now sets, from when each
+        was made (an artifact it recorded expired or released stays so)."""
+
+        monotonic_now = self._monotonic()
+        wall_now = self._wall_clock()
+        active = {value["ref_id"] for value in values if value["status"] == "active"}
+        for record in self._all_records():
+            if record.ref_id not in active:
+                continue
+            record.idle_ttl_seconds = None
+            if lifetime == "keep":
+                remaining = math.inf
+            else:
+                remaining = lifetime - (wall_now - record.ref.created_at).total_seconds()
+            record.expires_monotonic = monotonic_now + remaining
+            revived = remaining > 0 and record.status is not ArtifactStatus.ACTIVE
+            record.status = ArtifactStatus.ACTIVE if remaining > 0 else ArtifactStatus.EXPIRED
+            if revived and _file_digest(record.payload) != record.digest:
+                raise ValueError(f"artifact checkpoint reference {record.ref_id!r} is corrupt")
+            if record.status is ArtifactStatus.ACTIVE:
+                self._metered_active_refs[record.ref_id] = record.ref.size_bytes
+            else:
+                self._metered_active_refs.pop(record.ref_id, None)
+        if self._metered_active_refs:
+            cleanup_service.register(self)
+
+    def _lifetimes(self, policy: ArtifactPolicy) -> tuple[float | None, float | None]:
+        """How long an artifact made under ``policy`` lives from when it is made, and from its
+        last read (None: no limit). In a durable run's inventory (#119) the run's setting decides;
+        by default only a ``ttl`` or ``idle_ttl`` the program set applies."""
+
+        effective = policy.resolved()
+        if self._lifetime is None:
+            return effective.ttl_seconds, effective.idle_ttl_seconds
+        if self._lifetime == "keep":
+            return None, None
+        if self._lifetime != "default":
+            return self._lifetime, None
+        given = policy._specified_fields
+        return (
+            effective.ttl_seconds if "ttl_seconds" in given else None,
+            effective.idle_ttl_seconds if "idle_ttl_seconds" in given else None,
+        )
 
     def empty_copy(self) -> ArtifactManager:
         """A new, empty inventory with its own session, stored the way this one stores."""
@@ -109,6 +184,7 @@ class ArtifactManager:
             value,
             serialized=serialized,
             policy=effective,
+            lifetimes=self._lifetimes(policy),
             source=source,
             sensitive=sensitive,
             provenance=provenance,
@@ -158,6 +234,7 @@ class ArtifactManager:
             value,
             serialized=serialized,
             policy=effective,
+            lifetimes=self._lifetimes(policy),
             source=source,
             sensitive=sensitive,
             provenance=provenance,
@@ -169,11 +246,13 @@ class ArtifactManager:
         *,
         serialized: SerializedArtifact,
         policy: ArtifactPolicy,
+        lifetimes: tuple[float | None, float | None],
         source: str | None,
         sensitive: bool,
         provenance: dict[str, Any] | None = None,
     ) -> Any:
         effective = policy
+        ttl, idle_ttl = lifetimes
 
         with telemetry.artifact_span(
             "create",
@@ -219,7 +298,7 @@ class ArtifactManager:
                     size_bytes=serialized.size_bytes,
                     char_count=serialized.char_count,
                     created_at=now_wall,
-                    expires_at=now_wall + timedelta(seconds=effective.ttl_seconds),
+                    expires_at=None if ttl is None else now_wall + timedelta(seconds=ttl),
                     sensitive=sensitive,
                 )
                 record = ArtifactRecord(
@@ -229,8 +308,8 @@ class ArtifactManager:
                     status=ArtifactStatus.ACTIVE,
                     created_monotonic=now_monotonic,
                     last_accessed_monotonic=now_monotonic,
-                    expires_monotonic=now_monotonic + effective.ttl_seconds,
-                    idle_ttl_seconds=effective.idle_ttl_seconds,
+                    expires_monotonic=now_monotonic + (math.inf if ttl is None else ttl),
+                    idle_ttl_seconds=idle_ttl,
                     source=source,
                     digest=serialized.digest,
                     provenance=dict(provenance) if provenance is not None else None,
@@ -254,6 +333,7 @@ class ArtifactManager:
                     context_bytes_avoided=ref.size_bytes - len(ref.preview.encode("utf-8")),
                 )
                 cleanup_service.register(self)
+                _durability._noted_artifact(ref_id, placed=self._placed)
                 return ArtifactHandle(ref=ref, manager=self)
 
     def artifactize_stream(
@@ -286,7 +366,9 @@ class ArtifactManager:
 
         effective = policy.resolved()
         encoder = ArtifactStreamEncoder(stream, preview_chars=effective.preview_chars)
-        state = _StreamingWrite(self, effective, source, sensitive, stream, encoder)
+        state = _StreamingWrite(
+            self, effective, self._lifetimes(policy), source, sensitive, stream, encoder
+        )
         try:
             state.accept(encoder.start())
             async for chunk in stream.aiter_chunks():
@@ -302,6 +384,11 @@ class ArtifactManager:
     def get_value(self, ref_id: str) -> Any:
         with self._lease(ref_id) as (store, record):
             return store.get_value(self.session_id, record.ref_id)
+
+    def handle(self, ref_id: str) -> ArtifactHandle[Any]:
+        """A handle to the artifact ``ref_id`` of this inventory, active or not."""
+        with self._lock:
+            return ArtifactHandle(ref=self._record(ref_id, allow_inactive=True).ref, manager=self)
 
     def metadata(self, ref_id: str) -> dict[str, Any]:
         with self._lease(ref_id) as (_, record):
@@ -698,7 +785,9 @@ class ArtifactManager:
                 frozenset(record.ref_id for record in records),
             )
 
-    def export_checkpoint(self) -> dict[str, Any]:
+    def export_checkpoint(self, *, history_since: int = 1) -> dict[str, Any]:
+        """The inventory's state: every record, and the history from sequence ``history_since``
+        on."""
         if self._durable_root is None:
             raise RuntimeError("artifact checkpoint requires a durable store")
         with self._lock:
@@ -736,7 +825,7 @@ class ArtifactManager:
             checkpoint = {
                 "session_id": self.session_id,
                 "records": records,
-                "history": self.history.export_checkpoint(),
+                "history": self.history.export_checkpoint(since=history_since),
             }
             json.dumps(checkpoint, allow_nan=False)
             return checkpoint
@@ -782,12 +871,22 @@ class ArtifactManager:
         values = data.get("records")
         if not isinstance(values, list):
             raise ValueError("artifact checkpoint records must be a list")
-        root = durable_root.expanduser().resolve()
         manager = cls(
             session_id=session_id,
             history=history,
-            durable_root=root,
+            durable_root=durable_root,
         )
+        manager._restore_records(values)
+        return manager
+
+    def _restore_records(self, values: list[Any]) -> None:
+        """Restore the records of a checkpoint from this inventory's files, and delete the files
+        of the session that no record names."""
+
+        root = self._durable_root
+        assert root is not None
+        session_id = self.session_id
+        manager = self
         expected: set[str] = set()
         try:
             store = FileArtifactStore(root)
@@ -840,11 +939,7 @@ class ArtifactManager:
                 ):
                     saved_status = ArtifactStatus.EXPIRED
                 if saved_status is ArtifactStatus.ACTIVE:
-                    digest = sha256()
-                    with record.payload.open("rb") as payload:
-                        for chunk in iter(lambda: payload.read(1024 * 1024), b""):
-                            digest.update(chunk)
-                    if digest.hexdigest() != record.digest:
+                    if _file_digest(record.payload) != record.digest:
                         raise ValueError(f"artifact checkpoint reference {ref_id!r} is corrupt")
                 record.status = saved_status
                 manager._ref_stores[ref_id] = store
@@ -862,7 +957,6 @@ class ArtifactManager:
         except BaseException:
             manager.close()
             raise
-        return manager
 
     def discard(self) -> None:
         """Close this inventory and delete what it stored on disk.
@@ -874,6 +968,8 @@ class ArtifactManager:
         with self._lock:
             stores = tuple(self._file_stores.values())
             self.close()
+            if self._placed:
+                return  # a durable run's: a resume restores it from its files (#119)
             for store in stores:
                 store.delete_session(self.session_id)
 
@@ -1017,7 +1113,9 @@ class ArtifactManager:
 
         effective = policy.resolved()
         encoder = ArtifactStreamEncoder(stream, preview_chars=effective.preview_chars)
-        state = _StreamingWrite(self, effective, source, sensitive, stream, encoder)
+        state = _StreamingWrite(
+            self, effective, self._lifetimes(policy), source, sensitive, stream, encoder
+        )
         try:
             state.accept(encoder.start())
             for chunk in chunks:
@@ -1083,6 +1181,7 @@ class ArtifactManager:
         self._ref_policies[ref_id] = policy
         self._metered_active_refs[ref_id] = record.ref.size_bytes
         cleanup_service.register(self)
+        _durability._noted_artifact(ref_id, placed=self._placed)
         telemetry.record_created(
             size_bytes=record.ref.size_bytes,
             context_bytes_avoided=(record.ref.size_bytes - len(record.ref.preview.encode("utf-8"))),
@@ -1136,6 +1235,14 @@ class ArtifactManager:
     def _ensure_open(self) -> None:
         if self._closed:
             raise RuntimeError("artifact manager is closed")
+
+
+def _file_digest(path: Path) -> str:
+    digest = sha256()
+    with path.open("rb") as payload:
+        for chunk in iter(lambda: payload.read(1024 * 1024), b""):
+            digest.update(chunk)
+    return digest.hexdigest()
 
 
 def _is_expired(record: ArtifactRecord, *, now: float) -> bool:

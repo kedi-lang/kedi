@@ -139,9 +139,12 @@ def run_budget_scope(budget: RunBudget | None) -> Generator[RunBudgetLedger | No
 
 
 def admit_run_operation(dimension: BudgetDimension) -> None:
+    from kedi import _durability
+
     ledger = _ledger.get()
     if ledger is not None:
         ledger.admit(dimension)
+    _durability._noted_admission(dimension)
 
 
 def charge_input_tokens(tokens: int | None) -> None:

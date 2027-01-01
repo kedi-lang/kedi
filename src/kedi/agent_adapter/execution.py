@@ -558,11 +558,12 @@ class StopSignal(Protocol):
 
 
 class _RunStop:
-    """Set once an owner of the run has cancelled it or its deadline has passed."""
+    """Set once an owner of the run has cancelled it or its deadline has passed, or ``also``."""
 
-    def __init__(self) -> None:
+    def __init__(self, also: StopSignal | None) -> None:
         from .cancellation import current_run_cancellations
 
+        self._also = also
         self._owners = current_run_cancellations()
         self._deadline = _RUN_DEADLINE.get()
 
@@ -576,7 +577,7 @@ class _RunStop:
         return None
 
     def is_set(self) -> bool:
-        return self._error() is not None
+        return (self._also is not None and self._also.is_set()) or self._error() is not None
 
     def check(self) -> None:
         if (error := self._error()) is not None:
@@ -584,12 +585,13 @@ class _RunStop:
 
 
 @contextmanager
-def run_stop() -> Generator[StopSignal, None, None]:
+def run_stop(also: StopSignal | None = None) -> Generator[StopSignal, None, None]:
     """What ends a synchronous adapter call from outside, for one that waits for its own process
     and not in ``run_sync``: its wait looks at the signal, and the call ends as ``run_sync`` ends
-    one, with ``RunCancelled`` or ``RunDeadlineExceeded``."""
+    one, with ``RunCancelled`` or ``RunDeadlineExceeded``. ``also``: a stop of the caller's own,
+    which the caller explains."""
 
-    stop = _RunStop()
+    stop = _RunStop(also)
     try:
         yield stop
     except (asyncio.CancelledError, FutureCancelledError):

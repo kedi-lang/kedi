@@ -70,6 +70,18 @@ def eval_profile_definition(
     value_rt = definition.definition_runtime or rt
     value_env = env if value_rt is rt else dict(value_rt._globals_env)
 
+    def _value(code: str) -> Any:
+        """A condition's or a defer's value; a durable run records it (#119)."""
+        from kedi import _durability
+
+        return _durability._directive_value(
+            value_rt,
+            code,
+            value_env,
+            lambda: value_rt.executor.evaluate_inline(value_rt, code, value_env),
+            label=f"condition in {definition.name}",
+        )
+
     def apply_member(current: AgentProfile, member: Any) -> AgentProfile:
         nonlocal deferred
         if member.kind == "conditional":
@@ -80,7 +92,7 @@ def eval_profile_definition(
                     span=member.condition_loc,
                 )
             ):
-                value = value_rt.executor.evaluate_inline(value_rt, member.backtick_code, value_env)
+                value = _value(member.backtick_code)
                 if type(value) is not bool:
                     raise TypeError("profile condition must evaluate to a bool")
             branch = member.consequence if value else member.alternative
@@ -111,7 +123,7 @@ def eval_profile_definition(
                     )
                 ):
                     value = (
-                        value_rt.executor.evaluate_inline(value_rt, member.backtick_code, value_env)
+                        _value(member.backtick_code)
                         if member.backtick_code is not None
                         else member.enabled
                     )

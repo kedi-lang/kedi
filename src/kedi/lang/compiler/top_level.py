@@ -79,6 +79,7 @@ from kedi.lang.compiler.control_flow import (
     evaluate_condition,
     evaluate_iterable,
     group_trace,
+    iteration_trace,
     loop_binding,
     loop_trace,
     managed_loop_iterator,
@@ -152,9 +153,10 @@ def _execute_top_level_sequence(
                 records: list[tuple[Any, _TopLevelExecutionState]] = []
                 values = evaluate_iterable(self.rt, item, env)
                 with managed_loop_iterator(values):
-                    for value in values:
+                    for index, value in enumerate(values):
                         iteration_state = replace(state)
                         with (
+                            iteration_trace(self.rt, index),
                             loop_binding(self.rt, env, item.binder, value) as iteration_env,
                             run_budget_scope(RunBudget()),
                         ):
@@ -198,7 +200,11 @@ def _execute_top_level_sequence(
                         break
                     assert_conditional_loop_capacity(self.rt, completed_iterations)
                     iteration_state = replace(state)
-                    with child_scope(self.rt, env) as iteration_env, run_budget_scope(RunBudget()):
+                    with (
+                        iteration_trace(self.rt, completed_iterations),
+                        child_scope(self.rt, env) as iteration_env,
+                        run_budget_scope(RunBudget()),
+                    ):
                         result = self._execute_top_level_sequence(
                             prepared,
                             iteration_env,

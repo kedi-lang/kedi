@@ -213,14 +213,19 @@ def resolve_tool_approval(
         return decision
 
     assert policy.handler is not None
+    handler = policy.handler
     with approval_span(
         request,
-        mechanism=approval_mechanism(policy.handler),
+        mechanism=approval_mechanism(handler),
     ) as telemetry:
         try:
             record_pending(telemetry)
             with _approval_handler_agent_scope():
-                decision = _decide(policy.handler, request)
+                from kedi import _durability
+
+                decision = _durability._approval(
+                    request, handler, lambda: _decide(handler, request)
+                )
         except ApprovalCancelled:
             record_cancelled(telemetry)
             raise
@@ -269,7 +274,12 @@ async def resolve_tool_approval_async(
         try:
             record_pending(telemetry)
             with _approval_handler_agent_scope():
-                decision = await _decide_async(policy.handler, request)
+                from kedi import _durability
+
+                handler = policy.handler
+                decision = await _durability._approval_async(
+                    request, handler, lambda: _decide_async(handler, request)
+                )
         except ApprovalCancelled:
             record_cancelled(telemetry)
             raise

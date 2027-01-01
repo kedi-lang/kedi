@@ -37,6 +37,7 @@ from jsonschema.validators import validator_for
 from pydantic import TypeAdapter, ValidationError
 from pydantic_core import to_jsonable_python
 
+from kedi import _durability
 from kedi.agent_adapter.history.processing import HistoryProcessorRunner
 from kedi.realtime.streams import AudioChunk, audio_delta_sink, publish_speech
 
@@ -159,6 +160,8 @@ class _Run:
     """What a run's result commits: the bridge's ``state``, or its transcript ``messages``."""
     transcript_media: Mapping[str, JsonObject] = field(default_factory=dict)
     """The conversation's media by name, for ``media/get``."""
+    notes: Any = None
+    """What each turn does in Kedi, while a durable run records it (#119)."""
 
     def start(self, coroutine: Coroutine[Any, Any, None]) -> None:
         """Start a callback on the run's loop; called in the run's context."""
@@ -635,6 +638,7 @@ class JsonRpcAdapter(HookRegistrationMixin):
                 # The bridge streams speech only when asked, for a Stream[Audio] call.
                 speech=asyncio.Queue() if media == "audio" and speech_streams() else None,
             )
+            run.notes = _durability._turn_notes_in(context)
             required = required_groups(tools)
             params: JsonObject = {
                 "runId": run_id,
@@ -781,7 +785,7 @@ class JsonRpcAdapter(HookRegistrationMixin):
         judges = () if guards is None else guards.output
         for attempt in range(self._output_retries + 1):
             try:
-                result = await self._request_run(params)
+                result = await self._turn(run, params)
             except JsonRpcError as error:
                 # An interrupted attempt keeps the conversation so far for the next one.
                 data = error.data
@@ -835,6 +839,29 @@ class JsonRpcAdapter(HookRegistrationMixin):
             f"bridge {self.backend['name']!r} gave no valid answer after "
             f"{self._output_retries} corrections; the last: {correction}",
         )
+
+    async def _turn(self, run: _Run, params: JsonObject) -> JsonObject:
+        """One run request; in a durable run, a unit (#119): its answer, and which tools it
+        called, are recorded, and replayed on resume."""
+
+        async def send() -> tuple[JsonObject, list[str], list[str]]:
+            result = await self._request_run(params)
+            return result, sorted(run.called), sorted(run.attempted)
+
+        subject = {name: value for name, value in params.items() if name not in _PER_ATTEMPT}
+        if isinstance(subject.get("session"), dict):
+            subject["session"] = {k: v for k, v in subject["session"].items() if k != "id"}
+        if isinstance(subject.get("history"), list):
+            # Kedi names each message as it commits a turn; a replayed turn's get new names.
+            subject["history"] = [
+                {k: v for k, v in message.items() if k != "id"} for message in subject["history"]
+            ]
+        result, called, attempted = await _durability._harness_turn(
+            self.shortname, subject, run.notes, send, call=partial(self._invoke_tool, run)
+        )
+        run.called.update(called)
+        run.attempted.update(attempted)
+        return result
 
     async def _request_run(self, params: JsonObject) -> JsonObject:
         try:
@@ -1297,13 +1324,8 @@ class JsonRpcAdapter(HookRegistrationMixin):
         except KediExecutionError as exc:
             self._stop(request_id, run, exc)
             return
-        # The program's tool hooks run around the call, before Kedi's approval and budgets.
-        hooked = with_hook_lifecycle(tool, adapter_shortname=self.shortname, tool_call_id=call_id)
         try:
-            # Sync tools run off the loop; Kedi's wrapper applies approval and budgets.
-            value = await asyncio.to_thread(_call, hooked, arguments)
-            if inspect.isawaitable(value):
-                value = await value
+            value = await self._invoke_tool(run, name, arguments, call_id)
             reply = {"ok": True, "result": to_jsonable_python(value, fallback=str)}
             run.called.add(name)
         except asyncio.CancelledError:
@@ -1319,6 +1341,19 @@ class JsonRpcAdapter(HookRegistrationMixin):
                 return
             reply = {"ok": False, "error": message}
         self._connection.respond(request_id, result=reply)
+
+    async def _invoke_tool(
+        self, run: _Run, name: str, arguments: JsonObject, call_id: str | None
+    ) -> Any:
+        """Call the run's Kedi tool ``name``: the program's tool hooks run around it, before
+        Kedi's approval and budgets. A durable run replays a turn's calls through it (#119)."""
+
+        hooked = with_hook_lifecycle(
+            run.tools[name], adapter_shortname=self.shortname, tool_call_id=call_id
+        )
+        # Sync tools run off the loop; Kedi's wrapper applies approval and budgets.
+        value = await asyncio.to_thread(_call, _durability._turn_tool(hooked, call_id), arguments)
+        return await value if inspect.isawaitable(value) else value
 
     async def _admit(self, request_id: int | str, run: _Run, dimension: str) -> None:
         """Admit a step the bridge is about to take, as in-process adapters do.
@@ -1435,6 +1470,10 @@ class _HookCall:
     result: Any = None
     error: Any = None
     interrupted: bool = False
+
+
+_PER_ATTEMPT: Final = frozenset({"runId", "subagent"})
+"""Parts of a run request that differ between attempts of a program: ids."""
 
 
 def _bridge_error(error: JsonObject) -> Exception:

@@ -7,6 +7,7 @@ from contextlib import contextmanager
 from contextvars import ContextVar
 from typing import Any
 
+from kedi import _durability
 from kedi.agent_adapter.run_ending import RUN_ENDING_ERRORS
 
 _fatal_hook_error: ContextVar[list[Exception] | None] = ContextVar(
@@ -67,8 +68,13 @@ def fatal_hook_guard(
         if errors:
             return stop_session(errors[0])
         try:
-            return await callback(data, call_id, context)
+            answer = await callback(data, call_id, context)
         except RUN_ENDING_ERRORS as exc:
-            return stop_session(exc)
+            answer = stop_session(exc)
+        except Exception:
+            await _durability._unless_stopped()
+            raise
+        await _durability._unless_stopped()
+        return answer
 
     return guarded

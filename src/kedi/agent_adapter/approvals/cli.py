@@ -16,6 +16,10 @@ _Prompt = Callable[[ApprovalRequest], _PromptResult]
 _Notifier = Callable[[str], None]
 
 
+_ALWAYS = "allowed for this CLI run"
+"""The reason of an approval the CLI gave for the rest of the run."""
+
+
 def _notify_stderr(message: str) -> None:
     print(message, file=sys.stderr)
 
@@ -35,7 +39,7 @@ class CliApprovalHandler:
         """Resolve synchronous tool calls without turning sync tools into coroutines."""
         key = (request.tool_name, request.risk)
         if key in self._always_allowed:
-            return ApprovalDecision.allow(reason="allowed for this CLI run")
+            return ApprovalDecision.allow(reason=_ALWAYS)
         if not self.is_interactive():
             return self._deny(request, reason="interactive CLI approval requires a TTY")
 
@@ -46,12 +50,18 @@ class CliApprovalHandler:
         """Resolve native adapter approvals inside their active event loop."""
         key = (request.tool_name, request.risk)
         if key in self._always_allowed:
-            return ApprovalDecision.allow(reason="allowed for this CLI run")
+            return ApprovalDecision.allow(reason=_ALWAYS)
         if not self.is_interactive():
             return self._deny(request, reason="interactive CLI approval requires a TTY")
 
         choice = await self._ask_async(request)
         return self._decision(request, choice)
+
+    def restore(self, request: ApprovalRequest, decision: ApprovalDecision) -> None:
+        """A durable run answered this call from its record (#119): keep an answer that allowed
+        the tool for the rest of the run, as asking did."""
+        if decision.decision == "allow" and decision.reason == _ALWAYS:
+            self._always_allowed.add((request.tool_name, request.risk))
 
     def _decision(
         self,
@@ -62,7 +72,7 @@ class CliApprovalHandler:
             return ApprovalDecision.allow(reason="approved once in CLI")
         if choice == "always":
             self._always_allowed.add((request.tool_name, request.risk))
-            return ApprovalDecision.allow(reason="allowed for this CLI run")
+            return ApprovalDecision.allow(reason=_ALWAYS)
         if choice is None:
             raise ApprovalCancelled(f"Approval cancelled for tool {request.tool_name!r}")
         return self._deny(request, reason="denied in CLI")

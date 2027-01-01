@@ -3,6 +3,7 @@ from __future__ import annotations
 from collections import deque
 from dataclasses import asdict, dataclass, field
 from datetime import datetime, timezone
+from itertools import islice
 from threading import RLock
 from typing import Any, Literal, TypeAlias, cast
 
@@ -83,13 +84,19 @@ class ArtifactHistory:
             event["created_at"] = event["created_at"].isoformat()
         return events
 
-    def export_checkpoint(self) -> dict[str, Any]:
-        """Export retention and event positions atomically, not provider history."""
+    def export_checkpoint(self, *, since: int = 1) -> dict[str, Any]:
+        """Export retention and event positions atomically, not provider history: the events
+        from sequence ``since`` on, so a caller that keeps the earlier ones exports what is new."""
         with self._lock:
+            first = self._next_sequence - len(self._events)
+            skip = min(max(0, since - first), len(self._events))
+            events = [asdict(event) for event in islice(self._events, skip, None)]
+            for event in events:
+                event["created_at"] = event["created_at"].isoformat()
             return {
-                "events": self.as_jsonable(),
+                "events": events,
                 "max_events": self.max_events,
-                "first_sequence": self._next_sequence - len(self._events),
+                "first_sequence": first + skip,
             }
 
     @classmethod

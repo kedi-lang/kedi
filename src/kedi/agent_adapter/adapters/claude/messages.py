@@ -1,18 +1,23 @@
 from __future__ import annotations
 
 import json
+from dataclasses import asdict, replace
 from decimal import Decimal
 from hashlib import sha256
 from pathlib import Path
-from typing import Any, Mapping, Sequence
+from typing import Any, Mapping, Sequence, cast
+from uuid import NAMESPACE_URL, uuid5
 
 from pydantic import BaseModel, TypeAdapter
 
 from kedi.agent_adapter.codemode.tool_specs import append_codemode_instructions
 from kedi.agent_adapter.conversation import SESSION_INSTRUCTIONS, session_instructions
 from kedi.agent_adapter.events import AgentMessageResolver
+from kedi.agent_adapter.hooks import HOOK_EVENT_NAMES, current_hook_dispatcher, handler_identity
 from kedi.agent_adapter.invocation import InvocationUsage
 from kedi.agent_adapter.output_schema import validate_answer
+from kedi.agent_adapter.tools.specs import ToolSpec
+from kedi.agent_profile.settings import CLAUDE_AGENT_SETTING_KEYS
 
 
 def _claude_session_place(options: Mapping[str, Any]) -> str:
@@ -22,6 +27,109 @@ def _claude_session_place(options: Mapping[str, Any]) -> str:
     environment = options.get("env") or {}
     place = [str(options.get("cwd") or Path.cwd()), environment.get("CLAUDE_CONFIG_DIR")]
     return sha256(json.dumps(place).encode()).hexdigest()
+
+
+def _turn_subject(
+    prompt: str, attachments: Sequence[Any], options: Any, tools: Sequence[ToolSpec]
+) -> dict[str, Any]:
+    """What names one query as a durable run's turn (#119): what is asked (media by its
+    summary, which holds no bytes), of a session set up how, with which tools and hooks, for
+    which output. The session's id is not part of it: every attempt has a session of its own."""
+    settings = ("model", "effort", "system_prompt", *sorted(CLAUDE_AGENT_SETTING_KEYS))
+    dispatcher = current_hook_dispatcher()
+    return {
+        "prompt": prompt,
+        "media": [asdict(attachment.summary) for attachment in attachments],
+        "session": {name: getattr(options, name, None) for name in settings},
+        "servers": {
+            name: server
+            for name, server in (getattr(options, "mcp_servers", None) or {}).items()
+            if name != "kedi"  # Kedi's own tools, which are named below
+        },
+        "tools": [
+            (tool.name, tool.description, tool.json_schema, tool.return_schema, tool.risk)
+            for tool in tools
+        ],
+        "hooks": {
+            event: [handler_identity(handler) for handler in dispatcher.handlers_for(event)]
+            for event in HOOK_EVENT_NAMES
+        }
+        if dispatcher is not None
+        else {},
+        "output": getattr(options, "output_format", None),
+    }
+
+
+_CONTINUE = (
+    "Your previous attempt at this request was interrupted before it finished. Continue from "
+    "where you left off, without repeating steps that already finished, and give your final "
+    "answer."
+)
+
+
+def _turn_attempt(sdk: Any, options: Any, prompt: Any, notes: Any) -> tuple[Any, Any]:
+    """The options and the prompt of one attempt at a durable run's turn (#119).
+
+    The run names the turn (``notes.name``), and each attempt at it runs on a session of its
+    own, named from that: nothing is written anywhere before a crash, and the next attempt
+    finds the session by its name. A Claude Code process outlives a Kedi process that dies, and
+    goes on with the turn by itself: it ends the call the run died in as an error, makes it
+    again, is refused (its approvals died with Kedi), and ends the turn (all seen live).
+
+    - No attempt reached Claude yet: the turn is sent as written, on a new session (a fork of
+      the conversation's session, when it has one).
+    - An earlier attempt did: this one forks that attempt's session up to its last tool result
+      that is not an error, and asks Claude to continue. What follows that result is the cut
+      call, or what the surviving process wrote, and a continue that read it obeyed the refusal
+      and never made the call. Claude keeps the calls before, so the turn's notes say so
+      (``kept``). An answer the session may hold is never taken from it.
+    """
+    if notes is None or notes.name is None:
+        return options, prompt
+    name = notes.name
+
+    def session(attempt: int) -> str:
+        return str(uuid5(NAMESPACE_URL, f"kedi:{name}:{attempt}"))
+
+    attempt = 0
+    while sdk.get_session_info(session(attempt)) is not None:
+        attempt += 1
+    if attempt == 0:
+        forked = {"fork_session": True} if options.resume is not None else {}
+        return replace(options, session_id=session(0), **forked), prompt
+    notes.kept = True
+    earlier = session(attempt - 1)
+    return (
+        replace(
+            options,
+            resume=earlier,
+            resume_session_at=_last_kept_entry(sdk.get_session_messages(earlier)),
+            fork_session=True,
+            session_id=session(attempt),
+        ),
+        _CONTINUE,
+    )
+
+
+def _last_kept_entry(entries: Sequence[Any]) -> str | None:
+    """Where a continue takes a cut attempt's session up: its last tool result that is not an
+    error, or the request itself when no call finished (not an earlier continue message: what
+    was kept then is before it)."""
+    for entry in reversed(entries):
+        content = entry.message.get("content") if entry.type == "user" else None
+        if isinstance(content, str):
+            asked, results = content, []
+        else:
+            blocks = [block for block in content or [] if isinstance(block, Mapping)]
+            asked = "".join(
+                block.get("text", "") for block in blocks if block.get("type") == "text"
+            )
+            results = [block for block in blocks if block.get("type") == "tool_result"]
+        if any(not block.get("is_error") for block in results) or (
+            not results and asked and asked != _CONTINUE
+        ):
+            return cast(str, entry.uuid)
+    return None
 
 
 def _claude_instructions(system_prompt: str | Mapping[str, Any]) -> str | None:

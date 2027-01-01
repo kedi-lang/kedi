@@ -558,7 +558,7 @@ class DefaultExecutor:
             KediEnv,
             ScopeFrame,
             validate_owned_value,
-            write_owned_value,
+            write_owned_values,
         )
 
         if isinstance(source, KediEnv):
@@ -575,9 +575,9 @@ class DefaultExecutor:
                                 validate_owned_value(rt, owner, var_name, value, target),
                             )
                         )
+                write_owned_values(validated)
+                runtime_env = rt._current_env.get()
                 for owner, var_name, value in validated:
-                    write_owned_value(owner, var_name, value)
-                    runtime_env = rt._current_env.get()
                     if (
                         not isinstance(target, ScopeFrame)
                         and isinstance(runtime_env, dict)

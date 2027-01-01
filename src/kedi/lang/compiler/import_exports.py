@@ -446,7 +446,10 @@ def _wrap_imported_procedure(
     }
 
     def _body(**kwargs: Any) -> Any:
-        return imported_rt._invoke_procedure(fn, [kwargs[param] for param in params])
+        from kedi import _durability
+
+        with _durability._entering(imported_rt):
+            return imported_rt._invoke_procedure(fn, [kwargs[param] for param in params])
 
     wrapper = self.rt.executor.create_dynamic_function(name, params, _body, defaults)
     retry_policy = getattr(fn, "__kedi_tool_retry_policy__", None)

@@ -5,6 +5,7 @@ from contextvars import ContextVar
 from dataclasses import replace
 from typing import TYPE_CHECKING, Any, Generator, Mapping, Sequence, cast
 
+from kedi import _durability
 from kedi.agent_adapter.adapters.claude.fatal_errors import fatal_hook_errors, record_fatal_error
 from kedi.agent_adapter.adapters.claude.hooks import (
     _with_kedi_approval_hook,
@@ -24,6 +25,8 @@ from kedi.agent_adapter.adapters.claude.messages import (
     _output_json_schema,
     _set_claude_system_prompt,
     _structured_output_value,
+    _turn_attempt,
+    _turn_subject,
 )
 from kedi.agent_adapter.adapters.claude.tools import (
     _claude_external_mcp_servers,
@@ -370,38 +373,78 @@ class ClaudeAdapter(HookRegistrationMixin):
                 from kedi.agent_adapter.subagents.control import current_live_input
 
                 control = current_live_input()
-                if control is None:
-                    async for message in sdk.query(prompt=sdk_prompt, options=options):
-                        observe_message(message)
-                else:
-                    from .live import run_query
+                # A query made inside a turn (a judge asking Claude from a tool's approval) is
+                # part of that turn: the turn's name is for the turn's own sessions, not its.
+                nested = _durability._in_turn()
+                notes = _durability._turn_notes_in()
+                # How a durable run makes a recorded call of the turn again (#119).
+                turn_tools = {
+                    tool.name: _durability._turn_tool(tool).fn
+                    for tool in cast(Sequence[ToolSpec], projection.tools)
+                }
 
-                    result = await run_query(
-                        options, sdk_prompt, control, observe_message, text=prompt
+                async def send() -> tuple[ResultMessage, bool]:
+                    nonlocal result
+                    turn_options, turn_prompt = _turn_attempt(
+                        sdk, options, sdk_prompt, None if nested else notes
                     )
+                    if control is None:
+                        async for message in sdk.query(prompt=turn_prompt, options=turn_options):
+                            observe_message(message)
+                    else:
+                        from .live import run_query
 
-                check_hooks()
-                if result is None:
-                    raise RuntimeError("Claude Agent SDK did not return a result message.")
-                if bool(getattr(result, "is_error", False)):
-                    raise RuntimeError(
-                        str(getattr(result, "result", "Claude Agent SDK run failed."))
+                        result = await run_query(
+                            turn_options, turn_prompt, control, observe_message, text=prompt
+                        )
+                    check_hooks()
+                    answered = result
+                    if answered is None:
+                        raise RuntimeError("Claude Agent SDK did not return a result message.")
+                    if bool(getattr(answered, "is_error", False)):
+                        raise RuntimeError(
+                            str(getattr(answered, "result", "Claude Agent SDK run failed."))
+                        )
+                    # What an attempt that was cut did to the session is not known.
+                    return answered, compacted or (notes is not None and notes.kept)
+
+                kept_outside = (
+                    "code mode"
+                    if codemode_settings is not None and codemode_settings.enabled
+                    else "output fields its tools submit"
+                    if submissions is not None
+                    else "live input"
+                    if control is not None
+                    else None
+                )
+                finished, compacted = await _durability._harness_turn(
+                    self.shortname,
+                    _turn_subject(
+                        prompt, attachments, options, cast(Sequence[ToolSpec], projection.tools)
                     )
+                    if notes is not None
+                    else {},
+                    notes,
+                    send,
+                    unrecorded=kept_outside,
+                    call=lambda name, arguments, _: turn_tools[name](**arguments),
+                    keeps=True,
+                )
                 if conversation is not None:
                     conversation.result_state.update(
-                        _claude_session_state(result, options, compacted=compacted)
+                        _claude_session_state(finished, options, compacted=compacted)
                     )
                     if isinstance(conversation, AdapterConversationContext):
                         conversation.mark_completed()
                 if resolver is not None:
                     resolver.complete_run(
                         final_text=(
-                            _claude_final_text(result, may_be_empty=submissions is not None)
+                            _claude_final_text(finished, may_be_empty=submissions is not None)
                             if emit_final
                             else None
                         )
                     )
-                return result
+                return finished
 
     def invoke_sync(self, *, prompt: str, **kwargs: Any) -> str:
         from kedi.agent_adapter.execution import run_sync
@@ -616,7 +659,10 @@ class ClaudeAdapter(HookRegistrationMixin):
         mcp_servers = _claude_external_mcp_servers(self.active_profile) if include_external else {}
         allowed_tools: list[str] = []
         if run_tools:
-            mcp_servers["kedi"] = _claude_sdk_mcp_server(sdk, run_tools)
+            # In a durable run each call a turn makes goes to the hook (#119).
+            mcp_servers["kedi"] = _claude_sdk_mcp_server(
+                sdk, [_durability._turn_tool(tool) for tool in run_tools]
+            )
             allowed_tools.extend(f"mcp__kedi__{tool.name}" for tool in run_tools)
         return mcp_servers, allowed_tools
 

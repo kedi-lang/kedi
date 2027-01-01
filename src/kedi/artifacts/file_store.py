@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import json
+import math
 import os
 import secrets
 import shutil
@@ -331,7 +332,11 @@ class FileArtifactStore:
                 payload_path = self._payload_path(session_id, ref.ref_id)
                 if not payload_path.is_file():
                     continue
-                remaining = (ref.expires_at - wall_now).total_seconds()
+                remaining = (
+                    (ref.expires_at - wall_now).total_seconds()
+                    if ref.expires_at is not None
+                    else math.inf
+                )
                 status = ArtifactStatus(metadata.get("status", ArtifactStatus.ACTIVE.value))
                 if remaining <= 0 and status is ArtifactStatus.ACTIVE:
                     status = ArtifactStatus.EXPIRED

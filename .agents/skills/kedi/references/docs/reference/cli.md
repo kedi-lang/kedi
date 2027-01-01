@@ -7,6 +7,10 @@ kedi SOURCE [OPTIONS] [PROGRAM_OPTIONS]
 kedi -c SOURCE_TEXT [OPTIONS] [PROGRAM_OPTIONS]
 kedi --version
 kedi --idle [RUNTIME_BACKEND_OPTIONS] [--record] [--load SESSION_PATH] [--no-color]
+kedi SOURCE --durable [DURABLE_RUN_OPTIONS] [PROGRAM_OPTIONS]
+kedi durable --list [--journal PATH]
+kedi durable --show RUN_ID [--journal PATH]
+kedi durable --forget RUN_ID [--journal PATH]
 kedi parse SOURCE
 kedi SOURCE --parse
 kedi install [PACKAGE.KEDI]
@@ -72,6 +76,27 @@ file, `-c/--command`, program arguments, `--parse`, `--test`, `--eval`, and
 [Interactive Execution](../runtime/interactive-execution.md)
 for state persistence, native results, imports, history, and complete terminal
 behavior.
+
+## Durable Run Options
+
+`kedi SOURCE --durable` records the run's steps in a journal, so the same run can
+continue after it stops. It needs `kedi[durable]`. See
+[Durable Runs](../runtime/durable-runs.md).
+
+| Option | Default | Meaning |
+| --- | --- | --- |
+| `--durable` | off | Record the run, and continue it when the journal has it |
+| `--run-id ID` | a new name | Name of the run; the name of a recorded run continues it |
+| `--journal PATH` | `.kedi/durable.sqlite` | Journal file |
+| `--interrupted-tools MODE` | `rerun` | A tool or Python the last attempt was cut in: `rerun` it with a warning, or `ask` first |
+| `--lenient` | off | Go on with a program that was edited, or other package versions, and ask on the terminal before a finished step runs again |
+| `--go-back` | off | For this start: finished steps may run again where the run needs that to go on |
+| `--keep-artifacts` | off | Keep every artifact for the whole run, whatever `ttl` the program sets |
+| `--artifact-expiry DURATION` | none | End each artifact this long after it was made (`24h`, `90m`, `2d`) |
+
+The other options are usage errors without `--durable`. `--durable` runs a program
+file: it cannot be combined with `-c`, `--idle`, `--parse`, `--test`, `--eval`,
+`--optimize`, or `--no-cache`.
 
 ## Validation and Generation Options
 
@@ -152,6 +177,11 @@ GitHub `git+https` URL. Package subcommands reject ordinary runtime options.
 `kedi explain SOURCE` inspects the model calls a program would make without
 running it. It accepts the same `--adapter`, `--agent` and `--adapter-model`
 selection as an ordinary run.
+
+`kedi durable --list` lists the durable runs in the journal, and
+`kedi durable --show RUN_ID` shows one run and its steps. `kedi durable --forget
+RUN_ID` deletes a run with its steps and artifacts. All read
+`.kedi/durable.sqlite` unless `--journal PATH` names another file.
 
 `kedi adapter check MODULE:CLASS [--json]` runs the adapter conformance kit
 against `CLASS.for_conformance(base_url)` and exits 1 when a check fails. The
