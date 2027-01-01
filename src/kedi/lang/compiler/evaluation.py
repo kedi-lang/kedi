@@ -6,6 +6,7 @@ from typing import Any
 
 from kedi.realtime.streams import KediStream, is_stream_type
 
+from ...caught_errors import python_runs
 from ...core import KediRuntime
 from ...core.expressions import ComputedExpr, ReferenceExpr, binding_reference
 from ...errors import KediTraceFrame
@@ -72,7 +73,8 @@ def evaluate_python_inline(
 ) -> Any:
     """Evaluate inline Python expression or statement."""
     with rt.trace_frame(KediTraceFrame(kind="python_inline", label="inline python", span=span)):
-        return rt.executor.evaluate_inline(rt, code, local_env)
+        with python_runs(rt):
+            return rt.executor.evaluate_inline(rt, code, local_env)
 
 
 def _evaluate_python_segment(
@@ -99,7 +101,8 @@ def _evaluate_python_segment(
 def execute_python_block(code: str, rt: KediRuntime, kwargs: dict[str, Any], *, span=None) -> Any:
     """Execute a multi-line Python block with return value."""
     with rt.trace_frame(KediTraceFrame(kind="python_block", label="python block", span=span)):
-        return rt.executor.execute_block(rt, code, kwargs)
+        with python_runs(rt):
+            return rt.executor.execute_block(rt, code, kwargs)
 
 
 def execute_inline_side_effects(
@@ -115,12 +118,13 @@ def execute_inline_side_effects(
     with rt.trace_frame(
         KediTraceFrame(kind="python_side_effects", label="python statement", span=span)
     ):
-        rt.executor.execute_side_effects(
-            rt,
-            code,
-            env_map,
-            kedi_line_offset=kedi_line_offset,
-        )
+        with python_runs(rt):
+            rt.executor.execute_side_effects(
+                rt,
+                code,
+                env_map,
+                kedi_line_offset=kedi_line_offset,
+            )
 
 
 def merge_template_block_lines(
