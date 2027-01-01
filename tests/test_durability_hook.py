@@ -129,6 +129,10 @@ class Recorder:
     def requested(self, future: Any) -> None:
         self.events.append(("requested", future))
 
+    def bodies(self, frames: Any) -> Any:
+        self.events.append(("bodies", frames))
+        return None
+
     def of(self, kind: str) -> list[Any]:
         return [event[1] for event in self.events if event[0] == kind]
 
@@ -537,6 +541,39 @@ def test_a_rebind_into_a_plain_mapping_also_updates_the_running_scope(hook: Reco
     finally:
         runtime._current_env.reset(token)
     assert scope["total"] == 5
+
+
+CAUGHT = """[x] << fails
+[told: str] = ```
+try:
+    return str(x)
+except Exception:
+    return "no answer"
+```
+= <told>
+"""
+
+
+def test_a_line_tells_whether_the_program_caught_the_error_of_a_request(hook: Recorder) -> None:
+    from pydantic_ai.exceptions import ModelHTTPError
+
+    def fails(messages: Any, info: Any) -> ModelResponse:
+        raise ModelHTTPError(500, "scripted", "no answer")
+
+    requests: list[Any] = []
+    told: list[bool] = []
+
+    def python(line: _durability._PythonRun, execute: Any) -> Any:
+        result = execute()
+        told.extend(line.caught(future.exception()) for future in requests)
+        told.append(line.caught(ValueError("another one")))
+        return result
+
+    hook.python = python  # type: ignore[method-assign]
+    hook.requested = requests.append  # type: ignore[method-assign]
+    adapter = PydanticAdapter(FunctionModel(fails), request_retries=0)
+    assert run(CAUGHT, adapter, agent=False) == "no answer"
+    assert told == [True, False]
 
 
 def test_python_outside_a_running_program_runs_directly(hook: Recorder) -> None:
@@ -1031,9 +1068,22 @@ def note(out, x):
 """
 
 
-def test_map_continuations_run_in_source_order_under_a_hook(hook: Recorder) -> None:
+class OneByOne:
+    """Starts a body once the one before it has ended."""
+
+    def starts(self, index: int, engine: Any, needs: Any, body: Any) -> Any:
+        future = engine.schedule(needs, body)
+        engine.wait(future)
+        return future
+
+
+def test_a_hook_says_when_each_body_of_a_map_starts(
+    hook: Recorder, monkeypatch: pytest.MonkeyPatch
+) -> None:
     from kedi.engine import ThreadEngine
 
+    asked: list[Any] = []
+    monkeypatch.setattr(hook, "bodies", lambda frames: asked.append(frames) or OneByOne())
     program = compile_program(
         parse_program(MAP_ORDER),
         adapter=PydanticAdapter(scripted_pydantic()),
@@ -1042,6 +1092,13 @@ def test_map_continuations_run_in_source_order_under_a_hook(hook: Recorder) -> N
     assert program.run_main() == "1,2,3"
     appends = [r for r in _python_runs(hook) if r.code == "note(out, x)"]
     assert [f.iteration for r in appends for f in r.frames if f.kind == "iteration"] == [0, 1, 2]
+    assert [_labels(frames)[-1] for frames in asked] == ["map stage"]
+
+
+def test_a_hook_can_leave_the_bodies_to_the_map(hook: Recorder) -> None:
+    source = "> loop [n]: `[1, 2]`:\n  [x: int] = `n`\n> map:\n  `str(x)`\n= done\n"
+    assert run(source, PydanticAdapter(scripted_pydantic()), agent=False) == "done"
+    assert len(hook.of("bodies")) == 1
 
 
 PROCEDURE_TOOL = """@lookup(city: str) -> str:

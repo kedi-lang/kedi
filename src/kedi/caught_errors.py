@@ -53,6 +53,14 @@ def python_runs(rt: KediRuntime) -> Generator[None]:
         rt._caught([error for error in errors if id(error) not in let_out])
 
 
+def is_caught(rt: KediRuntime, error: BaseException) -> bool:
+    """Whether the program's Python was given the error of a request, and went on."""
+    given = _given.get() or ()
+    return any(error is cause for each in given for cause in causes(each)) or rt._is_caught(
+        rt._outstanding_owner(), error
+    )
+
+
 def causes(error: BaseException | None) -> Iterator[BaseException]:
     """The error, and those it was raised from or while."""
     seen: set[int] = set()

@@ -26,8 +26,8 @@ A package installs one hook with :func:`_install`. While it is installed:
   imported from another module runs on that module's runtime: its frames follow the caller's.
   A loop iteration has a frame of its own (``kind="iteration"``, with its index), so the units of
   one iteration are told apart from another's whatever order the iterations run in;
-- map continuations run one after another, in source order, so a resume replays changes they
-  make to shared values in the order they were made;
+- the hook runs the bodies of a ``> map:`` (``bodies``, :class:`_Bodies`): one after another, as a
+  resume has to make the changes that they make to shared values in the order they were made;
 - an approval a dynamic handler decides (a Python handler, a judge, the CLI's question) is handed
   to the hook with ``approval``, which asks the handler or answers with a recorded decision. A
   handler that keeps state across calls is told of a recorded answer (``restore``);
@@ -91,7 +91,7 @@ from __future__ import annotations
 
 import ast
 import asyncio
-from collections.abc import Awaitable, Callable, Generator, Mapping
+from collections.abc import Awaitable, Callable, Generator, Mapping, Sequence
 from concurrent.futures import Future
 from contextlib import AbstractContextManager, contextmanager, nullcontext
 from contextvars import Context, ContextVar
@@ -106,7 +106,12 @@ if TYPE_CHECKING:
     from kedi.agent_adapter.tools.specs import ToolSpec
     from kedi.artifacts.manager import ArtifactManager
     from kedi.core.runtime import KediRuntime
+    from kedi.engine import Engine
     from kedi.errors import KediTraceFrame
+
+INTERFACE = 1
+"""The version of this hook. A change of it that a package's hook has to follow gets a new one, and a
+package that was written for another one refuses to run."""
 
 _Framework = Literal["pydantic", "langchain"]
 
@@ -318,6 +323,12 @@ class _PythonRun:
     runtime: KediRuntime
     env: dict[str, Any]
 
+    def caught(self, error: BaseException) -> bool:
+        """Whether the code dealt with the error of a request that it made."""
+        from kedi.caught_errors import is_caught
+
+        return is_caught(self.runtime, error)
+
     def names(self) -> frozenset[str]:
         """The names the code mentions. A binding it changes in place is one of them; a binding
         rebound by a function it calls (``global x``) need not be."""
@@ -381,6 +392,17 @@ def _model_name(model: Any) -> str:
     return f"{model.system}:{model.model_name}"
 
 
+class _Bodies(Protocol):
+    """Runs the bodies of one ``> map:``."""
+
+    def starts(
+        self, index: int, engine: Engine, needs: Sequence[Future[Any]], body: Callable[[], None]
+    ) -> Future[None]:
+        """Start the body of that iteration after what it ``needs``, and return its future once the
+        next one may start."""
+        ...
+
+
 class _Hook(Protocol):
     def run_started(self, runtime: KediRuntime) -> None: ...
 
@@ -437,6 +459,8 @@ class _Hook(Protocol):
     def binding(self, frames: tuple[KediTraceFrame, ...]) -> AbstractContextManager[None]: ...
 
     def requested(self, future: Future[Any]) -> None: ...
+
+    def bodies(self, frames: tuple[KediTraceFrame, ...]) -> _Bodies | None: ...
 
 
 _hook: _Hook | None = None
@@ -927,6 +951,12 @@ def _binding(line: Any) -> AbstractContextManager[None]:
     """Around a statement that gives the value of ``line``, one Python execution, to a binding,
     inside the statement's frame. (A text is no line's value: ``None``.)"""
     return nullcontext() if _hook is None or line is None else _hook.binding(_frames())
+
+
+def _bodies() -> _Bodies | None:
+    """What runs the bodies of the running ``> map:``, if that is not the map itself."""
+    hook = _active()
+    return None if hook is None or not _runtimes else hook.bodies(_frames())
 
 
 def _requested(future: Future[Any]) -> None:

@@ -4,6 +4,7 @@ from __future__ import annotations
 
 from collections.abc import Generator, Iterator
 from contextlib import contextmanager
+from functools import partial
 from time import perf_counter
 from typing import Any
 
@@ -286,8 +287,9 @@ def run_map_continuations(
             )
             futures: list[Any] = []
             # A durable run replays what continuations change in shared values in the order they
-            # made the changes, so it runs them in source order (#119).
-            serialized = defines_scoped_names(stmt.map_body) or _durability._active() is not None
+            # made the changes, so it says when each of them starts (#119).
+            bodies = _durability._bodies()
+            serialized = bodies is None and defines_scoped_names(stmt.map_body)
 
             def execute(index: int, frame: ScopeFrame) -> None:
                 add_counter(
@@ -313,10 +315,11 @@ def run_map_continuations(
 
             for index, frame in enumerate(frames):
                 dependencies = frame_promise_dependencies(frame)
-                future = rt._engine.schedule(
-                    dependencies,
-                    lambda frame=frame, index=index: execute(index, frame),
-                )
+                body = partial(execute, index, frame)
+                if bodies is not None:
+                    futures.append(bodies.starts(index, rt._engine, dependencies, body))
+                    continue
+                future = rt._engine.schedule(dependencies, body)
                 futures.append(future)
                 if serialized:
                     # Definitions belong to the enclosing invocation, not each worker.

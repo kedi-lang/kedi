@@ -52,7 +52,7 @@ def test_a_durable_run_goes_to_the_package_with_every_setting(
     forms = tmp_path / "forms.json"
     forms.write_text('{"g": {"text": "[a] << Hi"}}')
     typed = [str(program), "--durable", "--run-id", "r1", "--journal", "j.sqlite", "--lenient"]
-    typed += ["--interrupted-tools", "ask", "--artifact-expiry", "24h", "--quiet"]
+    typed += ["--go-back", "--interrupted-tools", "ask", "--artifact-expiry", "24h", "--quiet"]
     typed += ["--agent", "langchain", "--adapter-model", "openai/x", "--forms", str(forms)]
     typed += ["--city", "Ankara"]
     monkeypatch.setattr(sys, "argv", ["kedi", *typed])
@@ -66,6 +66,7 @@ def test_a_durable_run_goes_to_the_package_with_every_setting(
         "run_id": "r1",
         "journal": Path("j.sqlite"),
         "lenient": True,
+        "go_back": True,
         "interrupted_tools": "ask",
         "keep_artifacts": False,
         "artifact_expiry": "24h",

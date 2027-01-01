@@ -2369,7 +2369,7 @@ pydantic = [
 [[package]]
 name = "kedi-durable"
 version = "0.0.1"
-source = { git = "https://github.com/kedi-lang/kedi-durable?branch=durable-execution#58fd479a6ee2ae900f00ce071f26525641ccb4af" }
+source = { git = "https://github.com/kedi-lang/kedi-durable?branch=durable-execution#1eb4c3daae203378e2ce94867afc25c7cadc1e7b" }
 dependencies = [
     { name = "kedi" },
 ]

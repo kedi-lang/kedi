@@ -568,7 +568,12 @@ DIRECT_ADAPTER_CHOICES = tuple(
 @click.option(
     "--lenient",
     is_flag=True,
-    help="Durable run: run what changed since the run started live, instead of stopping",
+    help="Durable run: go on with an edited program, and ask before a finished step runs again",
+)
+@click.option(
+    "--go-back",
+    is_flag=True,
+    help="Durable run: finished steps may run again this time, where the run needs that to go on",
 )
 @click.option(
     "--keep-artifacts",
