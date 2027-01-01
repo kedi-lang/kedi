@@ -144,6 +144,10 @@ for raw_line in sys.stdin:
         thread_count += 1
         send({"id": request_id, "result": {"thread": {"id": f"thread-{thread_count}"}}})
         continue
+    if method == "thread/fork":
+        thread_count += 1
+        send({"id": request_id, "result": {"thread": {"id": f"thread-{thread_count}"}}})
+        continue
     if method == "thread/resume":
         send(
             {

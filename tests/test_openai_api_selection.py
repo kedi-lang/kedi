@@ -287,6 +287,33 @@ def test_store_false_keeps_a_conversation_off_openais_storage(backend: str) -> N
     assert "reasoning" in [item.get("type") for item in second[1]["input"]]
 
 
+@pytest.mark.parametrize("backend", ["pydantic", "langchain"])
+def test_a_conversation_goes_on_when_store_changes(backend: str) -> None:
+    unstored = "  > settings:\n    store: false\n"
+    turns = f"""@one() -> str:
+{unstored}  [x] << One.
+  = <x>
+@two() -> str:
+  [x] << Two.
+  [y] << Three.
+  = <y>
+@four() -> str:
+{unstored}  [x] << Four.
+  = <x>
+[a] = `one()`
+[b] = `two()`
+= <`four()`>
+"""
+    bodies = [body for _, body in _conversation(backend, turns=turns, result="answer 4")]
+
+    assert [body.get("store") for body in bodies] == [False, None, None, False]
+    # OpenAI can continue only from a response it kept: the second, in the third request.
+    kept = "resp_2" if backend == "langchain" else None
+    assert [body.get("previous_response_id") for body in bodies] == [None, None, kept, None]
+    assert all(said in json.dumps(bodies[1]["input"]) for said in ("One.", "answer 1"))
+    assert all(said in json.dumps(bodies[3]["input"]) for said in ("One.", "answer 2", "Three."))
+
+
 @pytest.mark.filterwarnings("ignore:History processing can change earlier messages")
 @pytest.mark.parametrize("backend", ["pydantic", "langchain"])
 @pytest.mark.parametrize("settings", ["", UNSTORED], ids=["stored", "unstored"])

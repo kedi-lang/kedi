@@ -475,9 +475,9 @@ def test_async_turns_follow_reserved_source_order() -> None:
 
 def test_lane_identity_isolates_native_continuation() -> None:
     state = ConversationState(session_id="lanes")
-    with state.adapter_turn("pydantic", lane_identity="pydantic:model-a") as first:
+    with state.adapter_turn("pydantic", lane_identity="pydantic:model-a/tools") as first:
         first.result_state["message"] = "a"
-    with state.adapter_turn("pydantic", lane_identity="pydantic:model-b") as second:
+    with state.adapter_turn("pydantic", lane_identity="pydantic:model-b/tools") as second:
         assert second.resume_state == {}
         assert second.cache_key != first.cache_key
     state.close()

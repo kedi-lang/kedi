@@ -3,15 +3,16 @@ from __future__ import annotations
 import asyncio
 import json
 import secrets
+import warnings
 from collections import deque
-from collections.abc import AsyncGenerator, Generator, Iterable
+from collections.abc import AsyncGenerator, Generator, Iterable, Mapping
 from concurrent.futures import Future
 from contextlib import AbstractContextManager, asynccontextmanager, contextmanager
 from contextvars import ContextVar
 from dataclasses import asdict, dataclass, field
 from hashlib import sha256
 from threading import Condition, RLock
-from typing import TYPE_CHECKING, Any, Callable, Literal, Protocol, runtime_checkable
+from typing import TYPE_CHECKING, Any, Callable, Literal, Protocol, cast, runtime_checkable
 
 from kedi.artifacts import ArtifactHistory, ArtifactManager
 from kedi.promise import DependentFuture
@@ -38,6 +39,10 @@ class AdapterConversationContext:
     cache_prefix_changed: bool = False
     cleanup: Callable[[], None] | None = None
     lane_identity: str = ""
+    tools_changed: bool = False
+    """The turn before this one offered other tools."""
+    moved: bool = False
+    """The turn before this one ran on another model or agent."""
     turn_sequence: int = 0
     _exchange_prompt: str | None = field(default=None, repr=False)
     _exchange_result: Any = field(default=None, repr=False)
@@ -58,6 +63,18 @@ class AdapterConversationContext:
         self.cache_prefix_changed = outcome.cache_prefix_changed
         self.record_exchange(prompt, outcome.portable_result)
         self.mark_completed()
+
+    def warn_if_moved(self) -> None:
+        """Tell the program that the turn before this one is not carried."""
+
+        if self.moved:
+            warnings.warn(
+                "This call runs on another model or agent than the last call of its conversation. "
+                "Kedi carries no messages between them, so the model does not see what was said "
+                "there.",
+                UserWarning,
+                stacklevel=2,
+            )
 
     def require_explicit_completion(self) -> None:
         """Commit this context only after its adapter reports a completed native run."""
@@ -81,6 +98,48 @@ class AdapterConversationContext:
                 self.cache_epoch,
             )
         return self.cache_epoch
+
+
+def warn_session_starts_anew(reason: str) -> None:
+    """Tell the program that a call with history knows nothing of the calls before it."""
+
+    warnings.warn(
+        f"{reason} This call starts without the conversation so far.", UserWarning, stacklevel=2
+    )
+
+
+SESSION_INSTRUCTIONS = "session_instructions"
+"""Where a conversation keeps which instructions its harness session last got."""
+
+
+def session_instructions(instructions: str | None, *, compacted: bool = False) -> str | None:
+    """What :data:`SESSION_INSTRUCTIONS` keeps of ``instructions`` after a turn. A turn that
+    ``compacted`` the session may have left them out, so the next one gives them again."""
+
+    if compacted and instructions:
+        return None
+    return sha256((instructions or "").encode()).hexdigest()
+
+
+def prompt_in_session(state: Mapping[str, Any], prompt: str, instructions: str | None) -> str:
+    """``prompt`` for a harness session, which keeps the system prompt it started with: behind
+    ``instructions`` when the session last got others."""
+
+    told = state.get(SESSION_INSTRUCTIONS, session_instructions(None))
+    if told == session_instructions(instructions):
+        return prompt
+    change = (
+        f"These instructions replace the ones this program gave before:\n\n{instructions}"
+        if instructions
+        else "The instructions this program gave before no longer apply."
+    )
+    return f"<Instructions>\n{change}\n</Instructions>\n\n{prompt}"
+
+
+def _lane_model(lane: str) -> str:
+    """The part of a lane's identity that must not change for its conversation to go on."""
+
+    return lane.partition("/")[0]
 
 
 _SANDBOX_SNAPSHOTS = "sandbox_snapshots"
@@ -212,6 +271,7 @@ class ConversationState:
         open_turns = _open_turns.set((*_open_turns.get(), (self, active_ticket.sequence)))
         succeeded = False
         try:
+            context.warn_if_moved()
             yield context
             succeeded = True
         finally:
@@ -274,6 +334,7 @@ class ConversationState:
         open_turns = _open_turns.set((*_open_turns.get(), (self, active_ticket.sequence)))
         succeeded = False
         try:
+            context.warn_if_moved()
             yield context
             succeeded = True
         finally:
@@ -571,16 +632,21 @@ class ConversationState:
                 self._ensure_open()
             self._active_ticket = ticket.sequence
             stored_lane = self._adapter_lane_identities.get(adapter_shortname)
-            same_lane = stored_lane in {None, adapter_shortname, lane}
+            # An earlier Kedi saved a lane in one part, which does not tell the model.
+            unnamed = stored_lane is None or "/" not in stored_lane
+            same_model = unnamed or _lane_model(cast("str", stored_lane)) == _lane_model(lane)
+            last_used = next(reversed(self._adapter_lane_identities), adapter_shortname)
             return AdapterConversationContext(
                 session_id=self.session_id,
                 cache_epoch=self._cache_epoch,
                 cache_key=self._cache_key(lane),
                 resume_state=(
-                    dict(self._adapter_states.get(adapter_shortname, {})) if same_lane else {}
+                    dict(self._adapter_states.get(adapter_shortname, {})) if same_model else {}
                 ),
-                cleanup=(self._adapter_cleanups.get(adapter_shortname) if same_lane else None),
+                cleanup=(self._adapter_cleanups.get(adapter_shortname) if same_model else None),
                 lane_identity=lane,
+                tools_changed=same_model and stored_lane not in {None, lane},
+                moved=last_used != adapter_shortname or not same_model,
                 turn_sequence=ticket.sequence,
             )
 
@@ -625,6 +691,8 @@ class ConversationState:
                     if previous_cleanup is not None and previous_cleanup is not context.cleanup:
                         retired_cleanups.append(previous_cleanup)
                 self._adapter_states[adapter_shortname] = dict(context.result_state)
+                # Last in the mapping: the lane of the conversation's last turn.
+                self._adapter_lane_identities.pop(adapter_shortname, None)
                 self._adapter_lane_identities[adapter_shortname] = lane
                 if context.cleanup is None:
                     self._adapter_cleanups.pop(adapter_shortname, None)
@@ -667,7 +735,7 @@ def _conversation_turn(role: ConversationRole, content: str) -> ConversationTurn
 
 
 def _conversation_cache_key(session_id: str, lane_identity: str, cache_epoch: int) -> str:
-    material = f"{session_id}\0{lane_identity}\0{cache_epoch}".encode()
+    material = f"{session_id}\0{_lane_model(lane_identity)}\0{cache_epoch}".encode()
     digest = sha256(material).hexdigest()[:24]
     return f"kedi_cache_{digest}_e{cache_epoch}"
 

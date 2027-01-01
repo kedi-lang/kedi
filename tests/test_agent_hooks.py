@@ -44,10 +44,6 @@ from kedi.agent_adapter.adapters.claude.hooks import (
     _claude_pre_tool_use_hook,
     _with_kedi_approval_hook,
 )
-from kedi.agent_adapter.adapters.claude.messages import (
-    _active_claude_hook_identities,
-    _claude_session_fingerprint,
-)
 from kedi.agent_adapter.adapters.claude.tools import _claude_tool_call_input
 from kedi.agent_adapter.adapters.codex.adapter import CodexAdapter
 from kedi.agent_adapter.adapters.langchain.adapter import LangChainAdapter
@@ -300,35 +296,6 @@ def test_common_tool_wrapper_observes_artifact_reference_after_admission() -> No
         assert manager.get_value(result["ref_id"]) == "large-result"
     finally:
         manager.close()
-
-
-def test_claude_session_fingerprint_changes_with_stable_hook_identity() -> None:
-    def first(_event: Any) -> None:
-        return None
-
-    def second(_event: Any) -> None:
-        return None
-
-    base = _claude_session_fingerprint({}, tools=())
-    first_fingerprint = _claude_session_fingerprint(
-        {},
-        tools=(),
-        hook_identities={"pre_tool_use": (f"{first.__module__}.{first.__qualname__}",)},
-    )
-    same_first = _claude_session_fingerprint(
-        {},
-        tools=(),
-        hook_identities={"pre_tool_use": (f"{first.__module__}.{first.__qualname__}",)},
-    )
-    second_fingerprint = _claude_session_fingerprint(
-        {},
-        tools=(),
-        hook_identities={"pre_tool_use": (f"{second.__module__}.{second.__qualname__}",)},
-    )
-
-    assert base != first_fingerprint
-    assert first_fingerprint == same_first
-    assert first_fingerprint != second_fingerprint
 
 
 def test_runtime_rejects_hook_profile_for_unsupported_adapter() -> None:
@@ -2034,14 +2001,12 @@ def test_claude_hook_configuration_tracks_active_handlers_and_terminal_bridges()
         )
     )
     with bind_hook_dispatcher(failure_dispatcher):
-        identities = _active_claude_hook_identities()
         hooks = _with_kedi_approval_hook(
             sdk,
             None,
             profile=AgentProfile.empty(),
             tools=(),
         )
-    assert tuple(identities) == ("post_tool_use_failure",)
     assert set(hooks) == {"PreToolUse", "PostToolUse", "PostToolUseFailure"}
 
     post_dispatcher = HookDispatcher(

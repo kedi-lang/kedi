@@ -231,6 +231,7 @@ def test_langchain_middleware_uses_staged_cache_key_for_every_request_after_rewr
                     "previous_response_id": "stale-setting-response",
                 },
                 response_format=None,
+                tools=[],
             )
             first_request.override = lambda **changes: SimpleNamespace(
                 **{**vars(first_request), **changes}
@@ -254,6 +255,7 @@ def test_langchain_middleware_uses_staged_cache_key_for_every_request_after_rewr
                 model=model,
                 model_settings={},
                 response_format=None,
+                tools=[],
             )
             second_request.override = lambda **changes: SimpleNamespace(
                 **{**vars(second_request), **changes}
@@ -313,6 +315,7 @@ def test_langchain_rewrite_without_cache_context_only_resets_continuation() -> N
                 model=model,
                 model_settings={},
                 response_format=None,
+                tools=[],
             )
             request.override = lambda **changes: SimpleNamespace(**{**vars(request), **changes})
             await middleware.awrap_model_call(request, handler)

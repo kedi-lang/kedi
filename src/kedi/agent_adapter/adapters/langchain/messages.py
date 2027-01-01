@@ -60,6 +60,11 @@ def _langchain_with_cache_control(message: Any) -> Any:
     return message.model_copy(update={"content": blocks})
 
 
+def without_response_id(message: Any) -> Any:
+    metadata = {key: value for key, value in message.response_metadata.items() if key != "id"}
+    return message.model_copy(update={"response_metadata": metadata})
+
+
 def _langchain_without_cache_control(message: Any) -> Any:
     content = message.content
     if not isinstance(content, list):

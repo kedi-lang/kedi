@@ -427,8 +427,10 @@ Kedi owns the conversation: it orders the turns, commits `state` only after it
 accepts the turn's answer, discards it after a failed or cancelled turn, and
 persists it with interactive sessions and snapshots. The bridge keeps no
 history of its own outside `state`, so the two sides never disagree. A turn
-with another model, tools or settings is another lane (see
-[Conversations and History](conversations.md)) and starts from `null`.
+on another model, or where another model runs, is another lane (see
+[Conversations and History](conversations.md)) and starts from `null`. Tools,
+settings, effort and the system prompt can differ from those of the turn that
+made `state`: take them from the run, each time.
 
 `state` travels in every `run`, so it counts against the 8 MiB frame. Keep large
 values, such as media the conversation already sent, out of it: store an id the

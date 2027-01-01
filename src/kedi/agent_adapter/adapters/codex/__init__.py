@@ -48,12 +48,6 @@ if TYPE_CHECKING:
         _codex_sandbox_value as _codex_sandbox_value,
     )
     from .adapter import (
-        _codex_thread_cleanup as _codex_thread_cleanup,
-    )
-    from .adapter import (
-        _codex_thread_fingerprint as _codex_thread_fingerprint,
-    )
-    from .adapter import (
         _CodexRun as _CodexRun,
     )
     from .adapter import (
@@ -97,8 +91,6 @@ _EXPORTS = {
     "_is_read_only_command_action": ("adapter", "_is_read_only_command_action"),
     "_codex_native_approval_response": ("adapter", "_codex_native_approval_response"),
     "_copy_setting": ("adapter", "_copy_setting"),
-    "_codex_thread_fingerprint": ("adapter", "_codex_thread_fingerprint"),
-    "_codex_thread_cleanup": ("adapter", "_codex_thread_cleanup"),
     "_codex_json_schema": ("adapter", "_codex_json_schema"),
     "_codex_sandbox_value": ("adapter", "_codex_sandbox_value"),
 }

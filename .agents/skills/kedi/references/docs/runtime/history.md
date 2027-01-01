@@ -53,17 +53,49 @@ cleanup ownership, and cache-epoch effect commit atomically. Parallel calls
 sharing one conversation run these complete transactions in source order;
 separate conversation sessions remain independent.
 
-History is partitioned by concrete adapter and compatible model, settings, MCP,
-and tool-contract lane. Each lane keeps its native or portable message sequence,
-tool lifecycle, and stable cache identity. Changing an incompatible input starts
-a fresh native continuation rather than replaying the previous checkpoint.
-So a `> use:` or `> mcp:` in the middle of a conversation starts a new one, and
-the model does not see the turns before it: attach the tools before the first
-turn.
-Kedi does not translate private provider messages between frameworks, and tool
-calls/results remain native causal messages rather than being flattened into a
-user prompt. Artifact release and expiry do not delete or reorder existing
-messages, so a cached prefix remains append-only within its cache epoch.
+## What a Conversation Goes On Through
+
+Tools (`> use:`, `> mcp:`), `> effort:`, `> settings:` and `> instructions:` can
+change from call to call, and each call still knows the calls before it:
+
+```kedi
+> history: enabled
+
+@stock(item: str) -> str:
+  = 12 left
+
+[plan] << We sell lamps and desks. Which of the two should we look at first?
+
+> use: stock
+> effort: high
+[answer] << Check the stock of the one you chose.
+
+= <answer>
+```
+
+A conversation belongs to an agent and a model, and to where the model runs
+(`base_url`, `api_key`, `organization`, `model_provider`). Kedi carries no
+messages from one to another. The first call on another model or agent knows
+nothing of the conversation, and Kedi warns about it. A call that comes back to
+the first one knows that one's own calls, and is warned about too.
+
+What the agents do with a change:
+
+| | Tools | Instructions | Effort and settings |
+|---|---|---|---|
+| Pydantic AI, LangChain | sent with the next request | sent with the next request | sent with the next request |
+| Claude Code | given to the resumed session | in front of the request | given to the resumed session; another `cwd` starts over, with a warning |
+| Codex | start over, with a warning; in code mode the conversation goes on | in front of the request | sent with the turn, or to a fork of the thread |
+
+Anthropic binds a model's reasoning to the tools and the instructions it was made
+with. When one of them changes, Kedi leaves the earlier reasoning out and keeps
+the rest of the conversation.
+
+Each agent keeps its native or portable message sequence, tool lifecycle, and
+stable cache identity. Tool calls and results remain native causal messages rather
+than being flattened into a user prompt. Artifact release and expiry do not delete
+or reorder existing messages, so a cached prefix remains append-only within its
+cache epoch.
 
 ## User-Defined History Processing
 

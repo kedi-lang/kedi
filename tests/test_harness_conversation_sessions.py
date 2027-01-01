@@ -10,8 +10,11 @@ from __future__ import annotations
 
 import json
 import sys
+import warnings
+from collections.abc import Iterator
 from dataclasses import dataclass
 from decimal import Decimal
+from pathlib import Path
 from types import ModuleType, SimpleNamespace
 from typing import Any, cast
 
@@ -56,8 +59,12 @@ def queries(monkeypatch: pytest.MonkeyPatch) -> list[dict[str, Any]]:
     seen: list[dict[str, Any]] = []
 
     class Options:
+        resume = cwd = system_prompt = None
+        env: dict[str, str] = {}
+
         def __init__(self, **kwargs: Any) -> None:
             self.kwargs = kwargs
+            vars(self).update(kwargs)
 
     class HookMatcher:
         def __init__(self, *, matcher: str | None = None, hooks: list[Any] | None = None) -> None:
@@ -79,6 +86,10 @@ def queries(monkeypatch: pytest.MonkeyPatch) -> list[dict[str, Any]]:
     class Block:
         text: str = ""
 
+    @dataclass
+    class SystemMessage:
+        subtype: str
+
     def value(schema: dict[str, Any]) -> Any:
         if schema.get("type") == "object":
             return {name: value(sub) for name, sub in schema.get("properties", {}).items()}
@@ -93,9 +104,13 @@ def queries(monkeypatch: pytest.MonkeyPatch) -> list[dict[str, Any]]:
                 "resume": resumed,
                 "session": session,
                 "system": options.kwargs.get("system_prompt"),
+                "effort": options.kwargs.get("effort"),
+                "tools": options.kwargs.get("allowed_tools", []),
             }
         )
         fmt = options.kwargs.get("output_format")
+        if "Compact" in prompt:
+            yield SystemMessage("compact_boundary")
         yield ResultMessage(
             session_id=session,
             structured_output=None if fmt is None else value(fmt["schema"]),
@@ -111,7 +126,7 @@ def queries(monkeypatch: pytest.MonkeyPatch) -> list[dict[str, Any]]:
         "ClaudeAgentOptions": Options,
         "HookMatcher": HookMatcher,
         "ResultMessage": ResultMessage,
-        "SystemMessage": Block,
+        "SystemMessage": SystemMessage,
         "TextBlock": Block,
         "ToolUseBlock": Block,
         "AssistantMessage": Block,
@@ -179,11 +194,9 @@ def test_a_querys_cost_is_read_against_its_sessions_last_figure() -> None:
     # A figure below the last one is a count Claude Code started anew.
     assert _claude_query_cost(result, Decimal("0.4")) == Decimal("0.25")
     assert _claude_query_cost(SimpleNamespace(total_cost_usd=None), Decimal(0)) is None
-    assert _claude_session_state(result, "fp") == {
-        "claude_session_id": "session-1",
-        "claude_session_fingerprint": "fp",
-        "claude_session_cost": 0.25,
-    }
+    options = SimpleNamespace(cwd=None, env={}, system_prompt="Be brief.")
+    state = _claude_session_state(result, options, compacted=False)
+    assert (state["claude_session_id"], state["claude_session_cost"]) == ("session-1", 0.25)
 
 
 def test_a_turn_that_submits_its_fields_continues_the_session_too(
@@ -214,6 +227,10 @@ def _codex_turns(source: str) -> list[dict[str, Any]]:
             turns.append(
                 {
                     "thread": kwargs["thread_id"],
+                    "fork": kwargs["fork"],
+                    "effort": kwargs["turn_params"].get("effort"),
+                    "personality": kwargs["turn_params"].get("personality"),
+                    "settings": kwargs["thread_params"],
                     "instructions": kwargs["thread_params"].get("developerInstructions"),
                     "prompt": kwargs["turn_params"]["input"][0]["text"],
                 }
@@ -221,8 +238,13 @@ def _codex_turns(source: str) -> list[dict[str, Any]]:
             answer = (
                 "noted" if schema is None else json.dumps(dict.fromkeys(schema["properties"], 1))
             )
+            threads = 1 + sum(turn["thread"] is None or turn["fork"] for turn in turns[:-1])
+            new = kwargs["thread_id"] is None or kwargs["fork"]
             return CodexTurnResult(
-                text=answer, turn={}, thread_id=kwargs["thread_id"] or "thread-1"
+                text=answer,
+                turn={},
+                thread_id=f"thread-{threads}" if new else kwargs["thread_id"],
+                compacted="Compact" in kwargs["turn_params"]["input"][0]["text"],
             )
 
         async def run_conversation_turn(self, **kwargs: Any) -> CodexTurnResult:
@@ -333,3 +355,136 @@ def test_only_a_conversation_on_a_session_backend_lowers_its_calls_this_way() ->
         lowered(Backend(), conversation=True),
     ):
         assert call == {"prompt": "The colour is [colour].", "instructions": "<T/>\n\nBe brief."}
+
+
+CHANGED_CALL = """> history: enabled
+> approval: allow
+@stock() -> str:
+  = seven
+@price() -> str:
+  = nine
+@one() -> str:
+{first}  [x] << My name is Deniz.
+  = <x>
+@two() -> str:
+{second}  [x] << What is my name?
+  = <x>
+[a] = `one()`
+[b] = `two()`
+[c] = `one()`
+= <c>
+"""
+BRIEF = "  > instructions: Be brief.\n"
+KIND = "  > instructions: Be kind.\n"
+
+
+@pytest.fixture
+def no_warning() -> Iterator[None]:
+    with warnings.catch_warnings():
+        warnings.simplefilter("error", UserWarning)
+        yield
+
+
+@pytest.mark.usefixtures("no_warning")
+def test_a_claude_session_goes_on_under_another_effort_tool_and_setting(
+    queries: list[dict[str, Any]],
+) -> None:
+    second = "  > effort: high\n  > use: stock\n  > settings:\n      max_turns: 3\n"
+    _run(CHANGED_CALL.format(first="  > effort: low\n", second=second))
+
+    assert [query["session"] for query in queries] == ["session-1"] * 3
+    assert [query["effort"] for query in queries] == ["low", "high", "low"]
+    assert ["mcp__kedi__stock" in query["tools"] for query in queries] == [False, True, False]
+
+
+@pytest.mark.usefixtures("no_warning")
+def test_changed_instructions_go_to_a_claude_session_with_the_request(
+    queries: list[dict[str, Any]],
+) -> None:
+    # Claude Code keeps the system prompt its session started with.
+    _run(CHANGED_CALL.format(first=BRIEF, second=KIND))
+
+    first, second, third = queries
+    assert [query["session"] for query in queries] == ["session-1"] * 3
+    assert first["prompt"] == "My name is Deniz."
+    assert second["prompt"].startswith("<Instructions>") and "Be kind." in second["prompt"]
+    assert "Be brief." in third["prompt"]
+
+
+def test_a_claude_session_gets_its_instructions_again_after_a_compaction(
+    queries: list[dict[str, Any]],
+) -> None:
+    _run(
+        f"{BRIEF.strip()}\n> history: enabled\n[a] << Compact.\n[b] << Go on.\n[c] << End.\n= <c>\n"
+    )
+
+    assert [query["session"] for query in queries] == ["session-1"] * 3
+    assert ["Be brief." in query["prompt"] for query in queries] == [False, True, False]
+
+
+def test_a_claude_session_stays_in_its_directory(
+    queries: list[dict[str, Any]], tmp_path: Path
+) -> None:
+    with pytest.warns(UserWarning, match="Claude Code keeps a session in the directory"):
+        _run(CHANGED_CALL.format(first="", second=f"  > settings:\n      cwd: {tmp_path}\n"))
+
+    assert [query["resume"] for query in queries] == [None, None, None]
+
+
+@pytest.mark.usefixtures("no_warning")
+def test_changed_settings_take_a_codex_conversation_to_a_fork_of_its_thread() -> None:
+    second = "  > settings:\n      sandbox: read-only\n      personality: friendly\n"
+    first, changed, back = _codex_turns(CHANGED_CALL.format(first="", second=second))
+
+    assert (first["thread"], first["fork"]) == (None, False)
+    assert (changed["thread"], changed["fork"]) == ("thread-1", True)
+    assert (changed["settings"]["sandbox"], changed["personality"]) == ("read-only", "friendly")
+    assert (back["thread"], back["fork"]) == ("thread-2", True)
+    assert back["settings"]["sandbox"] == first["settings"]["sandbox"] != "read-only"
+
+
+@pytest.mark.usefixtures("no_warning")
+def test_a_codex_turns_own_effort_does_not_stay_for_the_turns_after_it() -> None:
+    # Codex keeps the effort of a turn for the next ones: a turn that names one overrides it,
+    # and a turn that names none goes to a fork, which has the effort of the configuration.
+    turns = _codex_turns(
+        CHANGED_CALL.format(first="  > effort: low\n", second="  > effort: high\n")
+    )
+    assert [(turn["effort"], turn["fork"]) for turn in turns] == [
+        ("low", False),
+        ("high", False),
+        ("low", False),
+    ]
+
+    turns = _codex_turns(CHANGED_CALL.format(first="", second="  > effort: high\n"))
+    assert [(turn["effort"], turn["fork"]) for turn in turns] == [
+        (None, False),
+        ("high", True),
+        (None, True),
+    ]
+
+
+@pytest.mark.usefixtures("no_warning")
+def test_changed_instructions_go_to_a_codex_thread_with_the_request() -> None:
+    first, second, third = _codex_turns(CHANGED_CALL.format(first=BRIEF, second=KIND))
+
+    assert [turn["thread"] for turn in (first, second, third)] == [None, "thread-1", "thread-1"]
+    assert first["prompt"] == "My name is Deniz."
+    assert second["prompt"].startswith("<Instructions>") and "Be kind." in second["prompt"]
+    assert "Be brief." in third["prompt"]
+
+
+def test_changed_tools_start_a_codex_conversation_over_with_a_warning() -> None:
+    with pytest.warns(UserWarning, match="Codex fixes the tools of a thread when it starts"):
+        turns = _codex_turns(CHANGED_CALL.format(first="", second="  > use: stock\n"))
+
+    assert [turn["thread"] for turn in turns] == [None, None, None]
+
+
+@pytest.mark.usefixtures("no_warning")
+def test_code_mode_keeps_a_codex_thread_when_its_tools_change() -> None:
+    # The thread's tools are code mode's own; the program's are reached through them.
+    mode = "  > codemode: enabled\n  > use: "
+    turns = _codex_turns(CHANGED_CALL.format(first=f"{mode}stock\n", second=f"{mode}price\n"))
+
+    assert [turn["thread"] for turn in turns] == [None, "thread-1", "thread-1"]
