@@ -142,6 +142,32 @@ class AgentProfile:
     def empty(cls) -> AgentProfile:
         return cls(artifacts=ArtifactPolicy.patch({}))
 
+    def called_by(self, caller: AgentProfile) -> AgentProfile:
+        """This child as ``caller`` starts it. A child that names neither a model nor an agent runs
+        on its caller's, with the caller's effort, settings and fallback; what it names of these is
+        its own. ``tool_choice`` is about the caller's own tools, so it stays with the caller. An
+        A2A agent's model is not the program's to give away."""
+
+        if self.model is not None or self.adapter_shortname is not None:
+            return self
+        if caller.a2a_connection is not None:
+            return self
+        settings = {name: value for name, value in caller.settings.items() if name != "tool_choice"}
+        return replace(
+            self,
+            model=caller.model,
+            package_model=caller.package_model,
+            adapter_kind=caller.adapter_kind,
+            adapter_shortname=caller.adapter_shortname,
+            package_adapter=caller.package_adapter,
+            agent_command=caller.agent_command,
+            fallback_models=(
+                caller.fallback_models if self.fallback_models is None else self.fallback_models
+            ),
+            effort=caller.effort if self.effort is None else self.effort,
+            settings={**settings, **self.settings},
+        )
+
     def merge(self, other: AgentProfile) -> AgentProfile:
         if self.capabilities or other.capabilities:
             validate_capability_bindings(self, other)

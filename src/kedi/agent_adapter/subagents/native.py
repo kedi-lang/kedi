@@ -220,7 +220,9 @@ class NativeSubagentOwner:
             definition = self.runtime._profile_registry.get(subagent)
         child_profile = None
         if definition is not None:
-            child_profile = self.runtime._evaluate_profile_definition(definition)
+            child_profile = self.runtime._evaluate_profile_definition(definition).called_by(
+                parent_profile
+            )
             if final_schema is not None and child_profile.output_type is not None:
                 raise KediExecutionError(
                     f"Subagent {subagent!r} cannot combine task captures with > output:"
@@ -482,8 +484,8 @@ class SubagentScope:
         definition = self.runtime._profile_registry.get(self.parent)
         if definition is None:
             raise KediExecutionError(f"Unknown parent profile: {self.parent!r}")
-        profile = self.runtime._evaluate_profile_definition(definition)
         lexical = current_block_agent_profile()
+        profile = self.runtime._evaluate_profile_definition(definition).called_by(lexical)
         if lexical.name and lexical.name != profile.name:
             raise KediExecutionError("Cannot select another effective parent profile")
         active_stack = self.runtime._subagent_stack.get()
