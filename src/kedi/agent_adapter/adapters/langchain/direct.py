@@ -30,7 +30,7 @@ from kedi.agent_adapter.direct import (
     send_with_fallback,
     written_answer,
 )
-from kedi.agent_adapter.invocation import InvocationUsage, report_invocation
+from kedi.agent_adapter.invocation import InvocationUsage, charge_answered, report_invocation
 from kedi.agent_adapter.request.retry import request_retry_limit
 from kedi.run_budget import admit_run_operation, assert_no_hidden_model_retries
 
@@ -209,7 +209,9 @@ async def _request(
     _check_model_completion([raw])
     # The agent path's own reading of a response's usage: the two paths report the same counts
     # for the same response, cache writes and their per-TTL keys included.
-    report_invocation(_langchain_invocation_usage({"messages": [raw]}))
+    usage = _langchain_invocation_usage({"messages": [raw]})
+    charge_answered(usage)
+    report_invocation(usage)
     return raw, parsed
 
 

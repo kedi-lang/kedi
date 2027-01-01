@@ -9,6 +9,7 @@ from threading import RLock
 from typing import Any, Callable, Generator, Iterable, Mapping, Protocol, runtime_checkable
 
 from kedi.agent_adapter.invocation import InvocationUsage
+from kedi.run_budget import has_written_limit
 from kedi.utils import is_integer
 
 _DEFAULT_CONTEXT_LIMIT_TOKENS = 200_000
@@ -136,18 +137,25 @@ def model_context_window(model: object) -> int | None:
     return window if window is not None and window > 0 else None
 
 
+def _is_positive(value: int | None) -> bool:
+    return value is not None and is_integer(value) and value > 0
+
+
 @dataclass(frozen=True, slots=True, kw_only=True)
 class ModelRequestBudgetLimits:
+    """``None``: no ceiling of Kedi's own, as the program wrote one."""
+
     context_limit_tokens: int = _DEFAULT_CONTEXT_LIMIT_TOKENS
     safe_context_utilization: float = _DEFAULT_SAFE_CONTEXT_UTILIZATION
     output_reserve_tokens: int = _DEFAULT_OUTPUT_RESERVE_TOKENS
-    cumulative_input_tokens: int = _DEFAULT_CUMULATIVE_INPUT_TOKENS
-    request_limit: int = _DEFAULT_REQUEST_LIMIT
+    cumulative_input_tokens: int | None = _DEFAULT_CUMULATIVE_INPUT_TOKENS
+    request_limit: int | None = _DEFAULT_REQUEST_LIMIT
 
     def __post_init__(self) -> None:
         for name in ("context_limit_tokens", "cumulative_input_tokens", "request_limit"):
             value = getattr(self, name)
-            if not is_integer(value) or value <= 0:
+            unlimited = value is None and name != "context_limit_tokens"
+            if not unlimited and not _is_positive(value):
                 raise ValueError(f"{name} must be a positive integer")
         if not 0 < self.safe_context_utilization <= 1:
             raise ValueError("safe_context_utilization must be between zero and one")
@@ -169,13 +177,28 @@ _LIMITS_OVERRIDE = ContextVar("kedi_model_request_budget_limits", default=None)
 def use_model_request_budget_limits(
     limits: ModelRequestBudgetLimits,
 ) -> Generator[None, None, None]:
-    """Apply host limits to budgets created in the current execution context."""
+    """Limits of the host: they hold for a whole run, and the defaults for one call each."""
 
     token = _LIMITS_OVERRIDE.set(limits)
     try:
         yield
     finally:
         _LIMITS_OVERRIDE.reset(token)
+
+
+def host_limits() -> ModelRequestBudgetLimits | None:
+    return _LIMITS_OVERRIDE.get()
+
+
+def call_limits() -> ModelRequestBudgetLimits:
+    """Kedi's own ceilings for one ``<<`` or ``>>``, with all that its tools ask. A written
+    ``> budget:`` stands in for the one it limits."""
+    return ModelRequestBudgetLimits(
+        request_limit=None if has_written_limit("request") else _DEFAULT_REQUEST_LIMIT,
+        cumulative_input_tokens=(
+            None if has_written_limit("input_token") else _DEFAULT_CUMULATIVE_INPUT_TOKENS
+        ),
+    )
 
 
 @dataclass(frozen=True, slots=True, kw_only=True)
@@ -212,10 +235,10 @@ class ModelRequestReservation:
 
 
 class ModelRequestBudget:
-    """Thread-safe host ceiling for all model requests in one outer Kedi run."""
+    """Thread-safe ceiling for the model requests of one call, or of a run whose host set limits."""
 
     def __init__(self, limits: ModelRequestBudgetLimits | None = None) -> None:
-        self.limits = limits or _LIMITS_OVERRIDE.get() or ModelRequestBudgetLimits()
+        self.limits = limits or host_limits() or call_limits()
         self._lock = RLock()
         self._requests = 0
         self._cumulative_input_tokens = 0
@@ -270,18 +293,18 @@ class ModelRequestBudget:
                         "model's real context window if it is larger."
                     )
                 next_requests = self._requests + 1
-                if next_requests > self.limits.request_limit:
+                if (most := self.limits.request_limit) is not None and next_requests > most:
                     span.set_attribute("kedi.context.decision", "request_limit_rejected")
                     raise ModelRequestBudgetError(
-                        f"model request limit of {self.limits.request_limit} would be exceeded"
+                        f"the model request limit of {most} would be exceeded{_SET_REQUESTS}"
                     )
                 next_input = self._cumulative_input_tokens + estimated_tokens
-                if next_input > self.limits.cumulative_input_tokens:
+                most = self.limits.cumulative_input_tokens
+                if most is not None and next_input > most:
                     span.set_attribute("kedi.context.decision", "cumulative_input_rejected")
                     raise ModelRequestBudgetError(
-                        "cumulative model input would reach "
-                        f"{next_input} tokens, exceeding the run limit of "
-                        f"{self.limits.cumulative_input_tokens} tokens"
+                        f"cumulative model input would reach {next_input} tokens, exceeding the "
+                        f"limit of {most} tokens{_SET_TOKENS}"
                     )
                 self._requests = next_requests
                 self._cumulative_input_tokens = next_input
@@ -471,16 +494,19 @@ def _exceeded_message(
     snapshot: ModelRequestBudgetSnapshot,
     limits: ModelRequestBudgetLimits,
 ) -> str | None:
-    if snapshot.requests > limits.request_limit:
+    if limits.request_limit is not None and snapshot.requests > limits.request_limit:
         return (
-            f"model run used {snapshot.requests} requests, exceeding the host limit of "
-            f"{limits.request_limit}"
+            f"{snapshot.requests} model requests were made, more than the limit of "
+            f"{limits.request_limit}{_SET_REQUESTS}"
         )
-    if snapshot.cumulative_input_tokens > limits.cumulative_input_tokens:
+    most = limits.cumulative_input_tokens
+    if most is not None and snapshot.cumulative_input_tokens > most:
         return (
-            "model run used "
-            f"{snapshot.cumulative_input_tokens} cumulative uncached input tokens, "
-            "exceeding the host "
-            f"limit of {limits.cumulative_input_tokens}"
+            f"{snapshot.cumulative_input_tokens} uncached input tokens were read, more than the "
+            f"limit of {most}{_SET_TOKENS}"
         )
     return None
+
+
+_SET_REQUESTS = ". `request_limit` in `> budget:` sets another limit"
+_SET_TOKENS = ". `input_token_limit` in `> budget:` sets another limit"

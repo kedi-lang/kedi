@@ -2,11 +2,13 @@
 
 from __future__ import annotations
 
-from typing import Any
+from collections.abc import Callable
+from typing import Any, Literal
 
 from kedi import _durability
 from kedi.realtime.streams import KediStream, is_stream_type
 
+from ...caught_errors import python_runs
 from ...core import KediRuntime
 from ...core.expressions import ComputedExpr, ReferenceExpr, binding_reference
 from ...errors import KediTraceFrame
@@ -64,6 +66,22 @@ def evaluate_call(
     return result
 
 
+def _run_python(
+    rt: KediRuntime,
+    kind: Literal["inline", "block", "side_effects"],
+    code: str,
+    env: dict[str, Any],
+    execute: Callable[[], Any],
+) -> Any:
+    """Run the program's Python, through the durability hook if there is one."""
+
+    def run() -> Any:
+        with python_runs(rt):
+            return execute()
+
+    return _durability._python(rt, kind, code, env, run)
+
+
 def evaluate_python_inline(
     rt: KediRuntime,
     code: str,
@@ -73,7 +91,7 @@ def evaluate_python_inline(
 ) -> Any:
     """Evaluate inline Python expression or statement."""
     with rt.trace_frame(KediTraceFrame(kind="python_inline", label="inline python", span=span)):
-        return _durability._python(
+        return _run_python(
             rt, "inline", code, local_env, lambda: rt.executor.evaluate_inline(rt, code, local_env)
         )
 
@@ -102,7 +120,7 @@ def _evaluate_python_segment(
 def execute_python_block(code: str, rt: KediRuntime, kwargs: dict[str, Any], *, span=None) -> Any:
     """Execute a multi-line Python block with return value."""
     with rt.trace_frame(KediTraceFrame(kind="python_block", label="python block", span=span)):
-        return _durability._python(
+        return _run_python(
             rt, "block", code, kwargs, lambda: rt.executor.execute_block(rt, code, kwargs)
         )
 
@@ -120,7 +138,7 @@ def execute_inline_side_effects(
     with rt.trace_frame(
         KediTraceFrame(kind="python_side_effects", label="python statement", span=span)
     ):
-        _durability._python(
+        _run_python(
             rt,
             "side_effects",
             code,

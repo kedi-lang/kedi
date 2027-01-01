@@ -83,7 +83,8 @@ def test_invalid_budget_fields_are_parser_errors(body) -> None:
 def test_budget_lsp_completion_and_capability_diagnostics() -> None:
     source = "> budget:\n  req"
     items = compute_completion(source, "/tmp/budget.kedi", lsp.Position(line=1, character=5))
-    assert {item.label for item in items} == {"request_limit", "tool_attempt_limit"}
+    names = {"request_limit", "tool_attempt_limit", "input_token_limit"}
+    assert {item.label for item in items} == names
     source = "> agent: acp\n> budget:\n  request_limit: 1\n  tool_attempt_limit: 2\n"
     diagnostics = compute_diagnostics(source, "budget.kedi")
     assert len([item for item in diagnostics if item.code == "K-ADAPTER-BUDGET"]) == 2

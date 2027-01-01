@@ -18,7 +18,7 @@ import wave
 from collections.abc import Mapping
 from typing import TYPE_CHECKING, Any, cast
 
-from kedi.agent_adapter.invocation import InvocationUsage, report_invocation
+from kedi.agent_adapter.invocation import InvocationUsage, charge_answered, report_invocation
 from kedi.media import Audio, MediaError
 from kedi.model_normalization import provider_of
 from kedi.run_budget import admit_run_operation
@@ -119,6 +119,7 @@ async def speak(
                 cost_usd=usage.cost,
             )
         )
+    charge_answered(usage)
     if not speech:
         raise MediaError(f"Model {label} returned no speech")
     transcript = " ".join(part.transcript for part in speech if part.transcript) or None
@@ -152,6 +153,7 @@ async def _speak_by_request(
             InvocationUsage(requests=1, input_tokens=None, output_tokens=None, total_tokens=None)
         )
         raise
+    charge_answered(response.usage)
     report_invocation(
         InvocationUsage(
             requests=1,

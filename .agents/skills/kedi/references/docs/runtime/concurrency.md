@@ -99,6 +99,25 @@ failure is raised; additional concurrent failures are logged.
 This prevents silent background exceptions and resource leaks. It also means a
 fire-and-forget `>>` still has cost and can fail.
 
+A failed request raises where the program's Python reads its answer. Code that
+catches the error there has dealt with it, and the run goes on:
+
+````kedi
+[weather] << What is the weather in Oslo?
+[told: str] = ```
+try:
+    return weather
+except Exception:
+    return "no answer"
+```
+= <told>
+````
+
+The same holds for a `try` around a call of a Kedi procedure whose request
+fails. An error that nothing catches still ends the run. With sequential
+execution a request raises at its own line, before later Python runs, so only
+the caller of a procedure can catch its error.
+
 ## Adapter Thread Safety
 
 Parallel execution may call an adapter's synchronous production path from

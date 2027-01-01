@@ -11,7 +11,7 @@ import keyword
 import linecache
 import re
 import typing
-from collections.abc import Generator, Iterable, Mapping
+from collections.abc import Generator, Iterable, Mapping, Sequence
 from contextlib import contextmanager
 from contextvars import ContextVar
 from dataclasses import dataclass
@@ -25,6 +25,7 @@ from kedi import _durability
 from kedi.realtime.streams import Commentary, Stream
 
 from ...agent_adapter.approvals.policy import ApprovalDecision, ApprovalRequest
+from ...caught_errors import given_to_python
 from ...core import KediRuntime
 from ...executors.base import DefaultExecutor
 from ...judges import JudgeResult
@@ -455,7 +456,9 @@ class KediEnv(dict[str, Any]):
         self._dirty_bindings.clear()
 
     def __getitem__(self, key: str) -> Any:
-        return native_value(dict.__getitem__(self, key))
+        value = dict.__getitem__(self, key)
+        with given_to_python():
+            return native_value(value)
 
     def raw_value(self, key: str) -> Any:
         """Return the stored value without resolving promises or artifacts."""
@@ -1036,9 +1039,7 @@ def _make_proc_wrapper(
         definition_rt = getattr(proc_fn, "__kedi_definition_runtime__", rt)
         namespace = build_type_env(definition_rt, local_env if definition_rt is rt else None)
     namespace.update(metadata.default_namespace())
-    namespace[metadata.call_name] = lambda *args: rt._invoke_procedure(
-        rt._get_proc(proc_name), args
-    )
+    namespace[metadata.call_name] = lambda *args: _called_from_python(rt, proc_name, args)
     try:
         exec(
             compile(executable_source, filename, "exec", dont_inherit=True),
@@ -1062,7 +1063,11 @@ def _make_generic_proc_wrapper(rt: KediRuntime, proc_name: str):
     """Create the fallback callable wrapper for a non-Kedi procedure."""
 
     def wrapper(*args: Any):
-        callee = rt._get_proc(proc_name)
-        return rt._invoke_procedure(callee, list(args))
+        return _called_from_python(rt, proc_name, args)
 
     return wrapper
+
+
+def _called_from_python(rt: KediRuntime, proc_name: str, args: Sequence[Any]) -> Any:
+    with given_to_python():
+        return rt._invoke_procedure(rt._get_proc(proc_name), args)

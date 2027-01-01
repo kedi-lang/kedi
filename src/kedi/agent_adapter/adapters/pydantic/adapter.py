@@ -231,6 +231,7 @@ class PydanticAdapter(HookRegistrationMixin, Agent[AgentDepsT, OutputDataT]):
         supports_sessions=True,
         supports_request_budget=True,
         supports_tool_attempt_budget=True,
+        supports_input_token_budget=True,
         supports_token_usage=True,
         supports_media_input=True,
         supports_image_output=True,

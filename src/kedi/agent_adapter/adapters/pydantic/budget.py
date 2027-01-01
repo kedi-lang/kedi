@@ -14,6 +14,7 @@ from pydantic_ai.settings import ModelSettings
 from pydantic_ai.tools import RunContext
 
 from kedi.agent_adapter.history.provenance import LINEAGE_STATE_KEY, HistoryLineage
+from kedi.agent_adapter.invocation import charge_answered
 from kedi.agent_adapter.request.budget import (
     HISTORY_USAGE_KEY,
     HistoryUsageCheckpoint,
@@ -110,7 +111,9 @@ class BudgetedModel(WrapperModel):
         model_request_parameters: ModelRequestParameters,
     ) -> ModelResponse:
         _admit_request(messages)
-        return await super().request(messages, model_settings, model_request_parameters)
+        response = await super().request(messages, model_settings, model_request_parameters)
+        charge_answered(response.usage)
+        return response
 
     @asynccontextmanager
     async def request_stream(
@@ -125,6 +128,7 @@ class BudgetedModel(WrapperModel):
             messages, model_settings, model_request_parameters, run_context
         ) as response:
             yield response
+            charge_answered(response.usage)
 
 
 class ModelAdmissionCapability(AbstractCapability[Any]):

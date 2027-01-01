@@ -12,6 +12,7 @@ from typing import (
     Awaitable,
     Callable,
     Dict,
+    Iterable,
     List,
     Literal,
     Mapping,
@@ -20,7 +21,9 @@ from typing import (
     Tuple,
     cast,
 )
+from weakref import WeakSet
 
+from kedi.caught_errors import causes, in_python
 from kedi.core import conversation as _conversation
 from kedi.core import expressions as _expressions
 from kedi.core import model_calls as _model_calls
@@ -123,6 +126,10 @@ class KediRuntime:
         self._outstanding: dict[object, list[Any]] = {}
         # Owners whose drain saw a failure: their jobs that have not started do not start.
         self._failed_owners: set[object] = set()
+        # By owner, the errors of its requests that the program's Python caught. Python can still
+        # catch those of the requests it made itself.
+        self._caught_errors: dict[object, list[BaseException]] = {}
+        self._asked_by_python: WeakSet[Any] = WeakSet()
         self._outstanding_lock = Lock()
         self._origin_counter_lock = Lock()
         self._conversation_state_lock = Lock()
@@ -989,10 +996,23 @@ class KediRuntime:
         owner = self._outstanding_owner()
         with self._outstanding_lock:
             self._outstanding.setdefault(owner, []).append(future)
+            if in_python():
+                self._asked_by_python.add(future)
             failed = owner in self._failed_owners
         if failed:
             # The owner's drain already saw a failure: new work does not start.
             future.cancel()
+
+    def _caught(self, errors: Iterable[BaseException]) -> None:
+        """The program's Python caught these errors: the run does not raise them as it ends."""
+        found = [cause for error in errors for cause in causes(error)]
+        if found:
+            with self._outstanding_lock:
+                self._caught_errors.setdefault(self._outstanding_owner(), []).extend(found)
+
+    def _is_caught(self, owner: object, error: BaseException) -> bool:
+        with self._outstanding_lock:
+            return any(error is caught for caught in self._caught_errors.get(owner, ()))
 
     def _outstanding_owner(self) -> object:
         scope = self._processing_scope.get()
@@ -1036,8 +1056,8 @@ class KediRuntime:
         Once a failure is seen - the invocation's body raised (``failed``) or a drained job
         failed - this invocation's jobs that have not started are cancelled and new ones do not
         start; running jobs finish. The first failure in scheduling order is raised and the
-        others are logged; never silently swallowed. Loops until no new work appears (a drained
-        template may have scheduled more).
+        others are logged; never silently swallowed, but for those the program's Python caught.
+        Loops until no new work appears (a drained template may have scheduled more).
         """
         import logging
         from concurrent.futures import CancelledError
@@ -1045,8 +1065,7 @@ class KediRuntime:
         from kedi.engine import waiting
 
         owner = self._outstanding_owner()
-        first_exc: BaseException | None = None
-        extra: list[BaseException] = []
+        failures: list[BaseException] = []
         closed = False
 
         def cancel_unstarted() -> None:
@@ -1061,7 +1080,10 @@ class KediRuntime:
                 future.cancel()  # a no-op once the job runs or is done
 
         def on_done(future: Any) -> None:
-            if not future.cancelled() and future.exception() is not None:
+            if future.cancelled() or future in self._asked_by_python:
+                return
+            error = future.exception()
+            if error is not None and not self._is_caught(owner, error):
                 cancel_unstarted()
 
         drained: list[Any] = []
@@ -1086,18 +1108,17 @@ class KediRuntime:
                                     if owner in self._failed_owners:
                                         # Cancelled here after a failure, or failed on a job cancelled here.
                                         continue
-                            if first_exc is None:
-                                first_exc = failure
-                            else:
-                                extra.append(failure)
+                            failures.append(failure)
         finally:
             with self._outstanding_lock:
                 # The unscoped owner key is reused by the next run on this thread.
                 closed = True
                 self._failed_owners.discard(owner)
-        for exc in extra:
+                caught = {id(error) for error in self._caught_errors.pop(owner, ())}
+        failures = [failure for failure in failures if id(failure) not in caught]
+        for failure in failures[1:]:
             logging.getLogger("kedi").error(
-                "Suppressed additional template failure during drain: %r", exc
+                "Suppressed additional template failure during drain: %r", failure
             )
-        if first_exc is not None:
-            raise first_exc
+        if failures:
+            raise failures[0]

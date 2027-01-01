@@ -83,6 +83,7 @@ from kedi.agent_adapter.models import (
 )
 from kedi.agent_adapter.output_schema import OutputCorrection, build_output_model
 from kedi.agent_adapter.prefix_cache import langchain_cache_settings
+from kedi.agent_adapter.request.agent_limits import agent_call_limits
 from kedi.agent_adapter.request.context import run_sandbox_snapshots
 from kedi.agent_adapter.request.media import (
     media_validation_context,
@@ -170,6 +171,10 @@ def _langchain_image_response(result: Any, model: Any) -> Image:
     raise MediaError(f"Model {_model_label(model)} returned no image")
 
 
+_UNLIMITED = 1_000_000
+"""Requests of one run whose budget is kept elsewhere: LangGraph wants a number."""
+
+
 class LangChainAdapter(HookRegistrationMixin):
     """Adapter to use LangChain agents through Kedi's uniform adapter contract."""
 
@@ -206,6 +211,7 @@ class LangChainAdapter(HookRegistrationMixin):
         supports_audio_deltas=True,
         supports_request_budget=True,
         supports_tool_attempt_budget=True,
+        supports_input_token_budget=True,
         supports_token_usage=True,
         supports_media_input=True,
         supports_image_output=True,
@@ -832,19 +838,18 @@ class LangChainAdapter(HookRegistrationMixin):
         from kedi.agent_adapter.request.context import tool_media_scope
 
         payload = dict(payload)
-        limits = payload.pop("usage_limits", self._default_usage_limits)
+        limits = payload.pop("usage_limits", self._default_usage_limits) or agent_call_limits()
         config = dict(payload.pop("config", None) or {})
         recursion_limit = payload.pop("recursion_limit", None)
         if recursion_limit is not None:
             config["recursion_limit"] = recursion_limit
         elif "recursion_limit" not in config:
-            request_limit = limits.request_limit if limits is not None else 50
-            if request_limit is not None:
-                # Each cycle runs before_model, model, after_model, and tools, and a wrapped
-                # middleware can add its own before and after steps.
-                # Native request admission, not graph bookkeeping, owns the budget.
-                added = 2 * len(self.active_profile.native_capabilities)
-                config["recursion_limit"] = request_limit * (4 + added) + 5 + added
+            # Each cycle runs before_model, model, after_model, and tools, and a wrapped middleware
+            # can add its own before and after steps. Native request admission, not graph
+            # bookkeeping, owns the budget.
+            requests = _UNLIMITED if limits.request_limit is None else limits.request_limit
+            added = 2 * len(self.active_profile.native_capabilities)
+            config["recursion_limit"] = requests * (4 + added) + 5 + added
         conversation = self._conversation_var.get()
         with (
             self._history_processor_runner.run_scope(

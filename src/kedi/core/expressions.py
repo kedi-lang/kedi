@@ -252,10 +252,11 @@ def _invoke_procedure(self: KediRuntime, fn: Callable[..., Any], args: Sequence[
         session_owner: Any = None
         session_owner_token: Any = None
         if depth == 0:
-            from kedi.agent_adapter.request.budget import ModelRequestBudget
+            from kedi.agent_adapter.request.budget import ModelRequestBudget, host_limits
             from kedi.agent_adapter.subagents.native import NativeSubagentOwner
 
-            if self._request_budget.get() is None:
+            if self._request_budget.get() is None and host_limits() is not None:
+                # A host's limits hold for the whole run; the defaults, for one call each.
                 request_budget_token = self._request_budget.set(ModelRequestBudget())
             if self._invocation_id.get() is None:
                 invocation_token = self._invocation_id.set(object())

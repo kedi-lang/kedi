@@ -60,6 +60,7 @@ child runs, on an adapter without it.
 |---|---|---|---|
 | requests | every actual model generation: tool-loop turns, output repairs, retries, fallback models | the adapter calls `admit_run_operation("request")` before each one | `supports_request_budget` |
 | tool attempts | each start of a Kedi tool body, and each of its retries | Kedi, inside `tool.fn` | `supports_tool_attempt_budget` |
+| input tokens | the uncached input tokens of every answered model generation | the adapter calls `charge_input_tokens(tokens)` after each one | `supports_input_token_budget` |
 
 `kedi.run_budget.admit_run_operation(dimension)` charges the innermost budget
 and every enclosing one, and raises `RunBudgetExceeded: Run request budget
@@ -78,6 +79,12 @@ Rules for advertising the capabilities:
 - `supports_tool_attempt_budget`: every tool the backend can run is a Kedi
   tool called through `fn`. Kedi refuses tool-attempt budgets for calls with
   MCP servers or external tools, whose attempts it cannot see.
+
+- `supports_input_token_budget`: the adapter charges each answered request with
+  `kedi.run_budget.charge_input_tokens(tokens)` before it admits the next one,
+  also inside an agent's own loop. Pass `None` when the backend did not say how
+  many tokens it read: the next request is refused then. Usage that is known
+  only when an agent's run has ended is not enough.
 
 Without the capability, a budget fails before the call: `Adapter
 '<shortname>' cannot enforce request run budget for this execution`.

@@ -373,6 +373,7 @@ def test_pydantic_adapter_builds_types_and_produces_with_schema_or_type(
 
     async def fake_run(template: str, *, output_type: type[Any], **kwargs: Any) -> Any:
         assert template == "template"
+        assert kwargs.pop("usage_limits").request_limit == 50
         assert kwargs == {"metadata": "ok"}
         if output_type is DirectOutput:
             return SimpleNamespace(output=DirectOutput(value="direct"))
@@ -504,7 +505,13 @@ def test_pydantic_adapter_isolates_nested_template_runs_inside_kedi_tools(
 
         async def run(self, template: str, *, output_type: type[Any], **kwargs: Any) -> Any:
             assert "less known city" in template
-            assert set(kwargs) == {"capabilities", "instructions", "toolsets", "usage"}
+            assert set(kwargs) == {
+                "capabilities",
+                "instructions",
+                "toolsets",
+                "usage",
+                "usage_limits",
+            }
             # What every request is offered, without the outer agent's own tool.
             assert [set(toolset.wrapped.tools) for toolset in kwargs["toolsets"]] == [
                 {"read_artifact", "release_artifact", "run_artifact_code", "search_artifacts"}

@@ -2130,6 +2130,7 @@ Each template output becomes an opaque **promise** until its value is actually n
 
 - **Dependencies and input snapshots are preserved.** The value-environment is snapshotted by value when a template is scheduled, so a later write on the main thread cannot change that job's inputs. Stochastic model outputs can differ between runs; independent calls and map side effects are not guaranteed to finish in source order. Use sequential execution when external effects require source ordering.
 - **Failures are never swallowed.** When nothing fails, even unconsumed templates run. Once a failure is seen (a job failed, or the body raised), the invocation's jobs that have not started are cancelled and new ones do not start; running jobs finish before the error propagates. The first error is raised; additional concurrent failures are logged.
+- **An error that the program's Python catches is dealt with.** A failed request raises where Python reads its answer, or calls the procedure that made it. Code that catches the error there goes on, and the run does not raise it again at its end. With sequential execution a request raises at its own line, so only the caller of a procedure can catch it.
 - **Adapters must be thread-safe.** In parallel mode an adapter's `produce_sync` is called concurrently across worker threads. A custom adapter must be safe under concurrent calls (or serialize internally). The built-in adapters already are.
 - **One shared event loop.** Synchronous Kedi work that overlaps in time — operations (`run_main`, a procedure called from Python, a test or eval run, an interactive fragment) on any thread, direct `adapter.invoke_sync()`/`produce_sync()` calls, and Codex App Server tools — shares one event loop that Kedi starts on first use and closes once nothing uses it; an operation holds it from its first request to its end, and nested and imported procedure calls and native subagents reuse it. Provider clients support one running loop at a time, so concurrent calls, retries, tool loops and delegations share them safely within and across runs. A coroutine that blocks the loop stalls all concurrent Kedi work; synchronous Kedi code called from a coroutine on the loop (an async tool) runs its work on a separate loop instead of deadlocking. An async host that enters `use_async_owner_loop()` keeps its own loop. Not covered (separate loops; do not share one provider client across them concurrently): synchronous Kedi code called from a coroutine on a loop Kedi uses, and Kedi work outside an async host's `use_async_owner_loop()` scope while the host's loop runs Kedi work.
 - **Async hosts keep their executor.** Async queries and bindings run their synchronous bodies in Kedi's own worker pool, so the host loop's default executor stays free for providers that offload sync calls to it. Each host loop gets its own pool. In a forked child, compile programs again: a program compiled before the fork keeps its parent's engine.
@@ -2756,7 +2757,7 @@ This language rename does not change the Python `system=` configuration API.
   `native_approvals`, `native_approval_handler`, `subagents`,
   `background_subagents`, `artifacts`, `native_artifacts`,
   `stateful_history`, `history_replay`, `history_processing`, `native_compaction`,
-  `request_budget`, `tool_attempt_budget`, `hooks`, and:
+  `request_budget`, `tool_attempt_budget`, `input_token_budget`, `hooks`, and:
 
   | Requirement | Meaning | Adapters that provide it |
   |---|---|---|
@@ -3815,6 +3816,7 @@ composition, admission, and native fallback integration.
 > budget:
     request_limit: 10
     tool_attempt_limit: 20
+    input_token_limit: 500000
 ```
 
 Each field is optional, but at least one is required. Values are nonnegative
@@ -3833,6 +3835,25 @@ Kedi disables them on every model it builds from an ID (`> model:`,
 `> fallback:`); a native model passed in from Python needs `max_retries=0`.
 CodeMode control calls do not count as application tool attempts; each nested
 application body and each of its retries counts once on both framework adapters.
+
+`input_token_limit` bounds the input tokens that the requests read, without those the
+provider had cached. What a request reads is known once it was answered: requests go out
+while tokens are left, and the one that crosses the limit is the last. A failed request
+counts nothing. Where a provider does not say how many tokens a request read, the next
+request is refused. Pydantic AI and LangChain keep this limit; another adapter refuses it.
+
+#### Ceilings without a budget
+
+A program without a `> budget:` has ceilings of Kedi's own. They stop a call that never
+ends, and each call has them for itself: a loop over a thousand rows makes a thousand
+requests.
+
+- One `<<` or `>>` may make 128 model requests and read 1,000,000 uncached input tokens,
+  with all that its tools ask.
+- One run of an agent may make 50 of these requests.
+
+A `request_limit` or an `input_token_limit` that is in force, higher or lower, stands in
+for the ceilings of its kind.
 
 #### Request size ceiling
 
