@@ -157,8 +157,8 @@ conflicts = [
 [tool.uv.sources]
 tree-sitter-kedi = { path = "tree-sitter-kedi", editable = true }
 kedi-notebook = { path = "notebook", editable = true }
-# Until kedi-durable is on PyPI, it comes from the branch of its own pull request.
-kedi-durable = { git = "https://github.com/kedi-lang/kedi-durable", branch = "durable-execution" }
+# Until kedi-durable is on PyPI, it comes from its repository.
+kedi-durable = { git = "https://github.com/kedi-lang/kedi-durable", branch = "main" }
 
 [tool.ruff]
 line-length = 100
