@@ -45,6 +45,7 @@ from kedi.lang.compiler.environment import (
     build_type_env,
     cli_args_identifier,
     lookup_value,
+    visible_bindings,
     write_owned_value,
 )
 from kedi.lang.compiler.evaluation import (
@@ -159,6 +160,23 @@ def test_scope_frame_dict_mutations_preserve_binding_ownership_and_metadata() ->
     child.clear()
     assert child.raw_value("outer") == 1
     assert not child.owns("local")
+
+
+def test_work_beside_can_bind_more_while_the_bindings_are_listed() -> None:
+    """A tool's Python lists them while the program binds the next answer. Here looking a name up
+    stands for the moment in which the other thread goes on."""
+    listed = False
+
+    class Name(str):
+        def __hash__(self) -> int:
+            if listed:
+                top.declare(f"late{len(top)}", 1)
+            return super().__hash__()
+
+    top = ScopeFrame({Name("one"): 1, Name("two"): 2})
+    listed = True
+    assert {"one", "two"} <= visible_bindings(ScopeFrame(parent=top)).keys()
+    assert {"one", "two"} <= visible_bindings(top).keys()
 
 
 def test_scope_frame_rejects_invalid_restore_assignment_and_mutation_edges() -> None:

@@ -249,8 +249,8 @@ class ScopeFrame(dict[str, Any]):
         if isinstance(parent, ScopeFrame):
             visible.update(parent.visible_bindings())
         elif isinstance(parent, dict):
-            visible.update((name, (parent, _raw_mapping_value(parent, name))) for name in parent)
-        visible.update((name, (self, dict.__getitem__(self, name))) for name in dict.keys(self))
+            visible.update(_own_bindings(parent))
+        visible.update(_own_bindings(self))
         return visible
 
     def __contains__(self, name: object) -> bool:
@@ -687,8 +687,6 @@ def substitution_value_and_text(value: Any, subject: str) -> tuple[Any, str]:
 def _raw_mapping_value(mapping: dict[str, Any], key: str) -> Any:
     if isinstance(mapping, ScopeFrame):
         return mapping.raw_value(key)
-    if isinstance(mapping, KediEnv):
-        return mapping.raw_value(key)
     return dict.__getitem__(mapping, key)
 
 
@@ -698,7 +696,13 @@ def visible_bindings(
     """Return a mapping's Python-visible values and their semantic owners."""
     if isinstance(mapping, ScopeFrame):
         return mapping.visible_bindings()
-    return {name: (mapping, _raw_mapping_value(mapping, name)) for name in mapping}
+    return _own_bindings(mapping)
+
+
+def _own_bindings(mapping: dict[str, Any]) -> dict[str, tuple[dict[str, Any], Any]]:
+    """What the mapping itself binds. Work that runs beside this can bind more meanwhile, so the
+    items are taken in one step."""
+    return {name: (mapping, value) for name, value in list(dict.items(mapping))}
 
 
 class VisibleValues(dict[str, Any]):

@@ -78,6 +78,8 @@ def _lookup_name(rt: KediRuntime, name: str, type_env: dict[str, Any]) -> Any:
             return value
     try:
         return rt.executor.evaluate_type_expression(rt, name, type_env)
+    except RecursionError:
+        raise  # the program's own depth: nothing is wrong with the name
     except Exception:  # noqa: BLE001 - user type expression: a failure leaves it unresolved
         return None
 
