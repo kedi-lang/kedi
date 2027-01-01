@@ -7,6 +7,7 @@ import warnings
 import pytest
 
 from kedi.errors import KediExecutionError
+from kedi.executors.base import DefaultExecutor
 from kedi.lang import compile_program, parse_program
 
 
@@ -44,6 +45,19 @@ def test_the_recursion_limit_is_not_reported_as_a_parameter_mismatch() -> None:
         _run(source)
 
     assert "does not match" not in str(caught.value)
+
+
+def test_the_recursion_limit_is_not_reported_as_an_unknown_type(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """Which call is one too many is chance: it can be the one that looks a type up."""
+
+    def too_deep(*_: object) -> None:
+        raise RecursionError("maximum recursion depth exceeded")
+
+    monkeypatch.setattr(DefaultExecutor, "evaluate_type_expression", too_deep)
+    with pytest.raises(KediExecutionError, match="maximum recursion depth"):
+        _run("[n: int] = `3`\n= <n>\n")
 
 
 @pytest.mark.parametrize(
