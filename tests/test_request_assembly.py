@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import asyncio
+from collections.abc import Callable
 from dataclasses import replace
 from types import MappingProxyType
 from typing import Any, cast
@@ -30,6 +31,8 @@ from kedi.agent_adapter.request import (
     lower_request_sync,
     request_diagnostics,
 )
+from kedi.agent_adapter.request.assembler import tool_definition
+from kedi.agent_adapter.tools.conversion import python_callable_tool_spec
 from kedi.agent_adapter.tools.specs import ToolSpec
 from kedi.agent_profile import AgentProfile
 from kedi.agent_profile.capabilities import CapabilityToolPolicy
@@ -716,3 +719,16 @@ def test_lowering_uses_existing_adapter_surfaces_for_each_output_contract() -> N
     invalid = replace(no_instructions, output=cast(Any, object()))
     with pytest.raises(TypeError, match="Unsupported Kedi output contract"):
         lower_request_sync(adapter, invalid)
+
+
+def test_a_tool_whose_parameters_have_no_json_schema_says_so() -> None:
+    def anything(**values: int) -> str:
+        return str(values)
+
+    def calls(back: Callable[[int], int]) -> str:
+        return str(back(1))
+
+    for function in (anything, calls):
+        definition = tool_definition(python_callable_tool_spec(function.__name__, function))
+        assert definition.input_schema is None
+        assert definition.parameters == {"type": "object"}

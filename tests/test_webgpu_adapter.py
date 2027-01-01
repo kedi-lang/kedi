@@ -13,6 +13,7 @@ from pydantic import BaseModel
 import kedi.agent_adapter.adapters.webgpu as webgpu_module
 from kedi.agent_adapter.adapters.webgpu import WebGPUAdapter
 from kedi.agent_adapter.approvals.policy import ApprovalPolicy
+from kedi.agent_adapter.tools.conversion import python_callable_tool_spec
 from kedi.agent_adapter.tools.specs import ToolSpec
 from kedi.agent_profile import AgentProfile, McpServerSpec
 
@@ -512,6 +513,24 @@ def test_webgpu_adapter_validates_non_dict_final_data() -> None:  # 3.9
         WebGPUAdapter(exhausted, model="bonsai", max_tool_steps=2).produce_sync(
             template="List two.", output_type=list[str]
         )
+
+
+def test_webgpu_adapter_tells_a_python_functions_parameters() -> None:
+    def capital(country: str) -> str:
+        """Look up a capital."""
+        return country
+
+    bridge = QueueBridge({"kind": "final", "data": {"answer": "ok"}})
+    adapter = WebGPUAdapter(bridge, model="bonsai")
+    with adapter.tool_scope((python_callable_tool_spec("capital", capital),)):
+        adapter.produce_sync(template="answer", output_schema={"answer": str})
+    payload = bridge.payloads[0]
+    (told,) = [tool["inputSchema"] for tool in payload["tools"] if tool["name"] == "capital"]
+    assert told["properties"] == {"country": {"title": "Country", "type": "string"}}
+    assert (
+        f"<InputSchema>{json.dumps(told, sort_keys=True)}</InputSchema>"
+        in (payload["instructions"])
+    )
 
 
 def test_webgpu_adapter_sends_kedis_tool_catalog() -> None:
