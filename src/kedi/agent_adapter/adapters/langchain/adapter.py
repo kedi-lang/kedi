@@ -33,6 +33,7 @@ from kedi.agent_adapter.adapters.langchain.middleware import (
 )
 from kedi.agent_adapter.adapters.langchain.structured import (
     agent_response_format,
+    answer_tool_digest,
     as_output_tool,
 )
 from kedi.agent_adapter.adapters.langchain.tools import (
@@ -171,6 +172,7 @@ def _langchain_image_response(result: Any, model: Any) -> Image:
     raise MediaError(f"Model {_model_label(model)} returned no image")
 
 
+_ANSWER_TOOL = "kedi_answer_tool"
 _UNLIMITED = 1_000_000
 """Requests of one run whose budget is kept elsewhere: LangGraph wants a number."""
 
@@ -487,7 +489,9 @@ class LangChainAdapter(HookRegistrationMixin):
             )
             content = await self._user_content(template, model)
             payload = {
-                "messages": self._messages_for_prompt(content, model=model, system=system_prompt),
+                "messages": self._messages_for_prompt(
+                    content, model=model, system=system_prompt, schema=response_schema, tools=tools
+                ),
                 **kwargs,
             }
             async with model_responses_turn(model):
@@ -552,7 +556,9 @@ class LangChainAdapter(HookRegistrationMixin):
             )
             content = await self._user_content(template, model)
             payload = {
-                "messages": self._messages_for_prompt(content, model=model, system=system_prompt),
+                "messages": self._messages_for_prompt(
+                    content, model=model, system=system_prompt, schema=output_schema, tools=tools
+                ),
                 **kwargs,
             }
             async with model_responses_turn(model):
@@ -663,7 +669,9 @@ class LangChainAdapter(HookRegistrationMixin):
             )
             content = await self._user_content(prompt, model)
             payload = {
-                "messages": self._messages_for_prompt(content, model=model, system=system_prompt),
+                "messages": self._messages_for_prompt(
+                    content, model=model, system=system_prompt, tools=tools
+                ),
                 **kwargs,
             }
             async with model_responses_turn(model):
@@ -1085,8 +1093,11 @@ class LangChainAdapter(HookRegistrationMixin):
         *,
         model: Any | None = None,
         system: Any | None,
+        schema: dict[str, Any] | None = None,
+        tools: Sequence[Any] = (),
     ) -> list[Any]:
-        """The conversation's messages and this prompt, for a request under ``system``."""
+        """The conversation's messages and this prompt, for a request under ``system`` that offers
+        the program's ``tools`` and asks for an answer of ``schema``."""
         from langchain_core.messages import HumanMessage, messages_from_dict
 
         from kedi.agent_adapter.compaction.codecs import drop_bound_reasoning
@@ -1107,11 +1118,22 @@ class LangChainAdapter(HookRegistrationMixin):
         # Anthropic binds a thinking block to the system prompt it was made under, and Claude
         # Sonnet 5.6 and Opus 5.6 refuse one replayed under another (#463): a typed turn after
         # a text turn, a procedure with its own instructions. The conversation keeps the
-        # digest of the system message of its last request. A block is bound to the tools too.
+        # digest of the system message of its last request. A block is bound to the tools too: the
+        # program's, and the one that takes the typed answer, whose digest a prompt keeps (#514).
+        answer_tool = answer_tool_digest(model, history, schema=schema, tools=tools)
+        earlier = next(
+            (
+                message.additional_kwargs[_ANSWER_TOOL]
+                for message in reversed(history)
+                if _ANSWER_TOOL in message.additional_kwargs
+            ),
+            None,
+        )
         if (
-            isinstance(conversation, AdapterConversationContext) and conversation.tools_changed
-        ) or conversation.resume_state.get("langchain_instruction_digest") != instruction_digest(
-            system
+            (isinstance(conversation, AdapterConversationContext) and conversation.tools_changed)
+            or earlier != answer_tool
+            or conversation.resume_state.get("langchain_instruction_digest")
+            != instruction_digest(system)
         ):
             history, _ = drop_bound_reasoning(
                 LangChainHistoryCodec().without_bound_reasoning, history, 0
@@ -1120,6 +1142,9 @@ class LangChainAdapter(HookRegistrationMixin):
         current = prompt if isinstance(prompt, HumanMessage) else HumanMessage(content=prompt)
         if _langchain_uses_explicit_cache_blocks(model):
             current = cast(HumanMessage, _langchain_with_cache_control(current))
+        if answer_tool is not None:
+            marked = {**current.additional_kwargs, _ANSWER_TOOL: answer_tool}
+            current = current.model_copy(update={"additional_kwargs": marked})
         return [*history, current]
 
     def _cache_aware_system_prompt(self, prompt: str | None, *, model: Any) -> Any | None:

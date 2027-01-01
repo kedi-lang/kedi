@@ -19,10 +19,13 @@ Codex backend, the format of its text output did not give the model a string's `
 
 from __future__ import annotations
 
+import json
 import re
+from collections.abc import Sequence
+from hashlib import sha256
 from typing import Any, cast
 
-from kedi.agent_adapter.direct import OUTPUT_NAME
+from kedi.agent_adapter.direct import NO_TOOL_NAME, OUTPUT_NAME
 from kedi.agent_adapter.output_schema import map_field
 from kedi.agent_adapter.prefix_cache import langchain_provider_cache_policy
 from kedi.errors import KediExecutionError
@@ -136,6 +139,25 @@ def agent_output_strategy(chat: Any, response_format: Any) -> Any:
     if asks_through_a_tool(chat) or not native_output_keeps(chat, schema):
         return ToolStrategy(schema=schema)
     return response_format
+
+
+def answer_tool_digest(
+    chat: Any, history: Sequence[Any], *, schema: dict[str, Any] | None, tools: Sequence[Any]
+) -> str | None:
+    """A digest of what a request after ``history`` offers Claude besides the program's
+    ``tools``: the tool that takes an answer of ``schema``, the one that may not be called
+    (``closed_tool``), or none. ``None`` for another provider's model."""
+
+    if langchain_provider_cache_policy(chat).provider not in {"anthropic", "bedrock"}:
+        return None
+    offered: Any = None
+    if schema is not None and not (
+        native_structured_output(chat) and native_output_keeps(chat, schema)
+    ):
+        offered = schema
+    elif not tools and any(getattr(message, "tool_calls", None) for message in history):
+        offered = NO_TOOL_NAME
+    return sha256(json.dumps(offered, sort_keys=True).encode()).hexdigest()[:16]
 
 
 def native_output_keeps(chat: Any, schema: dict[str, Any]) -> bool:

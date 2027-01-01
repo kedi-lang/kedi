@@ -73,7 +73,9 @@ async def direct_request(
         adapter.active_profile.call_instructions(instructions), model=model
     )
     content = await adapter._user_content(prompt, model)
-    messages: list[Any] = adapter._messages_for_prompt(content, model=model, system=system)
+    messages: list[Any] = adapter._messages_for_prompt(
+        content, model=chat, system=system, schema=None if output.text else _output_schema(output)
+    )
     current = messages[-1]
     history = messages[:-1]
     if any(getattr(message, "tool_calls", None) for message in history):

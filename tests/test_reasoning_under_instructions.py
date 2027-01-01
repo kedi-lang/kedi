@@ -10,6 +10,7 @@ from __future__ import annotations
 
 import asyncio
 import json
+from dataclasses import replace
 from hashlib import sha256
 from types import SimpleNamespace
 from typing import Any
@@ -29,7 +30,8 @@ from kedi.agent_adapter.adapters.langchain.messages import instruction_digest
 from kedi.agent_adapter.adapters.pydantic import direct as pydantic_direct
 from kedi.agent_adapter.adapters.pydantic.system_prompt import (
     AnthropicSystemPrompt,
-    under_instructions,
+    made_under,
+    replayed_under,
     with_system_note,
 )
 from kedi.agent_adapter.conversation import AdapterConversationContext
@@ -224,17 +226,34 @@ def test_an_output_guards_correction_goes_out_under_the_first_requests_system_pr
     assert [replays for _, replays in corrections] == list(range(1, len(corrections) + 1))
 
 
+CLAUDE = AnthropicModel("claude-sonnet-5-6", provider=AnthropicProvider(api_key="unused"))
+
+
+def _context(model: Any, messages: list[Any], settings: Any = None) -> ModelRequestContext:
+    return ModelRequestContext(
+        model=model,
+        messages=messages,
+        model_settings=settings,
+        model_request_parameters=ModelRequestParameters(),
+    )
+
+
 def _history() -> list[Any]:
-    return [
-        ModelRequest(parts=[UserPromptPart("The word is HERON.")], instructions="text turn"),
-        ModelResponse(
-            parts=[
-                ThinkingPart("considering", signature="sig", provider_name="anthropic"),
-                ThinkingPart("weighing", signature="sig", provider_name="openai"),
-                TextPart("noted"),
-            ]
-        ),
-    ]
+    """A turn's request under the instructions "text turn", and Claude's answer to it."""
+
+    request = ModelRequest(parts=[UserPromptPart("The word is HERON.")], instructions="text turn")
+    answer = ModelResponse(
+        parts=[
+            ThinkingPart("considering", signature="sig", provider_name="anthropic"),
+            ThinkingPart("weighing", signature="sig", provider_name="openai"),
+            TextPart("noted"),
+        ]
+    )
+    run_context: Any = SimpleNamespace()
+    hook = AnthropicSystemPrompt().after_model_request(
+        run_context, request_context=_context(CLAUDE, [request]), response=answer
+    )
+    return [request, asyncio.run(hook)]
 
 
 def _thinking_providers(messages: list[Any]) -> list[str | None]:
@@ -248,60 +267,58 @@ def _thinking_providers(messages: list[Any]) -> list[str | None]:
 
 
 def test_thinking_made_under_other_instructions_is_dropped() -> None:
-    # The history's last request was sent under these instructions: nothing to do.
-    assert under_instructions(_history(), "text turn") is None
-    assert under_instructions([], "text turn") is None
+    def under(instructions: str, model: Any = CLAUDE) -> str | None:
+        request = ModelRequest(parts=[], instructions=instructions)
+        return made_under(request, model, None, ModelRequestParameters())
 
-    # Other instructions, and no Anthropic thinking to drop: nothing to rewrite.
-    plain = [message for message in _history() if isinstance(message, ModelRequest)]
-    assert under_instructions(plain, "typed turn") is None
+    # The thinking was made under these instructions: nothing to do.
+    assert replayed_under(_history(), under("text turn")) is None
+    # Nothing to drop, and a model that binds no thinking.
+    assert replayed_under(_history()[:1], under("typed turn")) is None
+    assert replayed_under(_history(), under("typed turn", TestModel())) is None
 
-    kept = under_instructions(_history(), "typed turn")
+    kept = replayed_under(_history(), under("typed turn"))
 
     # Only Anthropic binds its thinking to the system prompt.
     assert kept is not None
     assert _thinking_providers(kept) == ["openai"]
 
+    # An answer that an earlier Kedi saved does not say what its thinking was made under.
+    request, answer = _history()
+    saved = [request, replace(answer, metadata=None)]
+    assert _thinking_providers(replayed_under(saved, under("text turn")) or []) == ["openai"]
+
 
 def test_each_request_is_prepared_under_its_own_instructions() -> None:
-    claude = AnthropicModel("claude-sonnet-5-6", provider=AnthropicProvider(api_key="unused"))
-
     def prepared(model: Any, settings: Any, instructions: str) -> tuple[Any, list[Any]]:
         request = ModelRequest(parts=[UserPromptPart("next")], instructions=instructions)
         stored = [*_history(), request]
-        context = ModelRequestContext(
-            model=model,
-            messages=list(stored),
-            model_settings=settings,
-            model_request_parameters=ModelRequestParameters(),
-        )
+        context = _context(model, list(stored), settings)
         run_context: Any = SimpleNamespace(messages=stored)
         result = asyncio.run(AnthropicSystemPrompt().prepare_model_request(run_context, context))
         # The conversation keeps what the request sends.
         assert stored == result.messages
         return result.model_settings, result.messages
 
-    settings, messages = prepared(claude, None, "text turn")
+    settings, messages = prepared(CLAUDE, None, "text turn")
     assert settings == {"framing_announcement": "always"}
     assert _thinking_providers(messages) == ["anthropic", "openai"]
 
-    settings, messages = prepared(claude, {"max_tokens": 900}, "typed turn")
+    settings, messages = prepared(CLAUDE, {"max_tokens": 900}, "typed turn")
     assert settings == {"max_tokens": 900, "framing_announcement": "always"}
     assert _thinking_providers(messages) == ["openai"]
 
     # A setting the program gave stays, and another provider's settings are not touched.
     given = {"framing_announcement": "never"}
-    assert prepared(claude, given, "text turn")[0] == given
+    assert prepared(CLAUDE, given, "text turn")[0] == given
     assert prepared(TestModel(), None, "text turn")[0] is None
 
 
 def test_a_direct_anthropic_request_carries_the_system_note_too() -> None:
     # An agent turn's thinking is replayed by a direct turn of the same conversation: both
     # go out under one system prompt, note included.
-    claude = AnthropicModel("claude-sonnet-5-6", provider=AnthropicProvider(api_key="unused"))
-
-    assert with_system_note(claude, None) == {"framing_announcement": "always"}
-    assert pydantic_direct._settings(PydanticAdapter(model=claude), claude, None) == {
+    assert with_system_note(CLAUDE, None) == {"framing_announcement": "always"}
+    assert pydantic_direct._settings(PydanticAdapter(model=CLAUDE), CLAUDE, None) == {
         "framing_announcement": "always"
     }
     assert pydantic_direct._settings(PydanticAdapter(model=TestModel()), TestModel(), None) is None
