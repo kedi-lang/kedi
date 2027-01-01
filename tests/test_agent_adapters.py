@@ -3079,7 +3079,7 @@ def test_claude_reads_only_what_the_program_names(monkeypatch: pytest.MonkeyPatc
 > settings:
     setting_sources: `["project"]`
     env: `{"CLAUDE_CODE_DISABLE_AUTO_MEMORY": "0", "REGION": "eu"}`
-[y] << Hello again.
+[y] << Hello again after <x>.
 """
     compile_program(parse_program(source), agent=ClaudeAdapter("claude")).run_main()
 
