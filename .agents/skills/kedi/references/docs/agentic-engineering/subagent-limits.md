@@ -1,7 +1,7 @@
 # Limits, Isolation and Safety
 
 Delegation has several independent bounds. Increasing one does not increase
-the others, and a profile cannot remove a runtime safety ceiling.
+the others, and a profile cannot remove a limit that the Python host set.
 
 ## Resource Limits
 
@@ -11,14 +11,30 @@ the others, and a profile cannot remove a runtime safety ceiling.
 | Active children (`subagent_max_concurrency`) | 4 | Clamped to 32; a full slot set rejects a model-driven or Python start, while a `> task` waits for a free slot. |
 | Child depth (`subagent_max_depth`) | 5 | Clamped to 5. |
 | Child deadline (`subagent_timeout_seconds`) | 120 seconds | Positive values capped at 600; `None` disables this deadline. |
-| Model requests per child | 8 | Capped at 50. |
-| Tool calls per child | 16 | Capped at 100. |
+| Model requests per child | 8 | A `request_limit` in `> budget:` replaces the 8. From Python, capped at 50. |
+| Tool calls per child | 16 | A `tool_attempt_limit` in `> budget:` replaces the 16. From Python, capped at 100. |
 | Input/output/total token limits | Unset | Each configured limit is capped at 1,000,000. |
 | Completed turns per child conversation | 8 | Includes the initial run. |
 
-The model/tool/token limits are configured through `SubagentUsageLimits`, not
-`> settings: max_tokens`. The latter is a model-generation setting and does not
-replace the whole-child budget. See [Python Embedding](subagent-python.md).
+A child that needs more requests or tool calls than the defaults gets them from
+a `> budget:` in its own profile, or from one in force around it:
+
+```kedi
+> profile: researcher:
+    > instructions: Read the sources and answer with evidence.
+    > budget:
+        request_limit: 40
+        tool_attempt_limit: 80
+```
+
+Each setting replaces the default of its own kind, so a child with many tool
+calls needs both. Pydantic AI, LangChain and a governed JSON-RPC bridge keep
+these budgets; another agent refuses them, and its children keep the defaults.
+
+A Python host sets the model/tool/token limits through `SubagentUsageLimits`, and
+those hold next to any `> budget:`. `> settings: max_tokens` is a
+model-generation setting and does not replace the whole-child budget. See
+[Python Embedding](subagent-python.md).
 Request and tool-call counts must be positive integers. The three token limits
 are positive integers or `None`. Boolean and fractional values are invalid.
 
@@ -37,7 +53,7 @@ For a ceiling across the root invocation and all descendants, use:
 
 Or pass `run_budget=RunBudget(request_limit=10, tool_attempt_limit=20)` to
 `compile_program`. Each independent root invocation starts a fresh ledger.
-Nested procedure/profile/child ceilings can narrow, but never extend, the
+Nested procedure/profile/child budgets can narrow, but never extend, the
 remaining ancestor budget. Concurrent admissions are atomic.
 
 `request_limit` counts actual managed model generations, including tool-loop

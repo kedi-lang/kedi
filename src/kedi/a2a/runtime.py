@@ -21,11 +21,11 @@ from kedi.agent_adapter.request.assembler import call_request
 from kedi.agent_adapter.request.context import notify_request_observers
 from kedi.agent_adapter.request.models import JsonSchemaOutput, RenderedRequest, TextOutput
 from kedi.agent_adapter.subagents import (
-    SubagentUsageLimits,
     SupportsSubagentExecution,
     normalize_final_schema,
     validate_structured_result,
 )
+from kedi.agent_adapter.subagents.limits import default_subagent_limits
 from kedi.agent_profile import AgentProfile
 from kedi.agent_surface import AgentSurface
 from kedi.artifacts import ArtifactManager
@@ -126,7 +126,6 @@ class A2AServedProgram:
         self._closed = False
         self._invocations: set[asyncio.Task[Any]] = set()
         self._close_task: asyncio.Task[None] | None = None
-        self._limits = SubagentUsageLimits().capped()
 
     async def invoke(
         self,
@@ -152,8 +151,12 @@ class A2AServedProgram:
                     if self._persistence is not None and (not session.loaded or session.poisoned):
                         await self._restore_session(session, principal, context_id)
                     async with self._semaphore:
-                        run_kwargs = dict(self._execution_adapter.subagent_run_kwargs(self._limits))
                         with session.surface.run_scope():
+                            run_kwargs = dict(
+                                self._execution_adapter.subagent_run_kwargs(
+                                    default_subagent_limits()
+                                )
+                            )
                             # The prompt hooks run once, before the request is reported, so
                             # observers see the prompt the model gets (as a program's call does).
                             async with prepared_prompt(self.adapter, prompt) as text:

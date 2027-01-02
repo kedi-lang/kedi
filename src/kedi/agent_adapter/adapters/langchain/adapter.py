@@ -823,15 +823,8 @@ class LangChainAdapter(HookRegistrationMixin):
 
     @staticmethod
     def subagent_run_kwargs(limits: SubagentUsageLimits) -> dict[str, Any]:
-        return {
-            "usage_limits": UsageLimits(
-                request_limit=limits.request_limit,
-                tool_calls_limit=limits.tool_calls_limit,
-                input_tokens_limit=limits.input_tokens_limit,
-                output_tokens_limit=limits.output_tokens_limit,
-                total_tokens_limit=limits.total_tokens_limit,
-            )
-        }
+        # LangChain has no count of the provider's to ask for before a request.
+        return {"usage_limits": replace(limits.to_pydantic(), count_tokens_before_request=False)}
 
     async def _invoke_agent(
         self,

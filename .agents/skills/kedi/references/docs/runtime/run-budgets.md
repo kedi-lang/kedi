@@ -165,9 +165,33 @@ makes a thousand requests.
 | Model requests of one `<<` or `>>`, with those its tools make | 128 | `request_limit` |
 | Model requests of one run of an agent | 50 | `request_limit` |
 | Uncached input tokens of one `<<` or `>>`, with those its tools read | 1,000,000 | `input_token_limit` |
+| Model requests of one run of a subagent, or of one task of a served program | 8 | `request_limit` |
+| Tool calls of one run of a subagent, or of one task of a served program | 16 | `tool_attempt_limit` |
 
 A limit that is in force, higher or lower, stands in for the ceilings of its
 kind. To bound what a whole program may spend, write one at its top.
+
+To give one subagent more room, write the budget in its profile:
+
+```kedi
+> profile: researcher:
+    > instructions: Read the sources and answer with evidence.
+    > budget:
+        request_limit: 40
+        tool_attempt_limit: 80
+
+> profile: lead:
+    > subagent: researcher
+
+> use: lead
+[answer] << Ask the researcher what changed in the last release.
+= <answer>
+```
+
+The `<<` that started a subagent still counts the subagent's requests among its
+128. For more than that, write the `request_limit` in the program or in the
+calling profile as well. A program served with `kedi a2a serve` runs no
+top-level statement, so its budget belongs in the exported profile.
 
 ## Capabilities and Other Limits
 
@@ -177,9 +201,9 @@ Pydantic AI and LangChain support the managed boundaries; unsupported adapters
 or opaque provider tools reject an applicable finite limit. Arbitrary SDK calls
 inside embedded Python are outside this accounting boundary.
 
-Run budgets do not replace per-child `SubagentUsageLimits`, descendant-start
-limits, deadlines, or context/token guards. Those remain independently enforced;
-whichever boundary is reached first stops its operation. See
+Run budgets do not replace the `SubagentUsageLimits` that a Python host gives,
+descendant-start limits, deadlines, or context/token guards. Those remain
+independently enforced; whichever boundary is reached first stops its operation. See
 [Subagent Limits](../agentic-engineering/subagent-limits.md) and
 [Capability Matrix](../reference/capability-matrix.md).
 

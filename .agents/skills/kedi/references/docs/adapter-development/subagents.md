@@ -203,13 +203,15 @@ Two details matter:
 
 `SubagentUsageLimits` carries the remaining budget of the logical child task:
 `request_limit` (default 8), `tool_calls_limit` (default 16), and optional
-`input_tokens_limit`, `output_tokens_limit`, and `total_tokens_limit`. The
+`input_tokens_limit`, `output_tokens_limit`, and `total_tokens_limit`. Any of
+them may be `None`: `request_limit` and `tool_calls_limit` are when a `> budget:`
+limits the child instead, which Kedi counts as you admit each operation. The
 mapping you return is passed to `invoke` / `produce_subagent` as keyword
 arguments, so translate the limits into whatever your backend understands.
 
 Kedi enforces the limits from the usage you report with `report_invocation`:
 a report that exceeds a limit raises `KediExecutionError: Subagent request
-limit 8 exceeded: observed 9` inside `report_invocation`, and the child fails.
+limit 8 exceeded: observed 9 …` inside `report_invocation`, and the child fails.
 A continuation whose budget is already spent fails before the adapter is
 called, with `Subagent request_limit exhausted; task was not restarted`.
 Passing the limits to the backend stops the run earlier and cheaper, but
