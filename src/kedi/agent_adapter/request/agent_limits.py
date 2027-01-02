@@ -1,4 +1,4 @@
-"""How many requests one run of an agent may make when nobody says."""
+"""What one run of an agent may use when nobody says."""
 
 from __future__ import annotations
 
@@ -18,6 +18,12 @@ class AgentRequestLimitExceeded(UsageLimitExceeded):
     _HINT = "`request_limit` in `> budget:` sets another limit"
 
 
+class AgentToolCallLimitExceeded(UsageLimitExceeded):
+    """One run of an agent made as many tool calls as it may where the program set no limit."""
+
+    _HINT = "`tool_attempt_limit` in `> budget:` sets another limit"
+
+
 @dataclass(repr=False, kw_only=True)
 class AgentCallLimits(UsageLimits):
     """The limits of an agent's run for which nobody gave any."""
@@ -27,6 +33,11 @@ class AgentCallLimits(UsageLimits):
         if most is not None and usage.requests >= most:
             raise AgentRequestLimitExceeded(f"One agent call may make {most} model requests")
         super().check_before_request(usage)
+
+    def check_before_tool_call(self, projected_usage: RunUsage) -> None:
+        most = self.tool_calls_limit
+        if most is not None and projected_usage.tool_calls > most:
+            raise AgentToolCallLimitExceeded(f"One agent call may make {most} tool calls")
 
 
 def agent_call_limits() -> UsageLimits:

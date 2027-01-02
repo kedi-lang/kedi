@@ -4,11 +4,13 @@ import asyncio
 from concurrent.futures import ThreadPoolExecutor
 from functools import wraps
 from threading import Event
+from typing import Any
 
 import pytest
 
 from kedi.agent_adapter.adapters.pydantic import PydanticAdapter
 from kedi.agent_adapter.subagents import DelegationResult, SubagentConversationContext
+from kedi.agent_adapter.subagents import limits as subagent_limits
 from kedi.agent_adapter.subagents.control import (
     MAX_INPUT_BYTES,
     MAX_PENDING_INPUTS,
@@ -17,8 +19,10 @@ from kedi.agent_adapter.subagents.control import (
     controlled_attempt,
     live_input_scope,
 )
+from kedi.agent_adapter.subagents.limits import SubagentUsageLimits
 from kedi.core.runtime import KediRuntime
 from kedi.lang import KediParseError, parse_program
+from kedi.run_budget import RunBudget
 
 
 def inbox(name: str = "worker") -> LiveInput:
@@ -236,7 +240,6 @@ def test_agent_input_syntax_rejects_output_and_multiple_templates(operation: str
 
 @pytest.mark.asyncio
 async def test_langchain_queued_input_reaches_next_request() -> None:
-    from typing import Any
 
     from langchain_core.messages import AIMessage
 
@@ -275,7 +278,6 @@ async def test_langchain_queued_input_reaches_next_request() -> None:
 
 @pytest.mark.asyncio
 async def test_langchain_interrupt_preserves_checkpoint() -> None:
-    from typing import Any
 
     from kedi.agent_adapter.adapters.langchain import LangChainAdapter
     from tests.test_langchain_branch_parity import ScriptedModel
@@ -789,16 +791,30 @@ def test_send_handle_definition_references_and_virtual_python() -> None:
     assert "notes.strip()" in virtual["text"]
 
 
+@pytest.mark.parametrize(
+    ("options", "message"),
+    [
+        (
+            {"subagent_usage_limits": SubagentUsageLimits(request_limit=1)},
+            "request_limit exhausted",
+        ),
+        ({}, "request_limit exhausted"),
+        ({"run_budget": RunBudget(request_limit=1)}, "request budget exhausted"),
+    ],
+    ids=["host", "default", "budget"],
+)
 @pytest.mark.asyncio
-async def test_redirect_cannot_reset_exhausted_request_budget() -> None:
+async def test_redirect_cannot_reset_exhausted_request_budget(
+    options: dict[str, Any], message: str, monkeypatch: pytest.MonkeyPatch
+) -> None:
     from pydantic_ai.messages import ModelResponse, TextPart
     from pydantic_ai.models.function import FunctionModel
 
-    from kedi.agent_adapter.subagents.limits import SubagentUsageLimits
     from kedi.errors import KediExecutionError
     from kedi.lang import compile_program
     from tests.test_native_subagent_tasks import PROFILES
 
+    monkeypatch.setattr(subagent_limits, "_DEFAULT_REQUESTS", 1)
     started = asyncio.Event()
     requests = []
 
@@ -809,10 +825,11 @@ async def test_redirect_cannot_reset_exhausted_request_budget() -> None:
         return ModelResponse(parts=[TextPart("obsolete")])
 
     runtime = compile_program(
-        parse_program(PROFILES + "= ready\n"), adapter=PydanticAdapter(FunctionModel(model))
+        parse_program(PROFILES + "= ready\n"),
+        adapter=PydanticAdapter(FunctionModel(model)),
+        **options,
     )
-    runtime._subagent_coordinator.usage_limits = SubagentUsageLimits(request_limit=1)
-    with pytest.raises(KediExecutionError, match="request_limit exhausted"):
+    with pytest.raises(KediExecutionError, match=message):
         async with runtime.subagents(parent="manager") as scope:
             job = await scope.start("worker", task="original")
             await started.wait()

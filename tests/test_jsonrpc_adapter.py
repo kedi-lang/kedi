@@ -47,7 +47,11 @@ from kedi.agent_adapter.conformance.check import SCENARIOS, _check_run, _run
 from kedi.agent_adapter.conformance.endpoint import RecordingEndpoint, Script
 from kedi.agent_adapter.execution import use_async_owner_loop
 from kedi.agent_adapter.invocation import InvocationUsage, observe_invocations
-from kedi.agent_adapter.subagents import SubagentExecutionRequest, SubagentUsageLimits
+from kedi.agent_adapter.subagents import (
+    SubagentExecutionRequest,
+    SubagentUsageLimits,
+)
+from kedi.agent_adapter.subagents import limits as subagent_limits
 from kedi.agent_adapter.subagents.control import (
     AgentInput,
     LiveInput,
@@ -1002,6 +1006,31 @@ def test_a_childs_limits_stop_the_step_before_the_bridge_takes_it(
     with pytest.raises(KediExecutionError, match=message):
         asyncio.run(tools["delegate_task"].fn(subagent="worker", task="Find q."))
     assert runtime._subagent_coordinator.runs.snapshot()[-1].status == "failed"
+
+
+def test_a_written_budget_stands_in_for_the_limits_of_a_bridge_child(
+    adapters: list, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    def delegate(source: str) -> Any:
+        adapter = peer("subagents")
+        adapters.append(adapter)
+        runtime = compile_program(parse_program(source), agent=adapter)
+        tools = delegation_tools(runtime, adapter)
+        return asyncio.run(tools["delegate_task"].fn(subagent="worker", task="Find q."))
+
+    # The child makes two requests and two tool calls.
+    monkeypatch.setattr(subagent_limits, "_DEFAULT_REQUESTS", 1)
+    monkeypatch.setattr(subagent_limits, "_DEFAULT_TOOL_CALLS", 1)
+    with pytest.raises(KediExecutionError, match=r"limit 1 exceeded: observed 2\. `request_limit`"):
+        delegate(SUBAGENTS)
+    budget = "    > budget:\n        request_limit: 2\n        tool_attempt_limit: 2\n"
+    replies = json.loads(
+        delegate(SUBAGENTS.replace("    > use: lookup\n", "    > use: lookup\n" + budget))[
+            "task_summary"
+        ]
+    )
+    limits = replies["subagent"]["limits"]
+    assert (limits["requests"], limits["toolCalls"]) == (None, None)
 
 
 def test_a_childs_bridge_tools_answer_to_its_parents_policy(adapters: list) -> None:

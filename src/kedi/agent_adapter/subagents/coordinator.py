@@ -36,7 +36,7 @@ from kedi.agent_adapter.subagents.control import (
     current_live_input,
     sender_is_current,
 )
-from kedi.agent_adapter.subagents.limits import SubagentUsageLimits
+from kedi.agent_adapter.subagents.limits import DefaultSubagentLimits, SubagentUsageLimits
 from kedi.agent_adapter.subagents.persistence import StoredConversation, SubagentStateStore
 from kedi.agent_adapter.subagents.runs import (
     SubagentEventLog,
@@ -69,6 +69,9 @@ DEFAULT_MAX_RETAINED_SUBAGENT_RUNS = 1024
 
 
 MAX_SUBAGENT_CONVERSATION_TURNS = 8
+
+
+_BUDGET_SETTINGS = {"request": "request_limit", "tool call": "tool_attempt_limit"}
 
 
 @dataclass(frozen=True, slots=True)
@@ -154,7 +157,7 @@ class SubagentCoordinator:
         self.timeout_seconds = (
             None if timeout_seconds is None else min(timeout_seconds, MAX_SUBAGENT_TIMEOUT_SECONDS)
         )
-        self.usage_limits = (usage_limits or SubagentUsageLimits()).capped()
+        self.usage_limits = None if usage_limits is None else usage_limits.capped()
         if max_retained_runs < 1:
             raise ValueError("Subagent run retention must be at least 1")
         self.max_retained_runs = max_retained_runs
@@ -775,15 +778,16 @@ class SubagentCoordinator:
         run_id: str,
         span: TelemetrySpan,
         usage: InvocationUsage,
+        limits: SubagentUsageLimits,
     ) -> None:
-        self._assert_measured(usage)
+        self._assert_measured(usage, limits)
         self._record_usage(run_id, span, usage)
-        self._assert_usage_limits(run_id)
+        self._assert_usage_limits(run_id, limits)
 
-    def _assert_token_limits_supported(self, adapter: object) -> None:
+    def _assert_token_limits_supported(self, adapter: object, limits: SubagentUsageLimits) -> None:
         """Refuse token limits, before the child runs, on an adapter that cannot count them."""
 
-        limited = self.usage_limits.token_limit_names()
+        limited = limits.token_limit_names()
         if limited and not adapter_supports(adapter, "token_usage"):
             from kedi.agent_adapter.telemetry import adapter_shortname
 
@@ -792,13 +796,13 @@ class SubagentCoordinator:
                 f"token usage, so the subagent {', '.join(limited)} cannot be enforced"
             )
 
-    def _assert_measured(self, usage: InvocationUsage) -> None:
+    def _assert_measured(self, usage: InvocationUsage, limits: SubagentUsageLimits) -> None:
         """A token limit holds only if every report measures the tokens it counts."""
 
         for label, count, limit in (
-            ("input token", usage.input_tokens, self.usage_limits.input_tokens_limit),
-            ("output token", usage.output_tokens, self.usage_limits.output_tokens_limit),
-            ("total token", usage.total_tokens, self.usage_limits.total_tokens_limit),
+            ("input token", usage.input_tokens, limits.input_tokens_limit),
+            ("output token", usage.output_tokens, limits.output_tokens_limit),
+            ("total token", usage.total_tokens, limits.total_tokens_limit),
         ):
             if limit is not None and count is None:
                 raise KediExecutionError(
@@ -806,20 +810,24 @@ class SubagentCoordinator:
                     f"the backend did not report {label}s"
                 )
 
-    def _assert_usage_limits(self, run_id: str) -> None:
+    def _assert_usage_limits(self, run_id: str, limits: SubagentUsageLimits) -> None:
         run = self.runs.get(run_id)
         checks = (
-            ("request", run.requests, self.usage_limits.request_limit),
-            ("tool call", run.tool_calls, self.usage_limits.tool_calls_limit),
-            ("input token", run.input_tokens, self.usage_limits.input_tokens_limit),
-            ("output token", run.output_tokens, self.usage_limits.output_tokens_limit),
-            ("total token", run.total_tokens, self.usage_limits.total_tokens_limit),
+            ("request", run.requests, limits.request_limit),
+            ("tool call", run.tool_calls, limits.tool_calls_limit),
+            ("input token", run.input_tokens, limits.input_tokens_limit),
+            ("output token", run.output_tokens, limits.output_tokens_limit),
+            ("total token", run.total_tokens, limits.total_tokens_limit),
         )
         for label, actual, limit in checks:
             if limit is not None and actual > limit:
-                raise KediExecutionError(
-                    f"Subagent {label} limit {limit} exceeded: observed {actual}"
-                )
+                message = f"Subagent {label} limit {limit} exceeded: observed {actual}"
+                if isinstance(limits, DefaultSubagentLimits):
+                    message += (
+                        f". `{_BUDGET_SETTINGS[label]}` in `> budget:` sets another limit, on an "
+                        "adapter that keeps budgets"
+                    )
+                raise KediExecutionError(message)
 
     def _reserve_start(
         self,
@@ -896,6 +904,7 @@ class SubagentCoordinator:
         instruction_parts: tuple[Any, ...],
         approval_ceiling: tuple[Any, ...],
         conversation: SubagentConversationContext,
+        limits: SubagentUsageLimits,
         output_state: SubagentOutputState | None = None,
     ) -> DelegationResult:
         return await _execution._run_child(
@@ -912,6 +921,7 @@ class SubagentCoordinator:
             instruction_parts=instruction_parts,
             approval_ceiling=approval_ceiling,
             conversation=conversation,
+            limits=limits,
         )
 
     def _activate_conversation(

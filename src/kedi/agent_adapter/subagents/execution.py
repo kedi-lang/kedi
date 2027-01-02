@@ -34,6 +34,7 @@ from kedi.agent_adapter.subagents import (
 from kedi.agent_adapter.subagents.budget import DelegationBudget, DelegationConcurrency
 from kedi.agent_adapter.subagents.context import SubagentExecutionContext, _subagent_execution_scope
 from kedi.agent_adapter.subagents.control import RunInterrupted, live_input_scope
+from kedi.agent_adapter.subagents.limits import SubagentUsageLimits, default_subagent_limits
 from kedi.agent_adapter.subagents.runs import SubagentCancelled, SubagentCompleted, SubagentFailed
 from kedi.agent_adapter.subagents.safety import SubagentSafetyCeiling
 from kedi.agent_adapter.telemetry import current_tool_call_name
@@ -195,7 +196,8 @@ async def _execute_run(
                     child_adapter,
                     opaque_tools=bool(child_profile.mcp_servers),
                 )
-            self._assert_token_limits_supported(child_adapter)
+                limits = self.usage_limits or default_subagent_limits()
+            self._assert_token_limits_supported(child_adapter, limits)
             # The child's model gets one instructions text; the parts it is made of (the task's
             # template rules, then its profile's) are what its request shows.
             instruction_parts = (
@@ -216,7 +218,7 @@ async def _execute_run(
             ):
                 with run_budget_scope(child_profile.run_budget):
                     with observe_invocations(
-                        lambda usage: self._record_and_assert_usage(run_id, span, usage)
+                        lambda usage: self._record_and_assert_usage(run_id, span, usage, limits)
                     ):
                         attempt_task = task
                         while True:
@@ -245,13 +247,14 @@ async def _execute_run(
                                         instruction_parts=instruction_parts,
                                         approval_ceiling=parent_ceiling.approval_policies,
                                         conversation=conversation,
+                                        limits=limits,
                                     )
                             except RunInterrupted:
                                 await self.stop_descendants(run_id)
                                 conversation.resume_state.update(conversation.result_state)
                                 attempt_task = "Continue with the updated task input."
                                 continue
-                            self._assert_usage_limits(run_id)
+                            self._assert_usage_limits(run_id, limits)
                             if self.runs.get(run_id).status != "running":
                                 raise asyncio.CancelledError
 
@@ -334,8 +337,9 @@ async def _run_child(
     instruction_parts: tuple[Any, ...],
     approval_ceiling: tuple[Any, ...],
     conversation: SubagentConversationContext,
+    limits: SubagentUsageLimits,
 ) -> DelegationResult:
-    remaining = self.usage_limits.remaining(self.runs.get(run_id))
+    remaining = limits.remaining(self.runs.get(run_id))
     if remaining.request_limit == 0:
         raise KediExecutionError("Subagent request_limit exhausted; task was not restarted")
     run_kwargs = dict(adapter.subagent_run_kwargs(remaining))
