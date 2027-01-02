@@ -2,7 +2,8 @@ name: Durable runs
 
 # kedi-durable's own tests cut a run at every record and continue it. They run here when the hook
 # that Kedi hands it changes, or a locked version, such as the framework whose requests are replayed.
-# (Its repository runs them on every system and every Python.)
+# (Its repository runs them on every Python.) Most of them start programs, so they are dealt out to
+# four machines: one took 40 minutes and more.
 on:
   pull_request:
     branches: [ stable ]
@@ -13,9 +14,13 @@ on:
 
 jobs:
   cut-and-continue:
-    name: Cut runs and continue them
+    name: Cut runs and continue them, part ${{ matrix.part }} of 4
     runs-on: ubuntu-latest
-    timeout-minutes: 60
+    timeout-minutes: 30
+    strategy:
+      fail-fast: false
+      matrix:
+        part: [1, 2, 3, 4]
     steps:
       - name: Checkout repository
         uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
@@ -41,8 +46,12 @@ jobs:
           git clone --quiet https://github.com/kedi-lang/kedi-durable "$RUNNER_TEMP/kedi-durable"
           git -C "$RUNNER_TEMP/kedi-durable" checkout --quiet "$commit"
 
-      - name: Run its tests
+      - name: Run this part of its tests
+        shell: bash # Stops when a pipe's first command fails.
         run: |
-          python="$PWD/.venv/bin/python"
+          pytest=("$PWD/.venv/bin/python" -m pytest -q -p no:asyncio -p no:cov)
           cd "$RUNNER_TEMP/kedi-durable"
-          "$python" -m pytest -q -n auto -p no:asyncio -p no:cov
+          "${pytest[@]}" --collect-only | grep '::' > "$RUNNER_TEMP/all"
+          awk 'NR % 4 == ${{ matrix.part }} % 4' "$RUNNER_TEMP/all" > "$RUNNER_TEMP/part"
+          echo "$(wc -l < "$RUNNER_TEMP/part") of $(wc -l < "$RUNNER_TEMP/all") tests"
+          "${pytest[@]}" -n auto "@$RUNNER_TEMP/part"
